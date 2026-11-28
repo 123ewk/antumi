@@ -209,7 +209,7 @@ export class AgentMemoryService {
     const memory = this.store.find(id)
     if (!memory || memory.profileId !== profileId) throw new Rejection('memory-not-found', `没有 id 为 ${id} 的记忆，可能已经删掉了`)
     if (memory.status === 'active' && this.waits(conversation, this.store.settings(profileId).epoch)) {
-      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过内置浏览器里的网页，或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户，由用户来删')
+      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户，由用户来删')
     }
     this.store.remove(id)
     this.deps.changed(profileId)
@@ -230,14 +230,34 @@ export class AgentMemoryService {
 
   // ---- what reached a conversation from outside
 
-  // Core served the conversation's agent a page of the built-in browser. Said of it and of every
-  // conversation it answers to, at once and for good: what it read goes back up that way, and
-  // neither the tab nor the history a later look could go by lasts.
+  // Core served the conversation's agent outside content: a page of the built-in browser. Said of
+  // it and of every conversation it answers to, at once and for good: what it read goes back up
+  // that way, and neither the tab nor the history a later look could go by lasts.
   readOutside(conversationId: string): void {
     let above: Conversation[] = []
     // A conversation core no longer has is marked all the same.
     try { above = this.answersTo(this.deps.chats.get(conversationId)).chain } catch { above = [] }
     for (const id of [conversationId, ...above.map((each) => each.id)]) this.store.markOutside(id)
+  }
+
+  // Its agent was handed what other conversations said, or what tasks say of themselves
+  // (history_read). Where any of that came from outside, a tracker's task, a conversation opened
+  // on outside text or one outside content reached, it reached this conversation as a page would.
+  // One that is gone by now is taken for one that had.
+  readHistory(conversationId: string, read: { conversations?: readonly string[]; tasks?: readonly string[] }): void {
+    const outside = (read.tasks ?? []).some((id) => this.deps.taskFromOutside(id)) || (read.conversations ?? []).some((id) => {
+      try { return this.holdsOutside(this.deps.chats.get(id)) } catch { return true }
+    })
+    if (outside) this.readOutside(conversationId)
+  }
+
+  // A fork goes on from its source's chat, with whatever had reached the source in it. Said of the
+  // fork as it is made and not asked of the source later: what reaches the source from then on is
+  // not in the fork, and the source may be deleted.
+  forked(sourceId: string, forkId: string): void {
+    let outside: boolean
+    try { outside = this.holdsOutside(this.deps.chats.get(sourceId)) } catch { outside = true }
+    if (outside) this.store.markOutside(forkId)
   }
 
   // The conversation is gone, and what was kept by its id goes with it.
@@ -287,13 +307,21 @@ export class AgentMemoryService {
 
   // Whether what its agent writes waits for the user. It does when, of the conversation or of any
   // it answers to: nobody watches it; it was opened on text from outside (an issue, an automatic
-  // investigation, a task from a tracker or a chat platform); or outside content reached it, a page
-  // of the built-in browser served to it or to whoever reports back to it (readOutside). And when
-  // one it answers to is gone, with whatever was known of it. Any of them can put words in an
-  // agent's mouth, and memory is where they would last.
+  // investigation, a task from a tracker or a chat platform); or outside content reached it: a page
+  // of the built-in browser served to it or to whoever reports back to it (readOutside), the
+  // record of a conversation or task that holds such text (readHistory), or the chat of one it was
+  // forked from (forked). And when one it answers to is gone, with whatever was known of it. Any
+  // of them can put words in an agent's mouth, and memory is where they would last.
   private unconfirmed(conversation: Conversation): boolean {
+    return this.holdsOutside(conversation) || [conversation, ...this.answersTo(conversation).chain].some((each) => this.deps.chats.isUnattended(each.id))
+  }
+
+  // Whether what the conversation has been told holds text from outside: it or one it answers to
+  // was opened on such text or reached by outside content, or one it answers to is gone. Unlike
+  // nobody watching, which passes, this stays true of what it wrote and of whatever reads that.
+  private holdsOutside(conversation: Conversation): boolean {
     const { chain, lost } = this.answersTo(conversation)
-    return lost || [conversation, ...chain].some((each) => this.deps.chats.isUnattended(each.id) || this.fromOutside(each) || this.store.outside(each.id))
+    return lost || [conversation, ...chain].some((each) => this.fromOutside(each) || this.store.outside(each.id))
   }
 
   // Every conversation it answers to, nearest first. lost: one of them is named and not to be found.

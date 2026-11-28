@@ -37,7 +37,7 @@ const schemas: Record<MemoryToolKind, object> = {
   }
 }
 
-const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过内置浏览器里的网页，或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
+const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
 
 const REFUSED = '写入要等用户确认的运行里，不能替换用户写的记忆，也不能借别的会话已经记着的同一句话去替换。确实该改的，在回复里告诉用户。'
 
@@ -61,7 +61,7 @@ export function memoryWriteText({ memory, outcome }: MemoryWrite, replaces?: str
 export function memoryNoteText({ memory, outcome }: MemoryWrite): string {
   const where = memory.project === null ? '通用' : '本项目'
   const said = outcome === 'folded' ? `它的记忆里已经有这句话了（id ${memory.id}，${where}），没有再存一条。` : `已记进它的记忆（id ${memory.id}，${where}）。`
-  return memory.status === 'pending' ? `${said}\n这条现在是待确认：这次运行没有人看着、任务来自外部，或这次运行、它的上级或它派出的委派读过内置浏览器里的网页，所以要等用户接受后才生效，在那之前它看不到。`
+  return memory.status === 'pending' ? `${said}\n这条现在是待确认：这次运行没有人看着、任务来自外部，或这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），所以要等用户接受后才生效，在那之前它看不到。`
     : outcome === 'folded' ? said : `${said}它下次开始工作时会看到。`
 }
 

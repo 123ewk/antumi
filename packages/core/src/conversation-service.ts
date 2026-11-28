@@ -51,6 +51,8 @@ import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
   | { type: 'deleted'; id: string }
+  // A conversation made from another's chat, told before its agent starts.
+  | { type: 'forked'; id: string; sourceId: string }
   | { type: 'chatItems'; conversationId: string; items: ChatItem[] }
   | { type: 'importedItems'; conversationId: string; items: ChatItem[]; replaceStage?: string }
   | { type: 'prompt'; conversationId: string; stageId: string; ref: string }
@@ -1258,6 +1260,7 @@ export class ConversationService {
       }
       this.store.endStage(copyId, null)
     }
+    this.emit({ type: 'forked', id, sourceId })
     this.changed(created)
     await this.start(id, agent, '', false, { fork })
     return this.withChat(this.store.get(id)!)

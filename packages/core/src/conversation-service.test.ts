@@ -2589,6 +2589,17 @@ describe('ConversationService', () => {
       expect(JSON.stringify(daemon.written(service.get(fork.id).sessionId ?? ''))).not.toContain('移交文件')
     })
 
+    it('says which conversation a fork was made from before the fork\'s agent starts', async () => {
+      const told: { id: string; sourceId: string; spawns: number }[] = []
+      service = serve((event) => { if (event.type === 'forked') told.push({ id: event.id, sourceId: event.sourceId, spawns: daemon.spawns.length }) })
+      const source = await twoTurns()
+      const spawns = daemon.spawns.length
+      const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant' && item.text === 'echo: first')!
+      const fork = await service.fork(source.id, stageOf(source.id).id, reply.id)
+      expect(told).toEqual([{ id: fork.id, sourceId: source.id, spawns }])
+      expect(daemon.spawns.length).toBe(spawns + 1)
+    })
+
     it('refuses a turn still going, a message it cannot find, and a task\'s conversation', async () => {
       const source = await service.create('claude', [])
       const stage = stageOf(source.id)

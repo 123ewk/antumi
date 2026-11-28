@@ -24,7 +24,7 @@ import { TaskStore } from './task-store'
 
 const Frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() })
 const CHANNEL = { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } as const
-const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过内置浏览器里的网页，或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
+const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
 const NEXT = '下次开始工作时会在指令里看到它。'
 
 describe('memory MCP tools', () => {

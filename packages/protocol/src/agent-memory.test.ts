@@ -50,7 +50,7 @@ describe('an agent\'s memory', () => {
 })
 
 describe('agentMemories.*', () => {
-  const methods = ['list', 'save', 'remove', 'accept', 'clear', 'configure', 'scope', 'remember', 'forget', 'note'].map((name) => `agentMemories.${name}`)
+  const methods = ['list', 'save', 'remove', 'accept', 'clear', 'configure', 'scope', 'remember', 'forget', 'note', 'readHistory'].map((name) => `agentMemories.${name}`)
 
   it('is a feature of its own, kept off phones', () => {
     expect(CORE_FEATURES).toContain('agent-memory')
@@ -80,5 +80,8 @@ describe('agentMemories.*', () => {
     // What an agent dropped comes back by its words; an older core answers without them.
     expect(rpcSchemas['agentMemories.forget'].result.parse({ ok: true, text: memory.text })).toEqual({ ok: true, text: memory.text })
     expect(rpcSchemas['agentMemories.forget'].result.parse({ ok: true })).toEqual({ ok: true })
+    // What the history tools handed a conversation's agent: whose words, never the words.
+    expect(rpcSchemas['agentMemories.readHistory'].params.parse({ conversationId, tasks: ['task-1'] })).toEqual({ conversationId, tasks: ['task-1'] })
+    expect(rpcSchemas['agentMemories.readHistory'].params.parse({ conversationId, conversations: [conversationId], text: 'x' })).toEqual({ conversationId, conversations: [conversationId] })
   })
 })

@@ -427,6 +427,72 @@ describe('a saved agent\'s memory', () => {
       expect(store.outside(id)).toBe(false)
     })
 
+    it('is what a fork writes when outside content had reached the conversation it was forked from', async () => {
+      const fork = (source: string): string => {
+        const id = asReviewer()
+        conversations.setForkedFrom(id, source)
+        memories.forked(source, id)
+        return id
+      }
+      // The source read a page, was opened on an issue, or answers to a conversation that did.
+      const browsing = asReviewer()
+      memories.readOutside(browsing)
+      const caller = open()
+      memories.readOutside(caller)
+      const sources = [browsing, asReviewer({ investigation: { source: ISSUE, title: 'Sort order' } }), asReviewer({ parentId: caller, callId: randomUUID() })]
+      for (const source of sources) expect(await status(fork(source)), source).toBe('pending')
+      // The fork keeps it when its source is deleted, and a fork of the fork has it too.
+      const kept = fork(browsing)
+      conversations.delete(browsing)
+      memories.forgetConversation(browsing)
+      expect(await status(kept)).toBe('pending')
+      expect(await status(fork(kept))).toBe('pending')
+      // What reaches the source afterwards is not in the fork's chat.
+      const clean = asReviewer()
+      const early = fork(clean)
+      memories.readOutside(clean)
+      expect(await status(early)).toBe('active')
+      expect(await status(fork(clean))).toBe('pending')
+      // Nobody watching the source says nothing of what it read: the user forking it is there.
+      const scheduled = asReviewer()
+      chats.markUnattended(scheduled, 'acceptEdits', 'acceptEdits')
+      expect(await status(fork(scheduled))).toBe('active')
+    })
+
+    it('is what an agent writes once it was handed the record of a conversation or task that holds outside text', async () => {
+      const own = tasks.create('Mine')
+      const imported = tasks.create('Imported', { source: ISSUE })
+      outside.add(imported.id)
+      const browsing = open()
+      memories.readOutside(browsing)
+      const reads = [
+        { conversations: [browsing] }, { conversations: [open({ investigation: { source: ISSUE, title: 'Sort order' } })] },
+        // One that answers to such a conversation, a tracker's task, and that task's chat.
+        { conversations: [open({ parentId: browsing, profile: reviewer, callId: randomUUID() })] }, { tasks: [imported.id] }, { conversations: [open({ task: imported.id })] },
+        // One deleted since it was read: nothing is known of it any more.
+        { conversations: [randomUUID()] }
+      ]
+      for (const read of reads) {
+        const id = asReviewer()
+        memories.readHistory(id, { tasks: [own.id], conversations: [open()], ...read })
+        expect(await status(id), JSON.stringify(read)).toBe('pending')
+      }
+      // The user's own conversations and tasks, however many, leave it as it was.
+      const reader = asReviewer()
+      memories.readHistory(reader, { conversations: [open(), asReviewer()], tasks: [own.id] })
+      memories.readHistory(reader, {})
+      expect(store.outside(reader)).toBe(false)
+      expect(await status(reader)).toBe('active')
+      // It goes up as a page does: to whoever the reader answers to.
+      const caller = open()
+      const child = asReviewer({ parentId: caller, callId: randomUUID() })
+      memories.readHistory(child, { conversations: [browsing] })
+      expect((await memories.note(caller, reviewer.id, { text: '成员读过外部会话后留的' })).memory.status).toBe('pending')
+      // And it stays: the conversation read from may go.
+      conversations.delete(browsing)
+      expect(await status(child)).toBe('pending')
+    })
+
     it('is what a caller writes once a page reached an agent it delegated to, and what its other agents write from then on', async () => {
       const caller = open()
       const reader = asReviewer({ parentId: caller, callId: randomUUID() })
