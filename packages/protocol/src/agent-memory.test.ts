@@ -14,6 +14,12 @@ describe('an agent\'s memory', () => {
     expect(MemoryWrite.parse({ memory, outcome: 'merged' }).outcome).toBe('saved')
   })
 
+  it('says which entry a waiting one is to replace, and reads one that says nothing as replacing none', () => {
+    expect(AgentMemory.parse({ ...memory, status: 'pending', replaces: '9b12ee07' }).replaces).toBe('9b12ee07')
+    expect(AgentMemory.parse(memory)).not.toHaveProperty('replaces')
+    expect(MemoryWrite.parse({ memory: { ...memory, status: 'pending', replaces: '9b12ee07' }, outcome: 'replace-held' })).toMatchObject({ outcome: 'replace-held', memory: { replaces: '9b12ee07' } })
+  })
+
   it('counts only the entries in use of the scope asked about', () => {
     const entries = [
       { project: null, status: 'active', text: 'abcd' }, { project: null, status: 'pending', text: 'waiting' },

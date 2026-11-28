@@ -54,6 +54,23 @@ describe('AgentMemoryStore', () => {
     expect(() => store.update(first.id, { text: 'x' })).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
   })
 
+  it('keeps which entry a waiting one is to replace, and puts it in that entry\'s place in one step', () => {
+    const kept = entry('用 pnpm')
+    const waiting = store.add({ profileId: PROFILE, project: null, text: '用 npm', origin: 'agent', status: 'pending', source: null, replaces: kept.id })
+    expect(waiting.replaces).toBe(kept.id)
+    expect(store.get(kept.id)).not.toHaveProperty('replaces')
+    // A change that says nothing of it leaves it.
+    expect(store.update(waiting.id, { text: '用 yarn' }).replaces).toBe(kept.id)
+    const accepted = store.update(waiting.id, { status: 'active', replaces: null }, kept.id)
+    expect(accepted).toMatchObject({ id: waiting.id, status: 'active', text: '用 yarn' })
+    expect(accepted).not.toHaveProperty('replaces')
+    expect(store.list(PROFILE).map((each) => each.id)).toEqual([waiting.id])
+    // Neither goes when the change cannot be made.
+    const other = entry('先跑测试')
+    expect(() => store.update('gone', { status: 'active' }, other.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+    expect(store.find(other.id)).not.toBeNull()
+  })
+
   it('is on, at epoch 0, for an agent nothing was ever set for, and keeps the switch and the epoch apart', () => {
     expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 0 })
     store.setEnabled(PROFILE, false)

@@ -182,11 +182,20 @@ describe('memory MCP tools', () => {
     expect(again).toMatch(/^这句话已经记着了.*没有再存一条。\n/)
     expect(again.endsWith(WAITING)).toBe(true)
     const held = text(await save({ text: '没人看着时改的', replaces: inUse!.id }))
-    expect(held).toMatch(new RegExp(`^这句话先存成了新的一条（id [0-9a-f]{8}，本项目）；它要替换的 id ${inUse!.id} 在用户接受之前保持原样。\n`))
+    const takes = `用户接受这一条时，id ${inUse!.id} 那条会同时删掉、由它取代；在那之前 id ${inUse!.id} 那条照常生效。`
+    expect(held).toMatch(new RegExp(`^这句话存成了新的一条（id [0-9a-f]{8}，本项目），id ${inUse!.id} 那条还没有被替换。${takes}\n`))
     expect(held.endsWith(WAITING)).toBe(true)
     expect(kept()).toEqual(['active:用户在场时记的', 'pending:没人看着时记的', 'pending:没人看着时改的'])
+    // Words that already wait are told the same once they wait to replace it; nothing is said of it otherwise.
+    expect(text(await save({ text: '没人看着时改的', replaces: inUse!.id }))).toBe(`这句话已经记着了（id ${store.list(reviewer.id)[2]!.id}，本项目），没有再存一条。${takes}\n${WAITING}`)
+    expect(again).not.toContain('取代')
+    // And it is so: accepted, the new entry stands where the old one did.
+    memories.accept(store.list(reviewer.id)[2]!.id)
+    expect(kept()).toEqual(['pending:没人看着时记的', 'active:没人看着时改的'])
+    const [, stands] = store.list(reviewer.id)
+    await save({ text: '又改了一次', replaces: stands!.id })
     // There it may not drop what is in use; core's reason reaches it as written.
-    const refused = await forget(inUse!.id)
+    const refused = await forget(stands!.id)
     expect(refused.isError).toBe(true)
     expect(text(refused)).toMatch(/^没能删掉：这次运行里不能删除已经生效的记忆/)
     expect(kept()).toHaveLength(3)

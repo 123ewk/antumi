@@ -4,11 +4,12 @@ import { z } from 'zod'
 import { AgentMemory, AgentMemorySource, type MemoryOrigin, type MemoryStatus } from '@antumi/protocol'
 import { Rejection } from './rejection'
 
-const COLUMNS = 'id, profile_id AS profileId, project, text, origin, status, source, created_at AS createdAt, updated_at AS updatedAt'
-const Row = AgentMemory.omit({ source: true }).extend({ source: z.string().nullable() })
+const COLUMNS = 'id, profile_id AS profileId, project, text, origin, status, source, replaces, created_at AS createdAt, updated_at AS updatedAt'
+const Row = AgentMemory.omit({ source: true, replaces: true }).extend({ source: z.string().nullable(), replaces: z.string().nullable() })
 const Settings = z.object({ enabled: z.number(), epoch: z.number() })
 
-export type MemoryFields = { profileId: string; project: string | null; text: string; origin: MemoryOrigin; status: MemoryStatus; source: AgentMemorySource | null }
+// replaces: the entry in use this one waits to take the place of; null or absent, none.
+export type MemoryFields = { profileId: string; project: string | null; text: string; origin: MemoryOrigin; status: MemoryStatus; source: AgentMemorySource | null; replaces?: string | null }
 // enabled: whether the agent's conversations run with its memory. epoch: how many times the user
 // cleared it, so a run that read it before then can be told from one that read it since.
 export type MemorySettings = { enabled: boolean; epoch: number }
@@ -20,8 +21,8 @@ export const AgentMemoryNote = z.object({
 export type AgentMemoryNote = z.infer<typeof AgentMemoryNote>
 
 function parse(row: unknown): AgentMemory {
-  const { source, ...rest } = Row.parse(row)
-  return { ...rest, source: source === null ? null : AgentMemorySource.parse(JSON.parse(source)) }
+  const { source, replaces, ...rest } = Row.parse(row)
+  return { ...rest, source: source === null ? null : AgentMemorySource.parse(JSON.parse(source)), ...(replaces === null ? {} : { replaces }) }
 }
 
 // Every saved agent's memory, in the tables TaskStore's migrations create. It holds no rule: what
@@ -58,15 +59,25 @@ export class AgentMemoryStore {
     // Eight hex digits an agent can quote back; one already taken is drawn again.
     let id = randomBytes(4).toString('hex')
     while (this.find(id)) id = randomBytes(4).toString('hex')
-    this.db.prepare('INSERT INTO agent_memories (id, profile_id, project, text, origin, status, source, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, fields.profileId, fields.project, fields.text, fields.origin, fields.status, fields.source ? JSON.stringify(fields.source) : null, at, at)
+    this.db.prepare('INSERT INTO agent_memories (id, profile_id, project, text, origin, status, source, replaces, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, fields.profileId, fields.project, fields.text, fields.origin, fields.status, fields.source ? JSON.stringify(fields.source) : null, fields.replaces ?? null, at, at)
     return this.get(id)
   }
 
-  update(id: string, patch: Partial<Omit<MemoryFields, 'profileId'>>): AgentMemory {
+  // replaced: an entry this one takes the place of with the change, gone in the same step, so
+  // that the two never both stand and never both go.
+  update(id: string, patch: Partial<Omit<MemoryFields, 'profileId'>>, replaced?: string): AgentMemory {
     const next = { ...this.get(id), ...patch }
-    this.db.prepare('UPDATE agent_memories SET project = ?, text = ?, origin = ?, status = ?, source = ?, updated_at = ? WHERE id = ?')
-      .run(next.project, next.text, next.origin, next.status, next.source ? JSON.stringify(next.source) : null, this.now(), id)
+    this.db.exec('BEGIN')
+    try {
+      if (replaced !== undefined) this.db.prepare('DELETE FROM agent_memories WHERE id = ?').run(replaced)
+      this.db.prepare('UPDATE agent_memories SET project = ?, text = ?, origin = ?, status = ?, source = ?, replaces = ?, updated_at = ? WHERE id = ?')
+        .run(next.project, next.text, next.origin, next.status, next.source ? JSON.stringify(next.source) : null, next.replaces ?? null, this.now(), id)
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
     return this.get(id)
   }
 

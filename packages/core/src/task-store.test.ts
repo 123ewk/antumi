@@ -345,6 +345,22 @@ describe('TaskStore migrations', () => {
     memories.close()
   })
 
+  it('reads the entries kept before one could wait to replace another as replacing none', () => {
+    const raw = new DatabaseSync(file)
+    const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('ADD COLUMN replaces'))
+    expect(upgrade).toBeGreaterThan(MIGRATIONS.findIndex((sql) => sql.includes('CREATE TABLE agent_memories')))
+    applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
+    const profile = '11111111-1111-4111-8111-111111111111'
+    raw.prepare("INSERT INTO agent_memories (id, profile_id, project, text, origin, status, source, created_at, updated_at) VALUES ('3fa91c02', ?, NULL, '用 npm', 'agent', 'pending', NULL, 1, 1)").run(profile)
+    raw.close()
+
+    new TaskStore(file).close()
+    const memories = new AgentMemoryStore(file)
+    expect(memories.list(profile)).toEqual([{ id: '3fa91c02', profileId: profile, project: null, text: '用 npm', origin: 'agent', status: 'pending', source: null, createdAt: 1, updatedAt: 1 }])
+    expect(memories.update('3fa91c02', { replaces: 'abcd1234' }).replaces).toBe('abcd1234')
+    memories.close()
+  })
+
   it('gives runs and conversations their routine columns, empty on what was there before, and keeps one run per occurrence', () => {
     const raw = new DatabaseSync(file)
     const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('CREATE TABLE routines'))

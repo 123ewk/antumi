@@ -43,10 +43,13 @@ const WAITING = '它现在是待确认：这次运行没有人看着、任务来
 export function memoryWriteText({ memory, outcome }: MemoryWrite, replaces?: string): string {
   const where = memory.project === null ? '通用' : '本项目'
   const waiting = memory.status === 'pending'
-  const said = outcome === 'folded' ? `这句话已经记着了（id ${memory.id}，${where}），没有再存一条。`
+  // What a waiting entry does to the one it names: nothing yet, and what the user accepting it will.
+  const named = memory.replaces ?? replaces
+  const takes = waiting && memory.replaces ? `用户接受这一条时，id ${memory.replaces} 那条会同时删掉、由它取代；在那之前 id ${memory.replaces} 那条照常生效。` : ''
+  const said = outcome === 'folded' ? `这句话已经记着了（id ${memory.id}，${where}），没有再存一条。${takes}`
     : outcome === 'replaced' ? `已把 id ${memory.id} 那条改成这句话（${where}）。`
     : outcome === 'replaced-missing' ? `没有 id 为 ${replaces ?? '所给'} 的记忆，可能已经删掉了；这句话存成了新的一条（id ${memory.id}，${where}）。`
-    : outcome === 'replace-held' ? `这句话先存成了新的一条（id ${memory.id}，${where}）；它要替换的${replaces ? ` id ${replaces} ` : '那一条'}在用户接受之前保持原样。`
+    : outcome === 'replace-held' ? `这句话存成了新的一条（id ${memory.id}，${where}），${named ? `id ${named} 那条` : '要替换的那条'}还没有被替换。${takes}`
     : `已记下（id ${memory.id}，${where}）。`
   return waiting ? `${said}\n${WAITING}` : outcome === 'folded' ? said : `${said}下次开始工作时会在指令里看到它。`
 }

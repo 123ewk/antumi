@@ -577,6 +577,67 @@ describe('a saved agent\'s memory', () => {
       expect(await memories.remember(id, { text: '用 yarn' })).toMatchObject({ outcome: 'folded', memory: { id: held.memory.id, status: 'active' } })
     })
 
+    it('puts an accepted entry in the place of the one it was written to replace', async () => {
+      const id = asReviewer()
+      const kept = (await memories.remember(id, { text: '用 pnpm' })).memory
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      const held = await memories.remember(id, { text: '用 npm', replaces: kept.id })
+      expect(held).toMatchObject({ outcome: 'replace-held', memory: { status: 'pending', replaces: kept.id } })
+      expect(memories.list(reviewer.id).memories.map((each) => each.replaces)).toEqual([undefined, kept.id])
+      changed = []
+      const accepted = memories.accept(held.memory.id)
+      expect(accepted).toMatchObject({ id: held.memory.id, status: 'active', text: '用 npm' })
+      expect(accepted).not.toHaveProperty('replaces')
+      expect(texts()).toEqual(['active:用 npm'])
+      expect(changed).toEqual([reviewer.id])
+      // Rewritten while it waits, it still names what it replaces; the same words written again are that entry.
+      const second = await memories.remember(id, { text: '用 yarn', replaces: held.memory.id })
+      expect(await memories.remember(id, { text: '用 bun', replaces: second.memory.id })).toMatchObject({ outcome: 'replaced', memory: { id: second.memory.id, replaces: held.memory.id } })
+      expect(await memories.remember(id, { text: '用 bun', replaces: held.memory.id })).toMatchObject({ outcome: 'folded', memory: { id: second.memory.id, replaces: held.memory.id } })
+      expect(texts()).toEqual(['active:用 npm', 'pending:用 bun'])
+      // The user rewriting what waits puts it to use, in that entry's place all the same.
+      expect(await memories.save(reviewer.id, '用 bun 1.2', project, second.memory.id)).toMatchObject({ id: second.memory.id, status: 'active', origin: 'user' })
+      expect(texts()).toEqual(['active:用 bun 1.2'])
+    })
+
+    it('counts an accepted entry against the room its scope has once the entry it replaces is gone', async () => {
+      const id = asReviewer()
+      for (let index = 0; index < 4; index++) await memories.remember(id, { text: filler(String(index)), scope: 'everywhere' })
+      const last = (await memories.remember(id, { text: filler('旧'), scope: 'everywhere' })).memory
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      // Everywhere is full: the new entry fits only in the place of the one it replaces.
+      const replacement = (await memories.remember(id, { text: filler('新'), replaces: last.id })).memory
+      const extra = (await memories.remember(id, { text: '多出来的一条', scope: 'everywhere' })).memory
+      expect(() => memories.accept(extra.id)).toThrow(expect.objectContaining({ reason: 'memory-full' }))
+      expect(memories.accept(replacement.id)).toMatchObject({ status: 'active', project: null })
+      expect(store.find(last.id)).toBeNull()
+      expect(texts().filter((each) => each.startsWith('active:'))).toHaveLength(5)
+    })
+
+    it('accepts an entry on its own when what it was to replace is gone, or is not its agent\'s to replace', async () => {
+      const id = asReviewer()
+      const kept = (await memories.remember(id, { text: '用 pnpm' })).memory
+      const other = (await memories.remember(id, { text: '先跑测试' })).memory
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      const held = (await memories.remember(id, { text: '用 npm', replaces: kept.id })).memory
+      memories.remove(kept.id)
+      expect(memories.accept(held.id)).toMatchObject({ status: 'active' })
+      expect(texts()).toEqual(['active:先跑测试', 'active:用 npm'])
+      // A link to another agent's entry, however it came to be kept, removes nothing of theirs.
+      const planner = profiles.save({ name: 'Planner', agent: 'claude', capability: 'readOnly' })
+      const theirs = await memories.save(planner.id, '规划先列风险', null)
+      const waiting = (await memories.remember(id, { text: '审查先看测试' })).memory
+      store.update(waiting.id, { replaces: theirs.id })
+      memories.accept(waiting.id)
+      expect(texts(planner.id)).toEqual(['active:规划先列风险'])
+      // Written again where the user watches, what waited goes into use in the place it named.
+      const again = (await memories.remember(id, { text: '先跑 typecheck 再跑测试', replaces: other.id })).memory
+      expect(again).toMatchObject({ status: 'pending', replaces: other.id })
+      chats.attend(id)
+      expect(await memories.remember(id, { text: '先跑 typecheck 再跑测试' })).toMatchObject({ outcome: 'folded', memory: { id: again.id, status: 'active' } })
+      expect(texts()).toEqual(['active:用 npm', 'active:审查先看测试', 'active:先跑 typecheck 再跑测试'])
+    })
+
     it('holds only so many, and takes one into use only where there is room', async () => {
       const id = asReviewer()
       chats.markUnattended(id, 'acceptEdits', 'acceptEdits')

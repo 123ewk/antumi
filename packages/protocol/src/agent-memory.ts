@@ -54,6 +54,9 @@ export const AgentMemory = z.object({
   status: MemoryStatus.catch('pending'),
   // The conversation it was written in; null for what the user typed.
   source: AgentMemorySource.nullable(),
+  // The entry in use it was written to take the place of, while it waits: accepted, it does, and
+  // that entry goes in the same step. Absent on every other entry, and from an older core.
+  replaces: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -62,7 +65,7 @@ export type AgentMemory = z.infer<typeof AgentMemory>
 // What became of an agent's write. folded: the same text was already kept there, and that entry is
 // the one returned. replaced: the entry it named now reads as this text. replaced-missing: that
 // entry was gone, so this is a new one. replace-held: the write waits for the user, and the entry
-// it named stays as it was until they accept it.
+// it named stays as it was until they accept it, when this one takes its place (AgentMemory.replaces).
 export const MemoryWriteOutcome = z.enum(['saved', 'folded', 'replaced', 'replaced-missing', 'replace-held'])
 export type MemoryWriteOutcome = z.infer<typeof MemoryWriteOutcome>
 export const MemoryWrite = z.object({ memory: AgentMemory, outcome: MemoryWriteOutcome.catch('saved') })

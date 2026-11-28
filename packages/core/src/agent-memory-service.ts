@@ -145,12 +145,14 @@ export class AgentMemoryService {
     this.deps.changed(memory.profileId)
   }
 
-  // A waiting entry put to use, if its scope still has room for it.
+  // A waiting entry put to use, if its scope has room for it once the entry it was written to
+  // replace is gone, which it is in the same step.
   accept(id: string): AgentMemory {
     const memory = this.store.get(id)
     if (memory.status === 'active') return memory
-    this.requireRoom(this.store.list(memory.profileId), memory.project, memory.text.length)
-    const accepted = this.store.update(id, { status: 'active' })
+    const replaced = this.replacedBy(memory)
+    this.requireRoom(this.store.list(memory.profileId), memory.project, memory.text.length, replaced?.id)
+    const accepted = this.store.update(id, { status: 'active', replaces: null }, replaced?.id)
     this.deps.changed(memory.profileId)
     return accepted
   }
@@ -315,8 +317,16 @@ export class AgentMemoryService {
     return Boolean(taskId && this.deps.taskFromOutside(taskId))
   }
 
-  private requireRoom(memories: readonly AgentMemory[], project: string | null, length: number, except?: string): void {
-    const used = memoryUse(memories.filter((each) => each.id !== except), project)
+  // The entry a waiting one was written to take the place of, if it is still there to go: its own
+  // agent's, and not itself.
+  private replacedBy(memory: AgentMemory): AgentMemory | null {
+    const replaced = memory.replaces ? this.store.find(memory.replaces) : null
+    return replaced && replaced.profileId === memory.profileId && replaced.id !== memory.id ? replaced : null
+  }
+
+  // except: entries the write does away with, whose room is its to use.
+  private requireRoom(memories: readonly AgentMemory[], project: string | null, length: number, ...except: (string | undefined)[]): void {
+    const used = memoryUse(memories.filter((each) => !except.includes(each.id)), project)
     const capacity = memoryCapacity(project)
     if (used + length > capacity) {
       throw new Rejection('memory-full', `${project === null ? '处处适用的记忆' : '这个项目的记忆'}最多 ${capacity} 字，已用 ${used} 字，这条 ${length} 字放不下。先把相近的几条合并成一条，或删掉过时的，再保存`)
@@ -326,26 +336,34 @@ export class AgentMemoryService {
   // One write, checked against what is kept at this moment: nothing is awaited between the checks
   // and the row, so two agents writing at once cannot both take the last of the room. The same text
   // already kept in that scope is the entry returned, put to use if this write is. replacing: the
-  // entry that becomes this one, unless the write waits for the user and that entry is in use,
-  // which then stays as it reads until they accept the new one.
+  // entry that becomes this one, unless the write waits for the user and that entry is in use:
+  // it then stays as it reads, and the new one waits with its name (AgentMemory.replaces), to take
+  // its place when the user accepts it. However a waiting entry comes into use, accepted, rewritten
+  // by the user or written again where the write is vouched for, the entry it names goes then.
   private write(profileId: string, entry: Entry, replacing: AgentMemory | null): MemoryWrite {
     const all = this.store.list(profileId)
-    const held = replacing !== null && entry.status === 'pending' && replacing.status === 'active'
+    const held = replacing !== null && entry.status === 'pending' && replacing.status === 'active' ? replacing : null
     const target = held ? null : replacing
     const twin = all.find((each) => each.id !== target?.id && each.project === entry.project && each.text === entry.text)
     if (twin) {
       const promoted = twin.status === 'pending' && entry.status === 'active'
-      if (promoted) this.requireRoom(all, entry.project, entry.text.length, target?.id)
+      const replaced = promoted ? this.replacedBy(twin) : null
+      if (promoted) this.requireRoom(all, entry.project, entry.text.length, target?.id, replaced?.id)
       if (target) this.store.remove(target.id)
-      const memory = promoted ? this.store.update(twin.id, { status: 'active', origin: entry.origin, source: entry.source }) : twin
-      if (promoted || target) this.deps.changed(profileId)
+      // The same words already wait: they wait to replace what this write names, unless they name one already.
+      const linked = held && twin.status === 'pending' && !twin.replaces
+      const memory = promoted ? this.store.update(twin.id, { status: 'active', origin: entry.origin, source: entry.source, replaces: null }, replaced?.id)
+        : linked ? this.store.update(twin.id, { replaces: held.id }) : twin
+      if (promoted || linked || target) this.deps.changed(profileId)
       return { memory, outcome: 'folded' }
     }
-    if (entry.status === 'active') this.requireRoom(all, entry.project, entry.text.length, target?.id)
+    const replaced = target && entry.status === 'active' ? this.replacedBy(target) : null
+    if (entry.status === 'active') this.requireRoom(all, entry.project, entry.text.length, target?.id, replaced?.id)
     else if (all.filter((each) => each.status === 'pending' && each.id !== target?.id).length >= MAX_PENDING_MEMORIES) {
       throw new Rejection('memory-pending-full', `已有 ${MAX_PENDING_MEMORIES} 条记忆在等用户确认，先不要再记，等用户处理后再保存`)
     }
-    const memory = target ? this.store.update(target.id, entry) : this.store.add({ profileId, ...entry })
+    const memory = target ? this.store.update(target.id, entry.status === 'active' ? { ...entry, replaces: null } : entry, replaced?.id)
+      : this.store.add({ profileId, ...entry, replaces: held?.id ?? null })
     this.deps.changed(profileId)
     return { memory, outcome: target ? 'replaced' : held ? 'replace-held' : 'saved' }
   }
