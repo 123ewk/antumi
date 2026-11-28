@@ -2612,4 +2612,34 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toEqual([])
   })
 
+  it('starts whoever runs as an agent without the CLI\'s own memory, and leaves it to the user\'s own conversations', async () => {
+    const memoryOff = (index: number) => {
+      const { args } = daemon.spawns[index]!
+      return args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') : null
+    }
+    const off = { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Reviewer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    // The user's own: a plain conversation and a task's chat.
+    const plain = await service.create('claude', [root])
+    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    expect(memoryOff(0)).toBeNull()
+    expect(memoryOff(1)).toBeNull()
+    // A conversation with a saved agent, and one delegated to it.
+    await service.create('claude', [root], false, { profile })
+    await service.create('claude', [root], false, { profile, parentId: plain.id, callId: randomUUID(), readOnly: true })
+    // A squad member with no profile of its own.
+    await service.create('claude', [root], false, {}, null, randomUUID(), null, { runId: randomUUID(), readOnly: false })
+    // Someone asking from a chat platform.
+    service.setChannelTools({ mcp: () => ({ command: 'node', args: ['mcp.mjs'] }), tools: () => ['project_read'] })
+    await service.create('claude', [], undefined, { profile, channel: { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } })
+    expect(daemon.spawns).toHaveLength(6)
+    expect(daemon.clean.has(5)).toBe(true)
+    for (const index of [2, 3, 4, 5]) expect(memoryOff(index), String(index)).toEqual(off)
+    // Codex takes it as config overrides.
+    await codexOpens(service.create('codex', []))
+    expect(daemon.spawns[6]!.args.join(' ')).not.toContain('memories')
+    await codexOpens(service.create('codex', [], false, { profile: { ...profile, agent: 'codex' } }), 'thread-2')
+    expect(daemon.spawns[7]!.args).toEqual(expect.arrayContaining(['features.memories=false', 'memories.generate_memories=false', 'memories.use_memories=false']))
+  })
+
 })

@@ -1487,6 +1487,9 @@ export class ConversationService {
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
     const { launch } = adapterOf(agent)
     const agentStage = this.agentStage(id, stage)
+    // Running as an agent (a profile's, a squad member, a chat platform's asker), it starts without
+    // its CLI's own memory, which is the user's; a conversation of the user's own keeps it.
+    const nativeMemory = locked || current.profile || current.squadRunId ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
@@ -1498,6 +1501,7 @@ export class ConversationService {
       mcp: options.mcp,
       todos: false,
       lockdown: { tools: locked.tools(id) },
+      ...nativeMemory,
       ...(provider ? { provider } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
@@ -1522,6 +1526,7 @@ export class ConversationService {
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       ...(knowledgeBase ? { knowledgeBase } : {}),
       ...(skills ? { skills } : {}),
+      ...nativeMemory,
       ...(provider ? { provider } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     }
