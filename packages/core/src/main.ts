@@ -23,6 +23,7 @@ import { AgentProfileStore } from './agent-profile-store'
 import { AgentProfileService, readyAgents } from './agent-profile-service'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentMemoryService } from './agent-memory-service'
+import { AgentMemoryNotes } from './agent-memory-note'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
@@ -230,7 +231,7 @@ const conversations = new ConversationService(
       schedules.conversationDeleted(event.id)
       sources.tasksChanged()
       todos.drop(event.id)
-      memoryStore.dropNote(event.id)
+      memoryNotes.forget(event.id)
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
@@ -654,6 +655,8 @@ const memories = new AgentMemoryService(memoryStore, {
   browsed: (id) => browser.tabsOf(id).length > 0 || browserHistory.openedBy(id),
   changed: (profileId) => server?.broadcast('agentMemories.changed', { profileId })
 })
+const memoryNotes = new AgentMemoryNotes(memories)
+conversations.setAgentMemory(memoryNotes)
 service.setSquads(squads)
 conversations.setSquadGuard((conversation, byUser) => { squads.guardMember(conversation); return profiles.guard(conversation, byUser) })
 squads.setProfiles((id) => profiles.get(id))
