@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect } from 'react'
-import { RpcError, memoryCapacity, memoryUse, type AgentMemory, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { RpcError, memoryCapacity, memoryUse, type AgentCall, type AgentMemory, type ChatItem, type Conversation, type MemoryScope, type RpcConnection } from '@antumi/protocol'
 import { changeAgentMemories, useAgentMemorySupported, useCore, watchAgentMemories, type AgentMemoryList } from './core-store'
 import { getLocale, t } from './i18n'
 import { reasonText } from './labels'
@@ -127,10 +127,27 @@ export function callMemoriesText({ kept, waiting }: { kept: number; waiting: num
 }
 
 // The project a conversation works in, to offer as where an entry applies: its first that is not
-// only there to be read. core files the entry under that project's main checkout.
+// only there to be read. core files the entry under that project's main checkout. A guess at what
+// core decides, for where core cannot be asked (callNotePlace).
 export function workedInProject(conversation: Pick<Conversation, 'projectPaths' | 'referencePaths'> | undefined): string | null {
   const paths = conversation?.projectPaths ?? []
   return paths.find((path) => !conversation?.referencePaths?.includes(path)) ?? paths[0] ?? null
+}
+
+// Where an entry the user leaves with a call's agent may apply, and where it does unless they say:
+// project is null where only everywhere is on offer.
+export type NotePlace = { project: string | null; scope: MemoryScope }
+
+// As core works it out for the conversation the agent ran the call in (agentMemories.scope): the
+// project its own entries from that run are kept under, and where its writes went by default,
+// which is everywhere for a conversation with several projects. Where core does not answer for
+// that agent (an older core, a conversation since deleted), the calling conversation's project as
+// this app reads it, as before.
+export async function callNotePlace(rpc: RpcConnection | null, call: Pick<AgentCall, 'conversationId'> & { profile: Pick<AgentCall['profile'], 'id'> }, caller: Pick<Conversation, 'projectPaths' | 'referencePaths'> | undefined): Promise<NotePlace> {
+  const told = await rpc?.call('agentMemories.scope', { conversationId: call.conversationId }).catch(() => null) ?? null
+  if (told?.profileId === call.profile.id) return { project: told.project, scope: told.project === null ? 'everywhere' : told.defaultScope }
+  const project = workedInProject(caller)
+  return { project, scope: project === null ? 'everywhere' : 'project' }
 }
 
 // The saved agent a conversation runs as, whose memory its agent's own writes go to: null for a

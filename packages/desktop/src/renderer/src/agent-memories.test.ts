@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { callMemories, callMemoriesText, memoryAfter, memoryGroups, memoryNearlyFull, memoryProjectName, memoryProjectNames, memoryReplaced, memoryScopes, repeatedClick, saveAgentMemory, withAccepted, workedInProject, writingNext } from './agent-memories'
+import { callMemories, callMemoriesText, callNotePlace, memoryAfter, memoryGroups, memoryNearlyFull, memoryProjectName, memoryProjectNames, memoryReplaced, memoryScopes, repeatedClick, saveAgentMemory, withAccepted, workedInProject, writingNext } from './agent-memories'
 import { changeAgentMemories, loadAgentMemories, useCore, watchAgentMemories } from './core-store'
 
 const PROFILE = '44444444-4444-4444-8444-444444444444'
@@ -105,6 +105,45 @@ describe('a delegation\'s part of its agent\'s memory', () => {
     expect(workedInProject({ projectPaths: ['/work/docs'], referencePaths: ['/work/docs'] })).toBe('/work/docs')
     expect(workedInProject({ projectPaths: [] })).toBeNull()
     expect(workedInProject(undefined)).toBeNull()
+  })
+
+  // The conversation the agent ran the call in, and the one that called it.
+  const call = { conversationId: '55555555-5555-4555-8555-555555555555', profile: { id: PROFILE } }
+  const caller = { projectPaths: ['/work/shop-web/.worktrees/fix', '/work/docs'] }
+
+  it('offers a note the project and the default core works out for the call\'s conversation', async () => {
+    const { rpc, sent, reply } = connection()
+    const several = callNotePlace(rpc, call, caller)
+    expect(sent.map((each) => [each.method, each.params])).toEqual([['agentMemories.scope', { conversationId: call.conversationId }]])
+    // Several projects: core keeps its entries under the first one's main checkout, and writes
+    // everywhere unless told. The app's own reading of the caller would have said its worktree.
+    reply(0, { profileId: PROFILE, project: '/work/shop-web', defaultScope: 'everywhere', epoch: 0 })
+    expect(await several).toEqual({ project: '/work/shop-web', scope: 'everywhere' })
+    const one = callNotePlace(rpc, call, caller)
+    reply(1, { profileId: PROFILE, project: '/work/shop-web', defaultScope: 'project', epoch: 2 })
+    expect(await one).toEqual({ project: '/work/shop-web', scope: 'project' })
+    // No project core can file under: everywhere is all there is, whatever the default says.
+    const none = callNotePlace(rpc, call, caller)
+    reply(2, { profileId: PROFILE, project: null, defaultScope: 'project', epoch: 0 })
+    expect(await none).toEqual({ project: null, scope: 'everywhere' })
+  })
+
+  it('goes by the calling conversation as before where core does not answer for that agent', async () => {
+    const { rpc, reply, refuse } = connection()
+    const before = { project: '/work/shop-web/.worktrees/fix', scope: 'project' }
+    // An older core, or a conversation since deleted.
+    const old = callNotePlace(rpc, call, caller)
+    refuse(0, 'method-not-found', 'Method not found')
+    expect(await old).toEqual(before)
+    // The conversation runs with no memory, or with another agent's.
+    const without = callNotePlace(rpc, call, caller)
+    reply(1, null)
+    expect(await without).toEqual(before)
+    const other = callNotePlace(rpc, call, caller)
+    reply(2, { profileId: '99999999-9999-4999-8999-999999999999', project: '/work/other', defaultScope: 'everywhere', epoch: 0 })
+    expect(await other).toEqual(before)
+    expect(await callNotePlace(null, call, caller)).toEqual(before)
+    expect(await callNotePlace(null, call, undefined)).toEqual({ project: null, scope: 'everywhere' })
   })
 })
 

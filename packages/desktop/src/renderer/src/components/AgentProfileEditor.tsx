@@ -98,8 +98,10 @@ export function AgentProfileEditor({ profile, seed, template, initialSection = '
   const problem = error ?? (platformUnsupported ? t('ProfileEditor.unsupportedPlatformAgent') : readOnlyUnsupported ? t('AgentTemplates.readOnlyUnsupported') : null)
   const ownedChannels = channels.filter((channel) => channel.profileId === profile?.id)
   const channelSummary = !channelsEnabled ? t('ProfileEditor.notEnabled') : ownedChannels.length === 0 ? t('ProfileEditor.notConnected') : t('ProfileEditor.connectionCount', { count: ownedChannels.length })
-  // A memory is a saved agent's, and only where it works for the user: one that only answers on
-  // chat platforms runs without it.
+  // Who has a memory is core's to say, a conversation at a time (docs/ARCHITECTURE.md, 智能体记忆);
+  // this only leaves out a page that would stay empty. A saved agent's conversations have one
+  // except those a chat platform opens, and an agent that only answers there has no others. core
+  // still keeps and lists one for it, should it come to work for the user.
   const remembering = useAgentMemorySupported() && profile !== null && !forChannels(profile) ? profile : null
   const memory = useAgentMemories(remembering?.id ?? null)
   const waiting = memory?.memories.filter((each) => each.status === 'pending').length ?? 0
