@@ -175,6 +175,26 @@ describe('a saved agent\'s memory', () => {
       await expect(real.save(reviewer.id, '相对路径', 'repo')).rejects.toMatchObject({ reason: 'invalid-params' })
     })
 
+    it('files a project\'s entries under its own folder on a machine without git, and gives them back there', async () => {
+      const real = new AgentMemoryService(store, { ...deps, mainCheckout: undefined })
+      const id = asReviewer()
+      const empty = path.join(root, 'bin')
+      mkdirSync(empty)
+      const before = process.env.PATH
+      process.env.PATH = empty
+      try {
+        expect(await real.remember(id, { text: '这个项目用 pnpm' })).toMatchObject({ outcome: 'saved', memory: { project, status: 'active' } })
+        expect((await real.save(reviewer.id, '用户写的', project)).project).toBe(project)
+        const here = await real.of(id)
+        expect(here).toMatchObject({ project, defaultScope: 'project' })
+        expect(real.inUse(here!).map((each) => each.text)).toEqual(['这个项目用 pnpm', '用户写的'])
+        expect(unreadable).toEqual([])
+      } finally {
+        if (before === undefined) delete process.env.PATH
+        else process.env.PATH = before
+      }
+    })
+
     it('files nothing under a project git cannot place, and leaves the conversation what applies everywhere', async () => {
       const id = asReviewer()
       await memories.remember(id, { text: '这个项目用 pnpm' })
