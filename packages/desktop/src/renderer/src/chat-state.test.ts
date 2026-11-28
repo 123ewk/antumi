@@ -342,6 +342,27 @@ describe('chatBlocks', () => {
       .toEqual(['u', 'answer', 'tools:one', 'tools:two', 'tools:note', 'end'])
   })
 
+  it('reads more than a few of a turn\'s memory calls as one run, where the last of them was', () => {
+    const save = (id: string) => tool(id, 'antumi.memory_save')
+    // A few are each a row of their own, wherever in the turn they were made.
+    expect(shape(blocksOf([user('u'), save('1'), tool('a', 'Bash'), save('2'), reply('answer'), save('3'), turn('end')])))
+      .toEqual(['u', { fold: ['tools:a'] }, 'tools:1', 'tools:2', 'answer', 'tools:3', 'end'])
+    // One more and they are a single run, of every kind of memory call, that stays out of the fold.
+    const many = [user('u'), save('1'), tool('a', 'Bash'), save('2'), tool('drop', 'antumi.memory_forget'), reply('answer'), tool('note', 'mcp__antumi__antumi_agent_remember'), turn('end')]
+    expect(shape(blocksOf(many))).toEqual(['u', { fold: ['tools:a'] }, 'answer', 'tools:1+2+drop+note', 'end'])
+    expect(shape(blocksOf([user('u'), save('1'), save('2'), save('3'), save('4'), tool('a', 'Bash'), reply('answer'), turn('end')])))
+      .toEqual(['u', { fold: ['tools:a'] }, 'tools:1+2+3+4', 'answer', 'end'])
+    // While the turn still runs, and where turns are not folded; keyed by its first call, so what
+    // the user opened stays open as more arrive.
+    const running = blocksOf([user('u'), save('1'), save('2'), tool('a', 'Bash'), save('3'), save('4'), { ...save('5'), status: 'running' as const }])
+    expect(shape(running)).toEqual(['u', 'tools:a', 'tools:1+2+3+4+5'])
+    expect(running.at(-1)?.key).toBe('tools:item:chat-stage/1')
+    expect(shape(chatBlocks(many.map((item) => ({ kind: 'item', item })), { foldTurns: false }))).toEqual(['u', 'tools:a', 'answer', 'tools:1+2+drop+note', 'end'])
+    // Counted a turn at a time: two turns of three are six rows.
+    const three = (turnId: string) => [user(`u${turnId}`), save(`${turnId}1`), save(`${turnId}2`), save(`${turnId}3`), turn(`end${turnId}`)]
+    expect(shape(blocksOf([...three('a'), ...three('b')]))).toEqual(['ua', 'tools:a1', 'tools:a2', 'tools:a3', 'enda', 'ub', 'tools:b1', 'tools:b2', 'tools:b3', 'endb'])
+  })
+
   it('keeps an answer in view when the agent saves to its memory after it', () => {
     const memory = (id: string, path: string) => tool(id, 'Edit', [{ path, change: 'update', patch: '+x' }])
     const saved = memory('m', '/Users/me/.claude/projects/-Users-me-app/memory/MEMORY.md')

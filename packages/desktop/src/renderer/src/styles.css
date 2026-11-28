@@ -7336,6 +7336,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-tool-status { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 .chat-tool-status[data-status='limit'],
 .chat-tool-time[data-soon] { color: var(--warning); }
+/* How many of a turn's memory writes still wait for the user, in the row that sums them up. */
+.chat-tool-summary > .chat-memory-waiting { color: var(--warning); }
 /* A command the agent left in the background: a quiet tag, outlined once it is over. */
 .chat-tool-badge { flex-shrink: 0; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text-muted); font-size: 11px; line-height: 16px; white-space: nowrap; }
 .chat-tool-badge[data-ended] { border-color: var(--border); background: transparent; }

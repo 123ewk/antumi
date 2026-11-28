@@ -243,6 +243,38 @@ describe('a memory write core held for the user', () => {
     expect(html).not.toContain('查看记忆')
   })
 
+  it('reads a turn\'s many memory calls as one row saying how many wait, each to accept once opened', () => {
+    connect()
+    remember([entry('a'), entry('b'), entry('h1', { status: 'pending' }), entry('h2', { status: 'pending', replaces: 'a' })])
+    const dropped = tool('call-drop', { name: 'antumi.memory_forget', title: 'k3f9', input: '{"id":"k3f9"}', status: 'done', execution: undefined })
+    const refused = write('full', 'saved', 'active', { status: 'failed', output: '没记下：这个项目的记忆最多 3000 字' })
+    const tools = [write('a', 'saved', 'active'), write('h1', 'saved', 'pending'), dropped, write('b', 'replaced', 'active'), write('h2', 'replace-held', 'pending'), refused]
+    const closed = shown(tools)
+    expect(closed).toContain('<span class="chat-tool-summary">记住了 2 条，忘掉了 1 条，<span class="chat-memory-waiting">2 条待你确认</span></span>')
+    expect(closed).toContain('1 项异常')
+    expect(closed).toContain('aria-expanded="false"')
+    // Closed, it is one row: no entry's words, nothing to accept yet.
+    expect(closed).not.toContain('条目 h1')
+    expect(closed).not.toContain('data-memory-accept')
+    opened.add('run:stage/call-a')
+    const open = shown(tools)
+    expect(open.match(/data-memory-accept="h[12]"/g)).toEqual(['data-memory-accept="h1"', 'data-memory-accept="h2"'])
+    expect(open).toContain('接受后替换：条目 a')
+    expect(open).toContain('改记为')
+    expect(open).toContain('没记住')
+    // One accepted from its row counts as kept at once.
+    remember([entry('a'), entry('b'), entry('h1'), entry('h2', { status: 'pending', replaces: 'a' })])
+    const later = shown(tools)
+    expect(later).toContain('记住了 3 条，忘掉了 1 条')
+    expect(later).toContain('1 条待你确认')
+    // With none of them waiting, nothing is said of it; with nothing but them, only that.
+    expect(shown([write('a', 'saved', 'active'), write('b', 'saved', 'active'), dropped, dropped])).not.toContain('chat-memory-waiting')
+    remember([entry('h1', { status: 'pending' }), entry('h2', { status: 'pending' })])
+    expect(shown([write('h1', 'saved', 'pending'), write('h2', 'saved', 'pending'), refused])).toContain('<span class="chat-tool-summary"><span class="chat-memory-waiting">2 条待你确认</span></span>')
+    // All refused or still running: as any run of calls reads.
+    expect(shown([refused, { ...refused, id: 'again' }])).toContain('<span class="chat-tool-summary">存入记忆 2 次</span>')
+  })
+
   it('leaves a write in use, and one core said nothing of, without anything to accept', () => {
     connect()
     remember([entry('kept'), entry('held', { status: 'pending' })])

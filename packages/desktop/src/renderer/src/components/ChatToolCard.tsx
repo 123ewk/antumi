@@ -14,7 +14,7 @@ import { useJustFinished } from '../chat-motion'
 import { ChatCopyRegion } from './ChatCopyRegion'
 import { copyTextForItem } from '../message-copy'
 import { fileReference } from '../file-links'
-import { isMemoryTool, memoryNoteProfile, memoryRowLabel } from '../memory-tool-presentation'
+import { isMemoryTool, memoryNoteProfile, memoryRowLabel, memoryRunSummary } from '../memory-tool-presentation'
 import { useHeldMemories } from '../agent-memories'
 import { ChatMemoryHeld } from './ChatMemoryHeld'
 import { canStop, isBackgroundCommand, limitAt, limitText, stoppedAtLimitText } from '../background-work'
@@ -213,6 +213,8 @@ function ToolLine({ tool }: { tool: ToolItem }) {
   )
 }
 
+const NO_TOOLS: readonly ToolItem[] = []
+
 // Only execution exceptions reach the group header; exit results stay in each call's details.
 export function ChatToolRun({ tools, summary }: { tools: readonly ToolItem[]; summary?: string }) {
   const [only] = tools
@@ -221,16 +223,23 @@ export function ChatToolRun({ tools, summary }: { tools: readonly ToolItem[]; su
   const running = tools.find((tool) => tool.status === 'running')
   const runningTitle = running ? toolTitle(running) : ''
   const finished = useJustFinished(Boolean(running))
+  // A turn's many memory calls as one row (gatherMemory): what they came to, by what core answered
+  // each and how the ones it held stand now, with how many still wait for the user.
+  const memories = summary === undefined && tools.length > 1 && tools.every((tool) => isMemoryTool(tool.name))
+  const held = useHeldMemories(memories ? tools : NO_TOOLS)
   if (tools.length === 1 && only && summary === undefined) return <ToolLine tool={only} />
   const outcome = toolRunStatus(tools)
-  const headline = summary === undefined ? runHeadline(tools) : { text: summary, described: false }
+  const memory = memories ? memoryRunSummary(tools, (tool) => held.get(tool)?.standing ?? null) : null
+  const waiting = memory && memory.waiting > 0 ? t('memoryTools.runWaiting', { count: memory.waiting }) : null
+  // With nothing to say of them yet (all still running, or refused), as any run of calls reads.
+  const headline = memory?.text || waiting ? { text: memory?.text ?? '', described: false } : summary === undefined ? runHeadline(tools) : { text: summary, described: false }
   // The rail beside the open list fills as the calls finish, top down.
   const settled = tools.filter((tool) => tool.status !== 'running').length
   return (
     <div className="chat-tool-run" data-open={open || undefined} data-live={Boolean(running) || finished || undefined} data-finished={finished || undefined}>
       <button type="button" className="chat-tool-row" aria-expanded={open} onClick={() => setOpen(!open)}>
         <ChatToolIcon name={running?.name ?? only?.name ?? ''} display={(running ?? only)?.display} status={outcome.status} />
-        <span className="chat-tool-summary" title={headline.described ? running?.title : undefined}>{headline.text}</span>
+        <span className="chat-tool-summary" title={headline.described ? running?.title : undefined}>{headline.text}{waiting && <>{headline.text && '，'}<span className="chat-memory-waiting">{waiting}</span></>}</span>
         <span className="chat-tool-chevron" aria-hidden="true"><ChevronRightIcon /></span>
         {running && !headline.described && <span className="chat-tool-title mono" title={runningTitle}>{shorten(runningTitle)}</span>}
         {running && <ToolStatus status="running" since={running.at} />}

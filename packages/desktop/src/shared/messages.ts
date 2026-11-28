@@ -14217,4 +14217,10 @@ export const MESSAGES = {
   "memoryTools.notedAlreadyFor": {"zh": "{name} 已经记着", "en": "{name} already remembers"},
   "memoryTools.accepted": {"zh": "已接受", "en": "Accepted"},
   "memoryTools.openMemory": {"zh": "查看记忆", "en": "View memory"},
+  "memoryTools.runSaved": {"zh": "记住了 {count} 条", "en": "Remembered {count}"},
+  "memoryTools.runForgotten": {"zh": "忘掉了 {count} 条", "en": "forgot {count}"},
+  "memoryTools.runNoted": {"zh": "给智能体留了 {count} 条", "en": "left {count} for other agents"},
+  "memoryTools.runAlready": {"zh": "{count} 条已经记着", "en": "{count} already remembered"},
+  "memoryTools.runGone": {"zh": "{count} 条已删除", "en": "{count} since deleted"},
+  "memoryTools.runWaiting": {"zh": "{count} 条待你确认", "en": "{count} awaiting your review"},
 } as const

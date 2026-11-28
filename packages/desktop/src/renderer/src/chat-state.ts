@@ -410,6 +410,26 @@ function foldTurn(body: ChatBlock[], turn: TurnItem, end: ChatBlock, agent: Agen
   ]
 }
 
+// More of a turn's memory calls than this read as one row that opens onto them.
+export const MEMORY_ROWS_SHOWN = 3
+
+function memoryRow(block: ChatBlock): block is Extract<ChatBlock, { kind: 'tools' }> {
+  return block.kind === 'tools' && block.tools.length > 0 && block.tools.every((tool) => isMemoryTool(tool.name))
+}
+
+// A turn's memory calls are each a row of their own while they are few, as their words are the
+// news. An agent that saves a dozen entries, or tries again what core refused, would bury its
+// answer under them: past a few they are one run, where the last of them was, saying how many
+// were kept and how many wait for the user, and opening onto each.
+function gatherMemory(body: ChatBlock[]): ChatBlock[] {
+  const rows = body.filter(memoryRow)
+  const first = rows[0]
+  const last = rows.at(-1)
+  if (!first || !last || rows.length <= MEMORY_ROWS_SHOWN) return body
+  const run: ChatBlock = { kind: 'tools', key: first.key, tools: rows.flatMap((row) => row.tools) }
+  return body.flatMap<ChatBlock>((block) => (block === last ? [run] : memoryRow(block) ? [] : [block]))
+}
+
 // A turn left open still ends with the files it changed, then how it ended.
 function unfoldedTurn(body: ChatBlock[], end: ChatBlock): ChatBlock[] {
   const files = turnFiles(body.filter(foldable))
@@ -472,16 +492,16 @@ export function chatBlocks(entries: readonly TimelineEntry[], { foldTurns = true
     if (block.kind === 'entry' && block.entry.kind === 'stage') agent = block.entry.stage.agent
     const boundary = block.kind === 'entry' && (block.entry.kind !== 'item' || item?.kind === 'user')
     if (boundary) {
-      blocks.push(...body, block)
+      blocks.push(...gatherMemory(body), block)
       body = []
     } else if (item?.kind === 'turn') {
-      blocks.push(...(foldTurns ? foldTurn(body, item, block, agent) : unfoldedTurn(body, block)))
+      blocks.push(...(foldTurns ? foldTurn(gatherMemory(body), item, block, agent) : unfoldedTurn(gatherMemory(body), block)))
       body = []
     } else {
       body.push(block)
     }
   }
-  return [...blocks, ...body]
+  return [...blocks, ...gatherMemory(body)]
 }
 
 // Paths inside the conversation's projects read relative to them; with several projects, each

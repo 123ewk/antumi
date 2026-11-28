@@ -67,6 +67,32 @@ export function memoryWrite(tool: Pick<ToolItem, 'name' | 'output' | 'status'>):
 // waiting, put to use since (from its row or anywhere else), or deleted.
 export type MemoryStanding = 'waiting' | 'accepted' | 'gone'
 
+// What a turn's many memory calls came to, for the one row that stands for them: how many entries
+// were kept, dropped and left with other agents, by what core answered each and how the held ones
+// stand now. waiting: how many still need the user, said apart so it is not lost among the rest.
+// Calls still running or refused are not counted: the row says those as any run of calls does.
+export function memoryRunSummary<Call extends Pick<ToolItem, 'name' | 'output' | 'status'>>(tools: readonly Call[], standing: (tool: Call) => MemoryStanding | null = () => null): { text: string; waiting: number } {
+  const counts = { saved: 0, forgotten: 0, noted: 0, already: 0, gone: 0, waiting: 0 }
+  for (const tool of tools) {
+    const act = memoryAct(tool.name)
+    if (!act || tool.status !== 'done') continue
+    const write = memoryWrite(tool)
+    const now = write?.pending ? standing(tool) ?? 'waiting' : null
+    if (act === 'forget') counts.forgotten++
+    else if (now === 'waiting' || now === 'gone') counts[now]++
+    else if (write && !write.pending && (write.outcome === 'folded' || write.outcome === 'replace-refused')) counts.already++
+    else counts[act === 'note' ? 'noted' : 'saved']++
+  }
+  const said = [
+    counts.saved > 0 && t('memoryTools.runSaved', { count: counts.saved }),
+    counts.forgotten > 0 && t('memoryTools.runForgotten', { count: counts.forgotten }),
+    counts.noted > 0 && t('memoryTools.runNoted', { count: counts.noted }),
+    counts.already > 0 && t('memoryTools.runAlready', { count: counts.already }),
+    counts.gone > 0 && t('memoryTools.runGone', { count: counts.gone })
+  ]
+  return { text: said.filter(Boolean).join('，'), waiting: counts.waiting }
+}
+
 // What a memory call's row is called. agent: the saved agent a caller's entry was left with, by
 // name, null for one since deleted. standing: null where the agent's memory is not known here, and
 // a write that waited then reads as core answered it.

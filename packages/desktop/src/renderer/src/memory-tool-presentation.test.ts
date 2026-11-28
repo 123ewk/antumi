@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { AgentMemory, describeForgottenMemory, describeMemoryWrite, type ChatItem, type MemoryWriteOutcome } from '@antumi/protocol'
 import { toolIconKind, toolLabel, toolTitle } from './chat-tools'
 import { setLocale } from './i18n'
-import { isMemoryTool, memoryNoteProfile, memoryRowLabel, memoryToolLabel, memoryToolTitle, memoryWrite } from './memory-tool-presentation'
+import { isMemoryTool, memoryNoteProfile, memoryRowLabel, memoryRunSummary, memoryToolLabel, memoryToolTitle, memoryWrite } from './memory-tool-presentation'
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>
 const call = (name: string, input: unknown, status: Tool['status'] = 'done', output: string | null = null) => ({ name, input: JSON.stringify(input), output, status, title: 'driver fallback' })
@@ -115,6 +115,21 @@ describe('memory tool presentation', () => {
     expect(memoryWrite(dropped)).toBeNull()
     expect(memoryRowLabel(dropped, 'done')).toBe('忘掉了')
     expect(memoryRowLabel(call('Read', {}), 'done')).toBeNull()
+  })
+
+  it('sums a turn\'s many memory calls up by what came of each, the waiting ones apart', () => {
+    const dropped = call('antumi.memory_forget', { id: 'k3f9' }, 'done', describeForgottenMemory('k3f9', 'x'))
+    const note = call('antumi.antumi_agent_remember', { profileId: 'p', text: 'x' }, 'done', answer('saved', 'active'))
+    const held = [saved('saved', 'pending'), saved('replace-held', 'pending'), saved('replace-refused', 'pending')]
+    const tools = [saved('saved'), saved('replaced'), saved('replaced-missing'), call('antumi.memory_save', { text: '旧会话' }), dropped, dropped, note, saved('folded'), saved('replace-refused'), ...held]
+    expect(memoryRunSummary(tools)).toEqual({ text: '记住了 4 条，忘掉了 2 条，给智能体留了 1 条，2 条已经记着', waiting: 3 })
+    // The held ones as they stand now: accepted counts as kept, deleted is said, the rest still wait.
+    const now = new Map([[held[0], 'accepted'], [held[1], 'gone'], [held[2], 'waiting']] as const)
+    expect(memoryRunSummary(tools, (tool) => now.get(tool) ?? null)).toEqual({ text: '记住了 5 条，忘掉了 2 条，给智能体留了 1 条，2 条已经记着，1 条已删除', waiting: 1 })
+    // What is still running or was refused is not counted as anything kept.
+    expect(memoryRunSummary([call('antumi.memory_save', { text: 'x' }, 'running'), call('antumi.memory_save', { text: 'x' }, 'failed'), saved('saved', 'pending')])).toEqual({ text: '', waiting: 1 })
+    setLocale('en')
+    expect(memoryRunSummary([saved('saved'), dropped]).text).toBe('Remembered 1，forgot 1')
   })
 
   it('keeps the driver title when the arguments were cut off, and leaves other tools alone', () => {
