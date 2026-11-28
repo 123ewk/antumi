@@ -76,11 +76,6 @@ export class BrowserHistoryStore {
       .map((row) => BrowserHistoryEntry.parse(row))
   }
 
-  // Whether the conversation's agent took a tab to any page still in the history.
-  openedBy(conversationId: string): boolean {
-    return this.db.prepare('SELECT 1 FROM browser_history WHERE opened_by = ? LIMIT 1').get(conversationId) !== undefined
-  }
-
   delete(url: string, conversationId: string | null): void {
     if (this.db.prepare('DELETE FROM browser_history WHERE url = ? AND opened_by = ?').run(url, conversationId ?? USER).changes > 0) this.emit()
   }

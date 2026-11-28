@@ -5,7 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentProfile, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, type Conversation } from '@antumi/protocol'
 import { AgentMemoryNotes, MEMORY_NOTE_FRESH_MS, memoryLine, memoryNote } from './agent-memory-note'
-import { AgentMemoryService } from './agent-memory-service'
+import { AgentMemoryService, type MemoryDeps } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -82,6 +82,7 @@ describe('the notes an agent starts with', () => {
   let profiles: AgentProfileService
   let store: AgentMemoryStore
   let memories: AgentMemoryService
+  let deps: MemoryDeps
   let notes: AgentMemoryNotes
   let reviewer: AgentProfile
   let now: number
@@ -130,11 +131,12 @@ describe('the notes an agent starts with', () => {
     chats = serve()
     profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} })
     store = new AgentMemoryStore(db)
-    memories = new AgentMemoryService(store, {
+    deps = {
       chats: { get: (id) => chats.get(id), isUnattended: (id) => chats.isUnattended(id) },
-      profiles, taskFromOutside: () => false, squadRun: () => null, browsed: () => false, changed: () => {},
+      profiles, taskFromOutside: () => false, squadRun: () => null, teamCaller: () => null, changed: () => {},
       mainCheckout: async () => null
-    })
+    }
+    memories = new AgentMemoryService(store, deps)
     now = 1_000_000
     notes = new AgentMemoryNotes(memories, () => now)
     chats.setAgentMemory(notes)
@@ -267,10 +269,21 @@ describe('the notes an agent starts with', () => {
     await chats.stop(created.id)
     now += MEMORY_NOTE_FRESH_MS
     await codexOpens(chats.continue(created.id), 'thread-9')
+    // Past the hour its note is read anew. It is the same session all the same, with what the
+    // user cleared still in its transcript: it could write that back, so what it writes still waits.
     expect(told()).toContain('清空后写的')
     expect(told()).not.toContain('结论先行')
-    expect(memories.frozenNote(created.id)).toMatchObject({ epoch: 1 })
-    expect((await memories.remember(created.id, { text: '按新的记' })).memory.status).toBe('active')
+    expect(memories.frozenNote(created.id)).toMatchObject({ providerSessionId: 'thread-9', epoch: 0, builtAt: now })
+    expect((await memories.remember(created.id, { text: '过了一小时还是按旧的记' })).memory.status).toBe('pending')
+    await chats.stop(created.id)
+    now += 10 * MEMORY_NOTE_FRESH_MS
+    await codexOpens(chats.continue(created.id), 'thread-9')
+    expect(memories.frozenNote(created.id)).toMatchObject({ epoch: 0, builtAt: now })
+    // Only a session of its own starts from the memory as it is now.
+    const fresh = await codexOpens(chats.create('codex', [project], false, { profile: as('codex') }), 'thread-10')
+    await settle()
+    expect(memories.frozenNote(fresh.id)).toMatchObject({ providerSessionId: 'thread-10', epoch: 1 })
+    expect((await memories.remember(fresh.id, { text: '按新的记' })).memory.status).toBe('active')
   })
 
   it('drops the note once the conversation runs without a memory', async () => {
@@ -290,6 +303,36 @@ describe('the notes an agent starts with', () => {
     await chats.continue(created.id)
     expect(told()).toBe(`${AS_REVIEWER}\n\n${SAVING}`)
     expect(memories.frozenNote(created.id)).toMatchObject({ note: SAVING, epoch: 1 })
+  })
+
+  it('keeps the epoch a session read its memory at while it goes without a note, for when it is given one again', async () => {
+    const created = await chats.create('claude', [project], false, { profile: reviewer })
+    const session = chats.stages(created.id).at(-1)!.providerSessionId
+    await chats.send(created.id, 'hello')
+    await settle()
+    await chats.stop(created.id)
+    memories.configure(reviewer.id, false)
+    await chats.continue(created.id)
+    expect(daemon.spawns.at(-1)!.args).toContain('--resume')
+    expect(told()).toBe(AS_REVIEWER)
+    expect(notes.given(created.id)).toBeNull()
+    expect(memories.frozenNote(created.id)).toMatchObject({ providerSessionId: session, epoch: 0, note: '' })
+    // Cleared and turned back on meanwhile: the session it goes on with read what was cleared.
+    await chats.stop(created.id)
+    memories.clear(reviewer.id)
+    memories.configure(reviewer.id, true)
+    await chats.continue(created.id)
+    expect(daemon.spawns.at(-1)!.args).toContain('--resume')
+    expect(told()).toBe(`${AS_REVIEWER}\n\n${SAVING}`)
+    expect(memories.frozenNote(created.id)).toMatchObject({ providerSessionId: session, epoch: 0, note: SAVING, builtAt: now })
+    expect((await memories.remember(created.id, { text: '清空前读到的' })).memory.status).toBe('pending')
+    // So it is when the memory could not be read at a start in between.
+    await chats.stop(created.id)
+    const broken = new AgentMemoryNotes({ ...memoriesOf(memories), of: async () => { throw new Error('the database is locked') } }, () => now)
+    chats.setAgentMemory(broken)
+    await chats.continue(created.id)
+    expect(told()).toBe(AS_REVIEWER)
+    expect(memories.frozenNote(created.id)).toMatchObject({ providerSessionId: session, epoch: 0, note: '' })
   })
 
   it('says nothing of the tools to an agent that has none, and nothing at all with nothing kept', async () => {
@@ -330,6 +373,20 @@ describe('the notes an agent starts with', () => {
     await chats.continue(created.id)
     expect(told()).toBe(AS_REVIEWER)
     expect(broken.given(created.id)).toBeNull()
+  })
+
+  it('starts the agent with what applies everywhere where git cannot say which repository its project is in', async () => {
+    const said: string[] = []
+    const failing = new AgentMemoryService(store, { ...deps, mainCheckout: async () => { throw new Error('fatal: detected dubious ownership') }, unreadable: (directory) => said.push(directory) })
+    chats.setAgentMemory(new AgentMemoryNotes(failing, () => now))
+    const created = await chats.create('claude', [project], false, { profile: reviewer })
+    expect(told()).toBe(`${AS_REVIEWER}\n\n${memoryNote(memories.inUse({ profileId: reviewer.id, project: null }), undefined, true)}`)
+    expect(told()).toContain('(通用) 结论先行')
+    expect(told()).not.toContain('这个仓库用 pnpm')
+    expect(said).toEqual([project])
+    // Its tools are there, and a project's entry is refused rather than filed under the folder.
+    expect(await failing.of(created.id)).toMatchObject({ project: null })
+    await expect(failing.remember(created.id, { text: '发布前跑 e2e' })).rejects.toMatchObject({ reason: 'memory-project-unreadable' })
   })
 
   it('keeps the whole of the instructions within what a command line takes, leaving entries out from the end', async () => {

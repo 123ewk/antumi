@@ -66,4 +66,31 @@ describe('a repository\'s main checkout', () => {
     expect(await mainCheckout(plain)).toBeNull()
     expect(await mainCheckout(path.join(root, 'gone'))).toBeNull()
   })
+
+  it('does not pass a folder git cannot read for one outside git', async () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-main-checkout-')))
+    dirs.push(root)
+    // A worktree whose repository cannot be reached, and a .git that says nothing git understands.
+    const stranded = path.join(root, 'stranded')
+    mkdirSync(path.join(stranded, 'src'), { recursive: true })
+    writeFileSync(path.join(stranded, '.git'), `gitdir: ${path.join(root, 'unmounted', '.git', 'worktrees', 'stranded')}\n`)
+    const broken = path.join(root, 'broken')
+    mkdirSync(broken)
+    writeFileSync(path.join(broken, '.git'), 'not a pointer\n')
+    await expect(mainCheckout(stranded)).rejects.toThrow()
+    await expect(mainCheckout(path.join(stranded, 'src'))).rejects.toThrow()
+    await expect(mainCheckout(broken)).rejects.toThrow()
+    // Whatever language git would answer in.
+    const language = { LC_ALL: process.env.LC_ALL, LANGUAGE: process.env.LANGUAGE, LANG: process.env.LANG }
+    Object.assign(process.env, { LC_ALL: 'zh_CN.UTF-8', LANGUAGE: 'zh_CN', LANG: 'zh_CN.UTF-8' })
+    try {
+      expect(await mainCheckout(root)).toBeNull()
+      await expect(mainCheckout(broken)).rejects.toThrow()
+    } finally {
+      for (const [name, value] of Object.entries(language)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
+  })
 })

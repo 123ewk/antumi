@@ -778,7 +778,7 @@ export function createRpcHandlers(
     'conversations.diff': ({ id, project, file }) => conversations.diff(id, project, file),
     // The agent's side: its MCP server is launched for one conversation and names it here. The
     // token in core.json already grants everything, so this scopes correctness, not trust.
-    'browser.tabs': ({ conversationId }) => browser.tabsOf(conversationId),
+    'browser.tabs': ({ conversationId }) => browser.agentTabs(conversationId),
     'browser.open': ({ conversationId, url, viewport }) => browser.open(conversationId, url, viewport),
     'browser.navigate': ({ conversationId, tabId, to, viewport }) => browser.navigate(conversationId, tabId, to, viewport),
     'browser.setViewport': ({ conversationId, tabId, viewport }) => browser.setViewport(conversationId, tabId, viewport),

@@ -232,6 +232,7 @@ const conversations = new ConversationService(
       sources.tasksChanged()
       todos.drop(event.id)
       memoryNotes.forget(event.id)
+      memories.forgetConversation(event.id)
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
@@ -642,8 +643,8 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
   usage: () => standingUsage.list()
 })
 // What each saved agent remembers. A write waits for the user where nobody watched, the work came
-// from outside, or the agent had the web before it: a tab it holds now, or a page it opened that is
-// still in the history.
+// from outside, or a page of the built-in browser reached the agent: served to it, to whoever it
+// answers to, or to whoever reports back to it, as the browser says the moment it serves one.
 const memories = new AgentMemoryService(memoryStore, {
   chats: conversations,
   profiles,
@@ -652,9 +653,11 @@ const memories = new AgentMemoryService(memoryStore, {
     return Boolean(task?.source || task?.channelSource)
   },
   squadRun: (id) => squads.runOf(id),
-  browsed: (id) => browser.tabsOf(id).length > 0 || browserHistory.openedBy(id),
-  changed: (profileId) => server?.broadcast('agentMemories.changed', { profileId })
+  teamCaller: (taskId) => squadCalls?.callerOf(taskId) ?? null,
+  changed: (profileId) => server?.broadcast('agentMemories.changed', { profileId }),
+  unreadable: (directory, reason) => console.error(`[antumi-core] agent memory: ${directory} is given no project entries: ${reason}`)
 })
+browser.onPageServed((conversationId) => memories.readOutside(conversationId))
 const memoryNotes = new AgentMemoryNotes(memories)
 conversations.setAgentMemory(memoryNotes)
 service.setSquads(squads)

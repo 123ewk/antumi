@@ -53,8 +53,9 @@ describe('agentMemories.*', () => {
     expect(rpcSchemas['agentMemories.save'].params.parse({ profileId, text: '  用中文回复  ', project: null })).toEqual({ profileId, text: '用中文回复', project: null })
     expect(rpcSchemas['agentMemories.save'].params.safeParse({ profileId, text: '用中文回复' }).success).toBe(false)
     expect(rpcSchemas['agentMemories.remember'].params.parse({ conversationId, text: 'x' })).toEqual({ conversationId, text: 'x' })
+    // How fresh the memory it read was is not the caller's to say: core goes by its own record.
     expect(rpcSchemas['agentMemories.remember'].params.parse({ conversationId, text: 'x', scope: 'everywhere', replaces: '3fa9c21b', epoch: 2 }))
-      .toEqual({ conversationId, text: 'x', scope: 'everywhere', replaces: '3fa9c21b', epoch: 2 })
+      .toEqual({ conversationId, text: 'x', scope: 'everywhere', replaces: '3fa9c21b' })
     expect(rpcSchemas['agentMemories.remember'].params.safeParse({ conversationId, text: 'x', scope: 'user' }).success).toBe(false)
     expect(rpcSchemas['agentMemories.note'].params.safeParse({ conversationId, text: 'x' }).success).toBe(false)
     expect(rpcSchemas['agentMemories.list'].result.parse({ memories: [memory], enabled: true }).memories[0]?.id).toBe('3fa9c21b')

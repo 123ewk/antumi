@@ -247,12 +247,12 @@ export const rpcMethods = {
   // The same memory as an agent writes it, through Antumi's MCP server acting for a conversation:
   // core works out whose memory that is, where the entry applies and whether it waits for the user.
   // scope: absent, the conversation's project when it has exactly one, else everywhere. replaces:
-  // an entry this one takes the place of. epoch: the one the memory the agent was shown was read
-  // at; absent, the one core recorded for the conversation. note: a caller leaving an entry for an
-  // agent it may call. agentMemories.scope answers with the memory the conversation runs with,
-  // null when it runs with none: its agent is then given no tool for one.
+  // an entry this one takes the place of. Nothing here says how fresh the memory the agent read
+  // was: core goes by what it recorded when it gave the conversation its note. note: a caller
+  // leaving an entry for an agent it may call. agentMemories.scope answers with the memory the
+  // conversation runs with, null when it runs with none: its agent is then given no tool for one.
   'agentMemories.scope': { params: z.object({ conversationId: z.string().uuid() }), result: ConversationMemory.nullable() },
-  'agentMemories.remember': { params: z.object({ conversationId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional(), replaces: MemoryId.optional(), epoch: z.number().int().nonnegative().optional() }), result: MemoryWrite },
+  'agentMemories.remember': { params: z.object({ conversationId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional(), replaces: MemoryId.optional() }), result: MemoryWrite },
   'agentMemories.forget': { params: z.object({ conversationId: z.string().uuid(), id: MemoryId }), result: Ok },
   'agentMemories.note': { params: z.object({ conversationId: z.string().uuid(), profileId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional() }), result: MemoryWrite },
   // read: from the caller's own status tool, whose reading returns the finished results it sees.

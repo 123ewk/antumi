@@ -116,4 +116,17 @@ export class AgentMemoryStore {
   dropNote(conversationId: string): void {
     this.db.prepare('DELETE FROM agent_memory_notes WHERE conversation_id = ?').run(conversationId)
   }
+
+  // Outside content reached the conversation; said once, it stays said (AgentMemoryService.readOutside).
+  markOutside(conversationId: string): void {
+    this.db.prepare('INSERT INTO conversation_outside_content (conversation_id, at) VALUES (?, ?) ON CONFLICT(conversation_id) DO NOTHING').run(conversationId, this.now())
+  }
+
+  outside(conversationId: string): boolean {
+    return this.db.prepare('SELECT 1 FROM conversation_outside_content WHERE conversation_id = ?').get(conversationId) !== undefined
+  }
+
+  dropOutside(conversationId: string): void {
+    this.db.prepare('DELETE FROM conversation_outside_content WHERE conversation_id = ?').run(conversationId)
+  }
 }

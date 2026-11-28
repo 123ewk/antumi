@@ -78,4 +78,18 @@ describe('AgentMemoryStore', () => {
     store.dropNote(CONVERSATION)
     expect(store.note(CONVERSATION)).toBeNull()
   })
+
+  it('keeps which conversations outside content reached, for whoever opens the database next, until the conversation goes', () => {
+    expect(store.outside(CONVERSATION)).toBe(false)
+    store.markOutside(CONVERSATION)
+    store.markOutside(CONVERSATION)
+    expect(store.outside(CONVERSATION)).toBe(true)
+    expect(store.outside(OTHER)).toBe(false)
+    // As core finds it after a restart.
+    const reopened = new AgentMemoryStore(path.join(root, 'antumi.db'))
+    expect(reopened.outside(CONVERSATION)).toBe(true)
+    reopened.close()
+    store.dropOutside(CONVERSATION)
+    expect(store.outside(CONVERSATION)).toBe(false)
+  })
 })

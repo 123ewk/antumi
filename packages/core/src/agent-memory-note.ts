@@ -1,5 +1,6 @@
 import { memoryToolName, type AgentMemory } from '@antumi/protocol'
 import type { AgentMemoryService } from './agent-memory-service'
+import type { AgentMemoryNote } from './agent-memory-store'
 
 // A saved agent's memory as its agent reads it: a note at the end of the instructions it starts
 // with. Every entry in use is in it (the limits held when each was written), fenced off as what the
@@ -60,26 +61,37 @@ export class AgentMemoryNotes {
   // provider session the last note was built for is given that note again while it is fresh; any
   // other start reads the memory anew. The epoch kept with it is the one the memory was read at,
   // by which a write from a session that read it before the user cleared it is told
-  // (AgentMemoryService.remember).
+  // (AgentMemoryService.remember). That session's transcript holds what it read for as long as it
+  // is gone on with, so the epoch stays the one it first read at however often its note is built
+  // again: only a new provider session starts from the memory as it is now.
   async prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools = false): Promise<string | null> {
+    let same: AgentMemoryNote | null = null
     try {
-      const memory = await this.memories.of(conversationId)
-      if (!memory) {
-        this.forget(conversationId)
-        return null
-      }
       const frozen = this.memories.frozenNote(conversationId)
-      const kept = frozen !== null && session.resume && session.providerSessionId !== null && frozen.providerSessionId === session.providerSessionId
-        && this.now() - frozen.builtAt < MEMORY_NOTE_FRESH_MS && frozen.note.length <= room
-      const note = kept ? frozen.note : memoryNote(this.memories.inUse(memory), room, tools) ?? ''
-      if (!kept) this.memories.freezeNote({ conversationId, providerSessionId: session.providerSessionId, epoch: memory.epoch, builtAt: this.now(), note })
+      same = frozen !== null && session.resume && session.providerSessionId !== null && frozen.providerSessionId === session.providerSessionId ? frozen : null
+      const memory = await this.memories.of(conversationId)
+      if (!memory) return this.without(conversationId, same)
+      const kept = same !== null && this.now() - same.builtAt < MEMORY_NOTE_FRESH_MS && same.note.length <= room
+      const note = kept && same ? same.note : memoryNote(this.memories.inUse(memory), room, tools) ?? ''
+      if (!kept) this.memories.freezeNote({ conversationId, providerSessionId: session.providerSessionId, epoch: same ? Math.min(same.epoch, memory.epoch) : memory.epoch, builtAt: this.now(), note })
       this.started.set(conversationId, note || null)
       return note || null
     } catch (error) {
       // Its agent starts without one rather than with one nothing vouches for.
-      this.forget(conversationId)
+      try { this.without(conversationId, same) } catch { this.started.set(conversationId, null) }
       throw error
     }
+  }
+
+  // The start goes without a note. same: the note of the provider session it goes on with, which
+  // then loses its text, stale at once, and stays as the record of the epoch that session read the
+  // memory at: given a note again (its memory back on, or readable again), it is still the session
+  // that read it then. A start on any other session leaves nothing kept.
+  private without(conversationId: string, same: AgentMemoryNote | null): null {
+    if (!same) this.memories.dropNote(conversationId)
+    else if (same.note) this.memories.freezeNote({ ...same, builtAt: this.now() - MEMORY_NOTE_FRESH_MS, note: '' })
+    this.started.set(conversationId, null)
+    return null
   }
 
   // What the conversation's process was started with: what prepare last answered for it.
@@ -98,6 +110,7 @@ export class AgentMemoryNotes {
     if (frozen && frozen.providerSessionId !== providerSessionId) this.memories.freezeNote({ ...frozen, providerSessionId })
   }
 
+  // The conversation is gone.
   forget(conversationId: string): void {
     this.memories.dropNote(conversationId)
     this.started.delete(conversationId)

@@ -5,6 +5,16 @@ import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
 import { Rejection } from './rejection'
 
+// Whoever a conversation answers to is named and cannot be asked.
+const LOST = Symbol('lost')
+
+// Git's own word on why it failed, on one line: what it calls fatal, ahead of the advice it adds.
+function gitFailure(error: unknown): string {
+  const stderr = error instanceof Error && 'stderr' in error ? String(error.stderr).trim() : ''
+  const lines = (stderr || (error instanceof Error ? error.message : String(error))).split('\n').map((line) => line.trim()).filter(Boolean)
+  return lines.find((line) => /^(fatal|error):/.test(line)) ?? lines[0] ?? ''
+}
+
 // What the rules ask of the rest of core.
 export type MemoryDeps = {
   chats: { get(id: string): Conversation; isUnattended(id: string): boolean }
@@ -13,14 +23,20 @@ export type MemoryDeps = {
   taskFromOutside(taskId: string): boolean
   // The squad run a member's conversation names: its task, and its leader's conversation.
   squadRun(runId: string): { taskId: string; leaderConversationId: string | null } | null
-  // Whether the conversation's agent has had a page of the built-in browser before it.
-  browsed(conversationId: string): boolean
+  // The conversation that called the team working on the task (SquadCall.parentId); null for a
+  // task no conversation handed to a team.
+  teamCaller(taskId: string): string | null
   changed(profileId: string): void
+  // Git could not say which repository a conversation's project is in, so its agent goes without
+  // that project's entries.
+  unreadable?: (directory: string, reason: string) => void
   // A test names a folder's repository without making one.
   mainCheckout?: (directory: string) => Promise<string | null>
 }
 
-type Place = Pick<ConversationMemory, 'project' | 'defaultScope'>
+// unreadable: why git could not say where the project's entries are kept; they are then neither
+// given nor written, and project is null.
+type Place = Pick<ConversationMemory, 'project' | 'defaultScope'> & { unreadable: string | null }
 type Entry = Omit<MemoryFields, 'profileId'>
 
 // One line, without what a reader would not see in it.
@@ -48,11 +64,14 @@ export class AgentMemoryService {
     return profile && this.store.settings(profile.id).enabled ? profile.id : null
   }
 
+  // Where git cannot say which repository its project is in, the conversation runs with what
+  // applies everywhere alone: its project reads as none.
   async of(conversationId: string): Promise<ConversationMemory | null> {
     const conversation = this.deps.chats.get(conversationId)
     const profileId = this.profileOf(conversation)
     if (!profileId) return null
-    return { profileId, ...(await this.place(conversation)), epoch: this.store.settings(profileId).epoch }
+    const { project, defaultScope } = await this.place(conversation)
+    return { profileId, project, defaultScope, epoch: this.store.settings(profileId).epoch }
   }
 
   // What an agent starting there is given: the entries in use that apply everywhere, then its project's.
@@ -62,10 +81,17 @@ export class AgentMemoryService {
   }
 
   // A project's entries are kept under its repository's main checkout, so a worktree's are its
-  // repository's; a folder outside git is its own project.
+  // repository's; a folder outside git is its own project. Where git fails there is no telling
+  // which of the two it is, and so no key: filed under the folder, no other checkout would find them.
   async projectKey(directory: string): Promise<string> {
     if (!path.isAbsolute(directory)) throw new Rejection('invalid-params', '项目路径必须是绝对路径')
-    return (await this.checkout(directory)) ?? path.resolve(directory)
+    let checkout: string | null
+    try {
+      checkout = await this.checkout(directory)
+    } catch (error) {
+      throw new Rejection('memory-project-unreadable', `Git 现在读不出 ${directory} 属于哪个仓库（${gitFailure(error)}），这个项目的记忆暂时不能保存`)
+    }
+    return checkout ?? path.resolve(directory)
   }
 
   // Reference projects are read, not worked in: they count only when it has no other.
@@ -74,7 +100,15 @@ export class AgentMemoryService {
     const own = conversation.projectPaths.filter((each) => !reference.includes(each))
     const projects = own.length ? own : conversation.projectPaths
     const first = projects[0]
-    return { project: first ? await this.projectKey(first) : null, defaultScope: projects.length === 1 ? 'project' : 'everywhere' }
+    const defaultScope = projects.length === 1 ? 'project' : 'everywhere'
+    if (!first) return { project: null, defaultScope, unreadable: null }
+    try {
+      return { project: await this.projectKey(first), defaultScope, unreadable: null }
+    } catch (error) {
+      if (!(error instanceof Rejection) || error.reason !== 'memory-project-unreadable') throw error
+      this.deps.unreadable?.(first, error.message)
+      return { project: null, defaultScope, unreadable: error.message }
+    }
   }
 
   // ---- as the user reads and edits it
@@ -129,20 +163,21 @@ export class AgentMemoryService {
   // ---- as an agent writes it, for the conversation it runs in
 
   // replaces: an entry of its own this one takes the place of, in that entry's scope unless one is
-  // given. epoch: the one the memory it was shown was read at; absent, the one recorded with the
-  // note the conversation was last given.
-  async remember(conversationId: string, input: { text: string; scope?: MemoryScope; replaces?: string; epoch?: number }): Promise<MemoryWrite> {
+  // given. Whether it read the memory before the user cleared it is told by the note the
+  // conversation was last given, never by what the caller says.
+  async remember(conversationId: string, input: { text: string; scope?: MemoryScope; replaces?: string }): Promise<MemoryWrite> {
     const conversation = this.deps.chats.get(conversationId)
-    const memory = await this.of(conversationId)
-    if (!memory) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
+    const profileId = this.profileOf(conversation)
+    if (!profileId) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
     const text = this.clean(input.text)
     const named = input.replaces === undefined ? null : this.store.find(input.replaces)
     // Another agent's entry reads as one that is gone.
-    const replacing = named?.profileId === memory.profileId ? named : null
-    const project = input.scope || !replacing ? this.scoped(memory, input.scope ?? memory.defaultScope) : replacing.project
-    const status = this.waits(conversation, memory.epoch, input.epoch) ? 'pending' : 'active'
+    const replacing = named?.profileId === profileId ? named : null
+    const place = await this.place(conversation)
+    const project = input.scope || !replacing ? this.scoped(place, input.scope ?? place.defaultScope) : replacing.project
+    const status = this.waits(conversation, this.store.settings(profileId).epoch) ? 'pending' : 'active'
     const source = { conversationId, ...(conversation.agentCallId ? { callId: conversation.agentCallId } : {}) }
-    const written = this.write(memory.profileId, { text, project, origin: 'agent', status, source }, replacing)
+    const written = this.write(profileId, { text, project, origin: 'agent', status, source }, replacing)
     return input.replaces !== undefined && !replacing && written.outcome === 'saved' ? { ...written, outcome: 'replaced-missing' } : written
   }
 
@@ -155,7 +190,7 @@ export class AgentMemoryService {
     const memory = this.store.find(id)
     if (!memory || memory.profileId !== profileId) throw new Rejection('memory-not-found', `没有 id 为 ${id} 的记忆，可能已经删掉了`)
     if (memory.status === 'active' && this.waits(conversation, this.store.settings(profileId).epoch)) {
-      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、用过内置浏览器，或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户，由用户来删')
+      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过内置浏览器里的网页，或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户，由用户来删')
     }
     this.store.remove(id)
     this.deps.changed(profileId)
@@ -171,6 +206,23 @@ export class AgentMemoryService {
     const place = await this.place(conversation)
     const project = this.scoped(place, input.scope ?? place.defaultScope)
     return this.write(profileId, { text, project, origin: 'caller', status: this.unconfirmed(conversation) ? 'pending' : 'active', source: { conversationId } }, null)
+  }
+
+  // ---- what reached a conversation from outside
+
+  // Core served the conversation's agent a page of the built-in browser. Said of it and of every
+  // conversation it answers to, at once and for good: what it read goes back up that way, and
+  // neither the tab nor the history a later look could go by lasts.
+  readOutside(conversationId: string): void {
+    let above: Conversation[] = []
+    // A conversation core no longer has is marked all the same.
+    try { above = this.answersTo(this.deps.chats.get(conversationId)).chain } catch { above = [] }
+    for (const id of [conversationId, ...above.map((each) => each.id)]) this.store.markOutside(id)
+  }
+
+  // The conversation is gone, and what was kept by its id goes with it.
+  forgetConversation(conversationId: string): void {
+    this.store.dropOutside(conversationId)
   }
 
   // ---- the note a conversation's agent was last given (see AgentMemoryNote)
@@ -197,34 +249,54 @@ export class AgentMemoryService {
     return clean
   }
 
+  // A project's entry is refused where git cannot say which project that is, rather than filed
+  // where it would not be found again.
   private scoped(place: Place, scope: MemoryScope): string | null {
     if (scope === 'everywhere') return null
+    if (place.unreadable !== null) throw new Rejection('memory-project-unreadable', `${place.unreadable}。稍后再试；确实在哪个项目都适用的，可以存为处处适用的记忆（scope: everywhere）`)
     if (place.project === null) throw new Rejection('memory-no-project', '这个会话没有项目，只能存为处处适用的记忆（scope: everywhere）')
     return place.project
   }
 
   // Whether what the conversation's agent writes now waits for the user: it read the memory before
   // the user cleared it, or nothing vouches for what it has been told since (unconfirmed). epoch:
-  // the profile's, now. readAt: the one the memory it was shown was read at, by default the one
-  // kept with the note the conversation was last given.
-  private waits(conversation: Conversation, epoch: number, readAt = this.store.note(conversation.id)?.epoch ?? epoch): boolean {
-    return readAt < epoch || this.unconfirmed(conversation)
+  // the profile's, now, held against the one kept with the note the conversation was last given.
+  private waits(conversation: Conversation, epoch: number): boolean {
+    return (this.store.note(conversation.id)?.epoch ?? epoch) < epoch || this.unconfirmed(conversation)
   }
 
-  // Whether what its agent writes waits for the user: nobody watches it or the conversation it
-  // answers to, either was opened on text from outside (an issue, an automatic investigation, a
-  // task from a tracker or a chat platform), or it has read the web in the built-in browser. Any of
-  // them can put words in an agent's mouth, and memory is where they would last.
+  // Whether what its agent writes waits for the user. It does when, of the conversation or of any
+  // it answers to: nobody watches it; it was opened on text from outside (an issue, an automatic
+  // investigation, a task from a tracker or a chat platform); or outside content reached it, a page
+  // of the built-in browser served to it or to whoever reports back to it (readOutside). And when
+  // one it answers to is gone, with whatever was known of it. Any of them can put words in an
+  // agent's mouth, and memory is where they would last.
   private unconfirmed(conversation: Conversation): boolean {
-    return this.deps.browsed(conversation.id) || [conversation, this.above(conversation)].some((each) => each !== null
-      && (this.deps.chats.isUnattended(each.id) || this.fromOutside(each)))
+    const { chain, lost } = this.answersTo(conversation)
+    return lost || [conversation, ...chain].some((each) => this.deps.chats.isUnattended(each.id) || this.fromOutside(each) || this.store.outside(each.id))
   }
 
-  // Who it answers to: the conversation that delegated to it, or its squad's leader.
-  private above(conversation: Conversation): Conversation | null {
-    const id = conversation.parentConversationId ?? (conversation.squadRunId ? this.deps.squadRun(conversation.squadRunId)?.leaderConversationId : null)
-    if (!id || id === conversation.id) return null
-    try { return this.deps.chats.get(id) } catch { return null }
+  // Every conversation it answers to, nearest first. lost: one of them is named and not to be found.
+  private answersTo(conversation: Conversation): { chain: Conversation[]; lost: boolean } {
+    const chain: Conversation[] = []
+    const seen = new Set([conversation.id])
+    for (let current = conversation; ;) {
+      const id = this.above(current)
+      if (id === LOST) return { chain, lost: true }
+      if (id === null || seen.has(id)) return { chain, lost: false }
+      seen.add(id)
+      try { current = this.deps.chats.get(id) } catch { return { chain, lost: true } }
+      chain.push(current)
+    }
+  }
+
+  // Who it answers to: the conversation that delegated to it, its squad's leader, or, for the
+  // leader of a team a conversation called, that conversation. LOST: a squad's member whose run,
+  // or whose run's leader, is not there to ask.
+  private above(conversation: Conversation): string | null | typeof LOST {
+    if (conversation.parentConversationId) return conversation.parentConversationId
+    if (conversation.squadRunId) return this.deps.squadRun(conversation.squadRunId)?.leaderConversationId ?? LOST
+    return conversation.taskId ? this.deps.teamCaller(conversation.taskId) : null
   }
 
   private fromOutside(conversation: Conversation): boolean {

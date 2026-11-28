@@ -24,7 +24,7 @@ import { TaskStore } from './task-store'
 
 const Frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() })
 const CHANNEL = { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } as const
-const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、用过内置浏览器，或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
+const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过内置浏览器里的网页，或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
 const NEXT = '下次开始工作时会在指令里看到它。'
 
 describe('memory MCP tools', () => {
@@ -68,7 +68,7 @@ describe('memory MCP tools', () => {
     chats = new ConversationService(conversations, fakeChatDaemon(), path.join(root, 'sessions'), () => {}, registry, new AttachmentStore(path.join(root, 'attachments')))
     profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} })
     store = new AgentMemoryStore(db)
-    memories = new AgentMemoryService(store, { chats, profiles, taskFromOutside: () => false, squadRun: () => null, browsed: () => false, changed: () => {}, mainCheckout: async () => null })
+    memories = new AgentMemoryService(store, { chats, profiles, taskFromOutside: () => false, squadRun: () => null, teamCaller: () => null, changed: () => {}, mainCheckout: async () => null })
     reviewer = profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
     features = ['agent-profiles', 'agent-memory']
     asked = []

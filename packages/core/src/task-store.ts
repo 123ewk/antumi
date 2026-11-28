@@ -525,7 +525,11 @@ export const MIGRATIONS = [
    CREATE TABLE agent_memory_notes (
      conversation_id TEXT PRIMARY KEY, provider_session_id TEXT, epoch INTEGER NOT NULL,
      built_at INTEGER NOT NULL, note TEXT NOT NULL
-   );`
+   );`,
+  // The conversations outside content reached: one whose agent core served a page of the built-in
+  // browser, and each conversation that one answers to. What they write to a memory waits for the
+  // user from then on, so it is kept rather than read off the tabs or the history, which both go.
+  `CREATE TABLE conversation_outside_content (conversation_id TEXT PRIMARY KEY, at INTEGER NOT NULL);`
 ]
 
 

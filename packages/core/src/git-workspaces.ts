@@ -2,7 +2,7 @@ import { access } from 'node:fs/promises'
 import path from 'node:path'
 import { gte } from 'semver'
 import type { GitWorkspace } from '@antumi/protocol'
-import { git, gitOrNull } from './git-changes'
+import { git } from './git-changes'
 import { execFileAsync } from './hidden-exec'
 
 const WORKTREE_NUL_VERSION = '2.36.0'
@@ -22,10 +22,24 @@ export function worktreeFieldPath(field: string): string | null {
   return field.startsWith('worktree ') && field.length > 9 ? path.normalize(field.slice(9)) : null
 }
 
+// Git fails the same way whatever stops it, so only its own words say that it looked and found no
+// repository: asked in the C locale, where they are these. A .git that names a repository it cannot
+// reach is worded otherwise, and is not this.
+const NO_REPOSITORY = /not a git repository \(or any/i
+
 // The repository's main checkout, which git lists first: the one place every worktree of it leads
-// back to, so what is kept per project is found from any of them. null outside a repository.
+// back to, so what is kept per project is found from any of them. null outside a repository, and
+// for a folder that is gone. Anything else that stops git (a repository owned by someone else, one
+// it cannot read, no git at all) is thrown: the folder may well be in a repository then, and
+// answering null would name it a project of its own.
 export async function mainCheckout(directory: string): Promise<string | null> {
-  if (!await gitOrNull(directory, ['rev-parse', '--git-dir'])) return null
+  if (!await access(directory).then(() => true, () => false)) return null
+  try {
+    await execFileAsync('git', ['--no-optional-locks', '-C', directory, 'rev-parse', '--git-dir'], { env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C' } })
+  } catch (error) {
+    if (error instanceof Error && 'stderr' in error && NO_REPOSITORY.test(String(error.stderr))) return null
+    throw error
+  }
   for (const field of await gitWorktreeFields(directory)) {
     const worktree = worktreeFieldPath(field)
     if (worktree !== null) return worktree

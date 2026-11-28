@@ -37,9 +37,10 @@ describe('a saved agent\'s memory', () => {
   let deps: MemoryDeps
   let reviewer: AgentProfile
   let changed: string[]
-  let browsed: Set<string>
   let outside: Set<string>
   let runs: Map<string, { taskId: string; leaderConversationId: string | null }>
+  let callers: Map<string, string>
+  let unreadable: string[]
 
   // A conversation as the store keeps it, without an agent behind it: the rules read only that.
   const open = (opening: Opening = {}): string => {
@@ -63,13 +64,14 @@ describe('a saved agent\'s memory', () => {
     chats = new ConversationService(conversations, fakeChatDaemon(), path.join(root, 'sessions'), () => {}, registry, new AttachmentStore(path.join(root, 'attachments')))
     profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} })
     store = new AgentMemoryStore(db)
-    changed = []; browsed = new Set(); outside = new Set(); runs = new Map()
+    changed = []; outside = new Set(); runs = new Map(); callers = new Map(); unreadable = []
     deps = {
       chats, profiles,
       taskFromOutside: (taskId) => outside.has(taskId),
       squadRun: (id) => runs.get(id) ?? null,
-      browsed: (id) => browsed.has(id),
+      teamCaller: (taskId) => callers.get(taskId) ?? null,
       changed: (profileId) => changed.push(profileId),
+      unreadable: (directory) => unreadable.push(directory),
       // No folder here is a repository unless a test makes one.
       mainCheckout: async () => null
     }
@@ -171,6 +173,30 @@ describe('a saved agent\'s memory', () => {
       expect((await real.of(elsewhere))?.project).toBe(project)
       expect((await real.save(reviewer.id, '用户写的', worktree)).project).toBe(repo)
       await expect(real.save(reviewer.id, '相对路径', 'repo')).rejects.toMatchObject({ reason: 'invalid-params' })
+    })
+
+    it('files nothing under a project git cannot place, and leaves the conversation what applies everywhere', async () => {
+      const id = asReviewer()
+      await memories.remember(id, { text: '这个项目用 pnpm' })
+      await memories.remember(id, { text: '回复用中文', scope: 'everywhere' })
+      const kept = store.list(reviewer.id).find((each) => each.project === project)!
+      const failing = new AgentMemoryService(store, { ...deps, mainCheckout: async () => { throw Object.assign(new Error('Command failed: git rev-parse'), { stderr: `fatal: detected dubious ownership in repository at '${project}'\nTo add an exception for this directory, call:\n\n\tgit config --global --add safe.directory ${project}\n` }) } })
+      // Its agent starts with what applies everywhere, and core says why that is all.
+      const here = await failing.of(id)
+      expect(here).toEqual({ profileId: reviewer.id, project: null, defaultScope: 'project', epoch: 0 })
+      expect(failing.inUse(here!).map((each) => each.text)).toEqual(['回复用中文'])
+      expect(unreadable).toEqual([project])
+      // A project's entry is refused, by the agent, a caller or the user, rather than filed under the folder.
+      const refused = { reason: 'memory-project-unreadable', message: expect.stringMatching(/Git 现在读不出 .*属于哪个仓库（fatal: detected dubious ownership in repository at '[^']*'），这个项目的记忆暂时不能保存/) }
+      await expect(failing.remember(id, { text: '发布前跑 e2e' })).rejects.toMatchObject(refused)
+      await expect(failing.remember(id, { text: '发布前跑 e2e', scope: 'project' })).rejects.toMatchObject(refused)
+      await expect(failing.note(open(), reviewer.id, { text: '审查先看测试' })).rejects.toMatchObject(refused)
+      await expect(failing.save(reviewer.id, '用户写的', project)).rejects.toMatchObject(refused)
+      expect(texts()).toEqual(['active:这个项目用 pnpm', 'active:回复用中文'])
+      // What applies everywhere needs no project, nor does rewriting an entry where it already is.
+      expect((await failing.remember(id, { text: '结论先行', scope: 'everywhere' })).memory.project).toBeNull()
+      expect(await failing.remember(id, { text: '这个项目用 pnpm 9', replaces: kept.id })).toMatchObject({ outcome: 'replaced', memory: { id: kept.id, project } })
+      expect((await failing.save(reviewer.id, '用户写的', null)).project).toBeNull()
     })
   })
 
@@ -282,7 +308,7 @@ describe('a saved agent\'s memory', () => {
       outside.add(sourced)
       held(asReviewer({ task: sourced }))
       const browsing = asReviewer()
-      browsed.add(browsing)
+      memories.readOutside(browsing)
       held(browsing)
       expect(texts()).toEqual(['active:用户写的'])
       // What waits is its own to take back there.
@@ -364,11 +390,141 @@ describe('a saved agent\'s memory', () => {
       expect(await status(ownMember)).toBe('pending')
     })
 
-    it('is what an agent writes once it has had the built-in browser before it', async () => {
+    it('is what an agent writes once it has been served a page of the built-in browser, for good', async () => {
       const id = asReviewer()
+      const other = asReviewer()
       expect(await status(id)).toBe('active')
-      browsed.add(id)
+      memories.readOutside(id)
       expect(await status(id)).toBe('pending')
+      expect(await status(other)).toBe('active')
+      // Core restarted: its tabs are gone and its history may be, and the write waits all the same.
+      const restarted = new AgentMemoryStore(path.join(root, 'antumi.db'))
+      const again = new AgentMemoryService(restarted, deps)
+      expect((await again.remember(id, { text: '重启后记的' })).memory.status).toBe('pending')
+      expect((await again.remember(other, { text: '别的会话重启后记的' })).memory.status).toBe('active')
+      restarted.close()
+      // It goes with the conversation.
+      memories.forgetConversation(id)
+      expect(store.outside(id)).toBe(false)
+    })
+
+    it('is what a caller writes once a page reached an agent it delegated to, and what its other agents write from then on', async () => {
+      const caller = open()
+      const reader = asReviewer({ parentId: caller, callId: randomUUID() })
+      expect((await memories.note(caller, reviewer.id, { text: '委派前留的' })).memory.status).toBe('active')
+      // The member opens a page; what it found goes back to its caller.
+      memories.readOutside(reader)
+      expect(await status(reader)).toBe('pending')
+      expect((await memories.note(caller, reviewer.id, { text: '成员读过网页后留的' })).memory.status).toBe('pending')
+      // So does whatever the caller tells the next agent it calls.
+      expect(await status(asReviewer({ parentId: caller, callId: randomUUID() }))).toBe('pending')
+      // The member's conversation going takes nothing back: its result is in the caller's already.
+      conversations.delete(reader)
+      memories.forgetConversation(reader)
+      expect((await memories.note(caller, reviewer.id, { text: '成员的会话删掉后留的' })).memory.status).toBe('pending')
+      // A caller that is itself a saved agent: its own notes wait too.
+      const planner = asReviewer()
+      memories.readOutside(asReviewer({ parentId: planner, callId: randomUUID() }))
+      expect(await status(planner)).toBe('pending')
+      // No other conversation is touched by it.
+      expect(await status(asReviewer())).toBe('active')
+    })
+
+    it('is what a delegated agent writes when a page reached its caller, however far up', async () => {
+      const caller = open()
+      const child = asReviewer({ parentId: caller, callId: randomUUID() })
+      const grandchild = asReviewer({ parentId: child, callId: randomUUID() })
+      expect(await status(grandchild)).toBe('active')
+      memories.readOutside(caller)
+      expect(await status(child)).toBe('pending')
+      expect(await status(grandchild)).toBe('pending')
+      // Nobody watching the caller's caller holds it the same way.
+      const top = open()
+      const middle = asReviewer({ parentId: top, callId: randomUUID() })
+      const bottom = asReviewer({ parentId: middle, callId: randomUUID() })
+      chats.markUnattended(top, 'acceptEdits', 'acceptEdits')
+      expect(await status(bottom)).toBe('pending')
+    })
+
+    it('is what a squad\'s leader and its other members write once a page reached one member', async () => {
+      const own = tasks.create('Mine')
+      const leader = asReviewer({ task: own.id })
+      const runId = randomUUID()
+      runs.set(runId, { taskId: own.id, leaderConversationId: leader })
+      const member = (): string => {
+        const id = asReviewer()
+        conversations.setSquad(id, runId, true)
+        return id
+      }
+      const reader = member()
+      const builder = member()
+      expect(await status(leader)).toBe('active')
+      expect(await status(builder)).toBe('active')
+      memories.readOutside(reader)
+      for (const id of [reader, leader, builder]) expect(await status(id), id).toBe('pending')
+      // And the members of a squad whose leader a page reached.
+      const otherTask = tasks.create('Other')
+      const otherLeader = asReviewer({ task: otherTask.id })
+      const otherRun = randomUUID()
+      runs.set(otherRun, { taskId: otherTask.id, leaderConversationId: otherLeader })
+      const otherMember = asReviewer()
+      conversations.setSquad(otherMember, otherRun, false)
+      expect(await status(otherMember)).toBe('active')
+      memories.readOutside(otherLeader)
+      expect(await status(otherMember)).toBe('pending')
+    })
+
+    it('is what a team writes when the conversation that called it was not vouched for, and what that conversation writes once a page reached the team', async () => {
+      // A team a conversation calls works on a task of its own: its leader is that task's chat.
+      const team = (caller: string) => {
+        const task = tasks.create('Team work')
+        callers.set(task.id, caller)
+        const leader = asReviewer({ task: task.id })
+        const runId = randomUUID()
+        runs.set(runId, { taskId: task.id, leaderConversationId: leader })
+        const member = asReviewer()
+        conversations.setSquad(member, runId, false)
+        return { leader, member }
+      }
+      const watched = team(open())
+      expect(await status(watched.leader)).toBe('active')
+      expect(await status(watched.member)).toBe('active')
+      // Called from a scheduled run, from a conversation opened on an issue, or from one a page reached.
+      const scheduled = open()
+      chats.markUnattended(scheduled, 'acceptEdits', 'acceptEdits')
+      const browsing = open()
+      memories.readOutside(browsing)
+      for (const caller of [scheduled, open({ investigation: { source: ISSUE, title: 'Sort order' } }), browsing]) {
+        const called = team(caller)
+        expect(await status(called.leader), caller).toBe('pending')
+        expect(await status(called.member), caller).toBe('pending')
+      }
+      // A page one member read reaches its leader, and through the leader's result the caller.
+      const caller = open()
+      const called = team(caller)
+      expect((await memories.note(caller, reviewer.id, { text: '团队读网页前留的' })).memory.status).toBe('active')
+      memories.readOutside(called.member)
+      expect(await status(called.leader)).toBe('pending')
+      expect((await memories.note(caller, reviewer.id, { text: '团队读网页后留的' })).memory.status).toBe('pending')
+    })
+
+    it('is what an agent writes once whoever it answers to is gone, with what was known of it', async () => {
+      const caller = open()
+      const child = asReviewer({ parentId: caller, callId: randomUUID() })
+      expect(await status(child)).toBe('active')
+      conversations.delete(caller)
+      expect(await status(child)).toBe('pending')
+      // A squad's member whose run is gone, and a team whose caller was deleted while it works on.
+      const stray = asReviewer()
+      conversations.setSquad(stray, randomUUID(), false)
+      expect(await status(stray)).toBe('pending')
+      const task = tasks.create('Team work')
+      const gone = open()
+      callers.set(task.id, gone)
+      const leader = asReviewer({ task: task.id })
+      expect(await status(leader)).toBe('active')
+      conversations.delete(gone)
+      expect(await status(leader)).toBe('pending')
     })
 
     it('is what an agent writes from a memory read before the user cleared it', async () => {
@@ -377,9 +533,8 @@ describe('a saved agent\'s memory', () => {
       memories.clear(reviewer.id)
       expect(texts()).toEqual([])
       expect(await memories.of(id)).toMatchObject({ epoch: 1 })
-      // As the caller says it read it, or as the note the conversation was given says.
-      expect((await memories.remember(id, { text: '清空前读到的', epoch: 0 })).memory.status).toBe('pending')
-      expect((await memories.remember(id, { text: '清空后读到的', epoch: 1 })).memory.status).toBe('active')
+      // As the note the conversation was given says, and nothing else: one given none read nothing.
+      expect(await status(id, '没有读过记忆')).toBe('active')
       memories.freezeNote({ conversationId: id, providerSessionId: 'session-1', epoch: 0, builtAt: 1, note: '' })
       expect(await status(id, '按旧的说明')).toBe('pending')
       memories.freezeNote({ conversationId: id, providerSessionId: 'session-2', epoch: 1, builtAt: 2, note: '' })
@@ -454,7 +609,7 @@ describe('a saved agent\'s memory', () => {
       chats.markUnattended(caller, 'acceptEdits', 'acceptEdits')
       expect((await memories.note(caller, reviewer.id, { text: '无人值守时留的' })).memory.status).toBe('pending')
       const browsing = open()
-      browsed.add(browsing)
+      memories.readOutside(browsing)
       expect((await memories.note(browsing, reviewer.id, { text: '看过网页后留的' })).memory.status).toBe('pending')
       expect((await memories.note(open({ investigation: { source: ISSUE, title: 'Sort order' } }), reviewer.id, { text: '排查 issue 时留的' })).memory.status).toBe('pending')
       memories.configure(reviewer.id, false)

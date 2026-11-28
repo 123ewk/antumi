@@ -307,7 +307,7 @@ describe('TaskStore migrations', () => {
   it('gives the agents saved before memory was kept an empty one, on, and leaves them as they were', () => {
     const raw = new DatabaseSync(file)
     const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('CREATE TABLE agent_memories'))
-    expect(upgrade).toBe(MIGRATIONS.length - 1)
+    expect(upgrade).toBeGreaterThan(0)
     applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
     const id = '11111111-1111-4111-8111-111111111111'
     const profile = JSON.stringify({ id, name: 'Reviewer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
@@ -323,6 +323,25 @@ describe('TaskStore migrations', () => {
     expect(memories.list(id)).toEqual([])
     expect(memories.settings(id)).toEqual({ enabled: true, epoch: 0 })
     expect(memories.note('22222222-2222-4222-8222-222222222222')).toBeNull()
+    memories.close()
+  })
+
+  it('reads no conversation from before the mark was kept as one outside content reached', () => {
+    const raw = new DatabaseSync(file)
+    const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('CREATE TABLE conversation_outside_content'))
+    expect(upgrade).toBeGreaterThan(MIGRATIONS.findIndex((sql) => sql.includes('CREATE TABLE agent_memories')))
+    applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
+    const profile = '11111111-1111-4111-8111-111111111111'
+    const conversation = '22222222-2222-4222-8222-222222222222'
+    raw.prepare("INSERT INTO agent_memories (id, profile_id, project, text, origin, status, source, created_at, updated_at) VALUES ('3fa91c02', ?, NULL, '先跑测试', 'agent', 'active', NULL, 1, 1)").run(profile)
+    raw.close()
+
+    new TaskStore(file).close()
+    const memories = new AgentMemoryStore(file)
+    expect(memories.list(profile).map((each) => each.text)).toEqual(['先跑测试'])
+    expect(memories.outside(conversation)).toBe(false)
+    memories.markOutside(conversation)
+    expect(memories.outside(conversation)).toBe(true)
     memories.close()
   })
 

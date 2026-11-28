@@ -28,6 +28,8 @@ export class SquadCallService {
   constructor(private readonly store: SquadCallStore, private readonly tasks: TaskService, private readonly squads: SquadService,
     private readonly chats: ConversationService, private readonly profiles: AgentProfileService, private readonly options: Options) {}
   snapshot(taskId: string): Squad | null { return this.store.forTask(taskId)?.squad ?? null }
+  // The conversation that handed the task to its team; null for a task no conversation did.
+  callerOf(taskId: string): string | null { return this.store.forTask(taskId)?.parentId ?? null }
   starts(taskId: string): ReadonlyMap<string, string> {
     return new Map(this.store.forTask(taskId)?.sources.flatMap((source) => source.base ? [[source.path, source.base] as const] : []) ?? [])
   }

@@ -5,6 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Squad } from '@antumi/protocol'
+import { AgentMemoryService } from './agent-memory-service'
+import { AgentMemoryStore } from './agent-memory-store'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { AttachmentStore } from './attachment-store'
@@ -279,6 +281,39 @@ describe('a chat invoking a team', () => {
     await chats.delete(parentId)
     expect(taskService.get(call.taskId).status).toBe('running')
     expect(squads.runs(call.taskId)[0]?.state).toBe('running')
+  })
+  it('names the conversation that called a team, so what its saved agents note down is held as that conversation\'s would be', async () => {
+    const reviewer = profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+    const led = squads.create({ name: 'Led', leaderId: '33333333-3333-4333-8333-333333333333', members: [
+      { id: '33333333-3333-4333-8333-333333333333', name: 'Lead reviewer', agent: 'claude', capability: 'readOnly', profileId: reviewer.id },
+      { id: '44444444-4444-4444-8444-444444444444', name: 'Builder', agent: 'claude', capability: 'develop' }
+    ] })
+    const memoryStore = new AgentMemoryStore(db)
+    const memories = new AgentMemoryService(memoryStore, { chats, profiles, taskFromOutside: () => false, squadRun: (id) => squads.runOf(id), teamCaller: (taskId) => calls.callerOf(taskId), changed: () => {} })
+    try {
+      const call = await calls.dispatch(parentId, led.id, 'Review the feature', 'review-1')
+      await waitFor(() => store.get(call.id).state === 'running')
+      const leader = squads.runs(call.taskId)[0]!.leaderConversationId!
+      expect(calls.callerOf(call.taskId)).toBe(parentId)
+      expect(calls.callerOf(randomUUID())).toBeNull()
+      expect(await memories.of(leader)).toMatchObject({ profileId: reviewer.id })
+      const status = async (text: string) => (await memories.remember(leader, { text })).memory.status
+      expect(await status('调用者有人看着')).toBe('active')
+      // A scheduled run called it: nobody watches the team either.
+      chats.markUnattended(parentId, 'acceptEdits', 'acceptEdits')
+      expect(await status('调用者无人值守')).toBe('pending')
+      chats.attend(parentId)
+      expect(await status('调用者又有人看着')).toBe('active')
+      // The caller read a page, and wrote the team's instructions from it.
+      memories.readOutside(parentId)
+      expect(await status('调用者读过网页')).toBe('pending')
+      // The caller deleted, the team works on, with nothing left to say what it was told.
+      memories.forgetConversation(parentId)
+      expect(await status('标记去掉后')).toBe('active')
+      await chats.delete(parentId)
+      expect(calls.callerOf(call.taskId)).toBe(parentId)
+      expect(await status('调用者已删除')).toBe('pending')
+    } finally { memoryStore.close() }
   })
   it('cancels the task while retaining its worktree and branch', async () => {
     const call = await dispatch()
