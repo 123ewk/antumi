@@ -510,7 +510,22 @@ export const MIGRATIONS = [
      WHEN id GLOB 'request:*' OR id GLOB 'approval:*' OR id GLOB 'question:*' THEN 'requests'
      WHEN id GLOB 'turn:*' AND id NOT GLOB 'turn:*:turn:wechat-*'
        THEN CASE WHEN text LIKE '对话运行失败%' THEN 'failed' ELSE 'completed' END
-   END WHERE state = 'queued';`
+   END WHERE state = 'queued';`,
+  // A saved agent's memory. Its switch is kept beside it, not in the profile: an older desktop
+  // saving the profile would reset it, and a run's snapshot would freeze it. No row: on, epoch 0.
+  `CREATE TABLE agent_memories (
+     id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, project TEXT, text TEXT NOT NULL,
+     origin TEXT NOT NULL, status TEXT NOT NULL, source TEXT,
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+   );
+   CREATE INDEX agent_memories_profile ON agent_memories (profile_id, status);
+   CREATE TABLE agent_memory_settings (
+     profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, epoch INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE agent_memory_notes (
+     conversation_id TEXT PRIMARY KEY, provider_session_id TEXT, epoch INTEGER NOT NULL,
+     built_at INTEGER NOT NULL, note TEXT NOT NULL
+   );`
 ]
 
 

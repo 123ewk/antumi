@@ -1337,7 +1337,9 @@ describe('ConversationService', () => {
     expect(approval('ask-2')).toMatchObject({ resolution: 'denied' })
     const refusals = () => daemon.written(sessionId!).filter((frame) => JSON.stringify(frame).includes('已自动拒绝'))
     expect(refusals()).toHaveLength(1)
+    expect(service.isUnattended(id)).toBe(true)
     owned = false
+    expect(service.isUnattended(id)).toBe(false)
     ask('ask-3', 'gh issue view 26')
     await settle()
     expect(approval('ask-3')).toMatchObject({ resolution: null })

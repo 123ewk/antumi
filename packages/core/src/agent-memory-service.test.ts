@@ -1,0 +1,463 @@
+import { execFileSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AgentProfile, MAX_EVERYWHERE_MEMORY_CHARS, MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, MAX_PROJECT_MEMORY_CHARS, type TaskSource } from '@antumi/protocol'
+import { AgentMemoryService, type MemoryDeps } from './agent-memory-service'
+import { AgentMemoryStore } from './agent-memory-store'
+import { AgentProfileService } from './agent-profile-service'
+import { AgentProfileStore } from './agent-profile-store'
+import { AttachmentStore } from './attachment-store'
+import { ConversationService } from './conversation-service'
+import { ConversationStore } from './conversation-store'
+import { fakeChatDaemon } from './fake-chat-agent'
+import { ProjectRegistry } from './project-registry'
+import { TaskStore } from './task-store'
+
+const ISSUE: TaskSource = { provider: 'jira', instance: 'default', name: 'Jira', key: 'PROJ-7', url: 'https://acme.atlassian.net/browse/PROJ-7' }
+const CHANNEL = { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } as const
+
+type Opening = {
+  profile?: AgentProfile; projects?: string[]; parentId?: string; callId?: string; task?: string; routine?: string
+  discussion?: string; helperOf?: string; investigation?: { source: TaskSource; title: string; automaticId?: string }
+}
+
+describe('a saved agent\'s memory', () => {
+  let root: string
+  let project: string
+  let tasks: TaskStore
+  let conversations: ConversationStore
+  let registry: ProjectRegistry
+  let chats: ConversationService
+  let profiles: AgentProfileService
+  let store: AgentMemoryStore
+  let memories: AgentMemoryService
+  let deps: MemoryDeps
+  let reviewer: AgentProfile
+  let changed: string[]
+  let browsed: Set<string>
+  let outside: Set<string>
+  let runs: Map<string, { taskId: string; leaderConversationId: string | null }>
+
+  // A conversation as the store keeps it, without an agent behind it: the rules read only that.
+  const open = (opening: Opening = {}): string => {
+    const id = opening.investigation?.automaticId ?? randomUUID()
+    const paths = opening.projects ?? [project]
+    conversations.create('claude', paths[0] ?? path.join(root, 'managed'), paths, id, {},
+      opening.task ? { id: opening.task, title: 'Task' } : null, opening.routine ? { id: opening.routine, title: 'Routine' } : null,
+      opening.discussion ? { id: opening.discussion, title: 'Discussion' } : null, opening.helperOf ?? null, opening.investigation ?? null)
+    if (opening.profile) conversations.setProfile(id, opening.profile, opening.parentId ?? null, opening.callId ?? null)
+    return id
+  }
+  const asReviewer = (opening: Opening = {}) => open({ profile: reviewer, ...opening })
+  const texts = (profileId = reviewer.id) => store.list(profileId).map((each) => `${each.status}:${each.text}`)
+  const filler = (letter: string, length = MAX_MEMORY_CHARS) => letter.repeat(length)
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-memory-')))
+    project = path.join(root, 'project'); mkdirSync(project)
+    const db = path.join(root, 'antumi.db')
+    tasks = new TaskStore(db); conversations = new ConversationStore(db); registry = new ProjectRegistry(db)
+    chats = new ConversationService(conversations, fakeChatDaemon(), path.join(root, 'sessions'), () => {}, registry, new AttachmentStore(path.join(root, 'attachments')))
+    profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} })
+    store = new AgentMemoryStore(db)
+    changed = []; browsed = new Set(); outside = new Set(); runs = new Map()
+    deps = {
+      chats, profiles,
+      taskFromOutside: (taskId) => outside.has(taskId),
+      squadRun: (id) => runs.get(id) ?? null,
+      browsed: (id) => browsed.has(id),
+      changed: (profileId) => changed.push(profileId),
+      // No folder here is a repository unless a test makes one.
+      mainCheckout: async () => null
+    }
+    memories = new AgentMemoryService(store, deps)
+    reviewer = profiles.save({ name: 'Reviewer', agent: 'claude', capability: 'readOnly' })
+  })
+
+  afterEach(async () => {
+    await profiles.close(); store.close(); registry.close(); conversations.close(); tasks.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  describe('which conversations run with one', () => {
+    it('gives it to a saved agent\'s own conversation, a delegation to it and a squad member that names it', async () => {
+      const own = asReviewer()
+      const child = asReviewer({ parentId: open(), callId: randomUUID() })
+      const member = asReviewer()
+      conversations.setSquad(member, randomUUID(), true)
+      for (const id of [own, child, member]) {
+        expect(await memories.of(id), id).toEqual({ profileId: reviewer.id, project, defaultScope: 'project', epoch: 0 })
+      }
+    })
+
+    it('gives none to an agent called as it is, an inline member, a chat platform\'s conversation, a group chat\'s member or a helper', async () => {
+      // What a direct call runs as has an id too, made up for the call.
+      const direct = AgentProfile.parse({ ...reviewer, id: randomUUID(), name: 'Claude Code' })
+      const onChannel = asReviewer({ projects: [] })
+      conversations.setChannel(onChannel, CHANNEL)
+      const inline = open()
+      conversations.setSquad(inline, randomUUID(), true)
+      const none = [
+        open(), open({ profile: direct, parentId: open(), callId: randomUUID() }), inline, onChannel,
+        asReviewer({ discussion: randomUUID() }), asReviewer({ helperOf: open() })
+      ]
+      for (const id of none) {
+        expect(await memories.of(id), id).toBeNull()
+        expect(memories.profileOf(chats.get(id)), id).toBeNull()
+        await expect(memories.remember(id, { text: '先跑测试' })).rejects.toMatchObject({ reason: 'memory-unavailable' })
+        expect(() => memories.forget(id, 'abcd1234')).toThrow(expect.objectContaining({ reason: 'memory-unavailable' }))
+      }
+      expect(store.list(reviewer.id)).toEqual([])
+    })
+
+    it('gives none while the user has it off, keeping what was kept, and still gives an archived agent its own', async () => {
+      const id = asReviewer()
+      await memories.remember(id, { text: '先跑测试' })
+      memories.configure(reviewer.id, false)
+      expect(await memories.of(id)).toBeNull()
+      await expect(memories.remember(id, { text: '用 pnpm' })).rejects.toMatchObject({ reason: 'memory-unavailable' })
+      expect(memories.list(reviewer.id)).toMatchObject({ enabled: false, memories: [{ text: '先跑测试' }] })
+      memories.configure(reviewer.id, true)
+      profiles.archive(reviewer.id, true)
+      expect(await memories.of(id)).toMatchObject({ profileId: reviewer.id })
+      expect(memories.inUse({ profileId: reviewer.id, project }).map((each) => each.text)).toEqual(['先跑测试'])
+    })
+  })
+
+  describe('where an entry applies', () => {
+    it('is the project of a conversation with exactly one, and everywhere for one with several or none', async () => {
+      const second = path.join(root, 'second')
+      const single = asReviewer()
+      const several = asReviewer({ projects: [project, second] })
+      const none = asReviewer({ projects: [] })
+      expect((await memories.remember(single, { text: '单项目' })).memory.project).toBe(project)
+      expect((await memories.remember(several, { text: '多项目' })).memory.project).toBeNull()
+      expect((await memories.remember(several, { text: '多项目里指明项目', scope: 'project' })).memory.project).toBe(project)
+      expect((await memories.remember(single, { text: '指明处处', scope: 'everywhere' })).memory.project).toBeNull()
+      expect(await memories.of(none)).toMatchObject({ project: null, defaultScope: 'everywhere' })
+      expect((await memories.remember(none, { text: '无项目' })).memory.project).toBeNull()
+      await expect(memories.remember(none, { text: '无项目却指明项目', scope: 'project' })).rejects.toMatchObject({ reason: 'memory-no-project' })
+    })
+
+    it('does not count the projects a conversation only reads', async () => {
+      const reference = path.join(root, 'reference')
+      const id = asReviewer({ projects: [reference, project] })
+      conversations.setReferencePaths(id, [reference])
+      expect(await memories.of(id)).toMatchObject({ project, defaultScope: 'project' })
+    })
+
+    it('files a worktree\'s entries under its repository, where a run in any other checkout finds them', async () => {
+      const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
+      const repo = path.join(root, 'repo')
+      git(root, 'init', '-q', '-b', 'main', repo)
+      writeFileSync(path.join(repo, 'a.txt'), 'a')
+      git(repo, 'add', 'a.txt'); git(repo, 'commit', '-q', '-m', 'a')
+      const worktree = path.join(root, 'worktrees', 'feature')
+      git(repo, 'worktree', 'add', '-q', '-b', 'feature', worktree)
+      const real = new AgentMemoryService(store, { ...deps, mainCheckout: undefined })
+      const inWorktree = asReviewer({ projects: [worktree] })
+      const inRepo = asReviewer({ projects: [repo] })
+      const elsewhere = asReviewer()
+      expect((await real.remember(inWorktree, { text: '发布前跑 e2e' })).memory.project).toBe(repo)
+      await real.remember(elsewhere, { text: '别的项目的事' })
+      await real.remember(elsewhere, { text: '处处适用', scope: 'everywhere' })
+      const here = await real.of(inRepo)
+      expect(here).toMatchObject({ project: repo })
+      expect(real.inUse(here!).map((each) => each.text)).toEqual(['处处适用', '发布前跑 e2e'])
+      // A folder outside git is its own project; the user's entry for a worktree lands with the agent's.
+      expect((await real.of(elsewhere))?.project).toBe(project)
+      expect((await real.save(reviewer.id, '用户写的', worktree)).project).toBe(repo)
+      await expect(real.save(reviewer.id, '相对路径', 'repo')).rejects.toMatchObject({ reason: 'invalid-params' })
+    })
+  })
+
+  describe('what may be written', () => {
+    it('keeps one line, without what a reader would not see', async () => {
+      const id = asReviewer()
+      const { memory, outcome } = await memories.remember(id, { text: '  提交前\r\n\t先跑 typecheck\u0007‮ \n\n再跑测试  ' })
+      expect(outcome).toBe('saved')
+      expect(memory).toMatchObject({ text: '提交前 先跑 typecheck 再跑测试', origin: 'agent', status: 'active', source: { conversationId: id } })
+    })
+
+    it('refuses an entry too long, empty, or holding what looks like a secret, and keeps nothing of it', async () => {
+      const id = asReviewer()
+      await expect(memories.remember(id, { text: filler('长', MAX_MEMORY_CHARS + 1) })).rejects.toMatchObject({ reason: 'memory-too-long', message: expect.stringContaining('拆成几条') })
+      await expect(memories.remember(id, { text: ' \u0007\n ' })).rejects.toMatchObject({ reason: 'invalid-params' })
+      await expect(memories.remember(id, { text: '部署用的令牌是 sk-abcdefghijklmnopqrstuvwxyz123456' })).rejects.toMatchObject({ reason: 'memory-secret' })
+      await expect(memories.save(reviewer.id, 'token ghp_abcdefghijklmnopqrstuvwxyz0123', null)).rejects.toMatchObject({ reason: 'memory-secret' })
+      await expect(memories.note(open(), reviewer.id, { text: 'AKIAABCDEFGHIJKLMNOP 是密钥' })).rejects.toMatchObject({ reason: 'memory-secret' })
+      expect(store.list(reviewer.id)).toEqual([])
+      expect((await memories.remember(id, { text: filler('长') })).memory.text).toHaveLength(MAX_MEMORY_CHARS)
+    })
+
+    it('holds what applies everywhere, and each project, to its own limit, telling the agent to merge or forget first', async () => {
+      const id = asReviewer()
+      const other = asReviewer({ projects: [path.join(root, 'other')] })
+      for (let index = 0; index < MAX_EVERYWHERE_MEMORY_CHARS / MAX_MEMORY_CHARS; index++) await memories.remember(id, { text: filler(String(index)), scope: 'everywhere' })
+      await expect(memories.remember(id, { text: '再来一条', scope: 'everywhere' })).rejects.toMatchObject({ reason: 'memory-full', message: expect.stringMatching(/合并.*删掉/) })
+      // A project has room of its own, and so has each other project.
+      for (let index = 0; index < 7; index++) await memories.remember(id, { text: filler(String(index)) })
+      expect((await memories.remember(id, { text: filler('x', MAX_PROJECT_MEMORY_CHARS - 7 * MAX_MEMORY_CHARS) })).memory.status).toBe('active')
+      await expect(memories.remember(id, { text: '满' })).rejects.toMatchObject({ reason: 'memory-full', message: expect.stringContaining(String(MAX_PROJECT_MEMORY_CHARS)) })
+      await expect(memories.save(reviewer.id, '用户也放不下', project)).rejects.toMatchObject({ reason: 'memory-full' })
+      expect((await memories.remember(other, { text: '另一个项目' })).memory.status).toBe('active')
+      // Forgetting one makes the room it took.
+      const first = store.list(reviewer.id).find((each) => each.project === null)
+      memories.forget(id, first!.id)
+      expect((await memories.remember(id, { text: '再来一条', scope: 'everywhere' })).outcome).toBe('saved')
+    })
+
+    it('takes an entry rewritten in place as the room it already has', async () => {
+      const id = asReviewer()
+      const entries = []
+      for (let index = 0; index < 5; index++) entries.push((await memories.remember(id, { text: filler(String(index)), scope: 'everywhere' })).memory)
+      const rewritten = await memories.remember(id, { text: filler('z'), replaces: entries[0]!.id })
+      expect(rewritten).toMatchObject({ outcome: 'replaced', memory: { id: entries[0]!.id, project: null, text: filler('z') } })
+      expect(store.list(reviewer.id)).toHaveLength(5)
+    })
+
+    it('folds the same text in the same scope into the entry already kept', async () => {
+      const id = asReviewer()
+      const first = await memories.remember(id, { text: '先跑测试' })
+      changed = []
+      const again = await memories.remember(id, { text: ' 先跑测试\n' })
+      expect(again).toMatchObject({ outcome: 'folded', memory: { id: first.memory.id } })
+      expect(changed).toEqual([])
+      // Elsewhere it is another entry.
+      expect((await memories.remember(id, { text: '先跑测试', scope: 'everywhere' })).outcome).toBe('saved')
+      expect(texts()).toEqual(['active:先跑测试', 'active:先跑测试'])
+    })
+
+    it('rewrites the entry an agent names, in that entry\'s scope, and saves a new one when it is gone', async () => {
+      const id = asReviewer()
+      const everywhere = (await memories.remember(id, { text: '用 npm', scope: 'everywhere' })).memory
+      const replaced = await memories.remember(id, { text: '用 pnpm', replaces: everywhere.id })
+      expect(replaced).toMatchObject({ outcome: 'replaced', memory: { id: everywhere.id, text: '用 pnpm', project: null } })
+      expect((await memories.remember(id, { text: '这个项目用 pnpm', replaces: everywhere.id, scope: 'project' })).memory).toMatchObject({ id: everywhere.id, project })
+      memories.forget(id, everywhere.id)
+      const missing = await memories.remember(id, { text: '用 pnpm 9', replaces: everywhere.id })
+      expect(missing.outcome).toBe('replaced-missing')
+      expect(missing.memory.id).not.toBe(everywhere.id)
+      expect(texts()).toEqual(['active:用 pnpm 9'])
+      // Rewritten into what another entry already says, the two become that one.
+      const other = (await memories.remember(id, { text: '先跑测试' })).memory
+      expect(await memories.remember(id, { text: '先跑测试', replaces: missing.memory.id })).toMatchObject({ outcome: 'folded', memory: { id: other.id } })
+      expect(texts()).toEqual(['active:先跑测试'])
+    })
+  })
+
+  describe('whose entries an agent may touch', () => {
+    it('lets it forget and rewrite its own agent\'s entries only', async () => {
+      const planner = profiles.save({ name: 'Planner', agent: 'claude', capability: 'readOnly' })
+      const mine = asReviewer()
+      const theirs = open({ profile: planner })
+      const kept = (await memories.remember(theirs, { text: '规划先列风险' })).memory
+      expect(() => memories.forget(mine, kept.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+      // Another agent's entry reads as one that is gone: a new entry of its own, the other untouched.
+      const written = await memories.remember(mine, { text: '审查先看测试', replaces: kept.id })
+      expect(written).toMatchObject({ outcome: 'replaced-missing', memory: { profileId: reviewer.id } })
+      expect(texts(planner.id)).toEqual(['active:规划先列风险'])
+      memories.forget(theirs, kept.id)
+      expect(texts(planner.id)).toEqual([])
+      expect(() => memories.forget(theirs, kept.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+    })
+
+    it('says which delegation an entry was written in', async () => {
+      const callId = randomUUID()
+      const child = asReviewer({ parentId: open(), callId })
+      expect((await memories.remember(child, { text: '先跑测试' })).memory.source).toEqual({ conversationId: child, callId })
+    })
+  })
+
+  describe('what waits for the user', () => {
+    const status = async (id: string, text: string = randomUUID()) => (await memories.remember(id, { text })).memory.status
+
+    it('is what an agent writes where nobody watches, until the user is back', async () => {
+      const id = asReviewer()
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      expect(await status(id, '无人值守时记的')).toBe('pending')
+      chats.attend(id)
+      expect(await status(id, '用户在场时记的')).toBe('active')
+      // What waits reaches no agent.
+      expect(memories.inUse({ profileId: reviewer.id, project }).map((each) => each.text)).toEqual(['用户在场时记的'])
+    })
+
+    it('is what a delegated agent writes while nobody watches its caller', async () => {
+      const parent = open()
+      const child = asReviewer({ parentId: parent, callId: randomUUID() })
+      expect(await status(child)).toBe('active')
+      chats.markUnattended(parent, 'bypass', 'bypass')
+      expect(await status(child)).toBe('pending')
+    })
+
+    it('is what an agent writes in a conversation opened on an issue, by hand or by itself, or under one', async () => {
+      const investigation = asReviewer({ investigation: { source: ISSUE, title: 'Sort order' } })
+      const automatic = asReviewer({ investigation: { source: ISSUE, title: 'Sort order', automaticId: randomUUID() } })
+      expect(chats.get(automatic).autoInvestigationId).toBe(automatic)
+      const child = asReviewer({ parentId: investigation, callId: randomUUID() })
+      for (const id of [investigation, automatic, child]) expect(await status(id), id).toBe('pending')
+    })
+
+    it('is what an agent writes on a task whose text came from outside, as its squad\'s members do', async () => {
+      const own = tasks.create('Mine')
+      const imported = tasks.create('Imported', { source: ISSUE })
+      outside.add(imported.id)
+      expect(await status(asReviewer({ task: own.id }))).toBe('active')
+      const leader = asReviewer({ task: imported.id })
+      expect(await status(leader)).toBe('pending')
+      const runId = randomUUID()
+      runs.set(runId, { taskId: imported.id, leaderConversationId: leader })
+      const member = asReviewer()
+      conversations.setSquad(member, runId, false)
+      expect(await status(member)).toBe('pending')
+      // A member of a squad on the user's own task, until nobody watches its leader.
+      const ownLeader = asReviewer({ task: own.id })
+      const ownRun = randomUUID()
+      runs.set(ownRun, { taskId: own.id, leaderConversationId: ownLeader })
+      const ownMember = asReviewer()
+      conversations.setSquad(ownMember, ownRun, false)
+      expect(await status(ownMember)).toBe('active')
+      chats.markUnattended(ownLeader, 'acceptEdits', 'acceptEdits')
+      expect(await status(ownMember)).toBe('pending')
+    })
+
+    it('is what an agent writes once it has had the built-in browser before it', async () => {
+      const id = asReviewer()
+      expect(await status(id)).toBe('active')
+      browsed.add(id)
+      expect(await status(id)).toBe('pending')
+    })
+
+    it('is what an agent writes from a memory read before the user cleared it', async () => {
+      const id = asReviewer()
+      await memories.remember(id, { text: '清空前记的' })
+      memories.clear(reviewer.id)
+      expect(texts()).toEqual([])
+      expect(await memories.of(id)).toMatchObject({ epoch: 1 })
+      // As the caller says it read it, or as the note the conversation was given says.
+      expect((await memories.remember(id, { text: '清空前读到的', epoch: 0 })).memory.status).toBe('pending')
+      expect((await memories.remember(id, { text: '清空后读到的', epoch: 1 })).memory.status).toBe('active')
+      memories.freezeNote({ conversationId: id, providerSessionId: 'session-1', epoch: 0, builtAt: 1, note: '' })
+      expect(await status(id, '按旧的说明')).toBe('pending')
+      memories.freezeNote({ conversationId: id, providerSessionId: 'session-2', epoch: 1, builtAt: 2, note: '' })
+      expect(memories.frozenNote(id)).toMatchObject({ providerSessionId: 'session-2', epoch: 1 })
+      expect(await status(id, '按新的说明')).toBe('active')
+      memories.dropNote(id)
+      expect(memories.frozenNote(id)).toBeNull()
+    })
+
+    it('leaves an entry in use as it reads when the write that would replace it waits', async () => {
+      const id = asReviewer()
+      const kept = (await memories.remember(id, { text: '用 pnpm' })).memory
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      const held = await memories.remember(id, { text: '用 npm', replaces: kept.id })
+      expect(held).toMatchObject({ outcome: 'replace-held', memory: { status: 'pending', project } })
+      expect(texts()).toEqual(['active:用 pnpm', 'pending:用 npm'])
+      // One that waits itself is rewritten where it is; the same text as one in use changes nothing.
+      expect(await memories.remember(id, { text: '用 yarn', replaces: held.memory.id })).toMatchObject({ outcome: 'replaced', memory: { id: held.memory.id, status: 'pending' } })
+      expect(await memories.remember(id, { text: '用 pnpm' })).toMatchObject({ outcome: 'folded', memory: { id: kept.id, status: 'active' } })
+      // Written again with the user there, what waited is in use.
+      chats.attend(id)
+      expect(await memories.remember(id, { text: '用 yarn' })).toMatchObject({ outcome: 'folded', memory: { id: held.memory.id, status: 'active' } })
+    })
+
+    it('holds only so many, and takes one into use only where there is room', async () => {
+      const id = asReviewer()
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      for (let index = 0; index < MAX_PENDING_MEMORIES; index++) await memories.remember(id, { text: `${index}${filler('待', MAX_MEMORY_CHARS - 2)}`.slice(0, MAX_MEMORY_CHARS) })
+      await expect(memories.remember(id, { text: '第二十一条' })).rejects.toMatchObject({ reason: 'memory-pending-full' })
+      const waiting = store.list(reviewer.id)
+      for (const each of waiting.slice(0, 7)) expect(memories.accept(each.id).status).toBe('active')
+      expect(() => memories.accept(waiting[7]!.id)).toThrow(expect.objectContaining({ reason: 'memory-full' }))
+      memories.remove(waiting[0]!.id)
+      expect(memories.accept(waiting[7]!.id)).toMatchObject({ status: 'active', origin: 'agent' })
+      // Accepting again changes nothing.
+      expect(memories.accept(waiting[7]!.id).status).toBe('active')
+    })
+  })
+
+  describe('a caller leaving an entry', () => {
+    it('leaves it for an agent it may call, as the caller\'s, in the caller\'s project', async () => {
+      const caller = open()
+      const written = await memories.note(caller, reviewer.id, { text: '审查结论先给结论再给证据' })
+      expect(written).toMatchObject({ outcome: 'saved', memory: { profileId: reviewer.id, origin: 'caller', status: 'active', project, source: { conversationId: caller } } })
+      expect((await memories.note(caller, reviewer.id, { text: '全局适用', scope: 'everywhere' })).memory.project).toBeNull()
+      expect((await memories.note(open({ projects: [] }), reviewer.id, { text: '没有项目的会话' })).memory.project).toBeNull()
+    })
+
+    it('is refused to whoever cannot delegate to that agent', async () => {
+      const planner = profiles.save({ name: 'Planner', agent: 'claude', capability: 'readOnly', callableProfiles: [reviewer.id] })
+      const writer = profiles.save({ name: 'Writer', agent: 'claude', capability: 'readOnly' })
+      const parent = open()
+      const forbidden = [
+        // A delegated agent, a squad member, a routine's run, a group chat's member, a helper.
+        open({ profile: planner, parentId: parent, callId: randomUUID() }), open({ routine: randomUUID() }), open({ discussion: randomUUID() }), open({ helperOf: parent }),
+        // An agent that does not list it, and the agent itself.
+        open({ profile: writer }), asReviewer()
+      ]
+      const member = open()
+      conversations.setSquad(member, randomUUID(), false)
+      for (const id of [...forbidden, member]) {
+        await expect(memories.note(id, reviewer.id, { text: '留一条' }), id).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
+      }
+      // One that lists it may; nobody may for an agent called as it is, which is no saved agent.
+      expect((await memories.note(open({ profile: planner }), reviewer.id, { text: '留一条' })).memory.origin).toBe('caller')
+      await expect(memories.note(parent, randomUUID(), { text: '留一条' })).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
+      expect(texts()).toEqual(['active:留一条'])
+    })
+
+    it('waits for the user as the agent\'s own would, and is refused while the agent\'s memory is off', async () => {
+      const caller = open()
+      chats.markUnattended(caller, 'acceptEdits', 'acceptEdits')
+      expect((await memories.note(caller, reviewer.id, { text: '无人值守时留的' })).memory.status).toBe('pending')
+      const browsing = open()
+      browsed.add(browsing)
+      expect((await memories.note(browsing, reviewer.id, { text: '看过网页后留的' })).memory.status).toBe('pending')
+      expect((await memories.note(open({ investigation: { source: ISSUE, title: 'Sort order' } }), reviewer.id, { text: '排查 issue 时留的' })).memory.status).toBe('pending')
+      memories.configure(reviewer.id, false)
+      await expect(memories.note(open(), reviewer.id, { text: '关着' })).rejects.toMatchObject({ reason: 'memory-off' })
+    })
+  })
+
+  describe('as the user edits it', () => {
+    it('adds the user\'s own entry, in use at once, and tells the clients', async () => {
+      const saved = await memories.save(reviewer.id, '  回复用中文\n', null)
+      expect(saved).toMatchObject({ text: '回复用中文', project: null, origin: 'user', status: 'active', source: null })
+      expect((await memories.save(reviewer.id, '这个项目用 pnpm', project)).project).toBe(project)
+      expect(changed).toEqual([reviewer.id, reviewer.id])
+      expect(memories.list(reviewer.id)).toMatchObject({ enabled: true, memories: [{ id: saved.id }, { text: '这个项目用 pnpm' }] })
+    })
+
+    it('rewrites an entry as the user\'s, puts one that waited to use, and keeps where it came from', async () => {
+      const id = asReviewer()
+      chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
+      const waiting = (await memories.remember(id, { text: '用 npm' })).memory
+      const edited = await memories.save(reviewer.id, '用 pnpm', null, waiting.id)
+      expect(edited).toMatchObject({ id: waiting.id, text: '用 pnpm', project: null, origin: 'user', status: 'active', source: { conversationId: id } })
+      const planner = profiles.save({ name: 'Planner', agent: 'claude', capability: 'readOnly' })
+      await expect(memories.save(planner.id, '别人的', null, waiting.id)).rejects.toMatchObject({ reason: 'memory-not-found' })
+      await expect(memories.save(reviewer.id, '没有的', null, 'abcd1234')).rejects.toMatchObject({ reason: 'memory-not-found' })
+    })
+
+    it('removes one entry, or all of them, and says when the agent or the entry is not there', async () => {
+      const first = await memories.save(reviewer.id, '回复用中文', null)
+      await memories.save(reviewer.id, '用 pnpm', project)
+      changed = []
+      memories.remove(first.id)
+      expect(texts()).toEqual(['active:用 pnpm'])
+      expect(() => memories.remove(first.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+      expect(() => memories.accept(first.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+      memories.clear(reviewer.id)
+      expect(memories.list(reviewer.id)).toEqual({ memories: [], enabled: true })
+      expect(changed).toEqual([reviewer.id, reviewer.id])
+      const unknown = randomUUID()
+      expect(() => memories.list(unknown)).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      expect(() => memories.clear(unknown)).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      expect(() => memories.configure(unknown, false)).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      await expect(memories.save(unknown, 'x', null)).rejects.toMatchObject({ reason: 'profile-not-found' })
+    })
+  })
+})

@@ -92,6 +92,9 @@ export class AgentProfileService {
   setWorkspaces(workspaces: DelegationWorkspaces): void { this.workspaces = workspaces }
   setGitLock(lock: GitLock): void { this.gitLock = lock }
   list(): AgentProfile[] { return this.store.list() }
+  // The profile as saved, archived or not; null for an id nothing was saved under: what a direct
+  // call runs as has an id too, made up for that call.
+  saved(id: string): AgentProfile | null { return this.store.find(id) }
   get(id: string): AgentProfile {
     const profile = this.store.get(id)
     if (profile.archivedAt !== null) throw new Rejection('profile-archived', '智能体已归档')

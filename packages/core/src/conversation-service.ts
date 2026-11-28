@@ -2275,6 +2275,11 @@ export class ConversationService {
     this.unattended.set(id, { mode, permission })
   }
 
+  // Whether nobody watches the run it is in now: what its agent decides there, the user has not seen.
+  isUnattended(id: string): boolean {
+    return this.unattended.has(id) || Boolean(this.automaticInvestigation?.unattended?.(id))
+  }
+
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.
   async unattendedStartMode(agent: AgentKind, mode: UnattendedMode, model?: string | null, providerId?: string): Promise<ChatPermissionMode> {
     if (mode === 'bypass') return 'bypass'

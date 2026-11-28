@@ -1,6 +1,10 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as changes from './git-changes'
-import { gitWorktreeFields } from './git-workspaces'
+import { gitWorktreeFields, mainCheckout } from './git-workspaces'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -35,5 +39,31 @@ describe('Git worktree record formats', () => {
     const run = vi.spyOn(changes, 'git').mockResolvedValueOnce('unexpected version output\n')
     await expect(gitWorktreeFields('/home/me/repo')).rejects.toThrow('Unrecognized Git version: unexpected version output')
     expect(run).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a repository\'s main checkout', () => {
+  const dirs: string[] = []
+  afterEach(() => dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })))
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
+
+  it('is found from the checkout itself, a folder in it and every worktree of it, and is nothing outside git', async () => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-main-checkout-')))
+    dirs.push(root)
+    const repo = path.join(root, 'repo with spaces')
+    git(root, 'init', '-q', '-b', 'main', repo)
+    mkdirSync(path.join(repo, 'packages', 'core'), { recursive: true })
+    writeFileSync(path.join(repo, 'packages', 'core', 'a.txt'), 'a')
+    git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', 'a')
+    const worktree = path.join(root, 'worktrees', 'feature')
+    git(repo, 'worktree', 'add', '-q', '-b', 'feature', worktree)
+    const plain = path.join(root, 'notes')
+    mkdirSync(plain)
+    expect(await mainCheckout(repo)).toBe(repo)
+    expect(await mainCheckout(path.join(repo, 'packages', 'core'))).toBe(repo)
+    expect(await mainCheckout(worktree)).toBe(repo)
+    expect(await mainCheckout(path.join(worktree, 'packages', 'core'))).toBe(repo)
+    expect(await mainCheckout(plain)).toBeNull()
+    expect(await mainCheckout(path.join(root, 'gone'))).toBeNull()
   })
 })

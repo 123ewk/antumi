@@ -90,6 +90,10 @@ export class SquadService {
     })
   }
   runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId) }
+  // The run a member's conversation names (Conversation.squadRunId); null once it is gone.
+  runOf(id: string): SquadRun | null {
+    try { return this.store.run(id) } catch { return null }
+  }
   private latest(taskId: string): SquadRun | null { return this.store.runs(taskId)[0] ?? null }
   busy(taskId: string): boolean { const run = this.latest(taskId); return Boolean(run && (run.state === 'running' || run.works.some(squadWorkActive))) }
   awaiting(taskId: string): boolean {

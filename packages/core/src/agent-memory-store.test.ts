@@ -1,0 +1,81 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { AgentMemoryStore } from './agent-memory-store'
+import { TaskStore } from './task-store'
+
+const PROFILE = '11111111-1111-4111-8111-111111111111'
+const OTHER = '22222222-2222-4222-8222-222222222222'
+const CONVERSATION = '33333333-3333-4333-8333-333333333333'
+
+describe('AgentMemoryStore', () => {
+  let root: string
+  let tasks: TaskStore
+  let clock: number
+  let store: AgentMemoryStore
+  const entry = (text: string, profileId = PROFILE) => store.add({ profileId, project: null, text, origin: 'agent', status: 'active', source: null })
+
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'antumi-memory-store-'))
+    const database = path.join(root, 'antumi.db')
+    tasks = new TaskStore(database)
+    clock = 1000
+    store = new AgentMemoryStore(database, () => clock)
+  })
+
+  afterEach(() => {
+    store.close()
+    tasks.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('keeps each agent\'s entries apart, oldest first, under ids short enough to quote', () => {
+    const first = entry('先跑测试')
+    clock = 2000
+    const second = store.add({ profileId: PROFILE, project: '/code/app', text: '用 pnpm', origin: 'caller', status: 'pending', source: { conversationId: CONVERSATION, callId: 'call-1' } })
+    entry('别人的', OTHER)
+    expect(first.id).toMatch(/^[0-9a-f]{8}$/)
+    expect(store.list(PROFILE)).toEqual([
+      { id: first.id, profileId: PROFILE, project: null, text: '先跑测试', origin: 'agent', status: 'active', source: null, createdAt: 1000, updatedAt: 1000 },
+      { id: second.id, profileId: PROFILE, project: '/code/app', text: '用 pnpm', origin: 'caller', status: 'pending', source: { conversationId: CONVERSATION, callId: 'call-1' }, createdAt: 2000, updatedAt: 2000 }
+    ])
+    expect(store.list(OTHER).map((each) => each.text)).toEqual(['别人的'])
+  })
+
+  it('rewrites an entry in place, and says when one is gone', () => {
+    const first = entry('先跑测试')
+    clock = 3000
+    expect(store.update(first.id, { text: '先跑 pnpm test', status: 'pending', origin: 'user' }))
+      .toMatchObject({ id: first.id, text: '先跑 pnpm test', status: 'pending', origin: 'user', project: null, createdAt: 1000, updatedAt: 3000 })
+    store.remove(first.id)
+    expect(store.find(first.id)).toBeNull()
+    expect(() => store.get(first.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+    expect(() => store.update(first.id, { text: 'x' })).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
+  })
+
+  it('is on, at epoch 0, for an agent nothing was ever set for, and keeps the switch and the epoch apart', () => {
+    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 0 })
+    store.setEnabled(PROFILE, false)
+    expect(store.settings(PROFILE)).toEqual({ enabled: false, epoch: 0 })
+    entry('先跑测试')
+    entry('别人的', OTHER)
+    expect(store.clear(PROFILE)).toEqual({ enabled: false, epoch: 1 })
+    expect(store.clear(PROFILE)).toEqual({ enabled: false, epoch: 2 })
+    store.setEnabled(PROFILE, true)
+    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 2 })
+    expect(store.list(PROFILE)).toEqual([])
+    // Clearing one agent's memory is no other's business.
+    expect(store.list(OTHER)).toHaveLength(1)
+    expect(store.clear(OTHER)).toEqual({ enabled: true, epoch: 1 })
+  })
+
+  it('keeps the note a conversation was last given, one per conversation, until the conversation goes', () => {
+    expect(store.note(CONVERSATION)).toBeNull()
+    store.saveNote({ conversationId: CONVERSATION, providerSessionId: null, epoch: 0, builtAt: 1000, note: '<agent_memory>…' })
+    store.saveNote({ conversationId: CONVERSATION, providerSessionId: 'session-2', epoch: 1, builtAt: 2000, note: '<agent_memory>new' })
+    expect(store.note(CONVERSATION)).toEqual({ conversationId: CONVERSATION, providerSessionId: 'session-2', epoch: 1, builtAt: 2000, note: '<agent_memory>new' })
+    store.dropNote(CONVERSATION)
+    expect(store.note(CONVERSATION)).toBeNull()
+  })
+})

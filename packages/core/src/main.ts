@@ -21,6 +21,8 @@ import { ChannelTaskReports } from './channel-task-reports'
 import { ChannelTaskCards, reworkMessage } from './channel-task-cards'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentProfileService, readyAgents } from './agent-profile-service'
+import { AgentMemoryStore } from './agent-memory-store'
+import { AgentMemoryService } from './agent-memory-service'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
@@ -179,6 +181,7 @@ const wire = new WireLog(paths.sessions, (conversationId, stageId, entries) =>
 
 // Each conversation's to-dos; they go with it.
 const todos = new TodoStore(paths.database, (conversationId, groups) => server?.broadcast('todos.changed', { conversationId, groups }))
+const memoryStore = new AgentMemoryStore(paths.database)
 
 // Built before the task service, which runs its chat tasks in it; each hands the other its events.
 const conversations = new ConversationService(
@@ -227,6 +230,7 @@ const conversations = new ConversationService(
       schedules.conversationDeleted(event.id)
       sources.tasksChanged()
       todos.drop(event.id)
+      memoryStore.dropNote(event.id)
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
@@ -635,6 +639,20 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
   ready: () => readyAgents(environment.current(), modelProviders.list(), chatSettings.current().disabledAgents),
   disabled: () => chatSettings.current().disabledAgents,
   usage: () => standingUsage.list()
+})
+// What each saved agent remembers. A write waits for the user where nobody watched, the work came
+// from outside, or the agent had the web before it: a tab it holds now, or a page it opened that is
+// still in the history.
+const memories = new AgentMemoryService(memoryStore, {
+  chats: conversations,
+  profiles,
+  taskFromOutside: (taskId) => {
+    const task = store.get(taskId)
+    return Boolean(task?.source || task?.channelSource)
+  },
+  squadRun: (id) => squads.runOf(id),
+  browsed: (id) => browser.tabsOf(id).length > 0 || browserHistory.openedBy(id),
+  changed: (profileId) => server?.broadcast('agentMemories.changed', { profileId })
 })
 service.setSquads(squads)
 conversations.setSquadGuard((conversation, byUser) => { squads.guardMember(conversation); return profiles.guard(conversation, byUser) })
@@ -1087,7 +1105,7 @@ server = await startRpcServer({
     uploads: new AttachmentUploads(attachments),
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
-    { store: pullRequestStore, changed: (taskId, links) => server?.broadcast('pullRequests.changed', { taskId, links }), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat)
+    { store: pullRequestStore, changed: (taskId, links) => server?.broadcast('pullRequests.changed', { taskId, links }), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 mobile.seed(conversations.list(true, true, true))
@@ -1178,6 +1196,7 @@ async function shutdown(): Promise<void> {
   pullRequestStore.close()
   bookmarks.close()
   browserHistory.close()
+  memoryStore.close()
   browserSites.close()
   mobileStore.close()
   channelStore.close()

@@ -2,7 +2,7 @@ import { access } from 'node:fs/promises'
 import path from 'node:path'
 import { gte } from 'semver'
 import type { GitWorkspace } from '@antumi/protocol'
-import { git } from './git-changes'
+import { git, gitOrNull } from './git-changes'
 import { execFileAsync } from './hidden-exec'
 
 const WORKTREE_NUL_VERSION = '2.36.0'
@@ -20,6 +20,17 @@ export async function gitWorktreeFields(directory: string): Promise<string[]> {
 // Git for Windows prints forward slashes; use the same path representation as the filesystem.
 export function worktreeFieldPath(field: string): string | null {
   return field.startsWith('worktree ') && field.length > 9 ? path.normalize(field.slice(9)) : null
+}
+
+// The repository's main checkout, which git lists first: the one place every worktree of it leads
+// back to, so what is kept per project is found from any of them. null outside a repository.
+export async function mainCheckout(directory: string): Promise<string | null> {
+  if (!await gitOrNull(directory, ['rev-parse', '--git-dir'])) return null
+  for (const field of await gitWorktreeFields(directory)) {
+    const worktree = worktreeFieldPath(field)
+    if (worktree !== null) return worktree
+  }
+  return null
 }
 
 export async function removeGitWorktree(checkout: string): Promise<void> {

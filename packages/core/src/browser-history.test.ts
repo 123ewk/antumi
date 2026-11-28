@@ -86,6 +86,15 @@ describe('BrowserHistoryStore', () => {
     expect(store.search('', false, 10).map((entry) => entry.url)).toEqual(['https://lent.test/', 'https://mine.test/'])
   })
 
+  it('says whether a conversation\'s agent took a tab anywhere', () => {
+    const other = '7a2d3b5f-2c3d-4e4f-9a0b-1c2d3e4f5a6b'
+    store.record(CONVERSATION, [tab('agent', 'https://agent.test/', '', { agentActing: true })])
+    // The user driving a conversation's tab is the user's own visit.
+    store.record(other, [tab('mine', 'https://mine.test/', '', { userDriving: true })])
+    expect(store.openedBy(CONVERSATION)).toBe(true)
+    expect(store.openedBy(other)).toBe(false)
+  })
+
   it('keeps one row per address and opener, web pages only, and nothing past its days', () => {
     store.record(CONVERSATION, [tab('agent', 'https://same.test/', 'Agent', { agentActing: true })])
     store.record(null, [tab('mine', 'https://same.test/', 'Mine'), tab('file', 'file:///tmp/page.html')])

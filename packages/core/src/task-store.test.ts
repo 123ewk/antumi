@@ -8,6 +8,7 @@ import { applyLegacyMigrations } from './legacy-database'
 import { ProjectRegistry } from './project-registry'
 import { ConversationStore } from './conversation-store'
 import { AgentRunStore } from './agent-run-store'
+import { AgentMemoryStore } from './agent-memory-store'
 
 describe('TaskStore migrations', () => {
   let dir: string
@@ -301,6 +302,28 @@ describe('TaskStore migrations', () => {
     expect(runs.list()).toEqual([])
     runs.close()
     tasks.close()
+  })
+
+  it('gives the agents saved before memory was kept an empty one, on, and leaves them as they were', () => {
+    const raw = new DatabaseSync(file)
+    const upgrade = MIGRATIONS.findIndex((sql) => sql.includes('CREATE TABLE agent_memories'))
+    expect(upgrade).toBe(MIGRATIONS.length - 1)
+    applyLegacyMigrations(raw, MIGRATIONS.slice(0, upgrade))
+    const id = '11111111-1111-4111-8111-111111111111'
+    const profile = JSON.stringify({ id, name: 'Reviewer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    raw.prepare('INSERT INTO agent_profiles (id, data) VALUES (?, ?)').run(id, profile)
+    raw.close()
+
+    new TaskStore(file).close()
+    const schema = new DatabaseSync(file)
+    expect(Number(schema.prepare('PRAGMA user_version').get()?.user_version)).toBe(MIGRATIONS.length)
+    expect(schema.prepare('SELECT data FROM agent_profiles').all().map((row) => row.data)).toEqual([profile])
+    schema.close()
+    const memories = new AgentMemoryStore(file)
+    expect(memories.list(id)).toEqual([])
+    expect(memories.settings(id)).toEqual({ enabled: true, epoch: 0 })
+    expect(memories.note('22222222-2222-4222-8222-222222222222')).toBeNull()
+    memories.close()
   })
 
   it('gives runs and conversations their routine columns, empty on what was there before, and keeps one run per occurrence', () => {
