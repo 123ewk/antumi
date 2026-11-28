@@ -1,0 +1,94 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, expect, it, vi } from 'vitest'
+import type { StateCreator } from 'zustand'
+import { AgentMemory, AgentProfile, Conversation, createRpcClient, type RpcConnection } from '@antumi/protocol'
+import { useCore } from '../core-store'
+import { AgentMemories } from './AgentMemories'
+
+vi.mock('zustand', async (original) => {
+  const zustand = await original<typeof import('zustand')>()
+  return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
+    const store = zustand.create(initializer)
+    return Object.assign((selector: (state: T) => unknown) => selector(store.getState()), store)
+  } }
+})
+
+const profile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: '代码审查', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+const source = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: '审查订单改动', titleLocked: false, agent: 'claude', workspacePath: '/work/shop-web', projectPaths: ['/work/shop-web'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
+const GONE = '33333333-3333-4333-8333-333333333333'
+const memory = (id: string, fields: Partial<AgentMemory> = {}): AgentMemory =>
+  AgentMemory.parse({ id, profileId: profile.id, project: null, text: `条目 ${id}`, origin: 'agent', status: 'active', source: null, createdAt: 1, updatedAt: 1, ...fields })
+const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['agent-memory'], close() {}, closed: new Promise(() => {}) }
+const render = () => renderToStaticMarkup(createElement(AgentMemories, { profile }))
+const show = (memories: AgentMemory[], enabled = true) => useCore.setState({ agentMemories: { [profile.id]: { memories, enabled } } })
+
+beforeEach(() => {
+  useCore.setState(useCore.getInitialState(), true)
+  useCore.setState({ rpc, conversations: { [source.id]: source } })
+})
+
+it('waits for core before offering anything, then says how entries get here', () => {
+  const loading = render()
+  expect(loading).toContain('正在读取')
+  expect(loading).toContain('role="switch"')
+  expect(loading).not.toContain('添加记忆')
+  show([])
+  const empty = render()
+  expect(empty).toContain('还没有记忆')
+  expect(empty).toContain('添加记忆')
+  expect(empty).not.toContain('清空')
+  expect(empty).toMatch(/role="switch"[^>]*checked/)
+})
+
+it('puts what waits for the user first, each to accept or delete, never to rewrite', () => {
+  show([memory('kept'), memory('held', { status: 'pending', project: '/work/shop-web', source: { conversationId: source.id } })])
+  const html = render()
+  expect(html.indexOf('待确认')).toBeLessThan(html.indexOf('通用</h4>'))
+  expect(html).toContain('接受前不会被使用')
+  expect(html.match(/>接受</g)).toHaveLength(1)
+  // Where a waiting entry would apply is said on it: it is in no group yet.
+  expect(html).toContain('<span title="/work/shop-web">shop-web</span>')
+  expect(html).toContain('data-memory-remove="held"')
+  expect(html).not.toContain('data-memory-edit="held"')
+  expect(html).toContain('data-memory-edit="kept"')
+})
+
+it('groups what is in use by where it applies, each with how much of its limit is taken', () => {
+  show([
+    memory('a', { text: 'x'.repeat(40), origin: 'user' }),
+    memory('b', { project: '/work/shop-web', text: 'y'.repeat(2_800), origin: 'caller' }),
+    memory('c', { status: 'pending', text: 'z'.repeat(300) })
+  ])
+  const html = render()
+  expect(html).toContain('40 / 2,000 字')
+  expect(html).toContain('<h4 title="/work/shop-web">shop-web</h4>')
+  expect(html).toContain('2,800 / 3,000 字，快满了')
+  // Who wrote each.
+  expect(html).toContain('<span>你</span>')
+  expect(html).toContain('<span>主会话</span>')
+  expect(html).toContain('<span>智能体</span>')
+  expect(html).toContain('清空')
+})
+
+it('opens the conversation an entry came from, and only names one that is gone', () => {
+  show([memory('here', { source: { conversationId: source.id } }), memory('gone', { source: { conversationId: GONE } }), memory('typed', { origin: 'user' })])
+  const html = render()
+  expect(html.match(/来源会话<\/button>/g)).toHaveLength(2)
+  expect(html).toContain('title="审查订单改动"')
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="来源会话已删除"/)
+})
+
+it('keeps the entries of a memory that is off, and says they are not in use', () => {
+  show([memory('a')], false)
+  const html = render()
+  expect(html).toContain('记忆已关闭')
+  expect(html).toContain('条目 a')
+  expect(html).not.toMatch(/role="switch"[^>]*checked/)
+})
+
+it('shows nothing of it on a core that keeps no memory', () => {
+  useCore.setState({ rpc: { ...rpc, features: [] } })
+  show([memory('a')])
+  expect(render()).not.toContain('条目 a')
+})

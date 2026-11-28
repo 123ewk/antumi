@@ -12,6 +12,13 @@ it('keeps the source plugin explanation when settings are refused', () => {
   expect(reasonText('source-auth-failed', 'token secret detail')).not.toContain('secret')
 })
 
+it('says a refused memory entry in the user\'s words, with core\'s limits', () => {
+  const forAgent = '已有 20 条记忆在等用户确认，先不要再记，等用户处理后再保存'
+  expect(reasonText('memory-too-long', forAgent)).toBe('一条记忆最多 400 字。写成一句话，或拆成几条。')
+  expect(reasonText('memory-pending-full', forAgent)).toBe('已有 20 条记忆待确认，先处理它们。')
+  expect(['memory-full', 'memory-secret', 'memory-off', 'memory-not-found', 'memory-forget-held'].map((reason) => reasonText(reason, forAgent))).not.toContain(forAgent)
+})
+
 describe('messageTime', () => {
   const now = new Date(2026, 9, 3, 10, 30).getTime()
 

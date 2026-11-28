@@ -1,5 +1,5 @@
 import { getLocale, localized, t } from './i18n'
-import { agentDescriptor, type AgentKind, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
 
 export const STATUS_LABEL: Record<TaskStatus, string> = localized(() => ({
   pending: t('labels.pending'),
@@ -20,6 +20,13 @@ export const STATUS_HINT: Record<TaskStatus, string> = localized(() => ({
 export function agentLabel(kind: AgentKind): string {
   return agentDescriptor(kind).label
 }
+
+// Who wrote an entry of an agent's memory: the agent, the user, or the conversation that called it.
+export const MEMORY_ORIGIN_LABEL: Record<MemoryOrigin, string> = localized(() => ({
+  agent: t('labels.memoryOriginAgent'),
+  user: t('labels.memoryOriginUser'),
+  caller: t('labels.memoryOriginCaller')
+}))
 
 const SOURCE_FAILURE_TEXT: Record<SourceFailure, string> = localized(() => ({
   'not-configured': t('labels.notConfiguredOrNotSignedIn'),
@@ -301,7 +308,15 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'usage-limit-retry-failed': t('labels.retryCouldNotResume'),
   'invalid-proxy-url': t('labels.invalidProxyUrl'),
   'unsupported-protocol': t('labels.unsupportedProxyProtocol'),
-  'agent-proxy-unavailable': t('labels.agentProxyUnavailable')
+  'agent-proxy-unavailable': t('labels.agentProxyUnavailable'),
+  // An agent's memory: core's own words are written for the agent that hit the limit.
+  'memory-full': t('labels.memoryFull'),
+  'memory-pending-full': t('labels.memoryPendingFull', { count: MAX_PENDING_MEMORIES }),
+  'memory-too-long': t('labels.memoryTooLong', { count: MAX_MEMORY_CHARS }),
+  'memory-secret': t('labels.memorySecret'),
+  'memory-off': t('labels.memoryOff'),
+  'memory-not-found': t('labels.memoryNotFound'),
+  'memory-forget-held': t('labels.memoryForgetHeld')
 }))
 
 // Reasons whose message says what went wrong in the agent's own words, kept after the summary.

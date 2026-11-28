@@ -9,8 +9,10 @@ import { StopBackground } from '../background-work'
 const opened = vi.hoisted(() => new Set<string>())
 vi.mock('../appearance', () => ({ isDarkTheme: () => false, onThemeChange: () => () => {} }))
 vi.mock('../chat-disclosure', async (original) => ({ ...await original<typeof import('../chat-disclosure')>(), useDisclosure: (key: string) => [opened.has(key), () => {}] }))
-vi.mock('../core-store', () => ({ showTerminal: vi.fn() }))
-beforeEach(() => opened.clear())
+// The saved agents the store names, by id.
+const agents = vi.hoisted(() => new Map<string, { name: string }>())
+vi.mock('../core-store', () => ({ showTerminal: vi.fn(), useCore: <T>(select: (state: { agentProfiles: Record<string, { name: string }> }) => T) => select({ agentProfiles: Object.fromEntries(agents) }) }))
+beforeEach(() => { opened.clear(); agents.clear() })
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const tool = (id: string, changes: Partial<ToolItem> = {}): ToolItem => ({
@@ -53,6 +55,42 @@ describe('Antumi MCP cards', () => {
     expect(html).toContain('搜索技能 1 次')
     expect(html).toContain('title="design"')
     expect(html).not.toContain('raw driver title')
+  })
+})
+
+describe('memory calls', () => {
+  const memory = (id: string, name: string, input: unknown, status: ToolItem['status'] = 'done') =>
+    tool(id, { name, title: 'driver title', input: JSON.stringify(input), status, execution: undefined })
+
+  it('reads what an agent kept or dropped in words, with the entry itself in view', () => {
+    const kept = run([memory('kept', 'mcp__antumi__memory_save', { text: '提交信息用英文', scope: 'everywhere' })])
+    expect(kept).toContain('记住了')
+    expect(kept).toContain('title="提交信息用英文"')
+    expect(kept).toContain('data-kind="memory"')
+    // Prose, not a command: not set in the code face.
+    expect(kept).not.toContain('chat-tool-title mono')
+    expect(kept).not.toContain('driver title')
+    const dropped = run([memory('dropped', 'antumi.memory_forget', { id: 'k3f9' })])
+    expect(dropped).toContain('忘掉了')
+    expect(dropped).toContain('title="k3f9"')
+  })
+
+  it('does not say an entry was kept while the call runs or after core refused it', () => {
+    const refused = run([memory('full', 'antumi.memory_save', { text: '放不下的一条' }, 'failed')])
+    expect(refused).toContain('没记住')
+    expect(refused).toContain('data-status="failed"')
+    expect(refused).not.toContain('记住了')
+    expect(run([memory('going', 'antumi.memory_save', { text: '正在存' }, 'running')])).toContain('存入记忆')
+  })
+
+  it('names the agent a caller left an entry with, while that agent is still one of the user\'s', () => {
+    const note = memory('note', 'mcp__antumi__antumi_agent_remember', { profileId: 'profile-1', text: '审阅时先看测试' })
+    expect(run([note])).toContain('给智能体留了一条记忆')
+    agents.set('profile-1', { name: '审查员' })
+    const named = run([note])
+    expect(named).toContain('给 审查员 留了一条记忆')
+    expect(named).toContain('title="审阅时先看测试"')
+    expect(run([{ ...note, status: 'failed' }])).toContain('没留下记忆')
   })
 })
 

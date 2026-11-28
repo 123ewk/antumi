@@ -327,6 +327,21 @@ describe('chatBlocks', () => {
       .toEqual(['u', { fold: ['tools:a+todo'] }, 'noted', 'end'])
   })
 
+  it('keeps an answer, and what the agent then kept in Antumi\'s memory for it, in view', () => {
+    expect(shape(blocksOf([user('u'), tool('a', 'Bash'), reply('summary'), tool('kept', 'mcp__antumi__memory_save'), reply('noted'), turn('end')])))
+      .toEqual(['u', { fold: ['tools:a'] }, 'summary', 'tools:kept', 'noted', 'end'])
+    // With a to-do noted beside it, under Codex's names. One kept on the way to the answer, as an
+    // agent told to remember does, is not tucked away with the work either.
+    expect(shape(blocksOf([user('u'), tool('a', 'Bash'), reply('answer'), tool('todo', 'antumi.user_todo_add'), tool('dropped', 'antumi.memory_forget'), turn('end')])))
+      .toEqual(['u', { fold: ['tools:a'] }, 'answer', 'tools:todo', 'tools:dropped', 'end'])
+    expect(shape(blocksOf([user('u'), tool('kept', 'antumi.memory_save'), tool('a', 'Bash'), reply('answer'), turn('end')])))
+      .toEqual(['u', { fold: ['tools:a'] }, 'tools:kept', 'answer', 'end'])
+    expect(shape(blocksOf([user('u'), tool('kept', 'antumi.memory_save'), reply('answer'), turn('end')]))).toEqual(['u', 'tools:kept', 'answer', 'end'])
+    // Each entry is a line of its own, never a count of calls; so is one left with an agent it calls.
+    expect(shape(blocksOf([user('u'), reply('answer'), tool('one', 'antumi.memory_save'), tool('two', 'antumi.memory_save'), tool('note', 'mcp__antumi__antumi_agent_remember'), turn('end')])))
+      .toEqual(['u', 'answer', 'tools:one', 'tools:two', 'tools:note', 'end'])
+  })
+
   it('keeps an answer in view when the agent saves to its memory after it', () => {
     const memory = (id: string, path: string) => tool(id, 'Edit', [{ path, change: 'update', patch: '+x' }])
     const saved = memory('m', '/Users/me/.claude/projects/-Users-me-app/memory/MEMORY.md')

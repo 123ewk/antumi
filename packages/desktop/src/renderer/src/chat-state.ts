@@ -6,6 +6,7 @@ import { diffCounts, isSubagent } from './chat-tools'
 import { isBackgroundCommand, keepsInView } from './background-work'
 import { browserOperation } from './browser-activity'
 import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutBranchSwitchNote, withoutDelegationWritingNote, type AgentCall, type SquadCall, type AgentKind, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
+import { isMemoryTool } from './memory-tool-presentation'
 
 // A conversation's chat items as this window holds them, in the order core first saw them;
 // `before` pages further back, null when nothing older is left.
@@ -330,11 +331,13 @@ function deliverable(block: ChatBlock): boolean {
 }
 
 // What a finished turn tucks away: the work on the way to its answer. What it made for the user,
-// what the user was asked, a plan, anything that went wrong, and a command still out in the
-// background (or stopped there by its time limit) stay in view.
+// what the user was asked, a plan, anything that went wrong, a command still out in the
+// background (or stopped there by its time limit), and what the agent kept in or dropped from the
+// memory Antumi holds stay in view: an agent told to remember something does so before it answers,
+// and that it did is what the user looks for.
 function foldable(block: ChatBlock): boolean {
   if (deliverable(block)) return false
-  if (block.kind === 'tools' && block.tools.every(keepsInView)) return false
+  if (block.kind === 'tools' && block.tools.every((tool) => keepsInView(tool) || isMemoryTool(tool.name))) return false
   const item = itemOf(block)
   if (!item) return block.kind !== 'entry'
   switch (item.kind) {
@@ -361,11 +364,12 @@ function turnReply(shown: readonly ChatBlock[], turn: TurnItem): TurnReply | nul
     : null
 }
 
-// Noting the user's to-dos, which agents are asked to do once they have listed them: work after
-// the answer that does not end it.
-function notesTodos(block: ChatBlock | undefined): boolean {
+// Noting the user's to-dos, which agents are asked to do once they have listed them, or keeping
+// something in the memory Antumi holds for a saved agent (its own, or one it may call): work after
+// the answer that does not end it, and that the user should see was done.
+function keepsNote(block: ChatBlock | undefined): boolean {
   const tools = block ? toolsOf(block) : []
-  return block?.kind !== 'fold' && tools.length > 0 && tools.every((tool) => todoToolKind(tool.name) !== null)
+  return block?.kind !== 'fold' && tools.length > 0 && tools.every((tool) => todoToolKind(tool.name) !== null || isMemoryTool(tool.name))
 }
 
 // Saving to the agent's own memory once it has answered: work after the answer that does not end
@@ -382,7 +386,7 @@ function foldTurn(body: ChatBlock[], turn: TurnItem, end: ChatBlock, agent: Agen
   const isReply = (block: ChatBlock | undefined) => block !== undefined && itemOf(block)?.kind === 'assistant'
   const remembers = (block: ChatBlock | undefined) => savesMemory(block, agent)
   let answer = body.length
-  while (answer > 0 && (isReply(body[answer - 1]) || notesTodos(body[answer - 1]) || remembers(body[answer - 1]))) answer--
+  while (answer > 0 && (isReply(body[answer - 1]) || keepsNote(body[answer - 1]) || remembers(body[answer - 1]))) answer--
   while (answer < body.length && !isReply(body[answer])) answer++
   const work = body.slice(0, answer)
   const after = body.slice(answer)
@@ -445,8 +449,10 @@ export function chatBlocks(entries: readonly TimelineEntry[], { foldTurns = true
     const edit = entry.kind === 'item' && entry.item.kind === 'tool' ? entry.item : null
     const file = edit ? editedFile(edit) : null
     const previous = last ? itemOf(last) : null
-    // A command left in the background is a line of its own, to be found while it runs.
-    if (tool && last?.kind === 'tools' && !isBackgroundCommand(tool) && !last.tools.some(isBackgroundCommand)) last.tools.push(tool)
+    // A command left in the background is a line of its own, to be found while it runs. So is what
+    // an agent kept in its memory or dropped from it: its words are the news, which a count hides.
+    const alone = (each: ToolItem) => isBackgroundCommand(each) || isMemoryTool(each.name)
+    if (tool && last?.kind === 'tools' && !alone(tool) && !last.tools.some(alone)) last.tools.push(tool)
     else if (tool) runs.push({ kind: 'tools', key: `tools:${entryKey(entry)}`, tools: [tool] })
     else if (subagent && last?.kind === 'agents') last.tools.push(subagent)
     else if (subagent) runs.push({ kind: 'agents', key: `agents:${entryKey(entry)}`, tools: [subagent] })

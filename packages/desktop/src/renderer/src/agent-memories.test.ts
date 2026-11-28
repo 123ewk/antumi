@@ -1,0 +1,132 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
+import { memoryGroups, memoryNearlyFull, memoryProjectName, memoryScopes, saveAgentMemory } from './agent-memories'
+import { changeAgentMemories, loadAgentMemories, useCore, watchAgentMemories } from './core-store'
+
+const PROFILE = '44444444-4444-4444-8444-444444444444'
+const memory = (id: string, fields: Partial<AgentMemory> = {}): AgentMemory =>
+  AgentMemory.parse({ id, profileId: PROFILE, project: null, text: id, origin: 'agent', status: 'active', source: null, createdAt: 1, updatedAt: 1, ...fields })
+
+function connection() {
+  const sent: Array<ReturnType<typeof RpcRequest.parse>> = []
+  const client = createRpcClient((frame) => sent.push(RpcRequest.parse(JSON.parse(frame))))
+  const rpc: RpcConnection = { ...client, features: ['agent-memory'], close() {}, closed: new Promise(() => {}) }
+  return {
+    rpc, sent,
+    reply: (index: number, result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[index]?.id, result })),
+    refuse: (index: number, reason: string, message: string) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[index]?.id, error: { code: -32000, message, data: { reason } } }))
+  }
+}
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+beforeEach(() => useCore.setState(useCore.getInitialState(), true))
+
+describe('an agent\'s memory, grouped', () => {
+  const all = [
+    memory('a', { text: 'x'.repeat(40) }),
+    memory('b', { project: '/work/shop-web', text: 'y'.repeat(100) }),
+    memory('c', { status: 'pending', text: 'z'.repeat(500) }),
+    memory('d', { project: '/work/billing-api', status: 'pending' }),
+    memory('e', { project: '/work/shop-web', text: 'y'.repeat(30) })
+  ]
+
+  it('groups what is in use by where it applies, everywhere first, with core\'s own limits', () => {
+    expect(memoryGroups(all).map((group) => [group.project, group.memories.map((each) => each.id), group.used, group.capacity])).toEqual([
+      [null, ['a'], 40, MAX_EVERYWHERE_MEMORY_CHARS],
+      ['/work/shop-web', ['b', 'e'], 130, MAX_PROJECT_MEMORY_CHARS]
+    ])
+    expect(memoryGroups([memory('b', { project: '/work/shop-web' })]).map((group) => group.project)).toEqual(['/work/shop-web'])
+    expect(memoryGroups([])).toEqual([])
+  })
+
+  it('offers a new entry everywhere or a project already remembered, waiting ones included', () => {
+    expect(memoryScopes(all)).toEqual([null, '/work/shop-web', '/work/billing-api'])
+    expect(memoryScopes([])).toEqual([null])
+  })
+
+  it('names a project by its folder and says when a scope is nearly full', () => {
+    expect(['/work/shop-web', 'C:\\work\\shop-web\\', 'shop-web'].map(memoryProjectName)).toEqual(['shop-web', 'shop-web', 'shop-web'])
+    expect(memoryNearlyFull({ used: 2_699, capacity: 3_000 })).toBe(false)
+    expect(memoryNearlyFull({ used: 2_700, capacity: 3_000 })).toBe(true)
+  })
+})
+
+describe('an agent\'s memory, in the store', () => {
+  it('lists once per connection however many show it, and again on demand', async () => {
+    const { rpc, sent, reply } = connection()
+    watchAgentMemories(rpc, PROFILE)
+    watchAgentMemories(rpc, PROFILE)
+    expect(sent.map((each) => [each.method, each.params])).toEqual([['agentMemories.list', { profileId: PROFILE }]])
+    reply(0, { memories: [memory('a')], enabled: true })
+    await settle()
+    expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: true, memories: [{ id: 'a' }] })
+    watchAgentMemories(rpc, PROFILE)
+    expect(sent).toHaveLength(1)
+    // Another connection has listed nothing yet.
+    const next = connection()
+    watchAgentMemories(next.rpc, PROFILE)
+    expect(next.sent).toHaveLength(1)
+  })
+
+  it('drops the reply to an earlier listing that arrives after a later one', async () => {
+    const { rpc, reply } = connection()
+    void loadAgentMemories(rpc, PROFILE)
+    void loadAgentMemories(rpc, PROFILE)
+    reply(1, { memories: [memory('new')], enabled: false })
+    reply(0, { memories: [memory('old')], enabled: true })
+    await settle()
+    expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'new' }] })
+  })
+
+  it('asks again after a listing failed', async () => {
+    const { rpc, sent, refuse } = connection()
+    watchAgentMemories(rpc, PROFILE)
+    refuse(0, 'profile-not-found', '智能体不存在')
+    await settle()
+    expect(useCore.getState().agentMemories[PROFILE]).toBeUndefined()
+    watchAgentMemories(rpc, PROFILE)
+    expect(sent).toHaveLength(2)
+  })
+
+  it('changes only a memory that has been listed', () => {
+    changeAgentMemories(PROFILE, (list) => ({ ...list, enabled: false }))
+    expect(useCore.getState().agentMemories).toEqual({})
+    useCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } })
+    changeAgentMemories(PROFILE, (list) => ({ ...list, enabled: false }))
+    expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'a' }] })
+  })
+})
+
+describe('saving the user\'s own entry', () => {
+  beforeEach(() => useCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } }))
+
+  it('shows a new entry, or the rewritten one, as soon as core has kept it', async () => {
+    const { rpc, sent, reply } = connection()
+    const adding = saveAgentMemory(rpc, { profileId: PROFILE, text: '新的', project: '/work/shop-web' })
+    expect(sent[0]).toMatchObject({ method: 'agentMemories.save', params: { profileId: PROFILE, text: '新的', project: '/work/shop-web' } })
+    reply(0, memory('b', { text: '新的', origin: 'user', project: '/work/shop-web' }))
+    expect(await adding).toEqual({ problem: null })
+    const editing = saveAgentMemory(rpc, { profileId: PROFILE, id: 'a', text: '改过', project: null })
+    reply(1, memory('a', { text: '改过', origin: 'user' }))
+    expect(await editing).toEqual({ problem: null })
+    expect(useCore.getState().agentMemories[PROFILE]?.memories.map((each) => [each.id, each.text])).toEqual([['a', '改过'], ['b', '新的']])
+  })
+
+  it.each([
+    ['memory-full', '满了'], ['memory-too-long', '400'], ['memory-secret', '密钥'], ['memory-off', '关闭'], ['memory-pending-full', '20'], ['memory-not-found', '不在了']
+  ])('says in the user\'s words why core refused with %s', async (reason, said) => {
+    const { rpc, refuse } = connection()
+    const saving = saveAgentMemory(rpc, { profileId: PROFILE, text: 'x', project: null })
+    refuse(0, reason, '写给 Agent 的原因：先把相近的几条合并成一条')
+    const { problem } = await saving
+    expect(problem).toContain(said)
+    expect(problem).not.toContain('Agent')
+    expect(useCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
+    // Said by the form, not as a toast over the page.
+    expect(useCore.getState().error).toBeNull()
+  })
+
+  it('says so without a connection', async () => {
+    expect((await saveAgentMemory(null, { profileId: PROFILE, text: 'x', project: null })).problem).toBe('尚未连接到 Antumi core')
+  })
+})

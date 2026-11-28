@@ -3,8 +3,8 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 import { terminalToolKind, type ChatDiff, type ChatItem, type ChatToolStatus } from '@antumi/protocol'
 import { ChatFindExpansion, useDisclosure } from '../chat-disclosure'
 import { itemKey } from '../chat-state'
-import { showTerminal } from '../core-store'
-import { commandExitCode, diffCounts, elapsedText, runHeadline, toolDisplayStatus, toolLabel, toolRunStatus } from '../chat-tools'
+import { showTerminal, useCore } from '../core-store'
+import { commandExitCode, diffCounts, elapsedText, runHeadline, toolDisplayStatus, toolLabel, toolRunStatus, toolTitle } from '../chat-tools'
 import { DiffLines } from './DiffLines'
 import { ChatToolIcon } from './ChatToolIcon'
 import { ChatToolInput } from './ChatToolInput'
@@ -14,9 +14,9 @@ import { useJustFinished } from '../chat-motion'
 import { ChatCopyRegion } from './ChatCopyRegion'
 import { copyTextForItem } from '../message-copy'
 import { fileReference } from '../file-links'
+import { isMemoryTool, memoryNoteLabel, memoryNoteProfile } from '../memory-tool-presentation'
 import { canStop, isBackgroundCommand, limitAt, limitText, stoppedAtLimitText } from '../background-work'
 import { BackgroundStopButton } from './BackgroundStopButton'
-import { antumiToolTitle } from '../antumi-tool-presentation'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { FileTypeIcon } from './FileTypeIcon'
 
@@ -160,7 +160,10 @@ function ToolLine({ tool }: { tool: ToolItem }) {
   const code = commandExitCode(tool)
   const details = Boolean(tool.input || tool.output || (code !== null && code !== 0))
   const status = toolDisplayStatus(tool)
-  const title = antumiToolTitle(tool) ?? tool.title
+  const title = toolTitle(tool)
+  // The agent a caller left an entry with, by the name the user gave it.
+  const noteProfile = memoryNoteProfile(tool)
+  const notedFor = useCore((state) => (noteProfile ? state.agentProfiles[noteProfile]?.name ?? null : null))
   const finished = useJustFinished(status === 'running')
   const background = isBackgroundCommand(tool)
   const limit = status === 'running' ? limitAt(tool) : null
@@ -180,8 +183,9 @@ function ToolLine({ tool }: { tool: ToolItem }) {
           <span className="chat-tool-description" title={tool.title}>{tool.description}</span>
         ) : (
           <>
-            <span className="chat-tool-name">{toolLabel(tool.name, tool.display)}</span>
-            <span className="chat-tool-title mono" data-file-path={fileReference(title)?.path} title={title}>{shorten(title)}</span>
+            <span className="chat-tool-name">{memoryNoteLabel(status, notedFor) ?? toolLabel(tool.name, tool.display, status)}</span>
+            {/* A memory's words are prose, not a command or a path. */}
+            <span className={isMemoryTool(tool.name) ? 'chat-tool-title' : 'chat-tool-title mono'} data-file-path={fileReference(title)?.path} title={title}>{shorten(title)}</span>
           </>
         )}
         {details && <span className="chat-tool-chevron" aria-hidden="true"><ChevronRightIcon /></span>}
@@ -209,7 +213,7 @@ export function ChatToolRun({ tools, summary }: { tools: readonly ToolItem[]; su
   const [open, setOpen] = useDisclosure(`run:${only ? itemKey(only) : ''}`)
   const shorten = useContext(ChatPaths)
   const running = tools.find((tool) => tool.status === 'running')
-  const runningTitle = running ? antumiToolTitle(running) ?? running.title : ''
+  const runningTitle = running ? toolTitle(running) : ''
   const finished = useJustFinished(Boolean(running))
   if (tools.length === 1 && only && summary === undefined) return <ToolLine tool={only} />
   const outcome = toolRunStatus(tools)
@@ -248,7 +252,7 @@ export function ChatToolCard({ item }: { item: ToolItem }) {
   const code = commandExitCode(item)
   const details = Boolean(item.diffs.length || item.input || item.output || (code !== null && code !== 0))
   const status = toolDisplayStatus(item)
-  const title = antumiToolTitle(item) ?? item.title
+  const title = toolTitle(item)
   // A command the agent runs in a terminal of its own: the card opens the panel on it.
   const terminal = terminalToolKind(item.name) === 'run' ? TERMINAL_ID.exec(item.output ?? '')?.[1] ?? null : null
   const finished = useJustFinished(status === 'running')
@@ -262,7 +266,7 @@ export function ChatToolCard({ item }: { item: ToolItem }) {
         onClick={() => setOpen(!open)}
       >
         <ChatToolIcon name={item.name} display={item.display} status={status} />
-        <span className="chat-tool-name">{toolLabel(item.name, item.display)}:</span>
+        <span className="chat-tool-name">{toolLabel(item.name, item.display, status)}:</span>
         {item.diffs.length > 0 && <ChatFileIcon path={item.diffs[0]?.path ?? item.title} />}
         <span className="chat-tool-title" data-file-path={item.diffs[0]?.path ?? fileReference(title)?.path} title={title}>{shorten(title)}</span>
         <DiffCount diffs={item.diffs} />
