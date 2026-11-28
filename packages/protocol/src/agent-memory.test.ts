@@ -41,7 +41,7 @@ describe('an agent\'s memory', () => {
 })
 
 describe('agentMemories.*', () => {
-  const methods = ['list', 'save', 'remove', 'accept', 'clear', 'configure', 'remember', 'forget', 'note'].map((name) => `agentMemories.${name}`)
+  const methods = ['list', 'save', 'remove', 'accept', 'clear', 'configure', 'scope', 'remember', 'forget', 'note'].map((name) => `agentMemories.${name}`)
 
   it('is a feature of its own, kept off phones', () => {
     expect(CORE_FEATURES).toContain('agent-memory')
@@ -49,6 +49,8 @@ describe('agentMemories.*', () => {
       expect(isRpcMethod(method), method).toBe(true)
       expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(false)
     }
+    // Every one of them, so that one added later is not left out of this by its name.
+    expect(Object.keys(rpcSchemas).filter((method) => method.startsWith('agentMemories.')).sort()).toEqual([...methods].sort())
     expect(MOBILE_NOTIFICATIONS.has('agentMemories.changed')).toBe(false)
     expect(rpcNotificationSchemas['agentMemories.changed'].parse({ profileId: memory.profileId })).toEqual({ profileId: memory.profileId })
   })
