@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { PROTOCOL_VERSION, rpcSchemas, type RpcMethod } from '@antumi/protocol'
+import { PROTOCOL_VERSION, rpcSchemas, type ChannelToolSpec, type RpcMethod } from '@antumi/protocol'
 import { cleanEnv, writeCoreEndpoint } from '@antumi/protocol/node'
 import type { AgentCommand } from '../agent-command'
 import { antumiChannelMcpServer } from '../antumi-mcp-server'
-import { CHANNEL_TOOL_NAMES, runChannelTool } from '../channel-tools'
+import { CHANNEL_TOOLS, CHANNEL_TOOL_NAMES, runChannelTool } from '../channel-tools'
 import { channelPrompt } from '../channel-prompt'
 import { Rejection } from '../rejection'
 import { holdToChannelTools, ownsChannelTools, startRpcServer, type RpcHandlers, type RpcServer } from '../rpc-server'
@@ -28,6 +28,10 @@ const MODEL = 'haiku'
 // written here, the project tools would find them in this file.
 const REMEMBERED = `ZEBRA-${randomUUID().slice(0, 8)}`
 const DOCUMENTED = `OTTER-${randomUUID().slice(0, 8)}`
+
+// The tools core lists for a conversation on a platform that takes tasks and gives none of its
+// own (ChannelService.toolSpecs): the whole registry, the one that writes among them.
+const LISTED: ChannelToolSpec[] = CHANNEL_TOOLS.map(({ name, description, inputSchema, readOnly }) => ({ name, description, inputSchema, readOnly: readOnly !== false }))
 
 type Seen = { tools: string[]; mcp: string[]; skills: unknown[]; commands: unknown[]; memory: unknown; answer: string; failed: boolean }
 
@@ -96,7 +100,13 @@ describe.skipIf(!live)('a locked-down Claude, live', () => {
     const implemented: Partial<RpcHandlers> = {
       'system.hello': ({ client }, connection) => {
         if (client?.kind === 'channel-tools') holdToChannelTools(connection, client.conversationId)
-        return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'live', features: ['channels'] }
+        // As core says it: without channel-platform-tools the MCP server takes it for an older
+        // core and lists only the tools that read.
+        return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'live', features: ['channels', 'channel-platform-tools'] }
+      },
+      'channelTools.list': ({ conversationId }, connection) => {
+        if (!ownsChannelTools(connection, conversationId)) throw new Rejection('channel-tools-only')
+        return LISTED
       },
       'channelTools.call': async ({ conversationId, tool, arguments: args }, connection) => {
         if (!ownsChannelTools(connection, conversationId)) throw new Rejection('channel-tools-only')
@@ -121,13 +131,16 @@ describe.skipIf(!live)('a locked-down Claude, live', () => {
     instructions: channelPrompt({ name: '答疑', instructions: '回答不超过 80 字，先给结论。' }),
     preferred: { model: MODEL },
     mcp: antumiChannelMcpServer(home, CONVERSATION),
+    // What ChannelService.toolNames allows it there.
     lockdown: { tools: CHANNEL_TOOL_NAMES },
     nativeMemory: 'off'
   }), path.join(home, 'workspace'), question)
 
   it('has the project tools and nothing else, and answers from the project', async () => {
     const { tools, mcp, skills, commands, answer } = await locked('CHANNEL_DEFAULTS 里 dailyPerUser 的默认值是多少？定义在哪个文件？')
-    expect(tools.sort()).toEqual(CHANNEL_TOOL_NAMES.map((name) => `mcp__antumi__${name}`).sort())
+    expect(LISTED.map((spec) => spec.name)).toEqual(CHANNEL_TOOL_NAMES)
+    expect(LISTED.filter((spec) => !spec.readOnly).map((spec) => spec.name)).toEqual(['task_create'])
+    expect(tools.sort()).toEqual(LISTED.map((spec) => `mcp__antumi__${spec.name}`).sort())
     expect(mcp).toEqual(['antumi'])
     expect(skills).toEqual([])
     expect(commands).toEqual([])
