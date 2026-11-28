@@ -39,18 +39,30 @@ export type MemoryDeps = {
 type Place = Pick<ConversationMemory, 'project' | 'defaultScope'> & { unreadable: string | null }
 type Entry = Omit<MemoryFields, 'profileId'>
 
-// What takes no room on the line a reader is shown and can still say something to a model: every
-// control and format character (zero-width and bidi marks, soft hyphens, the tag characters that
-// spell ASCII out of sight), the variation selectors, and the fillers that draw as nothing. Stricter
-// than withoutInvisible, which serves Markdown someone else wrote, shown fenced off as theirs, where
-// a joiner or a selector is part of an emoji or a word: an entry is one short line a model later
-// reads as its own notes, and the user accepts it by what they can see of it.
-const UNSEEN = /[\p{Cc}\p{Cf}͏ᅟᅠ឴឵᠋-᠍᠏ㅤ︀-️ﾠ\u{E0100}-\u{E01EF}]/gu
+// What takes no room on the line a reader is shown and can still say something to a model, told
+// by what Unicode says of a character and not by a list of them. \p{C}: all that is no character
+// to draw, controls, format marks (zero-width and bidi marks, soft hyphens), private use, lone
+// surrogates and every code point not assigned, as this runtime's Unicode has it. Default
+// ignorable: all a renderer leaves out, the variation selectors, the Hangul fillers and the whole
+// tag block that spells ASCII out of sight among them. Then the few that are neither and still
+// draw as nothing: the blank Braille cell, the object placeholder, the null notehead. Stricter
+// than withoutInvisible, which serves Markdown someone else wrote, shown fenced off as theirs,
+// where a joiner or a selector is part of an emoji or a word: an entry is one short line a model
+// later reads as its own notes, and the user accepts it by what they can see of it.
+const UNSEEN = /[\p{C}\p{Default_Ignorable_Code_Point}\u2800\uFFFC\u{1D159}]/gu
+
+// Marks stacked on one character: no script in ordinary use writes more than these in a row, and
+// past them they draw as a smear over the lines around, or as nothing a reader can tell apart.
+const MAX_STACKED_MARKS = 4
+const STACKED = new RegExp(`(\\p{M}{${MAX_STACKED_MARKS}})\\p{M}+`, 'gu')
+
+// Something to read: a line of punctuation, symbols or marks alone says nothing worth keeping.
+const WORDS = /[\p{L}\p{N}]/u
 
 // One line, with nothing in it a reader would not see. White space becomes a space first, so a
 // line break or a tab still parts the words either side of it; all but the zero-width one, which
-// goes with the rest.
-const oneLine = (text: string) => text.replace(/[^\S\uFEFF]+/g, ' ').replace(UNSEEN, '').replace(/ {2,}/g, ' ').trim()
+// goes with the rest. Marks are counted once what stood between them is gone.
+const oneLine = (text: string) => text.replace(/[^\S\uFEFF]+/g, ' ').replace(UNSEEN, '').replace(STACKED, '$1').replace(/ {2,}/g, ' ').trim()
 
 // Every rule of a saved agent's memory: which conversations run with one, what may be written to
 // it and by whom, and what waits for the user first. Core is its only writer, so an agent reaches
@@ -279,11 +291,12 @@ export class AgentMemoryService {
     return profile
   }
 
-  // What is kept is what a model later reads as its own notes: one line of bounded length, and
-  // nothing that looks like a secret, which is refused rather than kept with a hole in it.
+  // What is kept is what a model later reads as its own notes: one line of bounded length with
+  // words in it, and nothing that looks like a secret, which is refused rather than kept with a
+  // hole in it.
   private clean(text: string): string {
     const clean = oneLine(text)
-    if (!clean) throw new Rejection('invalid-params', '记忆内容不能为空')
+    if (!WORDS.test(clean)) throw new Rejection('invalid-params', '记忆内容不能为空：去掉看不见的字符后，里面没有文字或数字')
     if (clean.length > MAX_MEMORY_CHARS) throw new Rejection('memory-too-long', `一条记忆最多 ${MAX_MEMORY_CHARS} 字，这条有 ${clean.length} 字。写成一句话，或拆成几条分别保存`)
     if (redact(clean).redacted) throw new Rejection('memory-secret', '这条内容里有像密钥或令牌的文字，不能存进记忆。去掉后再保存')
     return clean
