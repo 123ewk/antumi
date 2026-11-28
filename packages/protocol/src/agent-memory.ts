@@ -68,6 +68,13 @@ export type MemoryWriteOutcome = z.infer<typeof MemoryWriteOutcome>
 export const MemoryWrite = z.object({ memory: AgentMemory, outcome: MemoryWriteOutcome.catch('saved') })
 export type MemoryWrite = z.infer<typeof MemoryWrite>
 
+// The memory a conversation runs with, as core works it out. project: where its project entries
+// are kept, the main checkout of its first project, or null when it has none and only what applies
+// everywhere reaches it. defaultScope: where its agent's write goes unless it says. epoch: the
+// agent's, now.
+export const ConversationMemory = z.object({ profileId: z.string(), project: z.string().nullable(), defaultScope: MemoryScope, epoch: z.number() })
+export type ConversationMemory = z.infer<typeof ConversationMemory>
+
 // The cap on the active entries of one scope.
 export function memoryCapacity(project: string | null): number {
   return project === null ? MAX_EVERYWHERE_MEMORY_CHARS : MAX_PROJECT_MEMORY_CHARS
@@ -88,3 +95,6 @@ export function memoryToolKind(name: string): MemoryToolKind | null {
   const own = antumiToolName(name)
   return MEMORY_TOOLS.find((kind) => own === memoryToolName(kind)) ?? null
 }
+
+// A caller's tool for leaving an entry with an agent it may call, beside the tools it delegates with.
+export const MEMORY_NOTE_TOOL = 'antumi_agent_remember'

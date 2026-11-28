@@ -265,6 +265,46 @@ describe('a saved agent\'s memory', () => {
       expect(() => memories.forget(theirs, kept.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
     })
 
+    it('lets it take back only what waits, wherever its own write would wait for the user', async () => {
+      const kept = await memories.save(reviewer.id, '用户写的', null)
+      const held = (id: string) => expect(() => memories.forget(id, kept.id), id).toThrow(expect.objectContaining({ reason: 'memory-forget-held', message: expect.stringContaining('不能删除已经生效的记忆') }))
+      // Nobody watches it, or the conversation it answers to.
+      const unattended = asReviewer()
+      chats.markUnattended(unattended, 'bypass', 'bypass')
+      held(unattended)
+      const parent = open()
+      chats.markUnattended(parent, 'acceptEdits', 'acceptEdits')
+      held(asReviewer({ parentId: parent, callId: randomUUID() }))
+      // Its work came from outside, it had the web before it, or it read the memory before a clear.
+      held(asReviewer({ investigation: { source: ISSUE, title: 'Sort order' } }))
+      held(asReviewer({ investigation: { source: ISSUE, title: 'Sort order', automaticId: randomUUID() } }))
+      const sourced = randomUUID()
+      outside.add(sourced)
+      held(asReviewer({ task: sourced }))
+      const browsing = asReviewer()
+      browsed.add(browsing)
+      held(browsing)
+      expect(texts()).toEqual(['active:用户写的'])
+      // What waits is its own to take back there.
+      const waiting = (await memories.remember(unattended, { text: '没人看着时记的' })).memory
+      expect(waiting.status).toBe('pending')
+      memories.forget(browsing, waiting.id)
+      expect(texts()).toEqual(['active:用户写的'])
+      // Watched again, it may drop an entry in use, as it may anywhere the user sees it.
+      chats.attend(unattended)
+      memories.forget(unattended, kept.id)
+      expect(texts()).toEqual([])
+
+      const stale = asReviewer()
+      memories.freezeNote({ conversationId: stale, providerSessionId: 'session-1', epoch: 0, builtAt: 1, note: '' })
+      memories.clear(reviewer.id)
+      const since = await memories.save(reviewer.id, '清空后用户写的', null)
+      expect(() => memories.forget(stale, since.id)).toThrow(expect.objectContaining({ reason: 'memory-forget-held' }))
+      memories.freezeNote({ conversationId: stale, providerSessionId: 'session-2', epoch: 1, builtAt: 2, note: '' })
+      memories.forget(stale, since.id)
+      expect(texts()).toEqual([])
+    })
+
     it('says which delegation an entry was written in', async () => {
       const callId = randomUUID()
       const child = asReviewer({ parentId: open(), callId })

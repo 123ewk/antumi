@@ -63,6 +63,8 @@ describe('chatCommand', () => {
     const allowed = args[args.indexOf('--allowedTools') + 1]?.split(',') ?? []
     expect(allowed).toEqual(expect.arrayContaining(['mcp__antumi__show_preview', 'mcp__antumi__terminal_read', 'mcp__antumi__history_list', 'mcp__antumi__history_read']))
     expect(allowed).not.toContain('mcp__antumi__terminal_run')
+    // Nor is it asked before it writes to its agent's memory, or leaves a note in another's.
+    expect(allowed).toEqual(expect.arrayContaining(['mcp__antumi__memory_save', 'mcp__antumi__memory_forget', 'mcp__antumi__antumi_agent_remember']))
   })
 
   it('gives Cursor each extra project as a workspace root before its ACP server', () => {

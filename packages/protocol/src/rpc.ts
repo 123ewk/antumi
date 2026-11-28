@@ -9,7 +9,7 @@ import { SourceWritebackConfig, WritebackLane, WritebackOptions } from './source
 import { BrowserDownload, BrowserDownloadAction, BrowserUploadOptions } from './browser'
 import { ChatReference } from './chat-reference'
 import { AgentProfile, AgentProfileFields, AgentCall, AgentCallResumeCheck, AgentCallWorkspace, DelegationTarget, DirectAgentCall } from './agent-profile'
-import { AgentMemory, MemoryId, MemoryInput, MemoryScope, MemoryWrite } from './agent-memory'
+import { AgentMemory, ConversationMemory, MemoryId, MemoryInput, MemoryScope, MemoryWrite } from './agent-memory'
 import { gitParams, GitProject, GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, GitAction, GitResult, GitOutgoing } from './git'
 import { AgentKind, MAX_DETAILS_LENGTH, MAX_TASK_REPOS, RepoStartOptions, Task, TaskStatus } from './task'
 import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, ImageRef, MAX_ATTACHMENT_BYTES, MAX_CHAT_IMAGES, MAX_TASK_IMAGES } from './attachments'
@@ -249,7 +249,9 @@ export const rpcMethods = {
   // scope: absent, the conversation's project when it has exactly one, else everywhere. replaces:
   // an entry this one takes the place of. epoch: the one the memory the agent was shown was read
   // at; absent, the one core recorded for the conversation. note: a caller leaving an entry for an
-  // agent it may call.
+  // agent it may call. agentMemories.scope answers with the memory the conversation runs with,
+  // null when it runs with none: its agent is then given no tool for one.
+  'agentMemories.scope': { params: z.object({ conversationId: z.string().uuid() }), result: ConversationMemory.nullable() },
   'agentMemories.remember': { params: z.object({ conversationId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional(), replaces: MemoryId.optional(), epoch: z.number().int().nonnegative().optional() }), result: MemoryWrite },
   'agentMemories.forget': { params: z.object({ conversationId: z.string().uuid(), id: MemoryId }), result: Ok },
   'agentMemories.note': { params: z.object({ conversationId: z.string().uuid(), profileId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional() }), result: MemoryWrite },

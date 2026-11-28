@@ -436,6 +436,7 @@ export function createRpcHandlers(
     'agentMemories.accept': ({ id }) => memoryService().accept(id),
     'agentMemories.clear': ({ profileId }) => { memoryService().clear(profileId); return OK },
     'agentMemories.configure': ({ profileId, enabled }) => { memoryService().configure(profileId, enabled); return OK },
+    'agentMemories.scope': ({ conversationId }) => memoryService().of(conversationId),
     'agentMemories.remember': ({ conversationId, ...input }) => memoryService().remember(conversationId, input),
     'agentMemories.forget': ({ conversationId, id }) => { memoryService().forget(conversationId, id); return OK },
     'agentMemories.note': ({ conversationId, profileId, ...input }) => memoryService().note(conversationId, profileId, input),

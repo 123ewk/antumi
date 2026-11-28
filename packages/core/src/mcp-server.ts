@@ -3,6 +3,7 @@ import { agentToolsOverCore } from './mcp-agent-tools'
 import { bookmarkToolsOverCore } from './mcp-bookmark-tools'
 import { squadToolsOverCore, type SquadTools } from './mcp-squad-tools'
 import { todoToolsOverCore } from './mcp-todo-tools'
+import { conversationMemory, memoryToolsOverCore } from './mcp-memory-tools'
 import { sourceToolsOverCore } from './mcp-source-tools'
 import { pullRequestToolsOverCore } from './mcp-pull-request-tools'
 import { managementToolsOverCore } from './mcp-management-tools'
@@ -96,6 +97,8 @@ export type McpTools = {
   management?: Awaited<ReturnType<typeof managementToolsOverCore>>
   // The conversation's to-dos, there when the server was started for one.
   todo?: ReturnType<typeof todoToolsOverCore>
+  // The memory of the saved agent the conversation runs as, there when it runs with one.
+  memory?: ReturnType<typeof memoryToolsOverCore>
   // The task's pull requests, there when core has them and the server serves a conversation.
   pullRequests?: ReturnType<typeof pullRequestToolsOverCore>
   // The issue summary, there when the conversation came from an issue that can be written back to.
@@ -128,7 +131,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, browser, bookmarks, terminal, history, squad, agents, teams, management, todo, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, browser, bookmarks, terminal, history, squad, agents, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: PREVIEW_TOOL,
@@ -205,6 +208,8 @@ function toolTable({ preview, browser, bookmarks, terminal, history, squad, agen
   if (management) entries.push(...management.filter((entry) => !planOnly || entry.spec.annotations.readOnlyHint))
   // Antumi's list, not the checkout: a planning agent writes to it too.
   if (todo) entries.push(...todo)
+  // Likewise what its agent keeps for next time: a read-only member writes to it too.
+  if (memory) entries.push(...memory)
   if (source) entries.push(...source)
   if (pullRequests) entries.push(...pullRequests.filter((entry) => !planOnly || entry.spec.annotations.readOnlyHint))
   return entries
@@ -320,7 +325,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     // A task from a chat platform has no issue, but its summary goes back to the thread it came from.
     const chat = view?.supported !== true && view?.reportable === true
     const writeback = (view?.supported === true && (view.comments || rpc.features.includes('source-auto-fix'))) || chat || (!!conversation.autoInvestigationId && rpc.features.includes('source-auto-fix'))
-    return { ...conversationToolLimits(conversation), run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)) }
+    return { ...conversationToolLimits(conversation), run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), memory: await conversationMemory(rpc, conversationId) }
   }) : null
   const attachments = new AttachmentStore(antumiPaths(home).attachments)
   const handle = createMcpHandler({
@@ -337,6 +342,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       bookmarks: bookmarkToolsOverCore(withCore),
       terminal: terminalToolsOverCore(withCore, conversationId),
       ...(todos && scope?.todos !== false ? { todo: todoToolsOverCore(withCore, conversationId) } : {}),
+      ...(scope?.memory ? { memory: memoryToolsOverCore(withCore, conversationId) } : {}),
       ...(scope?.features.includes('pull-requests') ? { pullRequests: pullRequestToolsOverCore(withCore, conversationId) } : {}),
       ...(scope?.writeback ? { source: sourceToolsOverCore(withCore, conversationId, { tasks: scope.hubTasks, audience: scope.audience }) } : {})
     } : {}),

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, isHelper, memoryCapacity, memoryUse, withoutInvisible, type AgentMemory, type AgentProfile, type Conversation, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, isHelper, memoryCapacity, memoryUse, withoutInvisible, type AgentMemory, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
 import type { AgentMemoryNote, AgentMemoryStore, MemoryFields } from './agent-memory-store'
 import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
@@ -19,11 +19,6 @@ export type MemoryDeps = {
   // A test names a folder's repository without making one.
   mainCheckout?: (directory: string) => Promise<string | null>
 }
-
-// The memory a conversation runs with. project: where its project entries are kept, the main
-// checkout of its first project, or null when it has none and only what applies everywhere reaches
-// it. defaultScope: where its agent's write goes unless it says. epoch: the profile's, now.
-export type ConversationMemory = { profileId: string; project: string | null; defaultScope: MemoryScope; epoch: number }
 
 type Place = Pick<ConversationMemory, 'project' | 'defaultScope'>
 type Entry = Omit<MemoryFields, 'profileId'>
@@ -145,18 +140,23 @@ export class AgentMemoryService {
     // Another agent's entry reads as one that is gone.
     const replacing = named?.profileId === memory.profileId ? named : null
     const project = input.scope || !replacing ? this.scoped(memory, input.scope ?? memory.defaultScope) : replacing.project
-    const readAt = input.epoch ?? this.store.note(conversationId)?.epoch ?? memory.epoch
-    const status = readAt < memory.epoch || this.unconfirmed(conversation) ? 'pending' : 'active'
+    const status = this.waits(conversation, memory.epoch, input.epoch) ? 'pending' : 'active'
     const source = { conversationId, ...(conversation.agentCallId ? { callId: conversation.agentCallId } : {}) }
     const written = this.write(memory.profileId, { text, project, origin: 'agent', status, source }, replacing)
     return input.replaces !== undefined && !replacing && written.outcome === 'saved' ? { ...written, outcome: 'replaced-missing' } : written
   }
 
+  // Where its write would wait for the user it may take back what waits, never an entry in use:
+  // whatever could put words in its mouth there could as well have it delete what the user wrote.
   forget(conversationId: string, id: string): void {
-    const profileId = this.profileOf(this.deps.chats.get(conversationId))
+    const conversation = this.deps.chats.get(conversationId)
+    const profileId = this.profileOf(conversation)
     if (!profileId) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
     const memory = this.store.find(id)
     if (!memory || memory.profileId !== profileId) throw new Rejection('memory-not-found', `没有 id 为 ${id} 的记忆，可能已经删掉了`)
+    if (memory.status === 'active' && this.waits(conversation, this.store.settings(profileId).epoch)) {
+      throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、用过内置浏览器，或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户，由用户来删')
+    }
     this.store.remove(id)
     this.deps.changed(profileId)
   }
@@ -201,6 +201,14 @@ export class AgentMemoryService {
     if (scope === 'everywhere') return null
     if (place.project === null) throw new Rejection('memory-no-project', '这个会话没有项目，只能存为处处适用的记忆（scope: everywhere）')
     return place.project
+  }
+
+  // Whether what the conversation's agent writes now waits for the user: it read the memory before
+  // the user cleared it, or nothing vouches for what it has been told since (unconfirmed). epoch:
+  // the profile's, now. readAt: the one the memory it was shown was read at, by default the one
+  // kept with the note the conversation was last given.
+  private waits(conversation: Conversation, epoch: number, readAt = this.store.note(conversation.id)?.epoch ?? epoch): boolean {
+    return readAt < epoch || this.unconfirmed(conversation)
   }
 
   // Whether what its agent writes waits for the user: nobody watches it or the conversation it
