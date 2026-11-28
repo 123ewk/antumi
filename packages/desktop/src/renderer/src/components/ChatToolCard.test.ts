@@ -1,18 +1,33 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChatItem } from '@antumi/protocol'
+import type { StateCreator } from 'zustand'
+import { AgentMemory, AgentProfile, RpcRequest, createRpcClient, describeMemoryWrite, type ChatItem, type MemoryWriteOutcome, type RpcConnection } from '@antumi/protocol'
 import { ChatToolCard, ChatToolRun } from './ChatToolCard'
 import { ChatFindExpansion } from '../chat-disclosure'
 import { StopBackground } from '../background-work'
+import { ChatMemoryOwner, acceptAgentMemory } from '../agent-memories'
+import { useCore } from '../core-store'
 
-const opened = vi.hoisted(() => new Set<string>())
+const opened = vi.hoisted(() => {
+  vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
+  vi.stubGlobal('navigator', { userAgent: 'Mac', platform: 'MacIntel' })
+  return new Set<string>()
+})
+vi.mock('zustand', async (original) => {
+  const zustand = await original<typeof import('zustand')>()
+  // A store read outside a browser, in either way of making one, with a selector or whole.
+  const make = <T>(initializer: StateCreator<T>) => {
+    const store = zustand.create(initializer)
+    return Object.assign((selector?: (state: T) => unknown) => (selector ? selector(store.getState()) : store.getState()), store)
+  }
+  return { ...zustand, create: <T>(initializer?: StateCreator<T>) => (initializer ? make(initializer) : make) }
+})
 vi.mock('../appearance', () => ({ isDarkTheme: () => false, onThemeChange: () => () => {} }))
 vi.mock('../chat-disclosure', async (original) => ({ ...await original<typeof import('../chat-disclosure')>(), useDisclosure: (key: string) => [opened.has(key), () => {}] }))
-// The saved agents the store names, by id.
-const agents = vi.hoisted(() => new Map<string, { name: string }>())
-vi.mock('../core-store', () => ({ showTerminal: vi.fn(), useCore: <T>(select: (state: { agentProfiles: Record<string, { name: string }> }) => T) => select({ agentProfiles: Object.fromEntries(agents) }) }))
-beforeEach(() => { opened.clear(); agents.clear() })
+// A saved agent of the user's, by the name they gave it.
+const agent = (id: string, name: string) => AgentProfile.parse({ id, name, agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+beforeEach(() => { opened.clear(); useCore.setState(useCore.getInitialState(), true) })
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const tool = (id: string, changes: Partial<ToolItem> = {}): ToolItem => ({
@@ -58,6 +73,9 @@ describe('Antumi MCP cards', () => {
   })
 })
 
+const OWNER = '11111111-1111-4111-8111-111111111111'
+const REVIEWER = '44444444-4444-4444-8444-444444444444'
+
 describe('memory calls', () => {
   const memory = (id: string, name: string, input: unknown, status: ToolItem['status'] = 'done') =>
     tool(id, { name, title: 'driver title', input: JSON.stringify(input), status, execution: undefined })
@@ -84,13 +102,157 @@ describe('memory calls', () => {
   })
 
   it('names the agent a caller left an entry with, while that agent is still one of the user\'s', () => {
-    const note = memory('note', 'mcp__antumi__antumi_agent_remember', { profileId: 'profile-1', text: '审阅时先看测试' })
+    const note = memory('note', 'mcp__antumi__antumi_agent_remember', { profileId: REVIEWER, text: '审阅时先看测试' })
     expect(run([note])).toContain('给智能体留了一条记忆')
-    agents.set('profile-1', { name: '审查员' })
+    useCore.setState({ agentProfiles: { [REVIEWER]: agent(REVIEWER, '审查员') } })
     const named = run([note])
     expect(named).toContain('给 审查员 留了一条记忆')
     expect(named).toContain('title="审阅时先看测试"')
     expect(run([{ ...note, status: 'failed' }])).toContain('没留下记忆')
+  })
+})
+
+describe('a memory write core held for the user', () => {
+  const entry = (id: string, fields: Partial<AgentMemory> = {}): AgentMemory =>
+    AgentMemory.parse({ id, profileId: OWNER, project: null, text: `条目 ${id}`, origin: 'agent', status: 'active', source: null, createdAt: 1, updatedAt: 1, ...fields })
+  // The call as core answered it: the sentence its tool opens with, then what it goes on to say.
+  const write = (id: string, outcome: MemoryWriteOutcome, status: AgentMemory['status'], changes: Partial<ToolItem> = {}) => tool(`call-${id}`, {
+    name: 'mcp__antumi__memory_save', title: 'driver title', input: JSON.stringify({ text: `条目 ${id}` }), status: 'done', execution: undefined,
+    output: `${describeMemoryWrite({ outcome, memory: entry(id, { status }) })}\n这条会话读过外部内容，所以要等用户接受。`, ...changes
+  })
+  const connect = (features = ['agent-memory']) => {
+    const sent: Array<ReturnType<typeof RpcRequest.parse>> = []
+    const client = createRpcClient((frame) => sent.push(RpcRequest.parse(JSON.parse(frame))))
+    const rpc: RpcConnection = { ...client, features, close() {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc, agentProfiles: { [OWNER]: agent(OWNER, '代码审查'), [REVIEWER]: agent(REVIEWER, '审查员') } })
+    return {
+      rpc, sent,
+      reply: (index: number, result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[index]?.id, result })),
+      refuse: (index: number, reason: string, message: string) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: sent[index]?.id, error: { code: -32000, message, data: { reason } } }))
+    }
+  }
+  const remember = (memories: AgentMemory[], profileId = OWNER) => useCore.setState((s) => ({ agentMemories: { ...s.agentMemories, [profileId]: { memories, enabled: true } } }))
+  // As the conversation of the agent whose memory it is shows it.
+  const shown = (tools: ToolItem[], owner: string | null = OWNER) => renderToStaticMarkup(createElement(ChatMemoryOwner.Provider, { value: owner }, createElement(ChatToolRun, { tools })))
+  const listed = () => useCore.getState().agentMemories[OWNER]?.memories.map((each) => [each.id, each.status])
+
+  it('says it waits and offers to accept it there, or to open the agent\'s memory', () => {
+    connect()
+    remember([entry('held', { status: 'pending' })])
+    const html = shown([write('held', 'saved', 'pending')])
+    expect(html).toContain('记下了，待你确认')
+    expect(html).not.toContain('记住了')
+    expect(html).toContain('title="条目 held"')
+    expect(html).toMatch(/<button[^>]*data-memory-accept="held"[^>]*>接受<\/button>/)
+    expect(html).toContain('查看记忆')
+    // Beside the row, never inside its button.
+    expect(html.indexOf('data-memory-accept')).toBeGreaterThan(html.indexOf('</button>'))
+    expect(html).not.toContain('接受后替换')
+  })
+
+  it('shows what accepting replaces before the click, and only beside 接受', () => {
+    connect()
+    const kept = entry('kept', { text: '依赖用 npm 安装' })
+    remember([kept, entry('held', { status: 'pending', replaces: 'kept' })])
+    const waiting = shown([write('held', 'replace-held', 'pending')])
+    expect(waiting).toContain('<p class="chat-memory-replaces" title="依赖用 npm 安装">接受后替换：依赖用 npm 安装</p>')
+    expect(waiting).toContain('data-memory-accept="held"')
+    // The entry it named is gone, or it was written to replace none: nothing is replaced.
+    remember([entry('held', { status: 'pending', replaces: 'kept' })])
+    expect(shown([write('held', 'replace-held', 'pending')])).not.toContain('接受后替换')
+    // In use since, or deleted: no 接受, so no word of replacing either.
+    remember([kept, entry('held', { replaces: 'kept' })])
+    const accepted = shown([write('held', 'replace-held', 'pending')])
+    expect(accepted).not.toContain('接受后替换')
+    expect(accepted).not.toContain('data-memory-accept')
+    // Until core has listed the memory there is no telling what it replaces, so no 接受 yet.
+    useCore.setState({ agentMemories: {} })
+    const unlisted = shown([write('held', 'replace-held', 'pending')])
+    expect(unlisted).toContain('记下了，待你确认')
+    expect(unlisted).not.toContain('data-memory-accept')
+    expect(unlisted).toContain('查看记忆')
+  })
+
+  it('reads as kept once accepted, here or elsewhere, and as deleted once it is gone', () => {
+    connect()
+    remember([entry('held')])
+    const accepted = shown([write('held', 'saved', 'pending')])
+    expect(accepted).toContain('记住了')
+    expect(accepted).toContain('<span class="chat-tool-status">已接受</span>')
+    expect(accepted).not.toContain('待你确认')
+    expect(accepted).not.toContain('查看记忆')
+    remember([])
+    const gone = shown([write('held', 'saved', 'pending')])
+    expect(gone).toContain('记下后已删除')
+    expect(gone).not.toContain('data-memory-accept')
+    expect(gone).not.toContain('已接受')
+  })
+
+  it('accepts by the id core answered, and shows the entry in use without the one it replaced', async () => {
+    const { rpc, sent, reply } = connect()
+    remember([entry('kept'), entry('held', { status: 'pending', replaces: 'kept' })])
+    const accepting = acceptAgentMemory(rpc, { profileId: OWNER, id: 'held' })
+    expect(sent.map((each) => [each.method, each.params])).toEqual([['agentMemories.accept', { id: 'held' }]])
+    reply(0, entry('held'))
+    expect(await accepting).toEqual({ problem: null })
+    expect(listed()).toEqual([['held', 'active']])
+    expect(shown([write('held', 'replace-held', 'pending')])).toContain('已接受')
+  })
+
+  it('says why core would not accept it, and that one deleted elsewhere is gone', async () => {
+    const { rpc, refuse } = connect()
+    remember([entry('held', { status: 'pending' })])
+    const full = acceptAgentMemory(rpc, { profileId: OWNER, id: 'held' })
+    refuse(0, 'memory-full', '写给 Agent 的原因：先把相近的几条合并成一条')
+    const { problem } = await full
+    expect(problem).toContain('满了')
+    expect(problem).not.toContain('Agent')
+    expect(listed()).toEqual([['held', 'pending']])
+    expect(useCore.getState().error).toBeNull()
+    const gone = acceptAgentMemory(rpc, { profileId: OWNER, id: 'held' })
+    refuse(1, 'memory-not-found', '这条记忆已经不在了')
+    expect((await gone).problem).toContain('不在了')
+    expect(listed()).toEqual([])
+    expect(shown([write('held', 'saved', 'pending')])).toContain('记下后已删除')
+    expect((await acceptAgentMemory(null, { profileId: OWNER, id: 'held' })).problem).toBe('尚未连接到 Antumi core')
+  })
+
+  it('goes by the agent a caller\'s entry was left with, not the conversation\'s own', () => {
+    connect()
+    remember([entry('note', { status: 'pending', profileId: REVIEWER })], REVIEWER)
+    remember([])
+    const note = write('note', 'saved', 'pending', { name: 'mcp__antumi__antumi_agent_remember', input: JSON.stringify({ profileId: REVIEWER, text: '审阅时先看测试' }) })
+    const html = shown([note])
+    expect(html).toContain('给 审查员 留了一条，待你确认')
+    expect(html).toContain('data-memory-accept="note"')
+    // An agent's own write in a conversation that is no saved agent's has no memory to accept it in.
+    for (const owner of [null, '99999999-9999-4999-8999-999999999999']) {
+      const unowned = shown([write('held', 'saved', 'pending')], owner)
+      expect(unowned).toContain('记下了，待你确认')
+      expect(unowned).not.toContain('data-memory-accept')
+      expect(unowned).not.toContain('查看记忆')
+    }
+  })
+
+  it('still says it waits on a core that keeps no memory to accept it in', () => {
+    connect([])
+    remember([entry('held', { status: 'pending' })])
+    const html = shown([write('held', 'saved', 'pending')])
+    expect(html).toContain('记下了，待你确认')
+    expect(html).not.toContain('data-memory-accept')
+    expect(html).not.toContain('查看记忆')
+  })
+
+  it('leaves a write in use, and one core said nothing of, without anything to accept', () => {
+    connect()
+    remember([entry('kept'), entry('held', { status: 'pending' })])
+    for (const call of [write('kept', 'saved', 'active'), write('kept', 'folded', 'active'), write('held', 'saved', 'pending', { output: '已保存。' }), write('held', 'saved', 'pending', { status: 'failed' })]) {
+      const html = shown([call])
+      expect(html).not.toContain('data-memory-accept')
+      expect(html).not.toContain('待你确认')
+      expect(html).not.toContain('查看记忆')
+    }
+    expect(shown([write('kept', 'folded', 'active')])).toContain('已经记着')
   })
 })
 

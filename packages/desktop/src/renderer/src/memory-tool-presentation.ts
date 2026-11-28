@@ -1,4 +1,4 @@
-import { MEMORY_NOTE_TOOL, antumiToolName, memoryToolKind, parseForgottenMemory, type ChatItem, type ChatToolStatus, type MemoryToolKind } from '@antumi/protocol'
+import { MEMORY_NOTE_TOOL, antumiToolName, memoryToolKind, parseForgottenMemory, parseMemoryWrite, type ChatItem, type ChatToolStatus, type MemoryToolKind, type MemoryWriteSummary } from '@antumi/protocol'
 import { localized, t } from './i18n'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -7,7 +7,7 @@ type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 // agent it may call (antumi_agent_remember), reads in the conversation as what came of it,
 // 「记住了」 or 「忘掉了」 with the entry's words, not as a tool and its arguments. A call that has not
 // come back, or one core refused (the memory is full, the text looks like a secret), must not read
-// as kept.
+// as kept; nor must one core holds for the user to accept, which no agent is given until then.
 type MemoryAct = MemoryToolKind | 'note'
 const DOING: Record<MemoryAct, string> = localized(() => ({ save: t('memoryTools.save'), forget: t('memoryTools.forget'), note: t('memoryTools.note') }))
 const DONE: Record<MemoryAct, string> = localized(() => ({ save: t('memoryTools.saved'), forget: t('memoryTools.forgotten'), note: t('memoryTools.noted') }))
@@ -21,7 +21,8 @@ export function isMemoryTool(name: string): boolean {
   return memoryAct(name) !== null
 }
 
-// status: absent where the call is only named, before it has run.
+// By how the call stands alone, for where it is only named: before it has run (status absent), or
+// in a count of calls. Its own row goes by what core answered as well (memoryRowLabel).
 export function memoryToolLabel(name: string, status?: ChatToolStatus): string | null {
   const act = memoryAct(name)
   if (!act) return null
@@ -54,8 +55,39 @@ export function memoryNoteProfile(tool: Pick<ToolItem, 'name' | 'input'>): strin
   return memoryAct(tool.name) === 'note' ? argument(tool.input, 'profileId') || null : null
 }
 
-// A caller's entry kept, naming the agent it was left with; null where the call reads as any other
-// memory call does (still running, refused, or for an agent since deleted).
-export function memoryNoteLabel(status: ChatToolStatus, agent: string | null): string | null {
-  return status === 'done' && agent ? t('memoryTools.notedFor', { name: agent }) : null
+// What core answered a write that came back: which entry holds the words, whether it waits for the
+// user, and what became of the write. Null where it did not say: a conversation from before it
+// did, an older core, a call it refused or one still running, which all read as they did.
+export function memoryWrite(tool: Pick<ToolItem, 'name' | 'output' | 'status'>): MemoryWriteSummary | null {
+  const act = memoryAct(tool.name)
+  return act && act !== 'forget' && tool.status === 'done' && tool.output ? parseMemoryWrite(tool.output) : null
+}
+
+// How a write that waited for the user stands now, by its agent's memory as core lists it: still
+// waiting, put to use since (from its row or anywhere else), or deleted.
+export type MemoryStanding = 'waiting' | 'accepted' | 'gone'
+
+// What a memory call's row is called. agent: the saved agent a caller's entry was left with, by
+// name, null for one since deleted. standing: null where the agent's memory is not known here, and
+// a write that waited then reads as core answered it.
+export function memoryRowLabel(tool: Pick<ToolItem, 'name' | 'output' | 'status'>, status: ChatToolStatus, { agent = null, standing = null }: { agent?: string | null; standing?: MemoryStanding | null } = {}): string | null {
+  const act = memoryAct(tool.name)
+  if (!act) return null
+  if (status !== 'done' || act === 'forget') return memoryToolLabel(tool.name, status)
+  const write = memoryWrite(tool)
+  const kept = act === 'note' && agent ? t('memoryTools.notedFor', { name: agent }) : DONE[act]
+  if (!write || (write.pending && standing === 'accepted')) return kept
+  if (write.pending) {
+    if (act === 'note') return agent ? t(standing === 'gone' ? 'memoryTools.notedGoneFor' : 'memoryTools.notedHeldFor', { name: agent }) : t('memoryTools.notedHeld')
+    // One that named an entry it may not replace waits on its own: accepting it removes nothing.
+    return t(standing === 'gone' ? 'memoryTools.heldGone' : write.outcome === 'replace-refused' ? 'memoryTools.heldApart' : 'memoryTools.held')
+  }
+  // The words were already kept, so nothing was added: on their own, or beside the entry they were
+  // meant to replace.
+  if (write.outcome === 'folded' || write.outcome === 'replace-refused') {
+    if (act === 'note') return agent ? t('memoryTools.notedAlreadyFor', { name: agent }) : t('memoryTools.notedAlready')
+    return t(write.outcome === 'folded' ? 'memoryTools.already' : 'memoryTools.alreadyApart')
+  }
+  if (act === 'note') return kept
+  return write.outcome === 'replaced' ? t('memoryTools.rewritten') : write.outcome === 'replaced-missing' ? t('memoryTools.savedAnew') : kept
 }

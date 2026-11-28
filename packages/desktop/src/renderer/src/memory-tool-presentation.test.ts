@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { describeForgottenMemory, type ChatItem } from '@antumi/protocol'
+import { AgentMemory, describeForgottenMemory, describeMemoryWrite, type ChatItem, type MemoryWriteOutcome } from '@antumi/protocol'
 import { toolIconKind, toolLabel, toolTitle } from './chat-tools'
 import { setLocale } from './i18n'
-import { isMemoryTool, memoryNoteLabel, memoryNoteProfile, memoryToolLabel, memoryToolTitle } from './memory-tool-presentation'
+import { isMemoryTool, memoryNoteProfile, memoryRowLabel, memoryToolLabel, memoryToolTitle, memoryWrite } from './memory-tool-presentation'
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>
 const call = (name: string, input: unknown, status: Tool['status'] = 'done', output: string | null = null) => ({ name, input: JSON.stringify(input), output, status, title: 'driver fallback' })
@@ -51,11 +51,70 @@ describe('memory tool presentation', () => {
       expect(memoryNoteProfile(noted)).toBe(PROFILE)
       expect(toolIconKind(name)).toBe('memory')
     }
-    expect(memoryNoteLabel('done', '审查员')).toBe('给 审查员 留了一条记忆')
+    const note = call('antumi.antumi_agent_remember', { profileId: PROFILE, text: '审阅时先看测试' })
+    expect(memoryRowLabel(note, 'done', { agent: '审查员' })).toBe('给 审查员 留了一条记忆')
     // Unnamed while it is not kept, and for an agent since deleted.
-    expect([memoryNoteLabel('running', '审查员'), memoryNoteLabel('failed', '审查员'), memoryNoteLabel('done', null)]).toEqual([null, null, null])
+    expect([memoryRowLabel(note, 'running', { agent: '审查员' }), memoryRowLabel(note, 'failed', { agent: '审查员' }), memoryRowLabel(note, 'done')]).toEqual(['给智能体留一条记忆', '没留下记忆', '给智能体留了一条记忆'])
     expect(toolLabel('antumi.antumi_agent_remember', null, 'failed')).toBe('没留下记忆')
     expect(memoryNoteProfile(call('antumi.memory_save', { profileId: PROFILE, text: 'x' }))).toBeNull()
+  })
+
+  // What core answers a write, as its tool hands it to the agent: the sentence, then whatever else.
+  const answer = (outcome: MemoryWriteOutcome, status: AgentMemory['status'], project: string | null = null) =>
+    `${describeMemoryWrite({ outcome, memory: AgentMemory.parse({ id: '3fa91c02', profileId: 'p', project, text: 'x', origin: 'agent', status, source: null, createdAt: 1, updatedAt: 1 }) })}\n它现在还不会出现在你的指令里。`
+  const saved = (outcome: MemoryWriteOutcome, status: AgentMemory['status'] = 'active') => call('antumi.memory_save', { text: '依赖用 pnpm 安装' }, 'done', answer(outcome, status))
+
+  it('never reads a write core held for the user as kept, and says it waits for them', () => {
+    const held = saved('saved', 'pending')
+    expect(memoryWrite(held)).toEqual({ id: '3fa91c02', scope: 'everywhere', pending: true, outcome: 'saved' })
+    expect(memoryRowLabel(held, 'done')).toBe('记下了，待你确认')
+    expect(memoryRowLabel(held, 'done', { standing: 'waiting' })).toBe('记下了，待你确认')
+    for (const outcome of ['folded', 'replaced', 'replaced-missing', 'replace-held'] as const) expect(memoryRowLabel(saved(outcome, 'pending'), 'done')).toBe('记下了，待你确认')
+    // One that named an entry it may not replace: accepting it removes nothing.
+    expect(memoryRowLabel(saved('replace-refused', 'pending'), 'done')).toBe('单独记下了，待你确认')
+    const note = call('antumi.antumi_agent_remember', { profileId: 'p', text: '审阅时先看测试' }, 'done', answer('saved', 'pending', '/work/shop-web'))
+    expect(memoryWrite(note)).toMatchObject({ scope: 'project', pending: true })
+    expect(memoryRowLabel(note, 'done', { agent: '审查员', standing: 'waiting' })).toBe('给 审查员 留了一条，待你确认')
+    expect(memoryRowLabel(note, 'done')).toBe('给智能体留了一条，待你确认')
+    setLocale('en')
+    expect(memoryRowLabel(held, 'done')).toBe('Noted, awaiting your review')
+    expect(memoryRowLabel(note, 'done', { agent: 'Reviewer' })).toBe('Left Reviewer a note, awaiting your review')
+  })
+
+  it('reads a held write by how it stands now: put to use since, or deleted', () => {
+    const held = saved('replace-held', 'pending')
+    expect(memoryRowLabel(held, 'done', { standing: 'accepted' })).toBe('记住了')
+    expect(memoryRowLabel(held, 'done', { standing: 'gone' })).toBe('记下后已删除')
+    const note = call('antumi.antumi_agent_remember', { profileId: 'p', text: 'x' }, 'done', answer('saved', 'pending'))
+    expect(memoryRowLabel(note, 'done', { agent: '审查员', standing: 'accepted' })).toBe('给 审查员 留了一条记忆')
+    expect(memoryRowLabel(note, 'done', { agent: '审查员', standing: 'gone' })).toBe('给 审查员 留的一条已删除')
+  })
+
+  it('says what became of a write that is in use, each outcome in its own words', () => {
+    expect((['saved', 'folded', 'replaced', 'replaced-missing', 'replace-refused'] as const).map((outcome) => memoryRowLabel(saved(outcome), 'done')))
+      .toEqual(['记住了', '已经记着', '改记为', '记成了新的一条', '已经记着，没有替换'])
+    const note = (outcome: MemoryWriteOutcome) => call('antumi.antumi_agent_remember', { profileId: 'p', text: 'x' }, 'done', answer(outcome, 'active'))
+    expect(memoryRowLabel(note('saved'), 'done', { agent: '审查员' })).toBe('给 审查员 留了一条记忆')
+    expect(memoryRowLabel(note('folded'), 'done', { agent: '审查员' })).toBe('审查员 已经记着')
+    expect(memoryRowLabel(note('folded'), 'done')).toBe('智能体已经记着')
+  })
+
+  it('reads a write as it always did where core did not say what became of it', () => {
+    // An older conversation or core, an answer cut off, a refusal, a call still running.
+    for (const output of [null, '已保存。', '{"id":"3fa91c02"}']) {
+      const old = call('antumi.memory_save', { text: 'x' }, 'done', output)
+      expect(memoryWrite(old)).toBeNull()
+      expect(memoryRowLabel(old, 'done', { standing: 'waiting' })).toBe('记住了')
+    }
+    const refused = call('antumi.memory_save', { text: 'x' }, 'failed', answer('saved', 'pending'))
+    expect(memoryWrite(refused)).toBeNull()
+    expect(memoryRowLabel(refused, 'failed')).toBe('没记住')
+    expect(memoryRowLabel(call('antumi.memory_save', { text: 'x' }, 'running'), 'running')).toBe('存入记忆')
+    // Dropping an entry answers in another sentence, and is never a write.
+    const dropped = call('antumi.memory_forget', { id: 'k3f9' }, 'done', answer('saved', 'pending'))
+    expect(memoryWrite(dropped)).toBeNull()
+    expect(memoryRowLabel(dropped, 'done')).toBe('忘掉了')
+    expect(memoryRowLabel(call('Read', {}), 'done')).toBeNull()
   })
 
   it('keeps the driver title when the arguments were cut off, and leaves other tools alone', () => {

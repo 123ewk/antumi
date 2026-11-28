@@ -14,7 +14,9 @@ import { useJustFinished } from '../chat-motion'
 import { ChatCopyRegion } from './ChatCopyRegion'
 import { copyTextForItem } from '../message-copy'
 import { fileReference } from '../file-links'
-import { isMemoryTool, memoryNoteLabel, memoryNoteProfile } from '../memory-tool-presentation'
+import { isMemoryTool, memoryNoteProfile, memoryRowLabel } from '../memory-tool-presentation'
+import { useHeldMemories } from '../agent-memories'
+import { ChatMemoryHeld } from './ChatMemoryHeld'
 import { canStop, isBackgroundCommand, limitAt, limitText, stoppedAtLimitText } from '../background-work'
 import { BackgroundStopButton } from './BackgroundStopButton'
 import { isDarkTheme, onThemeChange } from '../appearance'
@@ -164,6 +166,8 @@ function ToolLine({ tool }: { tool: ToolItem }) {
   // The agent a caller left an entry with, by the name the user gave it.
   const noteProfile = memoryNoteProfile(tool)
   const notedFor = useCore((state) => (noteProfile ? state.agentProfiles[noteProfile]?.name ?? null : null))
+  // A write core held for the user, as it stands now: what the row is called, and what to do about it.
+  const held = useHeldMemories([tool]).get(tool) ?? null
   const finished = useJustFinished(status === 'running')
   const background = isBackgroundCommand(tool)
   const limit = status === 'running' ? limitAt(tool) : null
@@ -183,7 +187,7 @@ function ToolLine({ tool }: { tool: ToolItem }) {
           <span className="chat-tool-description" title={tool.title}>{tool.description}</span>
         ) : (
           <>
-            <span className="chat-tool-name">{memoryNoteLabel(status, notedFor) ?? toolLabel(tool.name, tool.display, status)}</span>
+            <span className="chat-tool-name">{memoryRowLabel(tool, status, { agent: notedFor, standing: held?.standing }) ?? toolLabel(tool.name, tool.display, status)}</span>
             {/* A memory's words are prose, not a command or a path. */}
             <span className={isMemoryTool(tool.name) ? 'chat-tool-title' : 'chat-tool-title mono'} data-file-path={fileReference(title)?.path} title={title}>{shorten(title)}</span>
           </>
@@ -195,10 +199,12 @@ function ToolLine({ tool }: { tool: ToolItem }) {
           : tool.stopReason === 'user'
             ? <span className="chat-tool-status" data-status="interrupted">{t('backgroundWork.stoppedByYou')}</span>
             : <ToolStatus status={status} since={tool.at} />}
+        {held?.standing === 'accepted' && <span className="chat-tool-status">{t('memoryTools.accepted')}</span>}
         {limit !== null && <BackgroundLimit at={limit} />}
       </button>
       {/* Beside the row rather than in it: a button cannot hold another. */}
       <BackgroundStopButton tool={tool} />
+      {held && <ChatMemoryHeld held={held} />}
       {open && <CommandExit tool={tool} />}
       {open && tool.input && <ChatToolInput name={tool.name} input={tool.input} />}
       {open && tool.output && <ChatCopyRegion text={tool.output}><pre className="chat-tool-io">{searching ? tool.output : clipped(tool.output)}</pre></ChatCopyRegion>}
