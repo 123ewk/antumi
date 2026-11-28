@@ -131,7 +131,7 @@
 
 智能体可同时开启「Antumi 本地」和「聊天平台」。身份、模型和工作指令共用，本地能力配置不会因切换入口而清空；渠道会话仍按 `Conversation.channel` 生成受限运行快照，不加载本地技能、用户 MCP 或委派工具，也不共享本地历史。旧配置保留原用途。`audience` 的 `both` 和团队引用类型需要协议 19，旧桌面端与后端必须配套更新。
 
-**不带外部智能体自带的记忆**：以智能体身份运行的会话启动时关掉外部智能体 CLI 自己的记忆，不读也不写用户自己的会话在那里攒下的内容。范围是带智能体配置的会话（智能体的直接会话、委派子会话，包括直接委派外部智能体时临时生成的配置）、团队成员和聊天平台会话：`startChat` 按 `Conversation.profile`、`squadRunId` 和是否锁死给 `AgentLaunch.nativeMemory: 'off'`。不挂智能体的普通会话、单 Agent 任务、群聊和小助手照旧。怎么关由适配器决定。Claude Code 用 `--settings` 传 `autoMemoryEnabled: false` 和 `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`：命令行设置压过用户和项目的 `settings.json`，而只在进程环境里设这个变量，会被这两个文件的 `env` 块改回去（在 2.1.310 上实测）；命令行上只能有这一个 `--settings`，再加一个会顶掉它。Codex 用 `-c features.memories=false`、`memories.generate_memories=false`、`memories.use_memories=false`，压过 `config.toml`；锁死的 Codex 本来就关着这个功能。仓库里的 `CLAUDE.md`、`AGENTS.md` 是项目文件，不算记忆，照常加载。其余外部智能体的 CLI 没有这样的开关，它们若自带记忆，这里管不到，所以是部分隔离。`lockdown-live.test.ts` 用真实的 Claude Code 验证：同一份预置记忆，不关时读得到，关掉后读不到。
+**不带外部智能体自带的记忆**：以智能体身份运行的会话启动时关掉外部智能体 CLI 自己的记忆，不读也不写用户自己的会话在那里攒下的内容。范围是带智能体配置的会话（智能体的直接会话、委派子会话，包括直接委派外部智能体时临时生成的配置）、团队的成员和队长、聊天平台会话：`startChat` 按 `Conversation.profile`、`squadRunId`、是否是团队的队长和是否锁死给 `AgentLaunch.nativeMemory: 'off'`。队长跑在任务自己的会话里，会话上没有 `squadRunId`，内联配置的队长也没有 `profile`，所以单独问 `SquadService.leads`：任务交给了团队（`Task.squadId`），它的会话就是队长的，先规划时和带队时都算。不挂智能体的普通会话、单 Agent 任务（包括交给团队之前由单个 Agent 做的规划）、群聊和小助手照旧。怎么关由适配器决定。Claude Code 用 `--settings` 传 `autoMemoryEnabled: false` 和 `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`：命令行设置压过用户和项目的 `settings.json`，而只在进程环境里设这个变量，会被这两个文件的 `env` 块改回去（在 2.1.310 上实测）；命令行上只能有这一个 `--settings`，再加一个会顶掉它。Codex 用 `-c features.memories=false`、`memories.generate_memories=false`、`memories.use_memories=false`，压过 `config.toml`；锁死的 Codex 本来就关着这个功能。仓库里的 `CLAUDE.md`、`AGENTS.md` 是项目文件，不算记忆，照常加载。其余外部智能体的 CLI 没有这样的开关，它们若自带记忆，这里管不到，所以是部分隔离。`lockdown-live.test.ts` 用真实的 Claude Code 验证：同一份预置记忆，不关时读得到，关掉后读不到。
 
 新会话页只让人选外部智能体，不在这里挑智能体：从智能体卡片的「开始会话」进来时带上它（页上一个可以 × 掉的标签），发送第一条消息时创建。团队成员可引用智能体，运行开始时解析最新配置并冻结完整快照；修改智能体不改变正在运行的会话或团队。旧团队的独立成员配置照常工作。
 
@@ -228,6 +228,7 @@
 - 「无人值守」的标记只在内存里（`ConversationService.unattended`），core 重启后丢失：重启前开始的定时运行，重启后的写入按有人值守处理。
 - 同一个仓库里的子目录共用仓库的记忆：项目键是仓库的主 checkout，monorepo 里以不同子目录登记的项目不分开。
 - 只有 Claude Code 和 Codex 能关掉 CLI 自己的记忆（见上文「不带外部智能体自带的记忆」），其余外部智能体若自带记忆，会和这一份并存。
+- 关掉 CLI 自己的记忆只管会话本身的进程。替这条会话做的快速请求（起标题、写提交信息这类一次性调用）另起进程，不带这个开关，以智能体身份运行的会话也一样，那几次调用仍会读到 CLI 自己的记忆。
 
 ### 团队
 

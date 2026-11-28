@@ -2642,6 +2642,16 @@ describe('ConversationService', () => {
     expect(daemon.spawns[6]!.args.join(' ')).not.toContain('memories')
     await codexOpens(service.create('codex', [], false, { profile: { ...profile, agent: 'codex' } }), 'thread-2')
     expect(daemon.spawns[7]!.args).toEqual(expect.arrayContaining(['features.memories=false', 'memories.generate_memories=false', 'memories.use_memories=false']))
+    // A task's chat once the task is a squad's: its leader, planning and then leading, with no
+    // agent of its own and no run named on the conversation.
+    service.setSquadLeader((conversation) => conversation.taskId === task.id)
+    const planning = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: true, session: 'new' })
+    expect(planning).toMatchObject({ planOnly: true, profile: null })
+    expect(memoryOff(8)).toEqual(off)
+    const leading = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new', workspaceReadOnly: true })
+    expect(leading.squadRunId ?? null).toBeNull()
+    expect(memoryOff(9)).toEqual(off)
+    expect(daemon.spawns).toHaveLength(10)
   })
 
 })

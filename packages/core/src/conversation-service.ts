@@ -213,6 +213,10 @@ export class ConversationService {
   setAutomaticInvestigation(hooks: AutomaticInvestigationHooks): void { this.automaticInvestigation = hooks }
   private agentMemory: AgentMemoryHooks | null = null
   setAgentMemory(hooks: AgentMemoryHooks): void { this.agentMemory = hooks }
+  // Whether the conversation is a squad's leader: the chat of a task given to a squad, where the
+  // leader plans and then leads. Nothing on the conversation itself says so.
+  private squadLeader: ((conversation: Conversation) => boolean) | null = null
+  setSquadLeader(leads: (conversation: Conversation) => boolean): void { this.squadLeader = leads }
 
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
@@ -1511,9 +1515,10 @@ export class ConversationService {
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
     const { launch } = adapterOf(agent)
     const agentStage = this.agentStage(id, stage)
-    // Running as an agent (a profile's, a squad member, a chat platform's asker), it starts without
-    // its CLI's own memory, which is the user's; a conversation of the user's own keeps it.
-    const nativeMemory = locked || current.profile || current.squadRunId ? { nativeMemory: 'off' as const } : {}
+    // Running as an agent (a profile's, a squad's member or its leader, a chat platform's asker),
+    // it starts without its CLI's own memory, which is the user's; a conversation of the user's own
+    // keeps it.
+    const nativeMemory = locked || current.profile || current.squadRunId || this.squadLeader?.(current) ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
