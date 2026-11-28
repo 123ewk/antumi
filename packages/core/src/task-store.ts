@@ -532,7 +532,23 @@ export const MIGRATIONS = [
   `CREATE TABLE conversation_outside_content (conversation_id TEXT PRIMARY KEY, at INTEGER NOT NULL);`,
   // The entry in use a waiting one was written to take the place of, which goes when the user
   // accepts it. Empty on every entry there before: none of them replaces anything.
-  `ALTER TABLE agent_memories ADD COLUMN replaces TEXT;`
+  `ALTER TABLE agent_memories ADD COLUMN replaces TEXT;`,
+  // A conversation that used the built-in browser before the mark was kept goes on holding what it
+  // read then. Said of it, and of each conversation it answers to (the one that delegated to it,
+  // its squad's leader, the caller of its team), from the history, which names who opened each
+  // page. What the user cleared from the history, or what aged out of it, is not known.
+  `INSERT OR IGNORE INTO conversation_outside_content (conversation_id, at)
+   WITH RECURSIVE reached(id, at) AS (
+     SELECT opened_by, MIN(visited_at) FROM browser_history WHERE opened_by != '' GROUP BY opened_by
+     UNION
+     SELECT COALESCE(
+       c.parent_conversation_id,
+       (SELECT json_extract(r.data, '$.leaderConversationId') FROM squad_runs r WHERE r.id = c.squad_run_id),
+       (SELECT s.parent_id FROM squad_calls s WHERE s.task_id = c.task_id)
+     ), reached.at
+     FROM reached JOIN conversations c ON c.id = reached.id
+   )
+   SELECT id, MIN(at) FROM reached WHERE id IN (SELECT id FROM conversations) GROUP BY id;`
 ]
 
 
