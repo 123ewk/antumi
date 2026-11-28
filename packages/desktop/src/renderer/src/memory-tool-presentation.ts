@@ -1,4 +1,4 @@
-import { MEMORY_NOTE_TOOL, antumiToolName, memoryToolKind, type ChatItem, type ChatToolStatus, type MemoryToolKind } from '@antumi/protocol'
+import { MEMORY_NOTE_TOOL, antumiToolName, memoryToolKind, parseForgottenMemory, type ChatItem, type ChatToolStatus, type MemoryToolKind } from '@antumi/protocol'
 import { localized, t } from './i18n'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
@@ -38,12 +38,15 @@ function argument(input: string | null, key: string): string {
   }
 }
 
-// What the row says after the label: the words kept, or the id of the entry dropped, which is all
-// that call is given. Arguments cut off mid-way leave the driver's own title.
-export function memoryToolTitle(tool: Pick<ToolItem, 'name' | 'title' | 'input'>): string | null {
+// What the row says after the label: the words kept, or the words dropped. A call to drop an entry
+// carries only its id, so its words are read from what core answered; the id stands in while it
+// runs, where it was refused, and for a call answered before core said them. Arguments cut off
+// mid-way leave the driver's own title.
+export function memoryToolTitle(tool: Pick<ToolItem, 'name' | 'title' | 'input' | 'output' | 'status'>): string | null {
   const act = memoryAct(tool.name)
   if (!act) return null
-  return argument(tool.input, act === 'forget' ? 'id' : 'text') || tool.title
+  const forgotten = act === 'forget' && tool.status === 'done' && tool.output ? parseForgottenMemory(tool.output) : null
+  return forgotten ?? (argument(tool.input, act === 'forget' ? 'id' : 'text') || tool.title)
 }
 
 // The saved agent a caller's entry was left with, by its id, for whoever knows its name.

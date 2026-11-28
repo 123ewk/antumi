@@ -304,7 +304,8 @@ describe('a saved agent\'s memory', () => {
       const written = await memories.remember(mine, { text: '审查先看测试', replaces: kept.id })
       expect(written).toMatchObject({ outcome: 'replaced-missing', memory: { profileId: reviewer.id } })
       expect(texts(planner.id)).toEqual(['active:规划先列风险'])
-      memories.forget(theirs, kept.id)
+      // What went is handed back: the call named only its id.
+      expect(memories.forget(theirs, kept.id)).toMatchObject({ id: kept.id, text: '规划先列风险' })
       expect(texts(planner.id)).toEqual([])
       expect(() => memories.forget(theirs, kept.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
     })

@@ -99,5 +99,17 @@ export function memoryToolKind(name: string): MemoryToolKind | null {
   return MEMORY_TOOLS.find((kind) => own === memoryToolName(kind)) ?? null
 }
 
+// What dropping an entry tells its agent, with the words that went: the call names only an id. A
+// client reads them back with parseForgottenMemory for the call's row. text: absent where core
+// handed none back.
+export function describeForgottenMemory(id: string, text?: string): string {
+  return text ? `已删掉 id ${id} 那条记忆：${text}` : `已删掉 id ${id} 那条记忆。`
+}
+
+const FORGOTTEN = /^已删掉 id \S+ 那条记忆：(.+)$/
+export function parseForgottenMemory(output: string): string | null {
+  return FORGOTTEN.exec(output.trim())?.[1] ?? null
+}
+
 // A caller's tool for leaving an entry with an agent it may call, beside the tools it delegates with.
 export const MEMORY_NOTE_TOOL = 'antumi_agent_remember'

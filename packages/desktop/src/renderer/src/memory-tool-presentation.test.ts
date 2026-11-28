@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { ChatItem } from '@antumi/protocol'
+import { describeForgottenMemory, type ChatItem } from '@antumi/protocol'
 import { toolIconKind, toolLabel, toolTitle } from './chat-tools'
 import { setLocale } from './i18n'
 import { isMemoryTool, memoryNoteLabel, memoryNoteProfile, memoryToolLabel, memoryToolTitle } from './memory-tool-presentation'
 
 type Tool = Extract<ChatItem, { kind: 'tool' }>
-const call = (name: string, input: unknown, status: Tool['status'] = 'done') => ({ name, input: JSON.stringify(input), output: null, status, title: 'driver fallback' })
+const call = (name: string, input: unknown, status: Tool['status'] = 'done', output: string | null = null) => ({ name, input: JSON.stringify(input), output, status, title: 'driver fallback' })
 afterEach(() => setLocale('zh-CN'))
 
 describe('memory tool presentation', () => {
@@ -17,9 +17,21 @@ describe('memory tool presentation', () => {
       expect(toolIconKind(name)).toBe('memory')
     }
     expect(toolLabel('antumi.memory_forget', null, 'done')).toBe('忘掉了')
-    expect(toolTitle(call('antumi.memory_forget', { id: 'k3f9' }))).toBe('k3f9')
     setLocale('en')
     expect(toolLabel('antumi.memory_save', null, 'done')).toBe('Remembered')
+  })
+
+  it('reads a dropped entry by its words, which only core\'s answer carries', () => {
+    const answer = describeForgottenMemory('k3f9', '提交信息用英文')
+    for (const name of ['mcp__antumi__memory_forget', 'antumi.memory_forget']) expect(toolTitle(call(name, { id: 'k3f9' }, 'done', answer))).toBe('提交信息用英文')
+    // Its id while the call runs, where core refused it, and for a call answered without the words:
+    // an older conversation, or an older core.
+    expect(toolTitle(call('antumi.memory_forget', { id: 'k3f9' }, 'running'))).toBe('k3f9')
+    expect(toolTitle(call('antumi.memory_forget', { id: 'k3f9' }, 'failed', '没能删掉：没有 id 为 k3f9 的记忆，可能已经删掉了'))).toBe('k3f9')
+    expect(toolTitle(call('antumi.memory_forget', { id: 'k3f9' }, 'done', describeForgottenMemory('k3f9')))).toBe('k3f9')
+    expect(toolTitle(call('antumi.memory_forget', { id: 'k3f9' }))).toBe('k3f9')
+    // What saving answers is never read as the entry's words.
+    expect(toolTitle(call('antumi.memory_save', { text: '回复用中文' }, 'done', answer))).toBe('回复用中文')
   })
 
   it('never reads as kept while the call runs or after core refused it', () => {
@@ -47,8 +59,8 @@ describe('memory tool presentation', () => {
   })
 
   it('keeps the driver title when the arguments were cut off, and leaves other tools alone', () => {
-    expect(memoryToolTitle({ name: 'antumi.memory_save', input: '{"text":"提交信', title: 'driver fallback' })).toBe('driver fallback')
-    expect(memoryToolTitle({ name: 'antumi.memory_save', input: null, title: 'driver fallback' })).toBe('driver fallback')
+    expect(memoryToolTitle({ ...call('antumi.memory_save', null), input: '{"text":"提交信' })).toBe('driver fallback')
+    expect(memoryToolTitle({ ...call('antumi.memory_save', null), input: null })).toBe('driver fallback')
     for (const name of ['mcp__other__memory_save', 'antumi.memory_future', 'Read']) {
       expect(isMemoryTool(name)).toBe(false)
       expect(memoryToolLabel(name, 'done')).toBeNull()

@@ -84,8 +84,7 @@ describe('memory MCP tools', () => {
         return memories.note(conversationId, profileId, input)
       }
       const { conversationId, id } = rpcSchemas['agentMemories.forget'].params.parse(raw)
-      memories.forget(conversationId, id)
-      return { ok: true }
+      return { ok: true, text: memories.forget(conversationId, id).text }
     }
     const client = createRpcClient((sent) => {
       const frame = Frame.parse(JSON.parse(sent))
@@ -160,7 +159,8 @@ describe('memory MCP tools', () => {
     expect(missing).toMatch(/^没有 id 为 deadbeef 的记忆，可能已经删掉了；这句话存成了新的一条（id [0-9a-f]{8}，本项目）。下次开始工作时会在指令里看到它。$/)
     expect(kept()).toEqual(['active:审查先看测试和类型检查', 'active:回复用中文', 'active:提交前跑 lint'])
 
-    expect(text(await forget(entry!.id))).toBe(`已删掉 id ${entry!.id} 那条记忆。`)
+    // An entry dropped is named by its words, which the call did not carry.
+    expect(text(await forget(entry!.id))).toBe(`已删掉 id ${entry!.id} 那条记忆：审查先看测试和类型检查`)
     const gone = await forget(entry!.id)
     expect(gone.isError).toBe(true)
     expect(text(gone)).toBe(`没能删掉：没有 id 为 ${entry!.id} 的记忆，可能已经删掉了`)

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MemoryWrite, memoryCapacity, memoryToolKind, memoryToolName, memoryUse } from './agent-memory'
+import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MemoryWrite, describeForgottenMemory, memoryCapacity, memoryToolKind, memoryToolName, memoryUse, parseForgottenMemory } from './agent-memory'
 import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcNotificationSchemas, rpcSchemas } from './rpc'
 
@@ -38,6 +38,15 @@ describe('an agent\'s memory', () => {
     expect(memoryToolKind('mcp__other__memory_save')).toBeNull()
     expect(memoryToolKind('mcp__antumi__user_todo_add')).toBeNull()
   })
+
+  it('tells an agent which words it dropped, for a client to read back', () => {
+    const told = describeForgottenMemory('3fa9c21b', '提交信息用英文：不超过 72 个字符。')
+    expect(told).toBe('已删掉 id 3fa9c21b 那条记忆：提交信息用英文：不超过 72 个字符。')
+    expect(parseForgottenMemory(`${told}\n`)).toBe('提交信息用英文：不超过 72 个字符。')
+    // A core that hands no words back says the id alone, as does every other result.
+    expect(describeForgottenMemory('3fa9c21b')).toBe('已删掉 id 3fa9c21b 那条记忆。')
+    expect(['已删掉 id 3fa9c21b 那条记忆。', '没能删掉：没有 id 为 3fa9c21b 的记忆，可能已经删掉了', ''].map(parseForgottenMemory)).toEqual([null, null, null])
+  })
 })
 
 describe('agentMemories.*', () => {
@@ -68,5 +77,8 @@ describe('agentMemories.*', () => {
     expect(rpcSchemas['agentMemories.note'].params.safeParse({ conversationId, text: 'x' }).success).toBe(false)
     expect(rpcSchemas['agentMemories.list'].result.parse({ memories: [memory], enabled: true }).memories[0]?.id).toBe('3fa9c21b')
     expect(rpcSchemas['agentMemories.remember'].result.parse({ memory, outcome: 'replaced-missing' }).outcome).toBe('replaced-missing')
+    // What an agent dropped comes back by its words; an older core answers without them.
+    expect(rpcSchemas['agentMemories.forget'].result.parse({ ok: true, text: memory.text })).toEqual({ ok: true, text: memory.text })
+    expect(rpcSchemas['agentMemories.forget'].result.parse({ ok: true })).toEqual({ ok: true })
   })
 })

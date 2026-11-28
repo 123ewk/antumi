@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { MAX_MEMORY_CHARS, MemoryId, MemoryInput, MemoryScope, memoryToolName, type ConversationMemory, type MemoryToolKind, type MemoryWrite, type RpcConnection } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, MemoryId, MemoryInput, MemoryScope, describeForgottenMemory, memoryToolName, type ConversationMemory, type MemoryToolKind, type MemoryWrite, type RpcConnection } from '@antumi/protocol'
 
 const argumentsFor = {
   save: z.object({ text: MemoryInput, scope: MemoryScope.optional(), replaces: MemoryId.optional() }),
@@ -82,8 +82,8 @@ export function memoryToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =
     try {
       if (kind === 'forget') {
         const { id } = argumentsFor.forget.parse(raw)
-        await withCore((rpc) => rpc.call('agentMemories.forget', { conversationId, id }))
-        return result(`已删掉 id ${id} 那条记忆。`)
+        const { text } = await withCore((rpc) => rpc.call('agentMemories.forget', { conversationId, id }))
+        return result(describeForgottenMemory(id, text))
       }
       const { text, scope, replaces } = argumentsFor.save.parse(raw)
       const written = await withCore((rpc) => rpc.call('agentMemories.remember', { conversationId, text, ...(scope !== undefined ? { scope } : {}), ...(replaces !== undefined ? { replaces } : {}) }))

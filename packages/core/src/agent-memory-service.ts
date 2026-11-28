@@ -195,7 +195,8 @@ export class AgentMemoryService {
 
   // Where its write would wait for the user it may take back what waits, never an entry in use:
   // whatever could put words in its mouth there could as well have it delete what the user wrote.
-  forget(conversationId: string, id: string): void {
+  // Answers with the entry that went, whose words the call did not carry.
+  forget(conversationId: string, id: string): AgentMemory {
     const conversation = this.deps.chats.get(conversationId)
     const profileId = this.profileOf(conversation)
     if (!profileId) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
@@ -206,6 +207,7 @@ export class AgentMemoryService {
     }
     this.store.remove(id)
     this.deps.changed(profileId)
+    return memory
   }
 
   // A caller leaving an entry for an agent it may call: what the user said of that agent's work is
