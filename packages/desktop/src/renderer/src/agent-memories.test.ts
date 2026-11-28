@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { callMemories, callMemoriesText, memoryGroups, memoryNearlyFull, memoryProjectName, memoryScopes, saveAgentMemory, workedInProject } from './agent-memories'
+import { callMemories, callMemoriesText, memoryGroups, memoryNearlyFull, memoryProjectName, memoryProjectNames, memoryReplaced, memoryScopes, saveAgentMemory, withAccepted, workedInProject } from './agent-memories'
 import { changeAgentMemories, loadAgentMemories, useCore, watchAgentMemories } from './core-store'
 
 const PROFILE = '44444444-4444-4444-8444-444444444444'
@@ -48,6 +48,42 @@ describe('an agent\'s memory, grouped', () => {
     expect(['/work/shop-web', 'C:\\work\\shop-web\\', 'shop-web'].map(memoryProjectName)).toEqual(['shop-web', 'shop-web', 'shop-web'])
     expect(memoryNearlyFull({ used: 2_699, capacity: 3_000 })).toBe(false)
     expect(memoryNearlyFull({ used: 2_700, capacity: 3_000 })).toBe(true)
+  })
+
+  it('tells projects whose folders share a name apart by the folders above, and leaves the rest short', () => {
+    const named = (...projects: string[]) => projects.map(memoryProjectNames(projects.map((project) => ({ project }))))
+    expect(named('/work/shop-web', '/work/billing-api')).toEqual(['shop-web', 'billing-api'])
+    // Waiting entries count too: their project is named on their row.
+    expect(named('/work/acme/web', '/clients/globex/web', '/work/api')).toEqual(['acme/web', 'globex/web', 'api'])
+    // As far up as it takes, and no further for the one already told apart.
+    expect(named('/a/team/web', '/b/team/web', '/c/other/web')).toEqual(['a/team/web', 'b/team/web', 'other/web'])
+    expect(named('/web', '/work/web')).toEqual(['web', 'work/web'])
+    expect(named('C:\\work\\web', 'D:\\clients\\web')).toEqual(['work\\web', 'clients\\web'])
+    const name = memoryProjectNames([{ project: null }, { project: '/work/shop-web' }, { project: '/work/shop-web' }])
+    expect([name('/work/shop-web'), name('/never/listed')]).toEqual(['shop-web', 'listed'])
+  })
+
+  it('finds the entry a waiting one is to replace, while that entry is still there', () => {
+    const kept = memory('kept', { text: '用 npm' })
+    const held = memory('held', { status: 'pending', text: '用 pnpm', replaces: 'kept' })
+    expect(memoryReplaced([kept, held], held)).toBe(kept)
+    // Gone since, written to replace nothing, naming itself, or already in use: none.
+    expect(memoryReplaced([held], held)).toBeNull()
+    expect(memoryReplaced([kept, held], memory('new', { status: 'pending' }))).toBeNull()
+    expect(memoryReplaced([kept], memory('self', { status: 'pending', replaces: 'self' }))).toBeNull()
+    expect(memoryReplaced([kept, held], memory('used', { replaces: 'kept' }))).toBeNull()
+  })
+
+  it('puts an accepted entry to use in the list without the one it replaced', () => {
+    const kept = memory('kept', { text: '用 npm' })
+    const other = memory('other')
+    const held = memory('held', { status: 'pending', text: '用 pnpm', replaces: 'kept' })
+    const accepted = memory('held', { text: '用 pnpm' })
+    expect(withAccepted([kept, other, held], held, accepted)).toEqual([other, accepted])
+    // One that replaces nothing, or whose entry core's own listing already took away.
+    const alone = memory('alone', { status: 'pending' })
+    expect(withAccepted([kept, alone], alone, memory('alone'))).toEqual([kept, memory('alone')])
+    expect(withAccepted([other, accepted], held, accepted)).toEqual([other, accepted])
   })
 })
 

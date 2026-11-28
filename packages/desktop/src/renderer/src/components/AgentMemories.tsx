@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { MAX_MEMORY_CHARS, type AgentMemory, type AgentProfile } from '@antumi/protocol'
-import { memoryCount, memoryGroups, memoryNearlyFull, memoryProjectName, memoryScopes, saveAgentMemory, useAgentMemories } from '../agent-memories'
+import { memoryCount, memoryGroups, memoryNearlyFull, memoryProjectNames, memoryReplaced, memoryScopes, saveAgentMemory, useAgentMemories, withAccepted } from '../agent-memories'
 import { askConfirm } from '../confirm-dialog'
 import { timeAgo } from '../conversation-state'
 import { changeAgentMemories, perform, selectConversation, useCore } from '../core-store'
@@ -21,7 +21,7 @@ const EVERYWHERE = ''
 
 // One entry being written: a new one, or an existing one's words. Enter keeps it, as a line of
 // text does; Escape leaves it as it was.
-function MemoryForm({ profileId, memory, scopes, onClose }: { profileId: string; memory: AgentMemory | null; scopes: readonly (string | null)[]; onClose: () => void }) {
+function MemoryForm({ profileId, memory, scopes, projectName, onClose }: { profileId: string; memory: AgentMemory | null; scopes: readonly (string | null)[]; projectName: (project: string) => string; onClose: () => void }) {
   const fieldId = useId()
   const rpc = useCore((s) => s.rpc)
   const [text, setText] = useState(memory?.text ?? '')
@@ -51,7 +51,7 @@ function MemoryForm({ profileId, memory, scopes, onClose }: { profileId: string;
     {problem && <p id={`${fieldId}-problem`} className="agent-memory-problem" role="alert">{problem}</p>}
     <div className="agent-memory-form-actions">
       {!memory && scopes.length > 1 && <ChatPicker label={t('AgentMemories.scope')} value={project ?? EVERYWHERE} placeholder="" size="large" placement="below" disabled={busy}
-        options={scopes.map((scope) => scope === null ? { value: EVERYWHERE, label: t('AgentMemories.everywhere'), description: t('AgentMemories.everywhereDetail') } : { value: scope, label: memoryProjectName(scope), description: scope })}
+        options={scopes.map((scope) => scope === null ? { value: EVERYWHERE, label: t('AgentMemories.everywhere'), description: t('AgentMemories.everywhereDetail') } : { value: scope, label: projectName(scope), description: scope })}
         onChange={(value) => setProject(value === EVERYWHERE ? null : value)} />}
       <span className="agent-memory-length" data-over={written.length > MAX_MEMORY_CHARS || undefined}>{memoryCount(written.length)} / {memoryCount(MAX_MEMORY_CHARS)}</span>
       <button type="button" className="button ghost" disabled={busy} onClick={onClose}>{t('ChatCommandSettings.cancel')}</button>
@@ -78,6 +78,8 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
   const memories = list?.memories ?? []
   const pending = memories.filter((memory) => memory.status === 'pending')
   const groups = memoryGroups(memories)
+  // Two projects whose folders share a name are told apart wherever one is named.
+  const projectName = memoryProjectNames(memories)
   // Focus goes back to what opened a form, or on from an entry that is gone, never to the page.
   const focus = (selector: string) => requestAnimationFrame(() => section.current?.querySelector<HTMLElement>(selector)?.focus())
   const close = (from: string) => { setWriting(null); focus(from === 'new' ? '[data-memory-add]' : `[data-memory-edit="${CSS.escape(from)}"]`) }
@@ -93,7 +95,7 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
   const accept = (memory: AgentMemory) => act(memory.id, async () => {
     const accepted = await perform((rpc) => rpc.call('agentMemories.accept', { id: memory.id }))
     if (!accepted) return
-    changeAgentMemories(profile.id, (current) => ({ ...current, memories: current.memories.map((each) => (each.id === accepted.id ? accepted : each)) }))
+    changeAgentMemories(profile.id, (current) => ({ ...current, memories: withAccepted(current.memories, memory, accepted) }))
     focus(`[data-memory-edit="${CSS.escape(accepted.id)}"]`)
   })
   const remove = (memory: AgentMemory) => act(memory.id, async () => {
@@ -111,12 +113,18 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
     setWriting(null)
     focus('[data-memory-add]')
   })
+  // What accepting a waiting entry does away with: that entry's words, on one line, whole on hover.
+  const replaces = (memory: AgentMemory) => {
+    const replaced = memoryReplaced(memories, memory)
+    return replaced && <p className="agent-memory-replaces" title={replaced.text}>{t('AgentMemories.replaces', { text: replaced.text })}</p>
+  }
   const row = (memory: AgentMemory) => <li key={memory.id} className="agent-memory" data-status={memory.status}>
-    {writing === memory.id ? <MemoryForm profileId={profile.id} memory={memory} scopes={[]} onClose={() => close(memory.id)} /> : <>
+    {writing === memory.id ? <MemoryForm profileId={profile.id} memory={memory} scopes={[]} projectName={projectName} onClose={() => close(memory.id)} /> : <>
       <div className="agent-memory-body">
         <p className="agent-memory-text">{memory.text}</p>
+        {replaces(memory)}
         <p className="agent-memory-meta">
-          {memory.status === 'pending' && <span title={memory.project ?? undefined}>{memory.project === null ? t('AgentMemories.everywhere') : memoryProjectName(memory.project)}</span>}
+          {memory.status === 'pending' && <span title={memory.project ?? undefined}>{memory.project === null ? t('AgentMemories.everywhere') : projectName(memory.project)}</span>}
           <span>{MEMORY_ORIGIN_LABEL[memory.origin]}</span>
           <time dateTime={new Date(memory.updatedAt).toISOString()} title={chatDayAndTime(memory.updatedAt, now)}>{timeAgo(memory.updatedAt, now)}</time>
           {memory.source && <MemorySource conversationId={memory.source.conversationId} />}
@@ -141,16 +149,16 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
         <button type="button" className="button" data-memory-add="" disabled={writing === 'new'} onClick={() => setWriting('new')}><PlusIcon />{t('AgentMemories.add')}</button>
         {memories.length > 0 && <button type="button" className="button ghost" disabled={busy !== null} onClick={() => void clear()}>{t('AgentMemories.clear')}</button>}
       </div>
-      {writing === 'new' && <MemoryForm profileId={profile.id} memory={null} scopes={memoryScopes(memories)} onClose={() => close('new')} />}
+      {writing === 'new' && <MemoryForm profileId={profile.id} memory={null} scopes={memoryScopes(memories)} projectName={projectName} onClose={() => close('new')} />}
       {memories.length === 0 && writing !== 'new' && <p className="agent-memories-empty">{t('AgentMemories.empty')}</p>}
       {pending.length > 0 && <section className="agent-memory-group" data-pending="" aria-labelledby={pendingId}>
         <header><h4 id={pendingId}>{t('AgentMemories.pending')}</h4><span className="agent-memory-group-meta">{memoryCount(pending.length)}</span></header>
         <p className="agent-memory-group-hint">{t('AgentMemories.pendingHint')}</p>
         <ul>{pending.map(row)}</ul>
       </section>}
-      {groups.map((group) => <section key={group.project ?? EVERYWHERE} className="agent-memory-group" aria-label={group.project === null ? t('AgentMemories.everywhere') : memoryProjectName(group.project)}>
+      {groups.map((group) => <section key={group.project ?? EVERYWHERE} className="agent-memory-group" aria-label={group.project === null ? t('AgentMemories.everywhere') : projectName(group.project)}>
         <header>
-          <h4 title={group.project ?? undefined}>{group.project === null ? t('AgentMemories.everywhere') : memoryProjectName(group.project)}</h4>
+          <h4 title={group.project ?? undefined}>{group.project === null ? t('AgentMemories.everywhere') : projectName(group.project)}</h4>
           <span className="agent-memory-group-meta" data-near={memoryNearlyFull(group) || undefined}>{t(memoryNearlyFull(group) ? 'AgentMemories.capacityNearlyFull' : 'AgentMemories.capacity', { used: memoryCount(group.used), limit: memoryCount(group.capacity) })}</span>
         </header>
         <ul>{group.memories.map(row)}</ul>

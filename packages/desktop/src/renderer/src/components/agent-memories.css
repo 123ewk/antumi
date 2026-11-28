@@ -19,6 +19,7 @@
 .agent-memory { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .agent-memory-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
 .agent-memory-text { margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-memory-replaces { margin: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
 .agent-memory-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--text-3); font-size: 12px; }
 .agent-memory-meta .link-button { margin-left: 0; }
 .agent-memory-meta .link-button:disabled { color: inherit; cursor: default; text-decoration: none; }

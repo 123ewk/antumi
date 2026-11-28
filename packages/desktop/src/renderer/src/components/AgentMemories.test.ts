@@ -61,6 +61,33 @@ it('puts what waits for the user first, each to accept or delete, never to rewri
   expect(html).toContain('data-memory-edit="kept"')
 })
 
+it('says on a waiting entry which entry in use accepting it replaces, and nothing once that one is gone', () => {
+  const kept = memory('kept', { text: '依赖用 npm 安装' })
+  const held = memory('held', { status: 'pending', text: '依赖用 pnpm 安装', replaces: 'kept' })
+  show([kept, held, memory('new', { status: 'pending' })])
+  const html = render()
+  // Its words whole on hover: the line itself is cut short to fit.
+  expect(html).toContain('<p class="agent-memory-replaces" title="依赖用 npm 安装">接受后替换：依赖用 npm 安装</p>')
+  expect(html.match(/接受后替换/g)).toHaveLength(1)
+  show([held])
+  expect(render()).not.toContain('接受后替换')
+})
+
+it('tells two projects whose folders share a name apart, in the groups and on a waiting entry', () => {
+  show([
+    memory('a', { project: '/work/acme/web' }),
+    memory('b', { project: '/clients/globex/web' }),
+    memory('c', { project: '/work/shop-web' }),
+    memory('d', { status: 'pending', project: '/clients/globex/web' })
+  ])
+  const html = render()
+  expect(html).toContain('<h4 title="/work/acme/web">acme/web</h4>')
+  expect(html).toContain('<h4 title="/clients/globex/web">globex/web</h4>')
+  expect(html).toContain('<h4 title="/work/shop-web">shop-web</h4>')
+  expect(html).toContain('<span title="/clients/globex/web">globex/web</span>')
+  expect(html).toContain('aria-label="acme/web"')
+})
+
 it('groups what is in use by where it applies, each with how much of its limit is taken', () => {
   show([
     memory('a', { text: 'x'.repeat(40), origin: 'user' }),
