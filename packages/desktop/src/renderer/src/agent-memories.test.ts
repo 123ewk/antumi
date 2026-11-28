@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { callMemories, callMemoriesText, memoryGroups, memoryNearlyFull, memoryProjectName, memoryProjectNames, memoryReplaced, memoryScopes, saveAgentMemory, withAccepted, workedInProject } from './agent-memories'
+import { callMemories, callMemoriesText, memoryAfter, memoryGroups, memoryNearlyFull, memoryProjectName, memoryProjectNames, memoryReplaced, memoryScopes, repeatedClick, saveAgentMemory, withAccepted, workedInProject, writingNext } from './agent-memories'
 import { changeAgentMemories, loadAgentMemories, useCore, watchAgentMemories } from './core-store'
 
 const PROFILE = '44444444-4444-4444-8444-444444444444'
@@ -145,12 +145,68 @@ describe('an agent\'s memory, in the store', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('says why a listing failed until it is asked for again, and nothing of one that came back', async () => {
+    const { rpc, reply, refuse } = connection()
+    void loadAgentMemories(rpc, PROFILE)
+    refuse(0, 'internal', '数据库被锁住了')
+    await settle()
+    expect(useCore.getState().agentMemoryProblems).toEqual({ [PROFILE]: '数据库被锁住了' })
+    // Asked again, it is being read once more: the reason goes, and comes back only if that fails too.
+    void loadAgentMemories(rpc, PROFILE)
+    expect(useCore.getState().agentMemoryProblems).toEqual({})
+    refuse(1, 'internal', '还是被锁着')
+    await settle()
+    expect(useCore.getState().agentMemoryProblems).toEqual({ [PROFILE]: '还是被锁着' })
+    void loadAgentMemories(rpc, PROFILE)
+    reply(2, { memories: [memory('a')], enabled: true })
+    await settle()
+    expect(useCore.getState().agentMemoryProblems).toEqual({})
+    expect(useCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
+  })
+
+  it('does not say an earlier listing failed once a later one was asked for', async () => {
+    const { rpc, reply, refuse } = connection()
+    void loadAgentMemories(rpc, PROFILE)
+    void loadAgentMemories(rpc, PROFILE)
+    refuse(0, 'internal', '第一次没读到')
+    reply(1, { memories: [memory('a')], enabled: true })
+    await settle()
+    expect(useCore.getState().agentMemoryProblems).toEqual({})
+    expect(useCore.getState().agentMemories[PROFILE]?.memories).toHaveLength(1)
+  })
+
   it('changes only a memory that has been listed', () => {
     changeAgentMemories(PROFILE, (list) => ({ ...list, enabled: false }))
     expect(useCore.getState().agentMemories).toEqual({})
     useCore.setState({ agentMemories: { [PROFILE]: { memories: [memory('a')], enabled: true } } })
     changeAgentMemories(PROFILE, (list) => ({ ...list, enabled: false }))
     expect(useCore.getState().agentMemories[PROFILE]).toMatchObject({ enabled: false, memories: [{ id: 'a' }] })
+  })
+})
+
+describe('the memory page under a slip of the hand', () => {
+  const shown = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
+
+  it('moves on from a deleted entry to the one in its place, else the one before, never to nothing kept', () => {
+    expect(memoryAfter(shown, 'a')).toBe('b')
+    expect(memoryAfter(shown, 'b')).toBe('c')
+    expect(memoryAfter(shown, 'c')).toBe('b')
+    expect(memoryAfter([{ id: 'a' }], 'a')).toBeNull()
+  })
+
+  it('takes only the first click of a double click, and every press of a key', () => {
+    // A key's click counts none; a pointer's counts up while it stays where it was.
+    expect([0, 1, 2, 3].map((detail) => repeatedClick({ detail }))).toEqual([false, false, true, true])
+  })
+
+  it('keeps an entry being written open while it holds words not yet kept', () => {
+    expect(writingNext('a', true, 'b')).toEqual({ writing: 'a', held: true })
+    expect(writingNext('a', true, 'new')).toEqual({ writing: 'a', held: true })
+    expect(writingNext('new', true, 'a')).toEqual({ writing: 'new', held: true })
+    // Nothing typed, nothing open, or the same one asked for again: it opens what was asked.
+    expect(writingNext('a', false, 'b')).toEqual({ writing: 'b', held: false })
+    expect(writingNext(null, false, 'new')).toEqual({ writing: 'new', held: false })
+    expect(writingNext('a', true, 'a')).toEqual({ writing: 'a', held: false })
   })
 })
 

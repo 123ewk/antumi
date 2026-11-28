@@ -19,6 +19,11 @@ export function useAgentMemories(profileId: string | null): AgentMemoryList | nu
   return useCore((s) => (supported && profileId ? s.agentMemories[profileId] ?? null : null))
 }
 
+// Why core's latest listing of it failed, while it has not been asked again.
+export function useAgentMemoriesProblem(profileId: string): string | null {
+  return useCore((s) => s.agentMemoryProblems[profileId] ?? null)
+}
+
 const folders = (project: string) => project.split(/[\\/]/).filter(Boolean)
 
 // A project is named by its folder; its path is a hover away.
@@ -77,6 +82,26 @@ export function memoryReplaced(memories: readonly AgentMemory[], memory: AgentMe
 export function withAccepted(memories: readonly AgentMemory[], waiting: AgentMemory, accepted: AgentMemory): AgentMemory[] {
   const replaced = memoryReplaced(memories, waiting)
   return memories.filter((each) => each.id !== replaced?.id).map((each) => (each.id === accepted.id ? accepted : each))
+}
+
+// Where focus goes once an entry is deleted: the entry now in its place, else the one before it,
+// by its words. Never a control that deletes or accepts, which the next key or click would set off
+// on an entry the user did not mean. Null when it was the last.
+export function memoryAfter(shown: readonly Pick<AgentMemory, 'id'>[], removed: string): string | null {
+  const at = shown.findIndex((each) => each.id === removed)
+  return (shown[at + 1] ?? shown[at - 1])?.id ?? null
+}
+
+// The second click of a double click. The first has already taken its entry away and the list has
+// moved up under the pointer, so this one would land on a neighbour.
+export function repeatedClick(event: { detail: number }): boolean {
+  return event.detail > 1
+}
+
+// Which entry is being written once another is asked for (an entry's id, or 'new'): the one
+// asked for, unless the one open holds words not yet kept. Those stay, and the form says so.
+export function writingNext(open: string | null, unsaved: boolean, asked: string): { writing: string; held: boolean } {
+  return open !== null && open !== asked && unsaved ? { writing: open, held: true } : { writing: asked, held: false }
 }
 
 // A scope this close to its limit has room for an entry or two at most.

@@ -48,6 +48,20 @@ it('waits for core before offering anything, then says how entries get here', ()
   expect(empty).toMatch(/role="switch"[^>]*checked/)
 })
 
+it('says why core could not list it and offers to ask again, rather than wait for good', () => {
+  useCore.setState({ agentMemoryProblems: { [profile.id]: '数据库被锁住了' } })
+  const failed = render()
+  expect(failed).toContain('没能读取记忆：数据库被锁住了')
+  expect(failed).toMatch(/<button[^>]*>重试<\/button>/)
+  expect(failed).not.toContain('正在读取')
+  expect(failed).not.toContain('添加记忆')
+  // A listing that came back is shown, whatever went wrong before it.
+  show([memory('a')])
+  const listed = render()
+  expect(listed).toContain('条目 a')
+  expect(listed).not.toContain('没能读取记忆')
+})
+
 it('puts what waits for the user first, each to accept or delete, never to rewrite', () => {
   show([memory('kept'), memory('held', { status: 'pending', project: '/work/shop-web', source: { conversationId: source.id } })])
   const html = render()
@@ -71,6 +85,18 @@ it('says on a waiting entry which entry in use accepting it replaces, and nothin
   expect(html.match(/接受后替换/g)).toHaveLength(1)
   show([held])
   expect(render()).not.toContain('接受后替换')
+  // Only ever beside 接受: an entry in use that still names one says nothing of replacing it.
+  show([kept, memory('used', { replaces: 'kept' }), held])
+  const rows = render().split('<li ').slice(1)
+  expect(rows.filter((row) => row.includes('接受后替换'))).toHaveLength(1)
+  expect(rows.filter((row) => row.includes('接受后替换')).every((row) => row.includes('>接受</button>') && !row.includes('data-memory-edit'))).toBe(true)
+})
+
+it('gives each entry\'s words a place for focus to land that deletes nothing', () => {
+  show([memory('a'), memory('b', { status: 'pending' })])
+  const html = render()
+  expect(html).toContain('<p class="agent-memory-text" tabindex="-1" data-memory-text="a">条目 a</p>')
+  expect(html).toContain('<p class="agent-memory-text" tabindex="-1" data-memory-text="b">条目 b</p>')
 })
 
 it('tells two projects whose folders share a name apart, in the groups and on a waiting entry', () => {

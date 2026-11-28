@@ -121,6 +121,9 @@ export type CoreState = {
   // What each saved agent remembers, as core last listed it: asked for by whatever shows it (see
   // watchAgentMemories), so an agent nothing has shown yet has no entry here.
   agentMemories: Record<string, AgentMemoryList>
+  // Why core's latest listing of an agent's memory failed, for where it is shown to say and to ask
+  // again; gone once one is asked for.
+  agentMemoryProblems: Record<string, string>
   agentProfilesTab: 'profiles' | 'squads'
   draftProfileId: string | null
   squads: Record<string, Squad>
@@ -279,6 +282,7 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftFrom: null,
   agentProfiles: {},
   agentMemories: {},
+  agentMemoryProblems: {},
   agentProfilesTab: 'profiles',
   draftProfileId: null,
   squads: {},
@@ -1390,13 +1394,22 @@ export async function loadAgentMemories(rpc: RpcConnection, profileId: string): 
   memoryListings.set(rpc, asked)
   const asking = (asked.get(profileId) ?? 0) + 1
   asked.set(profileId, asking)
+  if (useCore.getState().agentMemoryProblems[profileId] !== undefined) useCore.setState((s) => ({ agentMemoryProblems: without(s.agentMemoryProblems, profileId) }))
   try {
     const list = await rpc.call('agentMemories.list', { profileId })
     if (asked.get(profileId) === asking) useCore.setState((s) => ({ agentMemories: { ...s.agentMemories, [profileId]: list } }))
-  } catch {
-    // Whatever shows it next asks again.
-    if (asked.get(profileId) === asking) asked.delete(profileId)
+  } catch (error) {
+    if (asked.get(profileId) !== asking) return
+    // Whatever shows it next asks again; what shows it now says why, rather than wait for good.
+    asked.delete(profileId)
+    const problem = error instanceof RpcError && error.reason ? reasonText(error.reason, error.message) : error instanceof Error ? error.message : String(error)
+    useCore.setState((s) => ({ agentMemoryProblems: { ...s.agentMemoryProblems, [profileId]: problem } }))
   }
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _gone, ...rest } = record
+  return rest
 }
 
 // Asked for once per connection, by the first thing to show it; agentMemories.changed keeps it

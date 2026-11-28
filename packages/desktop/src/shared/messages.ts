@@ -14161,6 +14161,8 @@ export const MESSAGES = {
   "AgentMemories.pending": {"zh": "待确认", "en": "Awaiting review"},
   "AgentMemories.pendingHint": {"zh": "写在没人看着的运行里，或它读过外部内容之后。接受前不会被使用。", "en": "Written in a run nobody was watching, or after it read outside content. Not used until you accept."},
   "AgentMemories.accept": {"zh": "接受", "en": "Accept"},
+  "AgentMemories.loadFailed": {"zh": "没能读取记忆：{reason}", "en": "Could not read its memory: {reason}"},
+  "AgentMemories.unsavedFirst": {"zh": "这一条还没保存。先保存或取消，再去改别的。", "en": "This entry is not saved yet. Save or cancel it before editing another."},
   "AgentMemories.replaces": {"zh": "接受后替换：{text}", "en": "Accepting replaces: {text}"},
   "AgentMemories.edit": {"zh": "编辑", "en": "Edit"},
   "AgentMemories.remove": {"zh": "删除", "en": "Delete"},

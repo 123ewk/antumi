@@ -6,6 +6,8 @@
 .agent-memories-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .agent-memories-actions .button svg { width: 14px; height: 14px; }
 .agent-memories-empty { margin: 0; padding: 32px 16px; color: var(--text-muted); font-size: 12px; line-height: 1.7; text-align: center; }
+.agent-memories-failed { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.agent-memories-failed > p { margin: 0; }
 .agent-memory-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .agent-memory-group > header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .agent-memory-group h4 { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; }
@@ -18,7 +20,10 @@
 .agent-memory-group > ul { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
 .agent-memory { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .agent-memory-body { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.agent-memory-text { margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-memory-text { margin: 0; border-radius: var(--radius-xs); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+/* Where the keyboard is once the entry before it is deleted. */
+.agent-memory-text:focus { outline: none; }
+.agent-memory-text:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-memory-replaces { margin: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
 .agent-memory-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--text-3); font-size: 12px; }
 .agent-memory-meta .link-button { margin-left: 0; }
@@ -35,3 +40,4 @@
 .agent-memory-length { margin-left: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .agent-memory-length[data-over] { color: var(--danger); }
 .agent-memory-problem { margin: 0; color: var(--danger); font-size: 12px; line-height: 1.6; }
+.agent-memory-held { margin: 0; color: var(--warning); font-size: 12px; line-height: 1.6; }
