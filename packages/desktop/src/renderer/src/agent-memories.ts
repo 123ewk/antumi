@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { RpcError, memoryCapacity, memoryUse, type AgentMemory, type RpcConnection } from '@antumi/protocol'
+import { RpcError, memoryCapacity, memoryUse, type AgentMemory, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { changeAgentMemories, useAgentMemorySupported, useCore, watchAgentMemories, type AgentMemoryList } from './core-store'
 import { getLocale, t } from './i18n'
 import { reasonText } from './labels'
@@ -50,6 +50,25 @@ export function memoryNearlyFull(group: Pick<MemoryGroup, 'used' | 'capacity'>):
 
 export function memoryCount(count: number): string {
   return count.toLocaleString(getLocale())
+}
+
+// What a delegation left in its agent's memory, in use and still waiting: null when nothing.
+export function callMemories(memories: readonly AgentMemory[], callId: string): { kept: number; waiting: number } | null {
+  const own = memories.filter((memory) => memory.source?.callId === callId)
+  const waiting = own.filter((memory) => memory.status === 'pending').length
+  return own.length > 0 ? { kept: own.length - waiting, waiting } : null
+}
+
+export function callMemoriesText({ kept, waiting }: { kept: number; waiting: number }): string {
+  if (waiting === 0) return t('AgentMemories.callKept', { count: kept })
+  return kept === 0 ? t('AgentMemories.callWaiting', { count: waiting }) : t('AgentMemories.callKeptAndWaiting', { kept, waiting })
+}
+
+// The project a conversation works in, to offer as where an entry applies: its first that is not
+// only there to be read. core files the entry under that project's main checkout.
+export function workedInProject(conversation: Pick<Conversation, 'projectPaths' | 'referencePaths'> | undefined): string | null {
+  const paths = conversation?.projectPaths ?? []
+  return paths.find((path) => !conversation?.referencePaths?.includes(path)) ?? paths[0] ?? null
 }
 
 // Why core refused, in words for the form the entry was typed in rather than a toast over the page.

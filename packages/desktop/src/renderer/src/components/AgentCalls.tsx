@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import { chatDayAndTime } from '../labels'
 import { ProfileAvatar } from './AgentAvatar'
 import { openAgentCall, useAgentCalls } from '../agent-calls'
+import { AgentCallMemoryCount, AgentCallMemoryNote } from './AgentCallMemory'
 import './agent-calls.css'
 
 export function AgentCalls({ conversation }: { conversation: Conversation }) {
@@ -51,6 +52,8 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
         {call.worktree && <button type="button" className="link-button" onClick={() => void copyBranch(call)}>{copied === call.id ? t('AgentProfiles.branchCopied') : t('AgentProfiles.copyBranch')}</button>}
         {call.worktree && gitProjects && <button type="button" className="link-button" onClick={() => openGit(call.worktree?.source)}>{t('GitPage.openInGit')}</button>}
         {agentCallOpen(call) && <button type="button" className="link-button" disabled={cancelling.includes(call.id)} onClick={() => void cancel(call)}>{t('AgentProfiles.cancelCall')}</button>}
+        <AgentCallMemoryCount call={call} />
+        <AgentCallMemoryNote call={call} />
       </footer>
       </article>
     </li>)}

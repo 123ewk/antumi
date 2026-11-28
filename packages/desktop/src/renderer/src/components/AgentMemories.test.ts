@@ -5,13 +5,20 @@ import type { StateCreator } from 'zustand'
 import { AgentMemory, AgentProfile, Conversation, createRpcClient, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { AgentMemories } from './AgentMemories'
+import { AgentsView, openAgentProfile } from './AgentProfiles'
 
+vi.hoisted(() => {
+  vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
+  vi.stubGlobal('navigator', { userAgent: 'Mac', platform: 'MacIntel' })
+})
 vi.mock('zustand', async (original) => {
   const zustand = await original<typeof import('zustand')>()
-  return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
+  // A store read outside a browser, in either way of making one, with a selector or whole.
+  const make = <T>(initializer: StateCreator<T>) => {
     const store = zustand.create(initializer)
-    return Object.assign((selector: (state: T) => unknown) => selector(store.getState()), store)
-  } }
+    return Object.assign((selector?: (state: T) => unknown) => (selector ? selector(store.getState()) : store.getState()), store)
+  }
+  return { ...zustand, create: <T>(initializer?: StateCreator<T>) => (initializer ? make(initializer) : make) }
 })
 
 const profile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: '代码审查', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
@@ -91,4 +98,18 @@ it('shows nothing of it on a core that keeps no memory', () => {
   useCore.setState({ rpc: { ...rpc, features: [] } })
   show([memory('a')])
   expect(render()).not.toContain('条目 a')
+})
+
+it('opens an agent\'s page on its memory for whatever leads there about it, and on the basics otherwise', () => {
+  useCore.setState({ rpc: { ...rpc, features: ['agent-profiles', 'agent-memory'] }, agentProfiles: { [profile.id]: profile } })
+  show([memory('a')])
+  const current = () => /<button type="button" aria-current="page">.*?<strong>([^<]+)<\/strong>/.exec(renderToStaticMarkup(createElement(AgentsView)))?.[1]
+  openAgentProfile(profile.id, 'memory')
+  expect(current()).toBe('记忆')
+  openAgentProfile(profile.id)
+  expect(current()).toBe('基础配置')
+  // An agent that only answers on chat platforms has no memory to open on.
+  useCore.setState({ agentProfiles: { [profile.id]: { ...profile, audience: 'channels' } } })
+  openAgentProfile(profile.id, 'memory')
+  expect(current()).toBe('基础配置')
 })

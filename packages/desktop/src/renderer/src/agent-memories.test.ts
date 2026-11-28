@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, RpcRequest, createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { memoryGroups, memoryNearlyFull, memoryProjectName, memoryScopes, saveAgentMemory } from './agent-memories'
+import { callMemories, callMemoriesText, memoryGroups, memoryNearlyFull, memoryProjectName, memoryScopes, saveAgentMemory, workedInProject } from './agent-memories'
 import { changeAgentMemories, loadAgentMemories, useCore, watchAgentMemories } from './core-store'
 
 const PROFILE = '44444444-4444-4444-8444-444444444444'
@@ -48,6 +48,27 @@ describe('an agent\'s memory, grouped', () => {
     expect(['/work/shop-web', 'C:\\work\\shop-web\\', 'shop-web'].map(memoryProjectName)).toEqual(['shop-web', 'shop-web', 'shop-web'])
     expect(memoryNearlyFull({ used: 2_699, capacity: 3_000 })).toBe(false)
     expect(memoryNearlyFull({ used: 2_700, capacity: 3_000 })).toBe(true)
+  })
+})
+
+describe('a delegation\'s part of its agent\'s memory', () => {
+  const CALL = '33333333-3333-4333-8333-333333333333'
+  const from = (id: string, callId: string | undefined, status: AgentMemory['status'] = 'active') => memory(id, { status, source: { conversationId: 'chat', ...(callId ? { callId } : {}) } })
+
+  it('counts what the call left, in use and still waiting, and nothing of another call or the user', () => {
+    const all = [from('a', CALL), from('b', CALL, 'pending'), from('c', 'another-call'), from('d', undefined), memory('e')]
+    expect(callMemories(all, CALL)).toEqual({ kept: 1, waiting: 1 })
+    expect(callMemories(all, 'another-call')).toEqual({ kept: 1, waiting: 0 })
+    expect(callMemories(all, 'no-such-call')).toBeNull()
+    expect([{ kept: 2, waiting: 0 }, { kept: 0, waiting: 3 }, { kept: 2, waiting: 1 }].map(callMemoriesText)).toEqual(['记住了 2 条', '3 条记忆待确认', '记住了 2 条，1 条待确认'])
+  })
+
+  it('offers the project the calling conversation works in, not one it only reads', () => {
+    expect(workedInProject({ projectPaths: ['/work/shop-web', '/work/docs'] })).toBe('/work/shop-web')
+    expect(workedInProject({ projectPaths: ['/work/docs', '/work/shop-web'], referencePaths: ['/work/docs'] })).toBe('/work/shop-web')
+    expect(workedInProject({ projectPaths: ['/work/docs'], referencePaths: ['/work/docs'] })).toBe('/work/docs')
+    expect(workedInProject({ projectPaths: [] })).toBeNull()
+    expect(workedInProject(undefined)).toBeNull()
   })
 })
 

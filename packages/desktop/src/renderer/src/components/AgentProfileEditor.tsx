@@ -43,12 +43,15 @@ function skillRefs(ids: readonly string[], repos: readonly SkillRepo[], current:
 const delegationModes = (agent: AgentKind): DelegationMode[] => DELEGATION_MODES.filter((mode) => mode in agentDescriptor(agent).modes)
 const CALLER_MODE = 'caller'
 
-export function AgentProfileEditor({ profile, seed, template, onSaved }: { profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; onSaved: (profile: AgentProfile) => void }) {
+export type ProfileEditorSection = 'basics' | 'tools' | 'channels' | 'memory'
+
+// initialSection: the one to open on, for whatever leads here about one of them.
+export function AgentProfileEditor({ profile, seed, template, initialSection = 'basics', onSaved }: { profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; initialSection?: ProfileEditorSection; onSaved: (profile: AgentProfile) => void }) {
   const formId = useId()
   const installed = useInstalledAgents()
   const draft = useAgentProfileDraft(profile, seed, template?.id, installed[0] ?? 'claude')
   const { fields, setFields } = draft
-  const [picked, setSection] = useState<'basics' | 'tools' | 'channels' | 'memory'>('basics')
+  const [picked, setSection] = useState<ProfileEditorSection>(initialSection)
   const [saved, setSaved] = useState(false)
   const profiles = useCore((state) => state.agentProfiles)
   const squads = useCore((state) => state.squads)
