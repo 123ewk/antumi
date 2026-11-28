@@ -194,6 +194,13 @@ describe('memory MCP tools', () => {
     expect(kept()).toEqual(['pending:没人看着时记的', 'active:没人看着时改的'])
     const [, stands] = store.list(reviewer.id)
     await save({ text: '又改了一次', replaces: stands!.id })
+    // An entry the user wrote is not its to replace there, and it is told the new one stands alone.
+    const mine = await memories.save(reviewer.id, '用户写的', project)
+    const alone = text(await save({ text: '没人看着时想改用户写的', replaces: mine.id }))
+    expect(alone).toMatch(new RegExp(`^这句话记在 id [0-9a-f]{8} 这一条里（本项目），没有替换 id ${mine.id} 那条：那一条照常生效，用户接受 id [0-9a-f]{8} 时也不会删掉它。.*不能替换用户写的记忆.*在回复里告诉用户。\n`))
+    expect(alone.endsWith(WAITING)).toBe(true)
+    memories.remove(mine.id)
+    memories.remove(store.list(reviewer.id).at(-1)!.id)
     // There it may not drop what is in use; core's reason reaches it as written.
     const refused = await forget(stands!.id)
     expect(refused.isError).toBe(true)

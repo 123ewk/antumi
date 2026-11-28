@@ -146,7 +146,8 @@ export class AgentMemoryService {
   }
 
   // A waiting entry put to use, if its scope has room for it once the entry it was written to
-  // replace is gone, which it is in the same step.
+  // replace is gone, which it is in the same step. The one place a waiting entry takes another's:
+  // the user reads which on its row before accepting it.
   accept(id: string): AgentMemory {
     const memory = this.store.get(id)
     if (memory.status === 'active') return memory
@@ -176,7 +177,9 @@ export class AgentMemoryService {
 
   // replaces: an entry of its own this one takes the place of, in that entry's scope unless one is
   // given. Whether it read the memory before the user cleared it is told by the note the
-  // conversation was last given, never by what the caller says.
+  // conversation was last given, never by what the caller says. A write that waits takes no
+  // entry's place itself: it names the one in use it would replace, for the user to accept, and
+  // not even that of an entry the user wrote, which only the user rewrites.
   async remember(conversationId: string, input: { text: string; scope?: MemoryScope; replaces?: string }): Promise<MemoryWrite> {
     const conversation = this.deps.chats.get(conversationId)
     const profileId = this.profileOf(conversation)
@@ -189,7 +192,10 @@ export class AgentMemoryService {
     const project = input.scope || !replacing ? this.scoped(place, input.scope ?? place.defaultScope) : replacing.project
     const status = this.waits(conversation, this.store.settings(profileId).epoch) ? 'pending' : 'active'
     const source = { conversationId, ...(conversation.agentCallId ? { callId: conversation.agentCallId } : {}) }
-    const written = this.write(profileId, { text, project, origin: 'agent', status, source }, replacing)
+    // kept: the entry in use it names, which this write leaves as it reads.
+    const kept = status === 'pending' && replacing?.status === 'active' ? replacing : null
+    const written = this.write(profileId, { text, project, origin: 'agent', status, source }, kept?.origin === 'user' ? null : replacing)
+    if (kept && written.memory.replaces !== kept.id) return { ...written, outcome: 'replace-refused' }
     return input.replaces !== undefined && !replacing && written.outcome === 'saved' ? { ...written, outcome: 'replaced-missing' } : written
   }
 
@@ -319,8 +325,8 @@ export class AgentMemoryService {
     return Boolean(taskId && this.deps.taskFromOutside(taskId))
   }
 
-  // The entry a waiting one was written to take the place of, if it is still there to go: its own
-  // agent's, and not itself.
+  // The entry a waiting one was written to take the place of, if it is still there to go when the
+  // user accepts it: its own agent's, and not itself.
   private replacedBy(memory: AgentMemory): AgentMemory | null {
     const replaced = memory.replaces ? this.store.find(memory.replaces) : null
     return replaced && replaced.profileId === memory.profileId && replaced.id !== memory.id ? replaced : null
@@ -340,8 +346,9 @@ export class AgentMemoryService {
   // already kept in that scope is the entry returned, put to use if this write is. replacing: the
   // entry that becomes this one, unless the write waits for the user and that entry is in use:
   // it then stays as it reads, and the new one waits with its name (AgentMemory.replaces), to take
-  // its place when the user accepts it. However a waiting entry comes into use, accepted, rewritten
-  // by the user or written again where the write is vouched for, the entry it names goes then.
+  // its place when the user accepts it (accept) and by no other way. A waiting entry that comes
+  // into use here, rewritten by the user or written again where the write is vouched for, does so
+  // without the name: nobody was shown what it would have removed.
   private write(profileId: string, entry: Entry, replacing: AgentMemory | null): MemoryWrite {
     const all = this.store.list(profileId)
     const held = replacing !== null && entry.status === 'pending' && replacing.status === 'active' ? replacing : null
@@ -349,22 +356,21 @@ export class AgentMemoryService {
     const twin = all.find((each) => each.id !== target?.id && each.project === entry.project && each.text === entry.text)
     if (twin) {
       const promoted = twin.status === 'pending' && entry.status === 'active'
-      const replaced = promoted ? this.replacedBy(twin) : null
-      if (promoted) this.requireRoom(all, entry.project, entry.text.length, target?.id, replaced?.id)
+      if (promoted) this.requireRoom(all, entry.project, entry.text.length, target?.id)
       if (target) this.store.remove(target.id)
-      // The same words already wait: they wait to replace what this write names, unless they name one already.
-      const linked = held && twin.status === 'pending' && !twin.replaces
-      const memory = promoted ? this.store.update(twin.id, { status: 'active', origin: entry.origin, source: entry.source, replaces: null }, replaced?.id)
+      // The same words already wait. They wait to replace what this write names only where the same
+      // conversation left them: no other says what another's entry removes.
+      const linked = held !== null && twin.status === 'pending' && twin.replaces !== held.id && twin.source !== null && twin.source.conversationId === entry.source?.conversationId
+      const memory = promoted ? this.store.update(twin.id, { status: 'active', origin: entry.origin, source: entry.source, replaces: null })
         : linked ? this.store.update(twin.id, { replaces: held.id }) : twin
       if (promoted || linked || target) this.deps.changed(profileId)
       return { memory, outcome: 'folded' }
     }
-    const replaced = target && entry.status === 'active' ? this.replacedBy(target) : null
-    if (entry.status === 'active') this.requireRoom(all, entry.project, entry.text.length, target?.id, replaced?.id)
+    if (entry.status === 'active') this.requireRoom(all, entry.project, entry.text.length, target?.id)
     else if (all.filter((each) => each.status === 'pending' && each.id !== target?.id).length >= MAX_PENDING_MEMORIES) {
       throw new Rejection('memory-pending-full', `已有 ${MAX_PENDING_MEMORIES} 条记忆在等用户确认，先不要再记，等用户处理后再保存`)
     }
-    const memory = target ? this.store.update(target.id, entry.status === 'active' ? { ...entry, replaces: null } : entry, replaced?.id)
+    const memory = target ? this.store.update(target.id, entry.status === 'active' ? { ...entry, replaces: null } : entry)
       : this.store.add({ profileId, ...entry, replaces: held?.id ?? null })
     this.deps.changed(profileId)
     return { memory, outcome: target ? 'replaced' : held ? 'replace-held' : 'saved' }

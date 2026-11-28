@@ -39,6 +39,8 @@ const schemas: Record<MemoryToolKind, object> = {
 
 const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过内置浏览器里的网页，或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
 
+const REFUSED = '写入要等用户确认的运行里，不能替换用户写的记忆，也不能借别的会话已经记着的同一句话去替换。确实该改的，在回复里告诉用户。'
+
 // What became of a write, as its agent reads it. replaces: the id it named, if it named one.
 export function memoryWriteText({ memory, outcome }: MemoryWrite, replaces?: string): string {
   const where = memory.project === null ? '通用' : '本项目'
@@ -50,6 +52,7 @@ export function memoryWriteText({ memory, outcome }: MemoryWrite, replaces?: str
     : outcome === 'replaced' ? `已把 id ${memory.id} 那条改成这句话（${where}）。`
     : outcome === 'replaced-missing' ? `没有 id 为 ${replaces ?? '所给'} 的记忆，可能已经删掉了；这句话存成了新的一条（id ${memory.id}，${where}）。`
     : outcome === 'replace-held' ? `这句话存成了新的一条（id ${memory.id}，${where}），${named ? `id ${named} 那条` : '要替换的那条'}还没有被替换。${takes}`
+    : outcome === 'replace-refused' ? `这句话记在 id ${memory.id} 这一条里（${where}），没有替换${replaces ? ` id ${replaces} 那条` : '要替换的那条'}：那一条照常生效，用户接受 id ${memory.id} 时也不会删掉它。${REFUSED}`
     : `已记下（id ${memory.id}，${where}）。`
   return waiting ? `${said}\n${WAITING}` : outcome === 'folded' ? said : `${said}下次开始工作时会在指令里看到它。`
 }

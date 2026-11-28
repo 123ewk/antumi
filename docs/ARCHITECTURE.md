@@ -204,7 +204,19 @@
 - 它上面的某一级已经找不到了：发起委派的会话被删、成员的团队运行记录不在了、调用团队的会话被删而团队还在做。那一级当时是什么情况已无从得知，按没人担保处理；
 - 这条会话读到的记忆是用户清空之前的（见 epoch；调用者留言不看这一条）。
 
-这几种情况都可能让外面的文字借智能体的手留下来，而记忆正是会留下来的地方。要替换的那条已经生效而这次写入待确认时，原条目保持不变，新的一条单独待确认（`replace-held`），并记下它要替换谁（`AgentMemory.replaces`，`agent_memories.replaces` 列）。这条待确认的条目一旦生效，被它替换的那条在同一步里删掉，容量按删掉之后算：用户接受它、用户改写它后保存、或者同一句话后来在有人担保的场合又写了一遍，都算生效。被替换的那条已经不在、或不属于同一个智能体时，只让新条目生效，不动别的。等待期间它被改写，仍然记着要替换谁；待确认的条目里已经有同一句话时，这次写入折叠到那一条上，并让那一条记下要替换谁（它原先已经记着别的就不改）。同样的场合里，智能体可以删掉待确认的条目，不能删已经生效的（`memory-forget-held`）：否则无人值守的运行里一句注入的话就能删掉用户写的内容。用户自己写的条目直接生效。
+这几种情况都可能让外面的文字借智能体的手留下来，而记忆正是会留下来的地方。同样的场合里，智能体可以删掉待确认的条目，不能删已经生效的（`memory-forget-held`）：否则无人值守的运行里一句注入的话就能删掉用户写的内容。用户自己写的条目直接生效。
+
+**替换**：`memory_save` 的 `replaces` 指明这句话要替换哪一条。一条生效的条目只会经下面两条路被替换掉，都是用户看得见的：
+
+- 这次写入本身不是待确认：被指明的那条当场改成这句话（`replaced`），聊天里有这一行。
+- 这次写入待确认：被指明的那条保持不变，新的一条单独待确认（`replace-held`），并记下它要替换谁（`AgentMemory.replaces`，`agent_memories.replaces` 列）；桌面端在这一行上写着「接受后替换：…」，用户用 `agentMemories.accept` 接受它时，被替换的那条在同一步里删掉，容量按删掉之后算。那一条已经不在、或不属于同一个智能体时，只让新条目生效。
+
+别的路都不会删掉被指明的那条。待确认的条目经别的路生效时（用户改写它后保存、用户自己新写了同一句话、同一句话后来在有人担保的场合又写了一遍、调用者留了同一句话），`replaces` 被丢掉，被指明的那条留着，容量也按它还在来算：这几条路上没有人看过它要替换谁。另有两条限制，都只管待确认的写入：
+
+- 不能指明用户写的条目（`origin` 为 `user`，包括用户改写过的）：新的一条单独待确认，不带 `replaces`，结果是 `replace-refused`，工具的答复里说明那一条没有被替换、接受新的一条也不会删掉它。
+- 待确认的条目里已经有同一句话时，这次写入折叠到那一条上；只有那一条是同一条会话写的，才给它记上或改掉 `replaces`。别的会话写的那一条原样不动（结果同样是 `replace-refused`），否则一条会话可以借另一条会话留下的话去删东西。生效的条目里已经有同一句话时也一样，什么都不替换。
+
+待确认的条目在等待期间被待确认的写入改写，仍然记着原来要替换谁，用户接受时在那一行上看得到。
 
 **读过外部内容**：不靠事后推断（标签页会关，浏览历史会被清、会过期，也不记用户操作过的标签页上智能体读的那一页），而是在 core 把页面交给智能体的那一刻记下。`BrowserService` 每次要把页面上的东西交给某条会话的智能体时通知 `AgentMemoryService.readOutside`：导航成功，快照，点击、输入、滚动、等待、上传这些动作返回的快照，截图，控制台，以及列出这条会话名下的标签页或下载（标题、地址、文件名都是页面说了算）。没有交出页面内容的不算：新开一个空白标签页、被用户拒绝的站点、改页面尺寸、关标签页，用户自己在面板里的操作也不算。`readOutside` 在 `conversation_outside_content` 表里给这条会话和它上面的每一级各记一行，记了就一直在，core 重启后照旧。往上记是因为它读到的东西会随结果回到上面：成员读过网页之后，调用者自己的写入和它给别的智能体的留言、它之后派出的其他成员、同一团队的队长和其他成员都落为待确认；反过来，调用者读过网页之后派出的成员在写入时往上查到这一行。这一行只在会话删除时删掉，那时它上面各级早已各有一行。
 
@@ -214,11 +226,11 @@
 
 **冻结**：`startChat` 在构造启动参数之前调 `AgentMemoryNotes.prepare`（要问 Git，所以是异步的），结果存进 `agent_memory_notes`（每条会话一行：provider 会话 id、`epoch`、生成时间、文本）；命令行和 `chatStage`（重新接上进程时也会再算一遍）读的是同一份，同一个进程前后拿到的文本不会不同。进程续接的是这段文本当初给的那个 provider 会话、且生成不到 1 小时，就原样再给一次，保住提示词缓存；换了会话或过了 1 小时（缓存本来也没了）就重读记忆、换上新文本。`epoch` 则跟着 provider 会话走：续接同一个 provider 会话时，不管文本重读了几次，记下的都是这个会话第一次读记忆时的 `epoch`，因为它的记录里还留着当时读到的内容，随时可能原样写回来；只有新开的 provider 会话才记当前的 `epoch`。所以用户清空记忆之后，仍在续接的旧会话写入一直待确认，直到这条会话换了新的 provider 会话。除了 Claude Code，外部智能体的会话 id 都要等会话开起来才知道，core 在它报出 id 时补记到这一行，下次续接才对得上。在一小时内续接的会话里，用户刚改过的记忆不会立刻反映出来。会话不再带记忆（比如用户关掉了它）或这次启动读不出记忆时：续接的若还是同一个 provider 会话，这一行只清掉文本、留着会话 id 和 `epoch`，等它重新带上记忆时仍按当初读到的那一版算；换了会话就整行删除。会话删除时也删除。
 
-**工具**（Antumi MCP，`mcp-memory-tools.ts`）：`memory_save {text, scope?, replaces?}` 和 `memory_forget {id}`，只在 core 声明 `agent-memory` 且这条会话带记忆时注册（MCP 进程启动时用 `agentMemories.scope` 问 core）。和待办一样，仅规划和只读阶段也保留，因为写的是 core 的记录而不是工作目录；名字在 `antumiReadTools` 里，Claude、Pi、DSH、ZCode 和无人值守的自动应答都按这份名单放行，只读成员不会每记一条就被问一次；两个工具和待办工具一样不标 `destructiveHint`。工具把 core 的结果翻成一句话告诉智能体：记下了、已经记过（折叠）、改写了哪一条、要替换的那条已不在所以另存了一条、落为待确认要等用户接受（要替换的那条现在没动，用户接受时才被删掉、由新的一条取代）；删掉一条时带上那条的原文（`memory_forget` 的参数里只有 id）；被拒绝时原样给出 core 的中文原因。工具不传 `epoch`，由 core 按这条会话冻结时记下的那个判断。聊天平台会话用的是另一个只含渠道工具的 MCP 服务，没有这些工具。
+**工具**（Antumi MCP，`mcp-memory-tools.ts`）：`memory_save {text, scope?, replaces?}` 和 `memory_forget {id}`，只在 core 声明 `agent-memory` 且这条会话带记忆时注册（MCP 进程启动时用 `agentMemories.scope` 问 core）。和待办一样，仅规划和只读阶段也保留，因为写的是 core 的记录而不是工作目录；名字在 `antumiReadTools` 里，Claude、Pi、DSH、ZCode 和无人值守的自动应答都按这份名单放行，只读成员不会每记一条就被问一次；两个工具和待办工具一样不标 `destructiveHint`。工具把 core 的结果翻成一句话告诉智能体：记下了、已经记过（折叠）、改写了哪一条、要替换的那条已不在所以另存了一条、落为待确认要等用户接受（要替换的那条现在没动，用户接受时才被删掉、由新的一条取代；那条是用户写的、或这句话已由别的会话记着时，说明它不会被替换）；删掉一条时带上那条的原文（`memory_forget` 的参数里只有 id）；被拒绝时原样给出 core 的中文原因。工具不传 `epoch`，由 core 按这条会话冻结时记下的那个判断。聊天平台会话用的是另一个只含渠道工具的 MCP 服务，没有这些工具。
 
 **调用者留言**：对成员工作的反馈是在主会话里说的，成员自己听不到。能委派的会话在 `antumi_agent_dispatch` 旁边多一个 `antumi_agent_remember {profileId, text, scope?}`（core 声明 `agent-memory` 才列出），只能写给这条会话可以调用的已保存智能体（`AgentProfileService.available`，和委派同一份名单），来源记为 `caller`，范围按调用者会话的项目，待确认的规则和智能体自己写入时一样（不看 `epoch`）。启动指令里关于委派的那段多一句：用户对某个智能体的工作提出今后也适用的要求时，用它记下。
 
-**协议**：feature `agent-memory`。客户端读写用 `agentMemories.list / save / remove / accept / clear / configure`；智能体一侧是 `agentMemories.scope / remember / forget / note`，只收 `conversationId`，是谁的记忆、记到哪个范围、是否待确认都由 core 推出。变化时广播 `agentMemories.changed {profileId}`，客户端自己重新读取。待确认的条目若是为替换某一条而写的，带可选字段 `replaces`（那一条的 id），客户端可以据此说明「接受后会替换哪一条」；`agentMemories.accept` 返回生效后的条目，被替换的那条随同一次 `changed` 从列表里消失。这些方法都不在 `MOBILE_METHODS` 里。`agentMemories.forget` 的结果带可选字段 `text`，是删掉的那条的原文。没有新增聊天条目类型，「记住了」「忘掉了」由工具调用本身推出，旧客户端显示成普通的工具行；「忘掉了」后面的原文从工具的结果里读回（`describeForgottenMemory` / `parseForgottenMemory`），结果里没有原文的调用显示 id。`PROTOCOL_VERSION` 不变。
+**协议**：feature `agent-memory`。客户端读写用 `agentMemories.list / save / remove / accept / clear / configure`；智能体一侧是 `agentMemories.scope / remember / forget / note`，只收 `conversationId`，是谁的记忆、记到哪个范围、是否待确认都由 core 推出。变化时广播 `agentMemories.changed {profileId}`，客户端自己重新读取。待确认的条目若是为替换某一条而写的，带可选字段 `replaces`（那一条的 id），客户端可以据此说明「接受后会替换哪一条」；`agentMemories.accept` 返回生效后的条目，被替换的那条随同一次 `changed` 从列表里消失，替换只发生在这个方法里（`agentMemories.save` 改写一条待确认的条目不替换别的）。`agentMemories.remember` 的 `outcome` 多一个值 `replace-refused`。这些方法都不在 `MOBILE_METHODS` 里。`agentMemories.forget` 的结果带可选字段 `text`，是删掉的那条的原文。没有新增聊天条目类型，「记住了」「忘掉了」由工具调用本身推出，旧客户端显示成普通的工具行；「忘掉了」后面的原文从工具的结果里读回（`describeForgottenMemory` / `parseForgottenMemory`），结果里没有原文的调用显示 id。`PROTOCOL_VERSION` 不变。
 
 **已知限制**：
 
