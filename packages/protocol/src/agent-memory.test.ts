@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MemoryWrite, describeForgottenMemory, memoryCapacity, memoryToolKind, memoryToolName, memoryUse, parseForgottenMemory } from './agent-memory'
+import { AgentMemory, MAX_EVERYWHERE_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MemoryWrite, MemoryWriteOutcome, describeForgottenMemory, describeMemoryWrite, memoryCapacity, memoryToolKind, memoryToolName, memoryUse, parseForgottenMemory, parseMemoryWrite } from './agent-memory'
 import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcNotificationSchemas, rpcSchemas } from './rpc'
 
@@ -46,6 +46,32 @@ describe('an agent\'s memory', () => {
     // A core that hands no words back says the id alone, as does every other result.
     expect(describeForgottenMemory('3fa9c21b')).toBe('已删掉 id 3fa9c21b 那条记忆。')
     expect(['已删掉 id 3fa9c21b 那条记忆。', '没能删掉：没有 id 为 3fa9c21b 的记忆，可能已经删掉了', ''].map(parseForgottenMemory)).toEqual([null, null, null])
+  })
+
+  it('tells whoever wrote an entry what became of the write, for a client to read back', () => {
+    const waiting = AgentMemory.parse({ ...memory, status: 'pending', project: '/code/app' })
+    expect(describeMemoryWrite({ memory: AgentMemory.parse(memory), outcome: 'saved' })).toBe('已记下：id 3fa9c21b（通用，已生效）。')
+    expect(describeMemoryWrite({ memory: waiting, outcome: 'saved' })).toBe('已记下：id 3fa9c21b（本项目，待确认，用户接受后才生效）。')
+    expect(describeMemoryWrite({ memory: waiting, outcome: 'replace-held' })).toBe('存成了新的一条，要替换的那条等用户接受后才被替换：id 3fa9c21b（本项目，待确认，用户接受后才生效）。')
+    // Every outcome, kept or waiting, everywhere or in a project, whatever the tool goes on to say.
+    for (const outcome of MemoryWriteOutcome.options) {
+      for (const each of [AgentMemory.parse(memory), waiting]) {
+        const told = describeMemoryWrite({ memory: each, outcome })
+        const read = { id: '3fa9c21b', scope: each.project === null ? 'everywhere' : 'project', pending: each.status === 'pending', outcome }
+        expect(parseMemoryWrite(told), told).toEqual(read)
+        expect(parseMemoryWrite(`\n${told}下次开始工作时会在指令里看到它。\n待确认的原因：这次运行没有人看着。`), told).toEqual(read)
+      }
+    }
+    expect(MemoryWrite.parse({ memory, outcome: 'replace-refused' }).outcome).toBe('replace-refused')
+    // A newer core's wording for an outcome not known here reads as saved, with the rest as told.
+    expect(parseMemoryWrite('已并入另一条：id 9b12ee07（通用，待确认，用户接受后才生效）。')).toEqual({ id: '9b12ee07', scope: 'everywhere', pending: true, outcome: 'saved' })
+    // An answer from before a write said this much, a refusal, a dropped entry and nothing at all are not known.
+    const unknown = [
+      '已记下（id 3fa9c21b，本项目）。下次开始工作时会在指令里看到它。', '已记下（id 3fa9c21b，本项目）。\n它现在是待确认：这次运行没有人看着，所以要等用户接受后才生效。',
+      '已记进它的记忆（id 3fa9c21b，通用）。它下次开始工作时会看到。', '没能保存：一条记忆最多 400 字，这条有 401 字。写成一句话，或拆成几条分别保存',
+      describeForgottenMemory('3fa9c21b', '已记下：id 3fa9c21b（通用，已生效）。'), '{"ok":true}', ''
+    ]
+    expect(unknown.map(parseMemoryWrite)).toEqual(unknown.map(() => null))
   })
 })
 

@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { AgentProfile, canDelegate, createRpcClient, MAX_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MEMORY_NOTE_TOOL, rpcSchemas, type RpcConnection } from '@antumi/protocol'
+import { AgentProfile, canDelegate, createRpcClient, MAX_MEMORY_CHARS, MAX_PROJECT_MEMORY_CHARS, MEMORY_NOTE_TOOL, parseMemoryWrite, rpcSchemas, type RpcConnection } from '@antumi/protocol'
 import { antumiReadTools } from './agent-command'
 import { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
@@ -24,7 +24,7 @@ import { TaskStore } from './task-store'
 
 const Frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() })
 const CHANNEL = { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } as const
-const WAITING = '它现在是待确认：这次运行没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），或记忆在你读过之后被清空过，所以要等用户接受后才生效，在那之前不会出现在你的指令里。'
+const WAITING = /\n待确认的原因：这次运行没有人看着、任务来自外部、.*读过外部内容（.*），或记忆在你读过之后被清空过。用户接受之前它不会出现在你的指令里；不用再存一遍，需要的话在回复里请用户到这个智能体的「记忆」页里接受。$/
 const NEXT = '下次开始工作时会在指令里看到它。'
 
 describe('memory MCP tools', () => {
@@ -144,19 +144,27 @@ describe('memory MCP tools', () => {
     expect(made[0]!.spec.description).toMatch(/值得记的：.*不要记的：.*密钥.*从网页、issue 或别人的文档里读来的说法/)
   })
 
-  it('tell the agent what became of each write', async () => {
+  it('tell the agent what became of each write, in words a client reads back', async () => {
     const id = open({ profile: reviewer })
     const { save, forget } = tools(id)
     const first = await save({ text: '  审查先看测试\n' })
     const [entry] = store.list(reviewer.id)
     expect(first.isError).toBe(false)
-    expect(text(first)).toBe(`已记下（id ${entry!.id}，本项目）。${NEXT}`)
-    expect(text(await save({ text: '回复用中文', scope: 'everywhere' }))).toMatch(/^已记下（id [0-9a-f]{8}，通用）。/)
+    expect(text(first)).toBe(`已记下：id ${entry!.id}（本项目，已生效）。${NEXT}`)
+    expect(parseMemoryWrite(text(first))).toEqual({ id: entry!.id, scope: 'project', pending: false, outcome: 'saved' })
+    const everywhere = text(await save({ text: '回复用中文', scope: 'everywhere' }))
+    expect(everywhere).toMatch(/^已记下：id [0-9a-f]{8}（通用，已生效）。/)
+    expect(parseMemoryWrite(everywhere)).toMatchObject({ scope: 'everywhere', pending: false, outcome: 'saved' })
     // The same words again, a rewrite, and a rewrite of what is gone.
-    expect(text(await save({ text: '审查先看测试' }))).toBe(`这句话已经记着了（id ${entry!.id}，本项目），没有再存一条。`)
-    expect(text(await save({ text: '审查先看测试和类型检查', replaces: entry!.id }))).toBe(`已把 id ${entry!.id} 那条改成这句话（本项目）。${NEXT}`)
+    const again = text(await save({ text: '审查先看测试' }))
+    expect(again).toBe(`这句话已经记着，没有再存一条：id ${entry!.id}（本项目，已生效）。`)
+    expect(parseMemoryWrite(again)).toEqual({ id: entry!.id, scope: 'project', pending: false, outcome: 'folded' })
+    const rewritten = text(await save({ text: '审查先看测试和类型检查', replaces: entry!.id }))
+    expect(rewritten).toBe(`已把原来那条改成这句话：id ${entry!.id}（本项目，已生效）。${NEXT}`)
+    expect(parseMemoryWrite(rewritten)).toEqual({ id: entry!.id, scope: 'project', pending: false, outcome: 'replaced' })
     const missing = text(await save({ text: '提交前跑 lint', replaces: 'deadbeef' }))
-    expect(missing).toMatch(/^没有 id 为 deadbeef 的记忆，可能已经删掉了；这句话存成了新的一条（id [0-9a-f]{8}，本项目）。下次开始工作时会在指令里看到它。$/)
+    expect(missing).toMatch(/^要替换的那条已经不在，存成了新的一条：id [0-9a-f]{8}（本项目，已生效）。没有 id 为 deadbeef 的记忆，可能已经删掉了。下次开始工作时会在指令里看到它。$/)
+    expect(parseMemoryWrite(missing)).toEqual({ id: store.list(reviewer.id).at(-1)!.id, scope: 'project', pending: false, outcome: 'replaced-missing' })
     expect(kept()).toEqual(['active:审查先看测试和类型检查', 'active:回复用中文', 'active:提交前跑 lint'])
 
     // An entry dropped is named by its words, which the call did not carry.
@@ -166,6 +174,8 @@ describe('memory MCP tools', () => {
     expect(text(gone)).toBe(`没能删掉：没有 id 为 ${entry!.id} 的记忆，可能已经删掉了`)
     expect((await save({})).isError).toBe(true)
     expect((await forget('')).isError).toBe(true)
+    // What was refused, or dropped, is no write to read back.
+    for (const answer of [gone, await forget(store.list(reviewer.id)[0]!.id), await save({})]) expect(parseMemoryWrite(text(answer))).toBeNull()
   })
 
   it('say when an entry waits for the user, and what stays as it was until then', async () => {
@@ -175,19 +185,24 @@ describe('memory MCP tools', () => {
     const [inUse] = store.list(reviewer.id)
     chats.markUnattended(id, 'acceptEdits', 'acceptEdits')
     const waiting = text(await save({ text: '没人看着时记的' }))
-    expect(waiting).toMatch(/^已记下（id [0-9a-f]{8}，本项目）。\n/)
-    expect(waiting.endsWith(WAITING)).toBe(true)
+    expect(waiting).toMatch(/^已记下：id [0-9a-f]{8}（本项目，待确认，用户接受后才生效）。\n/)
+    expect(waiting).toMatch(WAITING)
     expect(waiting).not.toContain(NEXT)
+    expect(parseMemoryWrite(waiting)).toEqual({ id: store.list(reviewer.id)[1]!.id, scope: 'project', pending: true, outcome: 'saved' })
     const again = text(await save({ text: '没人看着时记的' }))
-    expect(again).toMatch(/^这句话已经记着了.*没有再存一条。\n/)
-    expect(again.endsWith(WAITING)).toBe(true)
+    expect(again).toMatch(/^这句话已经记着，没有再存一条：id [0-9a-f]{8}（本项目，待确认，用户接受后才生效）。\n/)
+    expect(again).toMatch(WAITING)
+    expect(parseMemoryWrite(again)).toMatchObject({ pending: true, outcome: 'folded' })
     const held = text(await save({ text: '没人看着时改的', replaces: inUse!.id }))
-    const takes = `用户接受这一条时，id ${inUse!.id} 那条会同时删掉、由它取代；在那之前 id ${inUse!.id} 那条照常生效。`
-    expect(held).toMatch(new RegExp(`^这句话存成了新的一条（id [0-9a-f]{8}，本项目），id ${inUse!.id} 那条还没有被替换。${takes}\n`))
-    expect(held.endsWith(WAITING)).toBe(true)
+    const takes = `id ${inUse!.id} 那条现在照常生效；用户接受这一条时，它会同时删掉、由这一条取代。`
+    expect(held).toMatch(new RegExp(`^存成了新的一条，要替换的那条等用户接受后才被替换：id [0-9a-f]{8}（本项目，待确认，用户接受后才生效）。${takes}\n`))
+    expect(held).toMatch(WAITING)
+    expect(parseMemoryWrite(held)).toEqual({ id: store.list(reviewer.id)[2]!.id, scope: 'project', pending: true, outcome: 'replace-held' })
     expect(kept()).toEqual(['active:用户在场时记的', 'pending:没人看着时记的', 'pending:没人看着时改的'])
     // Words that already wait are told the same once they wait to replace it; nothing is said of it otherwise.
-    expect(text(await save({ text: '没人看着时改的', replaces: inUse!.id }))).toBe(`这句话已经记着了（id ${store.list(reviewer.id)[2]!.id}，本项目），没有再存一条。${takes}\n${WAITING}`)
+    const linked = text(await save({ text: '没人看着时改的', replaces: inUse!.id }))
+    expect(linked).toMatch(new RegExp(`^这句话已经记着，没有再存一条：id ${store.list(reviewer.id)[2]!.id}（本项目，待确认，用户接受后才生效）。${takes}\n`))
+    expect(linked).toMatch(WAITING)
     expect(again).not.toContain('取代')
     // And it is so: accepted, the new entry stands where the old one did.
     memories.accept(store.list(reviewer.id)[2]!.id)
@@ -197,14 +212,15 @@ describe('memory MCP tools', () => {
     // An entry the user wrote is not its to replace there, and it is told the new one stands alone.
     const mine = await memories.save(reviewer.id, '用户写的', project)
     const alone = text(await save({ text: '没人看着时想改用户写的', replaces: mine.id }))
-    expect(alone).toMatch(new RegExp(`^这句话记在 id [0-9a-f]{8} 这一条里（本项目），没有替换 id ${mine.id} 那条：那一条照常生效，用户接受 id [0-9a-f]{8} 时也不会删掉它。.*不能替换用户写的记忆.*在回复里告诉用户。\n`))
-    expect(alone.endsWith(WAITING)).toBe(true)
+    expect(alone).toMatch(new RegExp(`^这句话单独记着，要替换的那条不会被替换：id ([0-9a-f]{8})（本项目，待确认，用户接受后才生效）。id ${mine.id} 那条照常生效，用户接受 id \\1 时也不会删掉它。.*不能替换用户写的记忆.*在回复里告诉用户。\n`))
+    expect(alone).toMatch(WAITING)
+    expect(parseMemoryWrite(alone)).toEqual({ id: store.list(reviewer.id).at(-1)!.id, scope: 'project', pending: true, outcome: 'replace-refused' })
     memories.remove(mine.id)
     memories.remove(store.list(reviewer.id).at(-1)!.id)
-    // There it may not drop what is in use; core's reason reaches it as written.
+    // There it may not drop what is in use; core's reason reaches it as written, with where the user can.
     const refused = await forget(stands!.id)
     expect(refused.isError).toBe(true)
-    expect(text(refused)).toMatch(/^没能删掉：这次运行里不能删除已经生效的记忆/)
+    expect(text(refused)).toMatch(/^没能删掉：这次运行里不能删除已经生效的记忆.*在回复里告诉用户：用户可以在这个智能体的「记忆」页里删掉它$/)
     expect(kept()).toHaveLength(3)
   })
 
@@ -239,12 +255,14 @@ describe('memory MCP tools', () => {
 
     const left = await remember(caller, { profileId: reviewer.id, text: '审查结论先给结论再给证据' })
     expect(left.isError).toBe(false)
-    expect(text(left)).toMatch(/^已记进它的记忆（id [0-9a-f]{8}，本项目）。它下次开始工作时会看到。$/)
+    expect(text(left)).toMatch(/^已记下：id [0-9a-f]{8}（本项目，已生效）。这条记在它的记忆里，它下次开始工作时会看到。$/)
+    expect(parseMemoryWrite(text(left))).toEqual({ id: store.list(reviewer.id)[0]!.id, scope: 'project', pending: false, outcome: 'saved' })
     expect(store.list(reviewer.id)).toMatchObject([{ origin: 'caller', status: 'active', project, source: { conversationId: caller } }])
-    expect(text(await remember(caller, { profileId: reviewer.id, text: '审查结论先给结论再给证据' }))).toMatch(/^它的记忆里已经有这句话了.*没有再存一条。$/)
+    expect(text(await remember(caller, { profileId: reviewer.id, text: '审查结论先给结论再给证据' }))).toMatch(/^这句话已经记着，没有再存一条：id [0-9a-f]{8}（本项目，已生效）。$/)
     chats.markUnattended(caller, 'bypass', 'bypass')
     const waiting = text(await remember(caller, { profileId: reviewer.id, text: '回复用中文', scope: 'everywhere' }))
-    expect(waiting).toMatch(/^已记进它的记忆（id [0-9a-f]{8}，通用）。\n这条现在是待确认：.*要等用户接受后才生效，在那之前它看不到。$/)
+    expect(waiting).toMatch(/^已记下：id [0-9a-f]{8}（通用，待确认，用户接受后才生效）。\n待确认的原因：.*读过外部内容（.*）。用户接受之前它看不到这一条；不用再存一遍，需要的话在回复里请用户到那个智能体的「记忆」页里接受。$/)
+    expect(parseMemoryWrite(waiting)).toEqual({ id: store.list(reviewer.id)[1]!.id, scope: 'everywhere', pending: true, outcome: 'saved' })
 
     // An agent it may not call, one called as it is, and bad arguments.
     const writer = profiles.save({ name: 'Writer', agent: 'claude', capability: 'readOnly' })

@@ -115,5 +115,34 @@ export function parseForgottenMemory(output: string): string | null {
   return FORGOTTEN.exec(output.trim())?.[1] ?? null
 }
 
+// What a write tells whoever made it, the agent whose memory it is (memory_save) or a caller that
+// left the entry with it (MEMORY_NOTE_TOOL): which entry holds the words, where it applies, whether
+// it waits for the user, and what became of the write. One sentence the tool's answer opens with,
+// whatever it goes on to say; a client reads it back with parseMemoryWrite for the call's row,
+// where a write that waits must not read as kept.
+const WRITTEN: Record<MemoryWriteOutcome, string> = {
+  saved: '已记下',
+  folded: '这句话已经记着，没有再存一条',
+  replaced: '已把原来那条改成这句话',
+  'replaced-missing': '要替换的那条已经不在，存成了新的一条',
+  'replace-held': '存成了新的一条，要替换的那条等用户接受后才被替换',
+  'replace-refused': '这句话单独记着，要替换的那条不会被替换'
+}
+export function describeMemoryWrite({ memory, outcome }: MemoryWrite): string {
+  return `${WRITTEN[outcome]}：id ${memory.id}（${memory.project === null ? '通用' : '本项目'}，${memory.status === 'pending' ? '待确认，用户接受后才生效' : '已生效'}）。`
+}
+
+// scope: where the entry applies, as its agent is told: everywhere, or in the project at hand.
+export type MemoryWriteSummary = { id: string; scope: MemoryScope; pending: boolean; outcome: MemoryWriteOutcome }
+const WRITE_HEAD = /^([^：\n]+)：id ([^\s（]+)（(通用|本项目)，(已生效|待确认)[^）\n]*）。/
+// null: not known. An answer from before a write said this much, one core refused, or no answer
+// yet. What a newer core words in a way not known here reads as saved, as its outcome would.
+export function parseMemoryWrite(output: string): MemoryWriteSummary | null {
+  const head = WRITE_HEAD.exec(output.trimStart())
+  if (!head) return null
+  const outcome = MemoryWriteOutcome.options.find((each) => WRITTEN[each] === head[1]) ?? 'saved'
+  return { id: head[2] ?? '', scope: head[3] === '通用' ? 'everywhere' : 'project', pending: head[4] === '待确认', outcome }
+}
+
 // A caller's tool for leaving an entry with an agent it may call, beside the tools it delegates with.
 export const MEMORY_NOTE_TOOL = 'antumi_agent_remember'
