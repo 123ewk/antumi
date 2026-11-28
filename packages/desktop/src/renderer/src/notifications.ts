@@ -29,7 +29,7 @@ export function startNotifications(): void {
       }
     }
     const away = usePreferences.getState().notifications && !document.hasFocus()
-    if (next.conversations !== prev.conversations && away) {
+    if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks) && away) {
       noticesBetween(prev, next, !popupOn(), !islandUp()).forEach(notify)
     }
     if (next.schedules !== prev.schedules && away) {

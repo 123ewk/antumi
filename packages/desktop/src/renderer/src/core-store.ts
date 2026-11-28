@@ -1176,15 +1176,23 @@ export function useOverview(): Overview {
     includeTaskSummaries: mode === 'complete' }), [tasks, conversations, unseen, routines, schedules, squadRuns, now, mode, getLocale()])
 }
 
-// Where a conversation a notice names opens: a group chat member's request is answered on the group
-// chat's page, a delegated agent's in the conversation that sent it, so that is where they go; any
-// other conversation opens itself.
+// Open a team member in its task, a group member in the group, and a delegated agent in its caller.
 export function openConversationTarget(id: string): void {
-  const { conversations, discussions } = useCore.getState()
+  const { conversations, discussions, squadRuns, tasks } = useCore.getState()
   const conversation = conversations[id]
+  const taskId = conversation?.squadRunId ? squadRuns[conversation.squadRunId]?.taskId : undefined
+  if (taskId && tasks[taskId]?.conversationId) {
+    openTaskMember(taskId, id)
+    return
+  }
   if (conversation?.discussionId && discussions[conversation.discussionId]) selectDiscussion(conversation.discussionId)
   else if (conversation?.parentConversationId && conversations[conversation.parentConversationId]) selectConversation(conversation.parentConversationId)
   else selectConversation(id)
+}
+
+function openTaskMember(taskId: string, conversationId: string): void {
+  selectTask(taskId, 'chat')
+  useCore.setState({ taskMemberConversationId: conversationId, inspectorOpen: true, taskInspectorTab: 'squad' })
 }
 
 export function openAttentionItem(item: ActionableItem): void {
@@ -1193,9 +1201,9 @@ export function openAttentionItem(item: ActionableItem): void {
   } else {
     const task = useCore.getState().tasks[item.target.id]
     if (!task || task.status === 'done' || task.status === 'abandoned') return
-    selectTask(task.id)
     const member = item.conversationId ? useCore.getState().conversations[item.conversationId] : null
-    if (member?.squadRunId) useCore.setState({ taskMemberConversationId: member.id, view: 'chat', inspectorOpen: true, taskInspectorTab: 'squad' })
+    if (member?.squadRunId) openTaskMember(task.id, member.id)
+    else selectTask(task.id)
     if (task.status === 'review' && task.conversationId) showTaskChanges()
   }
 }

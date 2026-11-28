@@ -1357,6 +1357,8 @@ export const MESSAGES = {
     "zh": "Agent 这一轮做完了，有个问题等你回答",
     "en": "Agent finished this turn and has a question for you"
   },
+  "attention.teamMemberNeedsYourApprovalOrAnswer": {"zh": "团队成员在等你确认或回答", "en": "A team member needs your approval or an answer"},
+  "attention.teamDeliveredForReview": {"zh": "已提交成果，待验收", "en": "Team results are ready for review"},
   "attention.agentFinishedThisTurn": {
     "zh": "Agent 这一轮做完了",
     "en": "Agent finished this turn"

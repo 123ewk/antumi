@@ -270,6 +270,18 @@ describe('noticesBetween', () => {
       { title: '任务 t1', body: 'Agent 这一轮做完了', target: { kind: 'task', id: 't1' } }
     ])
   })
+
+  it('does not report an idle chat as finishing a turn when its delegation settles', () => {
+    const before = conversation('a', { delegation: { open: 1, awaiting: 0, writing: false } })
+    const after = conversation('a', { delegation: { open: 0, awaiting: 0, writing: false } })
+    expect(noticesBetween(snapshot([before]), snapshot([after]))).toEqual([])
+  })
+
+  it('shows the name in a team mention even when a saved chat title clipped the link', () => {
+    const title = '[@GPT开发团队](antumi://squad/6525ec85-ade1-'
+    const running = conversation('a', { title, chat: { turn: 'running' } })
+    expect(noticesBetween(snapshot([running]), snapshot([{ ...running, chat: { turn: 'idle' } }]))[0]?.title).toBe('@GPT开发团队')
+  })
 })
 
 describe('archived attention', () => {

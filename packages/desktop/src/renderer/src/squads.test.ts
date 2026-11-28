@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfile, Squad, SquadRun, Task, createRpcClient, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { actionableItems, attentionCount, noticesBetween } from './attention'
-import { openAttentionItem, selectSquad, useCore } from './core-store'
+import { openAttentionItem, openConversationTarget, selectSquad, useCore } from './core-store'
 import { defaultAddedMember, defaultSquadMembers, resolveSquadMembers, saveSquad, squadReadOnlyIssueText } from './squads'
 import { getLocale, setLocale } from './i18n'
 import { SquadLaunchDialog } from './components/SquadLaunchDialog'
@@ -190,6 +190,25 @@ describe('development squad user paths', () => {
     openAttentionItem(items[0]!)
     expect(useCore.getState()).toMatchObject({ section: 'tasks', selectedId: task.id, view: 'chat', taskMemberConversationId: conversation.id, taskInspectorTab: 'squad' })
     const before = { ...conversation, chat: { turn: 'running' as const } }
-    expect(noticesBetween({ ...snapshot, conversations: { [conversation.id]: before } }, snapshot)[0]?.target).toEqual({ kind: 'task', id: task.id })
+    expect(noticesBetween({ ...snapshot, conversations: { [conversation.id]: before } }, snapshot)).toEqual([
+      { title: squad.name, body: '团队成员在等你确认或回答', target: { kind: 'conversation', id: conversation.id } }
+    ])
+    useCore.setState({ taskMemberConversationId: null })
+    openConversationTarget(conversation.id)
+    expect(useCore.getState()).toMatchObject({ selectedId: task.id, view: 'chat', taskMemberConversationId: conversation.id, taskInspectorTab: 'squad' })
+  })
+
+  it('reports a team delivery once when the team task reaches review', () => {
+    const working = { ...conversation, chat: { turn: 'running' as const } }
+    const settled = { ...conversation, chat: { turn: 'idle' as const } }
+    const before = { tasks: { [task.id]: task }, conversations: { [conversation.id]: working }, squadRuns: { [run.id]: run }, unseen: {} }
+    const intermediate = { ...before, conversations: { [conversation.id]: settled }, squadRuns: { [run.id]: { ...run, state: 'review' as const } } }
+    const review = { ...intermediate, tasks: { [task.id]: { ...task, status: 'review' as const } } }
+    expect(noticesBetween(before, intermediate)).toEqual([])
+    expect(noticesBetween(intermediate, review, true, false)).toEqual([
+      { title: squad.name, body: '已提交成果，待验收', target: { kind: 'task', id: task.id } }
+    ])
+    expect(noticesBetween(review, review)).toEqual([])
+    expect(noticesBetween({ ...before, tasks: {} }, review)).toEqual([])
   })
 })
