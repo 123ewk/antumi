@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, isHelper, memoryCapacity, memoryUse, withoutInvisible, type AgentMemory, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, isHelper, memoryCapacity, memoryUse, type AgentMemory, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
 import type { AgentMemoryNote, AgentMemoryStore, MemoryFields } from './agent-memory-store'
 import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
@@ -39,8 +39,18 @@ export type MemoryDeps = {
 type Place = Pick<ConversationMemory, 'project' | 'defaultScope'> & { unreadable: string | null }
 type Entry = Omit<MemoryFields, 'profileId'>
 
-// One line, without what a reader would not see in it.
-const oneLine = (text: string) => withoutInvisible(text.replace(/\s+/g, ' ')).replace(/ {2,}/g, ' ').trim()
+// What takes no room on the line a reader is shown and can still say something to a model: every
+// control and format character (zero-width and bidi marks, soft hyphens, the tag characters that
+// spell ASCII out of sight), the variation selectors, and the fillers that draw as nothing. Stricter
+// than withoutInvisible, which serves Markdown someone else wrote, shown fenced off as theirs, where
+// a joiner or a selector is part of an emoji or a word: an entry is one short line a model later
+// reads as its own notes, and the user accepts it by what they can see of it.
+const UNSEEN = /[\p{Cc}\p{Cf}͏ᅟᅠ឴឵᠋-᠍᠏ㅤ︀-️ﾠ\u{E0100}-\u{E01EF}]/gu
+
+// One line, with nothing in it a reader would not see. White space becomes a space first, so a
+// line break or a tab still parts the words either side of it; all but the zero-width one, which
+// goes with the rest.
+const oneLine = (text: string) => text.replace(/[^\S\uFEFF]+/g, ' ').replace(UNSEEN, '').replace(/ {2,}/g, ' ').trim()
 
 // Every rule of a saved agent's memory: which conversations run with one, what may be written to
 // it and by whom, and what waits for the user first. Core is its only writer, so an agent reaches
