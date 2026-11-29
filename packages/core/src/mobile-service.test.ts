@@ -171,6 +171,19 @@ describe('MobileService', () => {
     expect(decodeChatLink(posts[0]!.click!)).toEqual({ computer, conversation: running.id })
   })
 
+  it('pushes each completed turn once and skips interrupted turns', () => {
+    service.setPushUrl('https://ntfy.sh/antumi-test')
+    const running = { ...conversation({ turn: 'running' }), lastTurn: null }
+    const idle = conversation({ turn: 'idle' })
+    const interrupted = { ...idle, lastTurn: { stageId: 's', id: 'interrupted', state: 'interrupted' as const } }
+    const first = { ...idle, lastTurn: { stageId: 's', id: 'first', state: 'completed' as const } }
+    const second = { ...idle, lastTurn: { stageId: 's', id: 'second', state: 'completed' as const } }
+    for (const state of [running, interrupted, first, { ...first }, second, { ...first }]) {
+      service.conversationChanged(state, () => false)
+    }
+    expect(posts.map((post) => post.body)).toEqual(['有会话本轮结束了', '有会话本轮结束了'])
+  })
+
   it('pushes the title, encrypted, to a phone\'s own endpoint, until it is gone', async () => {
     await service.start('ws://127.0.0.1:1/?token=t')
     await service.setEnabled(true)

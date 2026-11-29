@@ -5,6 +5,7 @@ import { useTeamCalls } from '../team-calls'
 import { t } from '../i18n'
 import { SquadIcon } from './icons'
 import { Spinner } from './Spinner'
+import { DelegationDelivery } from './DelegationDelivery'
 import './agent-calls.css'
 import './chat-delegation.css'
 
@@ -34,6 +35,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
     <p className="chat-delegation-goal" title={call.instruction}>{call.instruction}</p>
     {call.error && <p className="chat-delegation-error">{call.error}</p>}
     {call.result && <div className="chat-delegation-preview"><SquadIcon /><p>{call.result}</p></div>}
+    <DelegationDelivery id={call.parentId} callId={call.id} />
     <footer className="chat-delegation-footer"><div className="chat-delegation-actions">{actions}</div></footer>
   </article>
   return <article ref={record} className="delegation-record" data-focused={focused || undefined} data-team-call-id={call.id}>
@@ -41,6 +43,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
     <details className="delegation-instruction"><summary>{call.instruction}</summary><p>{call.instruction}</p></details>
     {detail && call.result && <details className="delegation-result" open={focused || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
     {call.error && <p className="modal-error" role="status">{call.error}</p>}
+    <DelegationDelivery id={call.parentId} callId={call.id} />
     <footer className="delegation-record-actions">{actions}</footer>
   </article>
 }

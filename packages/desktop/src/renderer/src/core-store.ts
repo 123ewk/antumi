@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
   RpcError,
+  conversationFinished,
   USAGE_WINDOW_KINDS,
   connectRpc,
   coreUrl,
@@ -868,11 +869,10 @@ export function markRoutineRunSeen(conversationId: string): void {
 // routine's conversation is left out: core keeps whether its run was looked at.
 function finishedUnseen(s: CoreState, previous: Conversation | undefined, next: Conversation): boolean {
   if (next.delegation?.open || isHelper(next) || next.routineId || next.discussionId || next.squadRunId || next.parentConversationId) return false
-  const working = previous?.chat?.turn === 'running' || previous?.chat?.turn === 'awaiting'
   // Both columns of a split are in view: neither one finishing is news. Nor is a task's chat open.
   const looking = s.section === 'conversations' && (s.selectedConversationId === next.id || Boolean(visiblePanes(s)?.includes(next.id)))
     || s.section === 'tasks' && s.view === 'chat' && s.selectedId !== null && s.tasks[s.selectedId]?.conversationId === next.id
-  return working && next.chat?.turn !== 'running' && next.chat?.turn !== 'awaiting' && !looking
+  return previous !== undefined && conversationFinished(previous, next) && !looking
 }
 
 // An issue as the new-conversation page shows it: which inbox it is in, and what to call it.

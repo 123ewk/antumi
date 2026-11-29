@@ -359,9 +359,12 @@ export class MobileService {
     const url = this.settings.pushUrl
     const phones = Object.entries(this.settings.subscriptions)
     if (!url && !phones.length) return
-    const key = `${conversation.id}:${alert}:${conversation.chat?.request?.requestId ?? ''}`
+    const turn = alert === 'finished' || alert === 'finishedAsking' ? conversation.lastTurn : null
+    const key = turn
+      ? `${conversation.id}:turn:${turn.stageId}:${turn.id}`
+      : `${conversation.id}:${alert}:${conversation.chat?.request?.requestId ?? ''}`
     const last = this.pushed.get(key)
-    if (last !== undefined && this.now() - last < PUSH_GAP_MS) return
+    if (last !== undefined && (turn || this.now() - last < PUSH_GAP_MS)) return
     this.pushed.set(key, this.now())
     if (this.pushed.size > 500) this.pushed.delete(this.pushed.keys().next().value!)
     // Only that something happened: an ntfy topic may be read by its server, so no titles or text.

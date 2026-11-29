@@ -271,6 +271,27 @@ describe('noticesBetween', () => {
     ])
   })
 
+  it('reports a live completion once even when the next turn is already running', () => {
+    const running = conversation('a', { chat: { turn: 'running' }, lastTurn: null })
+    const completed = { ...running, lastTurn: { stageId: 'stage', id: 'turn:one', state: 'completed' as const } }
+    expect(noticesBetween(snapshot([running]), snapshot([completed]))).toEqual([
+      { title: '会话 a', body: 'Agent 这一轮做完了', target: { kind: 'conversation', id: 'a' }, turnKey: 'a:stage:turn:one' }
+    ])
+    expect(noticesBetween(snapshot([completed]), snapshot([{ ...completed, chat: { turn: 'idle' } }]))).toEqual([])
+    const delegating = { ...completed, delegation: { open: 1, awaiting: 0, writing: false } }
+    expect(noticesBetween(snapshot([running]), snapshot([delegating]))).toEqual([])
+    expect(noticesBetween(snapshot([delegating]), snapshot([completed]))).toEqual([])
+  })
+
+  it('leaves failed, interrupted and lost turns out of completion notices', () => {
+    const running = conversation('a', { chat: { turn: 'running' }, lastTurn: null })
+    for (const state of ['failed', 'interrupted'] as const) {
+      const ended = conversation('a', { lastTurn: { stageId: 'stage', id: 'turn:one', state } })
+      expect(noticesBetween(snapshot([running]), snapshot([ended]))).toEqual([])
+    }
+    expect(noticesBetween(snapshot([running]), snapshot([conversation('a', { sessionId: null, chat: null, lastTurn: null })]))).toEqual([])
+  })
+
   it('does not report an idle chat as finishing a turn when its delegation settles', () => {
     const before = conversation('a', { delegation: { open: 1, awaiting: 0, writing: false } })
     const after = conversation('a', { delegation: { open: 0, awaiting: 0, writing: false } })
