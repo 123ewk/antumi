@@ -4,6 +4,7 @@ vi.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }))
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
+vi.mock('./android-connection', () => ({}))
 vi.mock('./storage', () => ({ saveSettings: vi.fn() }))
 vi.mock('./push', () => ({ forgetPush: vi.fn(), onPushChanged: () => () => {}, stopPush: vi.fn(), syncPush: vi.fn() }))
 
@@ -43,7 +44,7 @@ describe('submitting a phone draft', () => {
 
 describe('phone provider preferences', () => {
   it('keeps defaults separate per computer and retains explicit native configuration', async () => {
-    useSession.setState({ current: 'computer-a', settings: { lock: false } })
+    useSession.setState({ current: 'computer-a', settings: { lock: false, backgroundConnection: false, conversationAlerts: false } })
     await rememberProvider('claude', 'gateway-a')
     useSession.setState({ current: 'computer-b' })
     await rememberProvider('claude', null)

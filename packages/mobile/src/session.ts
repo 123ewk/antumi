@@ -8,8 +8,10 @@ import {
   AgentKind,
   ChatItem,
   Conversation,
+  RpcError,
   USAGE_WINDOW_KINDS,
   appendChatText,
+  conversationAlert,
   base64Url,
   decodePairingCode,
   mergeChatItems,
@@ -32,15 +34,18 @@ import {
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
+import { androidNotices, backgroundService, scheduleLink } from './android-connection'
+import { ConversationUpdates, routeNotification, samePairing, type NotificationTarget } from './conversation-notifications'
+import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
-import { forgetPush, onPushChanged, stopPush, syncPush } from './push'
+import { conversationOnScreen, forgetPush, onPushChanged, stopPush, syncPush, usePush } from './push'
 import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
 
-export type LinkStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'revoked'
+export type LinkStatus = 'idle' | 'connecting' | 'online' | 'offline' | 'disconnected' | 'revoked'
 export type ChatView = { items: ChatItem[]; before: string | null; truncated: boolean }
 // Images in a draft are already uploaded, so they belong to the computer they went to.
 export type DraftImage = { id: string; width: number; height: number }
@@ -54,6 +59,7 @@ type State = {
   computers: Computer[]
   current: string | null
   status: LinkStatus
+  backgroundState: 'stopped' | 'starting' | 'running' | 'failed'
   welcome: MobileWelcome | null
   conversations: Record<string, Conversation>
   tasks: Record<string, Task>
@@ -71,10 +77,11 @@ type State = {
 export const useSession = create<State>()(() => ({
   ready: false,
   locked: false,
-  settings: { lock: false },
+  settings: { lock: false, backgroundConnection: false, conversationAlerts: false },
   computers: [],
   current: null,
   status: 'idle',
+  backgroundState: 'stopped',
   welcome: null,
   conversations: {},
   tasks: {},
@@ -91,12 +98,26 @@ const RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000]
 
 let key: NoiseKeyPair | null = null
 let connection: MobileConnection | null = null
-let retryTimer: ReturnType<typeof setTimeout> | null = null
+let handshake: AbortController | null = null
+let pairing: { computer: string; cancel: () => void } | null = null
+let cancelRetry: (() => void) | undefined
+let cancelProbe: (() => void) | undefined
+let probing: MobileConnection | null = null
+let service: { owner: number; computer: string; cancelStart: () => void } | null = null
+let serviceOwner = 0
+let generation = 0
 let attempt = 0
 let cacheTimer: ReturnType<typeof setTimeout> | null = null
 let backgroundAt: number | null = null
 const watched = new Set<string>()
 const opened: string[] = []
+let computerWrites = Promise.resolve()
+let settingWrites = Promise.resolve()
+let conversationUpdates = new ConversationUpdates()
+let refreshId = 0
+let routeTarget: NotificationTarget | null = null
+let resolvingTarget: NotificationTarget | null = null
+const forgetting = new Set<string>()
 
 function hello(): MobileHello {
   return {
@@ -136,31 +157,55 @@ function say(text: string): void {
 async function updateComputers(change: (computers: Computer[]) => Computer[]): Promise<void> {
   const computers = change(useSession.getState().computers)
   useSession.setState({ computers })
-  await saveComputers(computers)
+  computerWrites = computerWrites.catch(() => {}).then(() => saveComputers(computers))
+  await computerWrites
 }
 
 export async function boot(): Promise<void> {
   key = await phoneKey()
   const [computers, settings] = await Promise.all([loadComputers(), loadSettings()])
   useSession.setState({ computers, settings, locked: settings.lock, ready: true })
+  backgroundService.listen(({ type, owner }) => {
+    if (service?.owner !== owner || service.computer !== useSession.getState().current) return
+    if (type === 'started') {
+      service.cancelStart()
+      useSession.setState({ backgroundState: 'running' })
+      resumeLink()
+    } else if (type === 'network') {
+      if (useSession.getState().backgroundState === 'running') resumeLink()
+    } else {
+      stopBackground(type === 'failed' ? 'failed' : 'stopped')
+      if (!foreground()) suspendLink()
+    }
+  })
   AppState.addEventListener('change', (state) => {
     if (state === 'active') {
       if (backgroundAt !== null && useSession.getState().settings.lock && Date.now() - backgroundAt > 60_000) useSession.setState({ locked: true })
       backgroundAt = null
-      const { status, current } = useSession.getState()
-      if (current && (status === 'offline' || status === 'idle')) void connect(current)
+      startBackgroundConnection()
+      resumeLink()
     } else {
       backgroundAt ??= Date.now()
+      if (Platform.OS === 'android' && !mayConnect()) suspendLink()
     }
   })
   const first = computers[0]
-  if (first) await connect(first.key)
+  if (!first) return
+  if (first.paused) {
+    useSession.setState({ current: first.key, status: first.paused })
+    if (first.paused === 'disconnected') await showCached(first.key, generation)
+  } else if (mayConnect()) {
+    void connectComputer(first, false)
+  } else {
+    useSession.setState({ current: first.key })
+    await showCached(first.key, generation)
+  }
 }
 
 // Connects to a paired computer unless already on it; false when it is not paired here.
 export function openComputer(computerKey: string): boolean {
   const { computers, current, status } = useSession.getState()
-  if (!computers.some((computer) => computer.key === computerKey)) return false
+  if (forgetting.has(computerKey) || !computers.some((computer) => computer.key === computerKey)) return false
   if (computerKey !== current || status === 'offline' || status === 'idle') void connect(computerKey)
   return true
 }
@@ -169,39 +214,229 @@ export function unlock(): void {
   useSession.setState({ locked: false })
 }
 
+export async function setConversationAlerts(enabled: boolean): Promise<void> {
+  if (!enabled) clearConversationNotices()
+  await updateSettings({ conversationAlerts: enabled }).catch(() => say(t('settingsSaveFailed')))
+}
+
+function clearConversationNotices(computer?: string, conversation?: string): void {
+  if ((!computer || routeTarget?.computer === computer) && (!conversation || routeTarget?.conversation === conversation)) routeTarget = null
+  androidNotices.clear(computer, conversation)
+}
+
+export function startNotificationRouting(): () => void {
+  if (!androidNotices.available) return () => {}
+  const readTap = async () => {
+    const target = await androidNotices.take().catch(() => null)
+    const { settings, computers } = useSession.getState()
+    if (target && settings.conversationAlerts && !forgetting.has(target.computer)
+      && samePairing(target, computers.find((computer) => computer.key === target.computer))) routeTarget = target
+    void openNotification()
+  }
+  const tapped = androidNotices.listen(() => void readTap())
+  const resumed = AppState.addEventListener('change', (state) => { if (state === 'active') void readTap() })
+  const stateChanged = useSession.subscribe((state, before) => {
+    if (state.locked !== before.locked || state.status !== before.status || state.current !== before.current) queueMicrotask(() => void openNotification())
+  })
+  void readTap()
+  return () => { tapped?.remove(); resumed.remove(); stateChanged() }
+}
+
+async function openNotification(): Promise<void> {
+  const target = routeTarget
+  if (!target || resolvingTarget === target) return
+  const paired = () => useSession.getState().computers.find((computer) => computer.key === target.computer)
+  const eligible = () => {
+    const state = useSession.getState()
+    if (routeTarget !== target || !state.settings.conversationAlerts || !samePairing(target, paired())) return 'drop'
+    if (!state.ready || state.locked || !foreground() || state.current !== target.computer || state.status !== 'online' || !connection) return 'wait'
+    return 'ready'
+  }
+  const computer = paired()
+  const state = useSession.getState()
+  if (computer && samePairing(target, computer) && state.settings.conversationAlerts && state.ready && !state.locked && foreground() && state.current !== computer.key && !handshake) {
+    void connectComputer(computer, false)
+    return
+  }
+  const link = connection
+  let found: Conversation | undefined
+  resolvingTarget = target
+  try {
+    const result = await routeNotification(target, eligible, async ({ conversation }) => {
+      if (!link) return false
+      found = await link.call('conversations.get', { id: conversation })
+      return found.id === conversation && found.archivedAt == null && !found.channel
+    })
+    if (routeTarget !== target || link !== connection || result === 'wait') return
+    routeTarget = null
+    if (result === 'ready' && found) {
+      const conversation = found
+      useSession.setState((s) => s.conversations[conversation.id] ? {} : { conversations: { ...s.conversations, [conversation.id]: conversation } })
+      reset({ name: 'conversations' })
+      push({ name: 'chat', id: target.conversation })
+    }
+  } catch (error) {
+    if (routeTarget === target && link === connection) {
+      routeTarget = null
+      say(error instanceof RpcError && error.reason === 'conversation-not-found' ? t('noticeConversationGone') : failure(error))
+    }
+  } finally {
+    if (resolvingTarget === target) resolvingTarget = null
+    if (routeTarget && (routeTarget !== target || connection !== link)) void openNotification()
+  }
+}
+
 export async function setLock(lock: boolean): Promise<void> {
-  const settings = { ...useSession.getState().settings, lock }
+  await updateSettings({ lock })
+}
+
+async function updateSettings(change: Partial<Settings>): Promise<void> {
+  const settings = { ...useSession.getState().settings, ...change }
   useSession.setState({ settings })
-  await saveSettings(settings)
+  settingWrites = settingWrites.catch(() => {}).then(() => saveSettings(settings))
+  await settingWrites
 }
 
 function clearRetry(): void {
-  if (retryTimer) clearTimeout(retryTimer)
-  retryTimer = null
+  cancelRetry?.()
+  cancelRetry = undefined
+}
+
+function foreground(): boolean {
+  return AppState.currentState === 'active' || (Platform.OS !== 'android' && AppState.currentState == null && backgroundAt === null)
+}
+
+function mayConnect(): boolean {
+  return foreground() || useSession.getState().backgroundState === 'running'
+}
+
+function stopBackground(backgroundState: State['backgroundState'] = 'stopped'): void {
+  const running = service
+  service = null
+  running?.cancelStart()
+  if (running) backgroundService.stop(running.owner)
+  useSession.setState({ backgroundState })
+}
+
+export function startBackgroundConnection(): void {
+  const state = useSession.getState()
+  const computer = computerOf(state)
+  if (!backgroundService.available || !state.settings.backgroundConnection || !computer || computer.paused || service || !foreground()) return
+  const owner = ++serviceOwner
+  const fail = () => {
+    if (service?.owner !== owner) return
+    stopBackground('failed')
+    if (!foreground()) suspendLink()
+  }
+  const cancelStart = scheduleLink(fail, 8_000)
+  service = { owner, computer: computer.key, cancelStart }
+  useSession.setState({ backgroundState: 'starting' })
+  void backgroundService.start(owner).then((requested) => { if (!requested) fail() }, fail)
+}
+
+export async function setBackgroundConnection(enabled: boolean): Promise<void> {
+  const saved = updateSettings({ backgroundConnection: enabled })
+  if (enabled) startBackgroundConnection()
+  else {
+    stopBackground()
+    clearRetry()
+    if (!foreground()) suspendLink()
+    else if (!connection) {
+      const computer = computerOf()
+      if (computer && useSession.getState().status === 'offline') retryLater(computer.key)
+    } else if (!probing) clearProbe()
+  }
+  await saved.catch(() => say(t('settingsSaveFailed')))
+}
+
+function clearProbe(): void {
+  cancelProbe?.()
+  cancelProbe = undefined
+}
+
+function probe(link: MobileConnection): void {
+  if (probing === link) return
+  clearProbe()
+  probing = link
+  cancelProbe = scheduleLink(() => { if (connection === link) link.close() }, 10_000)
+  // This existing read-only RPC checks the authenticated route end to end.
+  void link.call('system.environment', {}).then(() => true, (error: unknown) => error instanceof RpcError).then((answered) => {
+    if (connection !== link) return
+    probing = null
+    clearProbe()
+    if (answered) scheduleProbe(link)
+    else link.close()
+  })
+}
+
+function scheduleProbe(link: MobileConnection): void {
+  if (useSession.getState().backgroundState === 'running') {
+    cancelProbe = scheduleLink(() => { if (connection === link) probe(link) }, 60_000)
+  }
+}
+
+function resumeLink(): void {
+  if (!mayConnect() || handshake) return
+  const state = useSession.getState()
+  const computer = computerOf(state)
+  if (!computer || computer.paused) return
+  if (connection && Platform.OS === 'android') probe(connection)
+  else if (state.status === 'offline' || state.status === 'idle') void connectComputer(computer, false)
 }
 
 function retryLater(computerKey: string): void {
   clearRetry()
+  if (!mayConnect()) return
   const delay = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)]!
   attempt += 1
-  retryTimer = setTimeout(() => {
-    if (useSession.getState().current === computerKey && AppState.currentState === 'active') void connect(computerKey)
+  const owner = generation
+  cancelRetry = scheduleLink(() => {
+    const computer = computerOf()
+    if (owner === generation && computer?.key === computerKey && !computer.paused && mayConnect()) void connectComputer(computer, false)
   }, delay)
 }
 
-export function disconnect(): void {
+function detachLink(): MobileConnection | null {
+  generation += 1
   clearRetry()
+  clearProbe()
+  probing = null
+  handshake?.abort()
+  handshake = null
   const open = connection
   connection = null
-  open?.close()
+  return open
 }
 
-async function showCached(computerKey: string): Promise<void> {
+function closeLink(): void {
+  detachLink()?.close()
+}
+
+function suspendLink(): void {
+  clearRetry()
+  if (!connection && !handshake) return
+  closeLink()
+  useSession.setState({ status: 'offline' })
+}
+
+export async function disconnect(): Promise<void> {
+  pairing?.cancel()
+  const computer = computerOf()
+  if (computer) clearConversationNotices(computer.key)
+  closeLink()
+  stopBackground()
+  if (!computer || computer.paused === 'revoked') return
+  useSession.setState({ status: 'disconnected', welcome: null, usage: null })
+  await updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, paused: 'disconnected' } : each))
+    .catch(() => say(t('settingsSaveFailed')))
+}
+
+async function showCached(computerKey: string, owner: number): Promise<void> {
   const cached = await readCache(computerKey, {
     conversation: (raw) => Conversation.safeParse(raw).data ?? null,
     item: (raw) => ChatItem.safeParse(raw).data ?? null
   })
-  if (useSession.getState().current !== computerKey) return
+  if (generation !== owner || useSession.getState().current !== computerKey) return
   useSession.setState({
     conversations: Object.fromEntries(cached.conversations.map((conversation) => [conversation.id, conversation])),
     chats: Object.fromEntries(Object.entries(cached.chats).map(([id, items]) => [id, { items, before: null, truncated: true }]))
@@ -210,23 +445,48 @@ async function showCached(computerKey: string): Promise<void> {
 
 export async function connect(computerKey: string): Promise<void> {
   const computer = useSession.getState().computers.find((each) => each.key === computerKey)
-  if (!computer || !key) return
+  if (!computer || computer.paused === 'revoked' || forgetting.has(computerKey)) return
+  pairing?.cancel()
+  if (routeTarget?.computer !== computerKey) routeTarget = null
+  if (computer.paused) {
+    void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: undefined } : each))
+      .catch(() => say(t('settingsSaveFailed')))
+  }
+  await connectComputer({ ...computer, paused: undefined }, true)
+}
+
+async function connectComputer(computer: Computer, explicit: boolean): Promise<void> {
+  const staticKey = key
+  if (!staticKey || !mayConnect() || forgetting.has(computer.key)) return
+  const computerKey = computer.key
   const switching = useSession.getState().current !== computerKey
-  disconnect()
+  const previous = useSession.getState().current
+  if (switching && previous) clearConversationNotices(previous)
+  closeLink()
+  const owner = generation
+  const abort = new AbortController()
+  handshake = abort
+  if (switching || explicit) attempt = 0
+  if (switching) stopBackground()
   useSession.setState({ current: computerKey, status: 'connecting', ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
+  if (switching || explicit) startBackgroundConnection()
   if (switching) {
     watched.clear()
-    await showCached(computerKey)
+    opened.length = 0
   }
   try {
-    const link = await connectMobile({ urls: urls(computer), mode: 'connect', staticKey: key, computerKey: base64Url.decode(computerKey), hello: hello(), unsupportedItemText: t('unsupported') })
-    if (useSession.getState().current !== computerKey) {
+    if (switching) await showCached(computerKey, owner)
+    if (generation !== owner) return
+    const link = await connectMobile({ urls: urls(computer), mode: 'connect', staticKey, computerKey: base64Url.decode(computerKey), hello: hello(), unsupportedItemText: t('unsupported'), signal: abort.signal, schedule: scheduleLink })
+    if (generation !== owner) {
       link.close()
       return
     }
+    handshake = null
     await connected(link, computer)
   } catch (error) {
-    if (useSession.getState().current !== computerKey) return
+    if (generation !== owner) return
+    handshake = null
     if (error instanceof MobileConnectError && error.reason === 'rejected') {
       revoked(computerKey)
       return
@@ -237,27 +497,40 @@ export async function connect(computerKey: string): Promise<void> {
 }
 
 function revoked(computerKey: string): void {
+  clearConversationNotices(computerKey)
+  closeLink()
+  stopBackground()
   dropCache(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+  void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
 
 async function connected(link: MobileConnection, computer: Computer): Promise<void> {
   connection = link
+  const updates = new ConversationUpdates()
+  conversationUpdates = updates
   attempt = 0
   const { welcome } = link
   const hosts = [...new Set([...(welcome.hosts ?? []), ...computer.hosts])].slice(0, 16)
   // A computer that says which bridges it has is believed: one it left would only fail.
   const bridges = welcome.bridges ?? computer.bridges
-  await updateComputers((computers) => computers.map((each) => each.key === computer.key
+  void updateComputers((computers) => computers.map((each) => each.key === computer.key
     ? { ...each, name: welcome.computer, deviceId: welcome.deviceId, access: welcome.access, hosts, bridges, lastOnlineAt: Date.now() }
-    : each))
+    : each)).catch(() => {})
   useSession.setState({ status: 'online', welcome })
   link.on('conversations.changed', ({ conversation }) => {
+    if (connection !== link) return
+    updates.changed(conversation)
+    // Only from this link's list on: a cached copy may be hours old.
+    alertLocally(computer, updates.hasSnapshot ? useSession.getState().conversations[conversation.id] : undefined, conversation)
     useSession.setState((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } }))
     saveCacheSoon()
   })
   link.on('conversations.deleted', ({ id }) => {
+    if (connection !== link) return
+    updates.deleted(id)
+    clearConversationNotices(computer.key, id)
     useSession.setState((state) => {
       const { [id]: _gone, ...conversations } = state.conversations
       const { [id]: _chat, ...chats } = state.chats
@@ -266,6 +539,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     })
   })
   link.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
+    if (connection !== link) return
     useSession.setState((state) => {
       const chat = state.chats[conversationId]
       if (!chat) return {}
@@ -275,45 +549,69 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     saveCacheSoon()
   })
   link.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => {
+    if (connection !== link) return
     useSession.setState((state) => {
       const chat = state.chats[conversationId]
       return chat ? { chats: { ...state.chats, [conversationId]: { ...chat, items: appendChatText(chat.items, stageId, itemId, append) } } } : {}
     })
   })
-  link.on('usage.changed', ({ usage }) => useSession.setState((state) => ({
-    usage: [...(state.usage ?? []).filter((each) => each.agent !== usage.agent || each.account !== usage.account), usage]
-  })))
-  link.on('modelProviders.changed', ({ providers }) => useSession.setState({ providers }))
-  link.on('tasks.changed', ({ task }) => useSession.setState((state) => ({ tasks: { ...state.tasks, [task.id]: task } })))
-  link.on('tasks.deleted', ({ id }) => useSession.setState((state) => {
-    const { [id]: _gone, ...tasks } = state.tasks
-    return { tasks }
-  }))
+  link.on('usage.changed', ({ usage }) => {
+    if (connection !== link) return
+    useSession.setState((state) => ({
+      usage: [...(state.usage ?? []).filter((each) => each.agent !== usage.agent || each.account !== usage.account), usage]
+    }))
+  })
+  link.on('modelProviders.changed', ({ providers }) => {
+    if (connection === link) useSession.setState({ providers })
+  })
+  link.on('tasks.changed', ({ task }) => {
+    if (connection === link) useSession.setState((state) => ({ tasks: { ...state.tasks, [task.id]: task } }))
+  })
+  link.on('tasks.deleted', ({ id }) => {
+    if (connection !== link) return
+    useSession.setState((state) => {
+      const { [id]: _gone, ...tasks } = state.tasks
+      return { tasks }
+    })
+  })
   void link.closed.then((reason) => {
     if (connection !== link) return
     connection = null
+    probing = null
+    clearProbe()
     if (reason === 'revoked') {
       revoked(computer.key)
       return
     }
     useSession.setState({ status: 'offline' })
-    void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each))
+    void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each)).catch(() => {})
     retryLater(computer.key)
   })
+  scheduleProbe(link)
   await refresh()
-  void syncPush(link, computer.key, true).catch(() => {})
+  if (connection === link) void syncPush(link, computer.key, true, () => connection === link).catch(() => {})
+}
+
+// What the phone tells of itself while linked, by the rule the desktop and pushes follow; not while
+// this computer pushes to the phone, which tells of the same, nor of the conversation on screen.
+function alertLocally(computer: Computer, before: Conversation | undefined, conversation: Conversation): void {
+  const { settings, tasks } = useSession.getState()
+  if (!settings.conversationAlerts || usePush.getState().state.kind === 'on' || conversationOnScreen() === conversation.id) return
+  const alert = conversationAlert(before, conversation, (taskId) => Boolean(tasks[taskId]?.squadId))
+  if (alert) androidNotices.show({ computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }, alert, conversation.title)
 }
 
 // The distributor answered for a computer: tell it, if it is the one connected.
 onPushChanged((computerKey) => {
   const link = connection
-  if (link && useSession.getState().current === computerKey) void syncPush(link, computerKey, false).catch(() => {})
+  if (link && useSession.getState().current === computerKey) void syncPush(link, computerKey, false, () => connection === link).catch(() => {})
 })
 
 // Pushes turned on in settings: register with the computer connected now; others on connecting.
 export async function pushTurnedOn(): Promise<void> {
   const { current } = useSession.getState()
-  if (connection && current) await syncPush(connection, current, true)
+  const link = connection
+  if (link && current) await syncPush(link, current, true, () => connection === link)
 }
 
 export async function pushTurnedOff(): Promise<void> {
@@ -324,6 +622,8 @@ export async function pushTurnedOff(): Promise<void> {
 export async function refresh(): Promise<void> {
   const link = connection
   if (!link) return
+  const id = ++refreshId
+  const merge = conversationUpdates.snapshot()
   try {
     if (useSession.getState().welcome?.features.includes('provider-selection-v2')) {
       const providers = await link.call('modelProviders.list', {})
@@ -331,8 +631,10 @@ export async function refresh(): Promise<void> {
     }
     // Delegated members too: one waiting on the user is answered here, as on the computer.
     const list = await link.call('conversations.list', { includeTasks: true, includeDelegates: true })
-    useSession.setState({ conversations: Object.fromEntries(list.map((conversation) => [conversation.id, conversation])) })
+    if (connection !== link || id !== refreshId) return
+    useSession.setState({ conversations: merge(list) })
     const tasks = await link.call('tasks.list', {})
+    if (connection !== link || id !== refreshId) return
     useSession.setState({ tasks: Object.fromEntries(tasks.map((task) => [task.id, task])) })
     await Promise.all([...watched].map((id) => loadChat(id)))
     saveCacheSoon()
@@ -382,6 +684,7 @@ export async function loadOlder(id: string): Promise<void> {
   if (!link || !chat?.before) return
   try {
     const page = await link.call('conversations.chatItems', { id, before: chat.before, limit: PAGE_LIMIT })
+    if (connection !== link) return
     useSession.setState((state) => {
       const current = state.chats[id]
       return current ? { chats: { ...state.chats, [id]: { items: prependChatItems(current.items, page.items), before: page.before, truncated: page.truncated ?? false } } } : {}
@@ -408,9 +711,10 @@ async function call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promi
     return null
   }
   try {
-    return await link.call(method, params)
+    const result = await link.call(method, params)
+    return connection === link ? result : null
   } catch (error) {
-    say(failure(error))
+    if (connection === link) say(failure(error))
     return null
   }
 }
@@ -666,40 +970,104 @@ export function imageUri(id: string): Promise<string | null> {
 }
 
 // Pairing: the handshake, then the user's answer on the computer; the code to show meanwhile.
-export async function pair(text: string, onCode: (code: string) => void): Promise<string | null> {
+export async function pair(text: string, onCode: (code: string) => void, route: Extract<Route, { name: 'pair' }>, screen?: AbortSignal): Promise<string | null> {
   const code = decodePairingCode(text)
   if (!code) return t('notAPairingCode')
   if (!key) return t('notAPairingCode')
-  disconnect()
+  if (forgetting.has(code.key) || screen?.aborted || useNavigation.getState().stack.at(-1) !== route) return t('pairingCancelled')
+  pairing?.cancel()
+  const abort = new AbortController()
+  const cancel = () => {
+    if (pairing === pending) pairing = null
+    abort.abort()
+  }
+  const pending = { computer: code.key, cancel }
+  pairing = pending
+  const unwatch = useNavigation.subscribe(({ stack }) => { if (stack.at(-1) !== route) cancel() })
+  screen?.addEventListener('abort', cancel, { once: true })
   try {
     const link = await connectMobile({
       urls: urls({ hosts: code.hosts, port: code.port, bridges: code.bridges ?? [] }), mode: 'pair', staticKey: key, computerKey: base64Url.decode(code.key),
-      pairing: { id: code.pairing, psk: base64Url.decode(code.psk) }, hello: hello(), onPairingCode: onCode, unsupportedItemText: t('unsupported')
+      pairing: { id: code.pairing, psk: base64Url.decode(code.psk) }, hello: hello(),
+      onPairingCode: (value) => { if (pairing === pending) onCode(value) }, unsupportedItemText: t('unsupported'),
+      signal: abort.signal, schedule: scheduleLink
     })
+    if (pairing !== pending) {
+      link.close()
+      return t('pairingCancelled')
+    }
+    pairing = null
+    clearConversationNotices()
+    closeLink()
+    stopBackground()
     const computer: Computer = {
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
       access: link.welcome.access, pairedAt: Date.now(), lastOnlineAt: Date.now()
     }
-    await updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)])
+    void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
-    useSession.setState({ current: code.key, status: 'connecting', conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
-    await connected(link, computer)
+    opened.length = 0
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+    startBackgroundConnection()
+    if (mayConnect()) void connected(link, computer)
+    else {
+      link.close()
+      useSession.setState({ status: 'offline' })
+    }
+    reset({ name: 'conversations' })
     return null
   } catch (error) {
+    if (abort.signal.aborted) return t('pairingCancelled')
     const reason = error instanceof MobileConnectError ? error.message : error instanceof Error ? error.message : String(error)
     return t('pairingFailed', { reason })
+  } finally {
+    unwatch()
+    screen?.removeEventListener('abort', cancel)
+    if (pairing === pending) pairing = null
+  }
+}
+
+async function unregisterPush(link: MobileConnection): Promise<void> {
+  if (!link.welcome.features.includes('mobile-push')) return
+  let cancelDeadline = () => {}
+  const deadline = new Promise<void>((resolve) => { cancelDeadline = scheduleLink(resolve, 10_000) })
+  try {
+    await Promise.race([link.call('mobile.setPush', { subscription: null }).catch(() => {}), deadline])
+  } finally {
+    cancelDeadline()
   }
 }
 
 export async function forget(computerKey: string): Promise<void> {
-  if (useSession.getState().current === computerKey) {
-    if (connection?.welcome.features.includes('mobile-push')) await connection.call('mobile.setPush', { subscription: null }).catch(() => {})
-    disconnect()
-    useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+  if (forgetting.has(computerKey)) return
+  forgetting.add(computerKey)
+  const current = useSession.getState().current === computerKey
+  if (pairing?.computer === computerKey) pairing.cancel()
+  // Keep the old transport only long enough to unregister on the computer.
+  const link = current ? detachLink() : null
+  const closed = link ? unregisterPush(link).finally(() => link.close()) : undefined
+  // Closing can finish before the queued write. Observe failures until the final await.
+  void closed?.catch(() => {})
+  try {
+    clearConversationNotices(computerKey)
+    if (current) {
+      stopBackground()
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+    }
+    const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
+    try {
+      forgetPush(computerKey)
+      dropCache(computerKey)
+    } finally {
+      await saved
+    }
+  } finally {
+    try {
+      await closed
+    } finally {
+      forgetting.delete(computerKey)
+    }
   }
-  dropCache(computerKey)
-  forgetPush(computerKey)
-  await updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
 }
 
 export function dismissNotice(): void {
