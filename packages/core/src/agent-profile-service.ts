@@ -1,10 +1,10 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
-import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
 import { AGENT_CALL_NOT_STARTED, AGENT_KINDS, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
+import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
 import { committedHead, describeWorktreeOutcome, isGitCheckout, layOutDelegationWorktree, readWorktreeOutcome, worktreeMemberNote } from './delegation-worktree'
 import type { TrustedSetup } from './project-config'
 import { Rejection } from './rejection'
@@ -51,15 +51,6 @@ const failure = (error: unknown) => error instanceof Error ? error.message : Str
 // A call with a member at work, or about to be.
 const underway = (call: Pick<AgentCall, 'state'>) => ['starting', 'running', 'awaiting'].includes(call.state)
 const conversationRoots = (conversation: Conversation) => conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]
-// Whether any directory of one set lies in, or holds, one of the other.
-function overlapping(left: readonly string[], right: readonly string[]): boolean {
-  return left.some((a) => right.some((b) => {
-    const relative = path.relative(a, b)
-    const reverse = path.relative(b, a)
-    return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
-      || (!reverse.startsWith(`..${path.sep}`) && reverse !== '..' && !path.isAbsolute(reverse))
-  }))
-}
 // What laying a member's worktree out takes: where Antumi keeps worktrees, and the project's setup.
 export type DelegationWorkspaces = { root: string; setup: Pick<WorktreeSetup, 'requireTrusted' | 'setUp'> | null }
 // Holds the repository's lock for run, so no git operation of the user's runs in the source
@@ -175,7 +166,8 @@ export class AgentProfileService {
       })),
       acknowledge: (entries) => { for (const entry of entries) { const call = this.store.call(entry.key); if (call.attempt === entry.version && !call.delivered) this.patch(call.id, { delivered: true }) } },
       active: (id) => this.store.calls(id).some((call) => ['queued', 'starting', 'running'].includes(call.state)),
-      writing: (id) => this.store.calls(id).some((call) => !call.readOnly && underway(call) && call.workspace !== 'worktree')
+      // A member in the scope the caller set it lets results through, with the note (guard).
+      writing: (id) => this.store.calls(id).some((call) => !call.readOnly && underway(call) && call.workspace !== 'worktree' && !call.scope)
     }
   }
   private canDelegate(parent: Conversation): boolean {
@@ -231,15 +223,18 @@ export class AgentProfileService {
   }
   // target: a saved profile's id, or an agent called as it is. workspace: where a developing
   // member works; a worktree of its own needs the caller's one writable project committed.
-  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared'): Promise<AgentCall> {
+  // scope: the directories a shared developing member may edit, see AgentCall.scope.
+  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[]): Promise<AgentCall> {
     return this.serially(async () => {
       const parent = this.chats.get(id)
       if (!this.canDelegate(parent)) throw new Rejection('agent-call-unavailable', '当前会话不能委派子任务')
+      if (scope && workspace === 'worktree') throw new Rejection('invalid-params', 'worktree 委派在自己的目录里工作，不需要 scope')
+      const scoped = scope ? await resolveDelegationScope(scope, this.callerWritable(parent), parent.referencePaths ?? []) : null
       const existing = ref ? this.store.calls(id).find((call) => call.ref === ref) : null
       if (existing) {
         const same = typeof target === 'string' ? existing.profile.id === target
           : existing.profile.agent === target.agent && !this.list().some((profile) => profile.id === existing.profile.id)
-        if (!same || existing.instruction !== instruction.trim() || existing.workspace !== workspace) throw new Rejection('invalid-params', '委派引用已经用于其他工作')
+        if (!same || existing.instruction !== instruction.trim() || existing.workspace !== workspace || !sameScope(existing.scope, scoped)) throw new Rejection('invalid-params', '委派引用已经用于其他工作')
         return existing
       }
       const profile = typeof target === 'string' ? this.available(id).find((each) => each.id === target) : this.direct(id, target)
@@ -252,6 +247,7 @@ export class AgentProfileService {
       if (this.store.calls(id).filter(agentCallOpen).length >= 10) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
       const readOnlyCaller = callerReadOnly(parent)
       const readOnly = profile.capability === 'readOnly' || readOnlyCaller
+      if (scope && readOnly) throw new Rejection('invalid-params', '只读委派不修改文件，不需要 scope')
       if (readOnly && !agentSupportsReadOnly(profile.agent)) {
         const label = agentDescriptor(profile.agent).label
         throw new Rejection('agent-read-only-unsupported', readOnlyCaller
@@ -266,7 +262,7 @@ export class AgentProfileService {
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()
       const call = AgentCall.parse({ id: randomUUID(), parentId: id, conversationId: randomUUID(), profile, instruction, workspace, worktree: null,
-        permissionMode, readOnly, ref: ref ?? null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
+        permissionMode, readOnly, ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
       this.announce(this.store.saveCall(call))
       this.tick()
       return call
@@ -275,6 +271,11 @@ export class AgentProfileService {
   // The caller's one writable project, which a member's worktree would come from.
   private writableProjects(parent: Conversation): string[] {
     return parent.projectPaths.filter((project) => !(parent.referencePaths ?? []).includes(project))
+  }
+  // Where the caller may edit: its writable projects, or the folder of its own a conversation
+  // with none works in.
+  private callerWritable(parent: Conversation): string[] {
+    return parent.projectPaths.length ? this.writableProjects(parent) : [parent.workspacePath]
   }
   // Refuses a worktree delegation the caller cannot carry: a member that only reads has no use
   // for one; the branch comes from one git project, committed, so it starts from what the caller
@@ -307,6 +308,8 @@ export class AgentProfileService {
   // to edit the same files with nobody deciding it. The user's own message goes, as it would from
   // another conversation in the same project, and what comes back is who edits where, for a note
   // that tells its agent to keep its hands off (delegationWritingMessage); null with no one editing.
+  // So does anything of a caller's whose own members alone edit there, each in the scope the caller
+  // set it: it decided where they edit, and is told again.
   guard(conversation: Conversation, byUser = false): string[] | null {
     if (this.closed) throw new Rejection('core-stopping')
     if (conversation.agentCallId) {
@@ -316,8 +319,10 @@ export class AgentProfileService {
     }
     const writers = this.writersOver(conversation)
     if (!writers.length) return null
-    if (!byUser) throw new Rejection('agent-call-writing', '委派的开发工作完成后才能继续当前会话')
-    return writers.map(({ call, roots }) => `${call.profile.name} 在 ${roots.join('、')}`)
+    const where = writers.map(({ call, roots }) => `${call.profile.name} 在 ${roots.join('、')}`)
+    const scopedByIt = writers.every(({ call }) => call.parentId === conversation.id && call.scope)
+    if (!byUser && !scopedByIt) throw new Rejection('agent-call-writing', `委派的成员正在修改文件（${where.join('；')}），完成后才能继续当前会话`)
+    return where
   }
   // The members editing directories that lie in, or hold, one of the conversation's, with where each edits.
   private writersOver(conversation: Conversation): { call: AgentCall; roots: string[] }[] {
@@ -327,12 +332,12 @@ export class AgentProfileService {
       return overlapping(roots, conversationRoots(conversation)) ? [{ call, roots }] : []
     })
   }
-  // The directories a developing member edits: the caller's own, or its worktree alone, none
-  // until that is laid out.
+  // The directories a developing member edits: its scope, or else the caller's own; or its
+  // worktree alone, none until that is laid out.
   private writableRoots(call: AgentCall, owner: Conversation): string[] {
     if (call.readOnly) return []
     if (call.workspace === 'worktree') return call.worktree ? [call.worktree.dir] : []
-    return conversationRoots(owner)
+    return call.scope ?? conversationRoots(owner)
   }
   async cancel(parentId: string, callId: string): Promise<AgentCall> {
     return this.serially(async () => {
@@ -524,12 +529,13 @@ export class AgentProfileService {
     this.waitOn(held, 'parent')
     const queued = waiting.filter((call) => !held.includes(call))
     for (const call of queued) {
-      // What it would edit, against every edit under way: another member's, or a conversation's.
+      // What it would edit, against every edit under way: another member's, or a conversation's
+      // (a member's own conversation stands in the caller's directories; its call says where it edits).
       const roots = this.writableRoots(call, current)
       if (roots.length && (this.store.calls().some((each) => {
         const owner = this.lookup(each.parentId)
         return each.id !== call.id && !each.readOnly && underway(each) && owner && overlapping(this.writableRoots(each, owner), roots)
-      }) || this.chats.listAll().some((other) => other.id !== id && !other.workspaceReadOnly && this.working(other) && overlapping(conversationRoots(other), roots)))) {
+      }) || this.chats.listAll().some((other) => other.id !== id && !other.agentCallId && !other.workspaceReadOnly && this.working(other) && overlapping(conversationRoots(other), roots)))) {
         this.waitOn([call], 'writer')
         continue
       }
@@ -664,7 +670,7 @@ export class AgentProfileService {
     const note = !running.length ? '' : isolated
       ? `\n\n其他会话还有这些命令留在后台运行（端口、数据库这类资源是共用的），不要停止或重启：\n${listed}`
       : `\n\n这些目录里还有其他会话留在后台运行的命令，修改文件时留意它们，不要停止或重启：\n${listed}`
-    const where = isolated ? `\n\n${worktreeMemberNote(isolated, isolated.setupFailures)}` : ''
+    const where = isolated ? `\n\n${worktreeMemberNote(isolated, isolated.setupFailures)}` : call.scope ? `\n\n${delegationScopeNote(call.scope, conversationRoots(parent)[0] ?? parent.workspacePath)}` : ''
     const task = `这是一个由主会话委派的子任务。仅完成以下工作，返回具体结果、证据和验证情况。需要用户批准的操作仍通过正常审批处理。不要继续委派，也不要把后续事项记进用户待办；交给主会话汇总。${note}${where}\n\n${call.instruction}`
     return call.attempt > 0 && call.resumedFrom ? resumePrompt(call.resumedFrom, task) : task
   }

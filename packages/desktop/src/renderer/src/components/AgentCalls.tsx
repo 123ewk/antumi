@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { agentCallOpen, type AgentCall, type Conversation } from '@antumi/protocol'
 import { openGit, perform, showError, useCore } from '../core-store'
 import { callModelText, worktreeStatusText } from '../delegation-worktree'
+import { scopeDirs } from '../delegation-scope'
 import { t } from '../i18n'
 import { chatDayAndTime } from '../labels'
 import { ProfileAvatar } from './AgentAvatar'
@@ -44,6 +45,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
       <time className="muted" dateTime={new Date(call.createdAt).toISOString()}>{chatDayAndTime(call.createdAt)}</time>
       <details className="delegation-instruction"><summary title={call.instruction}>{call.instruction.split('\n').filter((line) => line.trim()).slice(0, 2).join(' · ')}</summary><p>{call.instruction}</p></details>
       {(() => { const worktree = worktreeStatusText(call); return worktree && <p className="delegation-worktree" data-warn={worktree.warn || undefined}><span className="delegation-badge">{t('AgentProfiles.worktreeBadge')}</span>{call.worktree && <span className="mono" title={call.worktree.dir}>{call.worktree.branch}</span>}{worktree.text && <span>{worktree.text}</span>}</p> })()}
+      {(() => { const scope = scopeDirs(call, conversation.projectPaths); return scope && <p className="delegation-worktree"><span className="delegation-badge">{t('AgentProfiles.scopeBadge')}</span><span className="mono" title={call.scope?.join('\n')}>{scope.join(' · ')}</span></p> })()}
       {call.result && <details key={`result:${call.id === focus}`} className="delegation-result" open={call.id === focus || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
       {call.error && <p className="modal-error" role="status">{call.error}</p>}
       <footer className="delegation-record-actions">

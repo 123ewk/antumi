@@ -747,6 +747,7 @@ export const MESSAGES = {
   "AgentProfiles.inWorktree": {"zh": "在独立 worktree 里做", "en": "Work in its own worktree"},
   "AgentProfiles.inWorktreeHint": {"zh": "从当前提交拉出分支，和主会话互不阻塞；做完要你或主会话合并。项目须已提交所有改动。", "en": "Branches from the current commit and runs beside this conversation; you or the main agent merge it afterwards. The project must have no uncommitted changes."},
   "AgentProfiles.worktreeBadge": {"zh": "独立 worktree", "en": "Own worktree"},
+  "AgentProfiles.scopeBadge": {"zh": "只改", "en": "Edits only"},
   "AgentProfiles.worktreeLayingOut": {"zh": "正在建 worktree", "en": "Laying out the worktree"},
   "AgentProfiles.worktreeSetup": {"zh": "正在运行项目的 setup", "en": "Running the project's setup"},
   "AgentProfiles.worktreeOutcome": {"zh": "{commits} 个提交 · {changes} 个未提交", "en": "{commits} commits · {changes} uncommitted"},

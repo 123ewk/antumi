@@ -69,10 +69,12 @@ export const DirectAgentCall = z.object({
 export type DirectAgentCall = z.infer<typeof DirectAgentCall>
 
 // Where a developing member works: in the caller's own directories (shared), one such member at a
-// time; or in a worktree of its own on a branch from the caller's commit (worktree), beside the
+// time unless their scopes keep them apart; or in a worktree of its own on a branch from the caller's commit (worktree), beside the
 // caller and others like it, for the caller to merge (feature delegation-worktree).
 export const AgentCallWorkspace = z.enum(['shared', 'worktree'])
 export type AgentCallWorkspace = z.infer<typeof AgentCallWorkspace>
+export const MAX_AGENT_CALL_SCOPE = 20
+export const AgentCallScope = z.array(z.string().trim().min(1).max(4000)).min(1).max(MAX_AGENT_CALL_SCOPE)
 // What git read in the member's worktree when the call ended; null fields it could not read.
 export const AgentCallWorktreeOutcome = z.object({
   // The branch checked out, which should be the call's own; the member may have switched.
@@ -105,6 +107,9 @@ export const AgentCall = z.object({
   // Older cores leave both out: shared, with no worktree.
   workspace: AgentCallWorkspace.default('shared'),
   worktree: AgentCallWorktree.nullable().default(null),
+  // The directories a shared developing member may edit, absolute; null edits all the caller's.
+  // Members whose scopes do not overlap work at once (feature delegation-scope).
+  scope: AgentCallScope.nullable().default(null),
   state: z.enum(['queued', 'starting', 'running', 'awaiting', 'completed', 'failed', 'cancelled']),
   result: z.string().nullable(), error: z.string().nullable(), delivered: z.boolean(),
   // What a queued call waits for: the caller's turn to end, another edit in the same directories to
