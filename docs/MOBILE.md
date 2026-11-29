@@ -214,7 +214,7 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment` | ✓ | ✓ |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
-| 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`（只能用最近项目）、`projects.branches`（同样只限最近项目） | ✓ | |
+| 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`（只能用最近项目）、`projects.branches`（同样只限最近项目）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
 | 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed` | ✓ | ✓ |
@@ -334,6 +334,17 @@ Android 的「会话通知」默认关闭，可在手机设置里单独开启。
 - **撤销与停用**：电脑上撤销设备时删掉它的地址；手机取消配对时先告诉电脑再注销那个 instance；关掉开关时注销全部并告诉当前电脑，其他电脑的旧地址之后发不到手机（分发应用丢弃）。
 - **限制**：只有 Android。刚装的 ntfy 没打开过时处于系统的停止状态，收不到登记请求，要先打开一次。小米、华为、OPPO 等系统会拦下唤醒已关闭 App 的请求，Antumi 和 ntfy 都要允许自启动、不限制省电；设置里有一行直达 App 的系统详情页。两种推送都开着时同一件事会收到两条，用 App 推送时可以清空电脑上的推送地址。
 - **验证**：在 Android 模拟器（API 36）上用 ntfy 1.25.2（F-Droid 版）和 ntfy.sh：登记后电脑拿到地址；App 进程被杀掉后推送仍弹出通知、标题正文正确；冷启动点开进入对应会话；正看着的会话不弹，别的照弹。没在小米、华为等真机上验证过后台限制。
+
+### 鸿蒙推送（Push Kit）
+
+鸿蒙原生版手机端不能用 UnifiedPush：HarmonyOS NEXT 上 App 关着时只有系统收得到推送，而系统只收华为 Push Kit 发来的。所以 core 用用户自己的华为服务账号直接调 Push Kit。
+
+- **准备**：在 AppGallery Connect 为 App 开通推送服务，在 API Console 建「服务账号密钥」。建密钥时把公钥以**不带页头页尾的一行 base64** 交给华为：带 `-----BEGIN PUBLIC KEY-----` 页头的 PEM 会被华为存坏，此后签的令牌都报 80200001 认证错误。把下载的 JSON 补上私钥（`private_key`），存成 `<home>/mobile/harmony-push.json`（0600）。core 启动时读一次；没有这个文件或读不出时，welcome 里不带 `mobile-push-harmony`，手机不交令牌。
+- **登记**：手机每次连上电脑都调 `pushService.getToken()`，再经同一个 `mobile.setPush` 交给电脑，订阅是 `{ harmony: <token> }`，和 Android 的 `{ endpoint, p256dh, auth }` 并列存在 `mobile_settings.subscriptions`。令牌可能变，所以每次都交。core 没有服务账号时拒绝这种订阅（`mobile-push-unsupported`）。
+- **发送**：和 Web Push 同一时刻、同一组提醒（`conversationAlert`）。Huawei 替 App 显示通知，所以通知带文字：标题是会话标题，正文按提醒种类用中文写，和 ntfy 的说法一致。`notifyId` 取自会话 ID，同一会话新的提醒替换旧的；`foregroundShow: false`，App 在前台时不弹；`clickAction.data.open` 带 `encodeChatLink` 的链接，App 被点开时从 want 里取出，连上那台电脑并打开会话。华为能看到标题，和经它推送的任何 App 一样。华为答 80300007 且令牌格式不对时删掉这个订阅，手机下次连上会再交。
+- **通知类别**：没开「通知消息自分类权益」的 App，所有通知都按资讯营销类（`MARKETING`）处理：静默，只在通知中心的「更多通知」里，每台手机每天 2 到 5 条。所以默认发**测试消息**（`testMessage: true`，整个项目每天 1000 条，不受这个限制）。在 AGC 申请到「工作事项提醒」后，在 `harmony-push.json` 里加 `"category": "WORK"`，通知就会响铃、弹横幅，测试消息随之关闭；`"test_message"` 可以单独指定。
+- **撤销与停用**：电脑上撤销设备时删掉它的令牌；手机忘掉电脑前先发 `mobile.setPush(null)`，最多等 3 秒。
+- **验证**：服务账号签名、请求体和失效令牌的处理有单测（`core/src/harmony-push.test.ts`），推送的文字和链接、令牌失效后删掉订阅、没有服务账号时拒绝令牌在 `core/src/mobile-service.test.ts` 里。鸿蒙真机上用调试证书的 App：Push Kit 返回 80000000，通知出现在「更多通知」里。
 
 ## 分阶段
 
