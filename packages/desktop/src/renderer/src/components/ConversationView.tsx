@@ -5,10 +5,11 @@ import { RouteBadge } from './RouteBadge'
 import { useHelper, useHelperSupported } from '../helper-conversations'
 import { useCallback, useEffect, useState, type DragEvent } from 'react'
 import { usePlans } from '../chat-state'
-import { markRoutineRunSeen, openBeside, openOverview, selectConversation, selectDiscussion, setConversationInspectorOpen, setRoutinesOpen, useCore, useWireLogShown } from '../core-store'
+import { markRoutineRunSeen, openBeside, openOverview, perform, selectConversation, selectDiscussion, setConversationInspectorOpen, setRoutinesOpen, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
+import { askConfirm } from '../confirm-dialog'
 import { agentLabel } from '../labels'
-import { primaryProjectName } from './ProjectPicker'
+import { primaryProjectName, ProjectPicker, projectName } from './ProjectPicker'
 import { BranchStatus } from './BranchStatus'
 import { SourceLink } from './SourceLink'
 import { ConversationChat } from './ConversationChat'
@@ -22,7 +23,33 @@ import { TitleEditor } from './TitleEditor'
 import { useOpenTodoCount, useTodosShown } from '../conversation-todos'
 import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-drag'
 import type { ConversationPane } from './conversation-pane'
-import { canReuseConversation, type AgentKind, type Conversation } from '@antumi/protocol'
+import { canAddConversationProject, canReuseConversation, checkSwitchBranch, type AgentKind, type Conversation } from '@antumi/protocol'
+
+function ConversationProject({ conversation }: { conversation: Conversation }) {
+  const supported = useCore((state) => state.rpc?.features.includes('conversation-add-project') ?? false)
+  const [adding, setAdding] = useState(false)
+  const label = primaryProjectName(conversation.projectPaths)
+  const path = conversation.projectPaths.join('\n') || conversation.workspacePath
+  if (!supported || !canAddConversationProject(conversation)) return <span className="muted" title={path}>{label}</span>
+  const busy = adding || conversation.starting || checkSwitchBranch(conversation) !== null || Boolean(conversation.delegation?.open)
+  const addLabel = t('ConversationView.addProject')
+  if (busy) return <span title={t('ConversationView.addProjectWhenIdle')}><button type="button" className="chip chip-add-button" disabled>{addLabel}</button></span>
+
+  const add = async ([project]: string[]) => {
+    if (!project) return
+    if (!await askConfirm({
+      message: t('ConversationView.addProjectConfirmation', { project: projectName(project), path: conversation.workspacePath }),
+      confirm: t('ProjectPicker.addProject')
+    })) return
+    setAdding(true)
+    try {
+      await perform((rpc) => rpc.call('conversations.addProject', { id: conversation.id, projectPath: project }))
+    } finally {
+      setAdding(false)
+    }
+  }
+  return <ProjectPicker projects={[]} maxProjects={1} addLabel={addLabel} onChange={(paths) => void add(paths)} />
+}
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -141,7 +168,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         </div>
         <span className="muted">{agentLabel(conversation.agent)}</span>
         <RouteBadge conversation={conversation} />
-        <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(conversation.projectPaths)}</span>
+        <ConversationProject conversation={conversation} />
         <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}

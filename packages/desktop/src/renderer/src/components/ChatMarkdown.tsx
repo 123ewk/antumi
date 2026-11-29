@@ -33,8 +33,10 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
   const supported = useFilePreviewSupported()
   const candidates = fileCandidates(reference.path, roots)
   if ((!canRevealFile() && !(scope && supported)) || candidates.length === 0) return code ? <code>{children}</code> : <>{children}</>
+  // A reply from a former workspace must keep resolving relative paths there.
+  const target = scope && roots !== scope.roots && candidates.length === 1 ? { ...reference, path: candidates[0]! } : reference
   const reveal = async () => {
-    if (scope) return showChatFile(scope, reference)
+    if (scope) return showChatFile(scope, target)
     if (await revealFile(candidates)) return
     const found = searchable && roots.length > 0 && !isAbsolutePath(reference.path)
       ? await perform((rpc) => rpc.call('projects.findFile', { roots: [...roots], path: reference.path }))
@@ -47,7 +49,7 @@ function FileLink({ reference, code = true, children }: { reference: FileReferen
       type="button"
       className={code ? 'chat-file-link' : 'chat-link'}
       title={scope && supported ? t('ChatMarkdown.preview', { value1: reference.path, value2: reference.line ? `:${reference.line}` : '' }) : t('ChatMarkdown.showIn', { FILE_MANAGER: FILE_MANAGER(), value2: reference.path })}
-      data-file-path={reference.path}
+      data-file-path={target.path}
       data-file-line={reference.line ?? undefined}
       onClick={() => void reveal()}
     >

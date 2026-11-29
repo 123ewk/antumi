@@ -403,7 +403,7 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
         const ready = await surface.prepareSend(stopped)
         const sent = ready && await perform((rpc) => rpc.call('conversations.send', {
           id, text: composed,
-          ...(queueable ? steer ? { steer: true } : { queue: true } : {}),
+          ...(steer ? { steer: true } : queueable || stopped ? { queue: true } : {}),
           ...(rpc.features.includes('chat-references') ? { references: messageReferences(writtenMessage, composed) } : {}),
           ...(images.length ? { images: images.map((image) => image.id) } : {})
         }))
@@ -431,7 +431,7 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
     if (!takesArguments(command) && canTake) {
       setBusy(true)
       const ready = await surface.prepareSend(stopped)
-      const sent = ready && await perform((rpc) => rpc.call('conversations.send', { id, text: prompt, ...(queueable ? { queue: true } : {}) }))
+      const sent = ready && await perform((rpc) => rpc.call('conversations.send', { id, text: prompt, ...(queueable || stopped ? { queue: true } : {}) }))
       setBusy(false)
       if (sent) return
     }

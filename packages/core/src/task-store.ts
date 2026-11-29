@@ -510,7 +510,8 @@ export const MIGRATIONS = [
      WHEN id GLOB 'request:*' OR id GLOB 'approval:*' OR id GLOB 'question:*' THEN 'requests'
      WHEN id GLOB 'turn:*' AND id NOT GLOB 'turn:*:turn:wechat-*'
        THEN CASE WHEN text LIKE '对话运行失败%' THEN 'failed' ELSE 'completed' END
-   END WHERE state = 'queued';`
+   END WHERE state = 'queued';`,
+  `ALTER TABLE conversation_stages ADD COLUMN workspace_path TEXT;`
 ]
 
 

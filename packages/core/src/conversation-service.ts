@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { ALLOW_SITE_ALWAYS, canReuseConversation, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
@@ -222,7 +222,7 @@ export class ConversationService {
   // The stage folder each running agent's launch wrote to, by its daemon session (stage-launch.ts),
   // and the stages whose launch is under way, before the daemon names a session for them.
   private readonly launches = new Map<string, StageRef & { at: number }>()
-  private readonly providerSwitches = new Set<string>()
+  private readonly configurationChanges = new Set<string>()
   private readonly preparing = new Set<string>()
   // Stage folders no session here accounts for, kept until it is shown no process uses them: by
   // folder, since when it may go (where the platform cannot see who uses one).
@@ -771,6 +771,34 @@ export class ConversationService {
     return live ? this.start(id, conversation.agent, '', false) : this.changed(this.get(id))
   }
 
+  async addProject(id: string, projectPath: string): Promise<Conversation> {
+    const candidate = () => {
+      const current = this.own(id)
+      if (!canAddConversationProject(current) || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
+      if (this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) ||
+        this.gitSending.has(id) || this.serialActions.has(id) || current.delegation?.open ||
+        (current.sessionId && (this.stopping.has(current.sessionId) || !this.chats.idle(id)))) throw new Rejection('chat-busy')
+      return current
+    }
+    const initial = candidate()
+    const scratch = await realpath(initial.workspacePath).catch(() => initial.workspacePath)
+    const { projects: [project], picked } = await resolveProjects([projectPath], [scratch])
+    if (!project) throw new Rejection('missing-repo')
+    const head = await folderHead(project)
+    const current = candidate()
+    this.configurationChanges.add(id)
+    try {
+      this.changed(current)
+      if (current.sessionId) await this.stop(id, true)
+      this.projects.remember(picked)
+      this.store.addProject(id, current.workspacePath, project, head)
+    } finally {
+      this.configurationChanges.delete(id)
+      this.changed(this.get(id))
+    }
+    return this.get(id)
+  }
+
   // One opened for a chat platform's asker stays as it was made: its agent, its lock and what it
   // may read are not the user's to change from the conversation.
   private own(id: string): Conversation {
@@ -823,7 +851,7 @@ export class ConversationService {
     const referencePaths = await Promise.all((launch.referenceDirs ?? []).map((dir) => realpath(dir)))
     const images = await this.chatImages(launch.images ?? [])
     const existing = this.store.byTask(task.id)
-    if (existing && this.providerSwitches.has(existing.id)) throw new Rejection('chat-busy')
+    if (existing && this.configurationChanges.has(existing.id)) throw new Rejection('chat-busy')
     // The provider is settled with the conversation: a later start may only name the same one,
     // unless it hands the task to another agent, who may run on another.
     if (existing && launch.modelProvider !== undefined && launch.modelProvider !== (existing.modelProvider ?? null)) {
@@ -916,6 +944,7 @@ export class ConversationService {
   // agent, which must be idle, is let go; the next message after taking it out resumes it.
   async setArchived(id: string, archived: boolean): Promise<Conversation> {
     const current = this.free(id)
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (current.squadRunId || current.parentConversationId) throw new Rejection('squad-managed')
     if (current.discussionId) throw new Rejection('discussion-member', 'a group chat member is put away with its group chat')
     if ((current.archivedAt != null) === archived) return current
@@ -998,6 +1027,7 @@ export class ConversationService {
   async continue(id: string, allowBypass?: boolean, readable?: readonly string[], skipProjectSetup = false, byUser = false, beforeStart?: () => void): Promise<Conversation> {
     this.writable(id)
     const current = this.free(id)
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId && this.chats.activity(id) !== null) return current
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
@@ -1028,7 +1058,7 @@ export class ConversationService {
   async handoff(id: string, agent: AgentKind, note: string, stopRunning: boolean, allowBypass?: boolean, choice: HandoffChoice = {}): Promise<Conversation> {
     this.writable(id)
     const current = this.own(id)
-    if (this.providerSwitches.has(id)) throw new Rejection('chat-busy')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     // Configured identities keep their agent; another would speak in their place.
     if (current.profile) throw new Rejection('profile-managed', '智能体会话沿用指定的 Agent，不能移交')
     if (isHelper(current)) throw new Rejection('invalid-params', '小助手不能移交')
@@ -1041,6 +1071,7 @@ export class ConversationService {
     if (current.sessionId && !stopRunning && !this.chats.idle(id)) throw new Rejection('conversation-running')
     if (!this.capacityAvailable(agent, id)) throw new Rejection('agent-capacity')
     const images = await this.chatImages(choice.images ?? [])
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (current.sessionId) await this.stop(id)
     this.pickModel(id, agent, choice)
     // After the stop, which may leave the old agent's last mode in the options.
@@ -1212,7 +1243,7 @@ export class ConversationService {
     // The agent whose session is forked goes on; one that has never spoken here is the source's.
     const agent = sessionStage?.agent ?? source.agent
     if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
-    const providerSessionId = sessionStage?.providerSessionId ?? null
+    const providerSessionId = sessionStage?.workspacePath && sessionStage.workspacePath !== source.workspacePath ? null : sessionStage?.providerSessionId ?? null
     // Nothing the user said after the point, here or in a later stage of the same session.
     const said = (each: readonly ChatItem[]) => each.some((item) => item.kind === 'user')
     const latest = !before && turn !== undefined && providerSessionId !== null && !said(items.slice(kept.length)) &&
@@ -1230,7 +1261,7 @@ export class ConversationService {
     // of the new conversation that has ended, with the messages those turns recorded.
     for (const stage of stages.slice(0, index + 1)) {
       const copyId = randomUUID()
-      this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null)
+      this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null)
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
       const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
@@ -1338,7 +1369,7 @@ export class ConversationService {
 
   private async start(id: string, agent: AgentKind, note: string, handoff: boolean, launch: StageLaunch = {}): Promise<Conversation> {
     this.squadGuard?.(this.get(id), launch.byUser ?? false)
-    if (this.providerSwitches.has(id) && !launch.providerSwitch) throw new Rejection('chat-busy')
+    if (this.configurationChanges.has(id) && !launch.providerSwitch) throw new Rejection('chat-busy')
     if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
     // Its agent waits for the issue, which only beginInvestigation hands over.
     if (!launch.brief && this.preparingOf(this.store.get(id)!)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
@@ -1398,7 +1429,8 @@ export class ConversationService {
     const account = route ? null : await this.accounts?.launch(agent, accountChoice) ?? null
     const sameBackend = !previous || prevBackend === nextBackend
     const sameAccount = !previous || !adapter.accountScopedSessions?.(nextBackend) || (previous.account ?? null) === (account?.id ?? null)
-    const resumable = session.nativeResume !== false && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
+    const movedWorkspace = previous?.workspacePath != null && previous.workspacePath !== current.workspacePath
+    const resumable = session.nativeResume !== false && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
     const saved = resumable && previous?.providerSessionId && (!session.preassignedId || this.store.hasProviderMessages(id, previous.providerSessionId))
       ? previous.providerSessionId : null
     const providerSessionId = saved ?? (session.preassignedId ? randomUUID() : null)
@@ -1420,7 +1452,8 @@ export class ConversationService {
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
       handoffPath = path.join(directory, `${randomUUID()}.md`)
-      await writeFile(handoffPath, buildHandoff(current, messages, note, current.agent, agent), { mode: 0o600 })
+      const workspaceNote = movedWorkspace ? `用户已为这条会话添加项目。请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
+      await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
     }
     if (launch.brief) handoffPath = launch.brief
     const stageId = randomUUID()
@@ -1677,9 +1710,9 @@ export class ConversationService {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(conversation.channel ? { lockdown: true } : {}),
         instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation),
-        cwd: conversation.workspacePath,
+        cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
-        extraDirs: conversation.projectPaths.slice(1),
+        extraDirs: stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1),
         ...(conversation.referencePaths?.length ? { references: conversation.referencePaths } : {}),
         resume: stage.providerSessionId,
         fork: forkAt,
@@ -1720,7 +1753,7 @@ export class ConversationService {
   // a permission mode when the stage reports it (see rememberMode). With no agent running, only
   // remembered, from what the last chat stage offered.
   async setOption(id: string, option: ChatOption, value: string): Promise<void> {
-    if (this.providerSwitches.has(id)) throw new Rejection('chat-busy')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     const conversation = this.get(id)
     if (conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly) throw new Rejection(conversation.profile ? 'profile-managed' : 'squad-managed', conversation.profile ? '本次运行沿用智能体配置' : '本次运行沿用团队配置')
     if (isHelper(conversation) && option === 'permissionMode' && !helperAllowsMode(value)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
@@ -1861,7 +1894,7 @@ export class ConversationService {
   // An idle agent on another account is restarted on this one, resuming its session there; a task's
   // is only stopped, for the task to go on. One at work is left to finish first.
   async setAccount(id: string, account: string | null): Promise<Conversation> {
-    if (this.providerSwitches.has(id)) throw new Rejection('chat-busy')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     const conversation = this.get(id)
     if (conversation.squadRunId || conversation.parentConversationId) throw new Rejection('squad-managed', '本次运行沿用团队配置')
     const { agent } = conversation
@@ -1887,14 +1920,14 @@ export class ConversationService {
     if ((current.modelProvider ?? null) === modelProvider) return current
     const busy = () => {
       const latest = this.writable(id)
-      return this.providerSwitches.has(id) || this.launching.has(id) || this.retiring.has(id) || Boolean(latest.sessionId && !this.chats.idle(id))
+      return this.configurationChanges.has(id) || this.launching.has(id) || this.retiring.has(id) || Boolean(latest.sessionId && !this.chats.idle(id))
     }
     if (busy()) throw new Rejection('chat-busy', '请在回合和后台任务结束后切换服务商')
     this.pickedProvider(current.agent, modelProvider)
     await this.validateStartOptions(current.agent, {}, modelProvider ?? undefined)
     if (busy()) throw new Rejection('chat-busy')
     this.pickedProvider(current.agent, modelProvider)
-    this.providerSwitches.add(id)
+    this.configurationChanges.add(id)
     this.changed(this.get(id))
     try {
       if (this.get(id).sessionId) await this.stop(id)
@@ -1904,7 +1937,7 @@ export class ConversationService {
       this.changed(this.get(id))
       return await this.start(id, current.agent, '', true, { rerouted: true, providerSwitch: true })
     } finally {
-      this.providerSwitches.delete(id)
+      this.configurationChanges.delete(id)
       const latest = this.store.get(id)
       if (latest) this.changed(this.get(id))
     }
@@ -2028,7 +2061,7 @@ export class ConversationService {
   // sent it themselves, see setSquadGuard.
   async send(id: string, text: string, imageIds: readonly string[] = [], queue = false, steer = false, ref?: string, references?: ChatReference[], byUser = false, beforeSend?: () => void): Promise<void> {
     const conversation = this.writable(id)
-    if (this.providerSwitches.has(id)) throw new Rejection('chat-busy')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     const writing = this.squadGuard?.(conversation, byUser) ?? null
     if (adapterOf(conversation.agent).turns?.serialized) {
@@ -2041,7 +2074,7 @@ export class ConversationService {
   // member, a squad's): for that turn alone, refused where it would start one (ChatHost.steerInto).
   async steer(id: string, text: string, imageIds: readonly string[] = [], ref?: string, references?: ChatReference[]): Promise<void> {
     const conversation = this.writable(id)
-    if (this.providerSwitches.has(id)) throw new Rejection('chat-busy')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     this.squadGuard?.(conversation, false)
     return this.sendNow(id, text, imageIds, { strict: true }, ref, references)
   }
@@ -2618,6 +2651,7 @@ export class ConversationService {
   }
 
   private async remove(id: string): Promise<void> {
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     this.fetchingIssues.delete(id)
     this.retiring.add(id)
@@ -2874,7 +2908,7 @@ export class ConversationService {
       ...(this.delegationStatus ? { delegation: this.delegationStatus(conversation.id) } : {}),
       ...(this.delegationDelivery ? { delegationDelivery: this.delegationDelivery.status(conversation.id) } : {}),
       ...(preparing ? { preparing } : {}),
-      starting: this.launching.has(conversation.id) || this.providerSwitches.has(conversation.id),
+      starting: this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id),
       lastTurn: this.chats.lastTurn(conversation.id),
       chat: turn ? {
         turn, ...(turn !== 'idle' ? { turnStartedAt: this.chats.turnStartedAt(conversation.id) } : {}),

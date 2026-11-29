@@ -170,6 +170,10 @@ Look up these features when the relevant situation comes up.
 
 Out of quota, or want another agent to carry on? Click the agent's name at the bottom left of the input box, pick another, add a note and click **Hand off**. The new agent gets the chat history and keeps working in the same folder.
 
+### Add a project to a conversation
+
+If you started chatting without a project, wait until the current turn ends, then choose **Add project…** in the chat header and confirm the folder. The chat keeps its history and the next turn runs in the project folder. Existing files stay in the original folder, whose path appears in the confirmation.
+
 ### Cross-conversation references
 
 To build on an earlier discussion, type `@` in the composer, select **Conversations**, and find one by title, project, or agent. Select it and describe what to do. The current agent can read the referenced history as needed and keeps working in its current folder. Click a referenced title in a sent message to open the original conversation.
