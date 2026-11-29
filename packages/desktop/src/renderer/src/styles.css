@@ -3892,23 +3892,38 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .statusbar[data-measuring] > * { flex-shrink: 0; }
-.statusbar[data-compact] .statusbar-label { display: none; }
+:is(.statusbar, .title-bar)[data-compact] .statusbar-label { display: none; }
 .statusbar > .tool-button, .statusbar > .menu-anchor { flex-shrink: 0; }
 
-.statusbar .statusbar-terminal {
+.utility-panel-button {
+  position: relative;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   width: auto;
-  height: 24px;
   gap: 4px;
-  margin-left: auto;
   padding: 0 6px;
+  font: inherit;
+  white-space: nowrap;
 }
 
-.statusbar .statusbar-terminal svg {
-  width: 15px;
-  height: 15px;
+.utility-panel-button > .count {
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: var(--radius-sm);
+  background: var(--fill-2);
+  text-align: center;
+  font-size: 10px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
 }
+
+:is(.statusbar, .title-bar)[data-compact] .utility-panel-button { width: 30px; padding: 0; }
+:is(.statusbar, .title-bar)[data-compact] .utility-panel-button > .count { position: absolute; top: -1px; right: -2px; }
+.statusbar .utility-panel-button { height: 24px; }
+.statusbar .utility-panel-button svg { width: 15px; height: 15px; }
+.statusbar :is(.statusbar-files, .statusbar-git, .statusbar-ports)[aria-pressed='true'] { background: var(--fill); color: var(--text); }
+.statusbar > :not(.utility-panel-button, .statusbar-worktrees, .statusbar-schedules) + .utility-panel-button { margin-left: auto; }
 
 .statusbar .statusbar-awake { position: relative; width: 24px; height: 24px; padding: 0 4px; }
 .statusbar .statusbar-awake svg { width: 15px; height: 15px; }
@@ -9445,21 +9460,12 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* The worktrees page: every worktree Antumi laid out, by what can be done about each. */
 .statusbar .statusbar-worktrees { display: inline-flex; align-items: center; gap: 4px; width: auto; height: 24px; margin-left: auto; padding: 0 6px; }
 .statusbar .statusbar-worktrees svg { width: 14px; height: 14px; }
-/* The right-hand group: worktrees, browser and terminal sit together, whichever of them are there.
-   The first of them takes the auto margin; each that follows another gives it up. */
-.statusbar .statusbar-browser { display: inline-flex; align-items: center; gap: 4px; width: auto; height: 24px; margin-left: auto; padding: 0 6px; }
-.statusbar .statusbar-browser svg { width: 15px; height: 15px; }
-.statusbar .statusbar-worktrees + .statusbar-terminal,
-.statusbar .statusbar-worktrees + .statusbar-browser,
-.statusbar .statusbar-browser + .statusbar-terminal { margin-left: 0; }
 .statusbar-worktrees[aria-pressed='true'] { background: var(--surface-muted); color: var(--text); }
 .statusbar-worktrees-cleanable { color: var(--warning); }
 /* What is scheduled to start later: first of the right-hand group when it is there. */
 .statusbar .statusbar-schedules { display: inline-flex; align-items: center; gap: 4px; width: auto; height: 24px; margin-left: auto; padding: 0 6px; }
 .statusbar .statusbar-schedules svg { width: 14px; height: 14px; }
-.statusbar .statusbar-schedules + .statusbar-worktrees,
-.statusbar .statusbar-schedules + .statusbar-browser,
-.statusbar .statusbar-schedules + .statusbar-terminal { margin-left: 0; }
+.statusbar .statusbar-schedules + .statusbar-worktrees { margin-left: 0; }
 .statusbar-schedules[aria-pressed='true'] { background: var(--surface-muted); color: var(--text); }
 .statusbar-schedules-failed { color: var(--warning); }
 .worktrees-page { flex: 1; min-width: 0; overflow-y: auto; padding: 20px 24px 32px; container: worktrees / inline-size; }
