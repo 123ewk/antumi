@@ -13,9 +13,9 @@ import { pushToken } from './HmsKits';
 
 const NOT_FOUND = 24000002;
 
-// The phone's key and the computers it paired with go in the system's asset store, this device
-// only and readable once it was first unlocked, never into a backup: a new phone pairs again. As
-// the Android app keeps them in the Keystore.
+// The phone's key goes in the system's asset store, this device only and readable once it was
+// first unlocked, never into a backup: a new phone pairs again. The computers it paired with and
+// the settings go in the app's preferences.
 class HarmonyStore implements SessionStore {
   private readonly files: preferences.Preferences;
   private readonly dir: string;
@@ -76,8 +76,9 @@ class HarmonyStore implements SessionStore {
       const secret = found[0].get(asset.Tag.SECRET);
       return secret instanceof Uint8Array ? utf8Decode(secret) : null;
     } catch (error) {
-      if ((error as BusinessError).code !== NOT_FOUND) console.error(`[antumi] asset query failed: ${JSON.stringify(error)}`);
-      return null;
+      if ((error as BusinessError).code === NOT_FOUND) return null;
+      // Unreadable is not absent: the session must not make a new key over the old one.
+      throw new Error(`asset query failed: ${JSON.stringify(error)}`);
     }
   }
 

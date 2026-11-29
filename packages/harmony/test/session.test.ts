@@ -621,4 +621,16 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(await phone.pair('https://example.com', () => {})).toBe(STRINGS.get('not_a_pairing_code'))
     expect(phone.computers).toEqual([])
   })
+
+  it('keeps the phone\'s key when the secret store cannot be read, rather than making a new one', async () => {
+    const store = new MemoryStore()
+    store.secrets.set('phone-key', 'kept')
+    store.readSecret = () => {
+      throw new Error('asset service busy')
+    }
+    const phone = session(store)
+    expect(store.secrets.get('phone-key')).toBe('kept')
+    expect(phone.notice).toBe(STRINGS.get('phone_key_unreadable'))
+    expect(await phone.pair('https://example.com', () => {})).toBe(STRINGS.get('phone_key_unreadable'))
+  })
 })

@@ -137,6 +137,10 @@
       "value": "配对没有成功：%s"
     },
     {
+      "name": "phone_key_unreadable",
+      "value": "读不到这部手机的密钥，暂时连不上电脑。重新打开 App 再试；不要删掉已配对的电脑。"
+    },
+    {
       "name": "closed",
       "value": "已关闭"
     },

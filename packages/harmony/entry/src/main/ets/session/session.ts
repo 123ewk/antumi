@@ -57,6 +57,7 @@ export interface Delivery {
 // Where the phone keeps what it must: its key in the system's secret store, the rest in its own
 // files. Synchronous, as the system stores are.
 export interface SessionStore {
+  // null only when there is none; a store that cannot be read throws.
   readSecret(name: string): string | null
   writeSecret(name: string, value: string): void
   read(name: string): string | null
@@ -194,7 +195,16 @@ export class Session {
   }
 
   boot(): void {
-    const saved = this.platform.store.readSecret('phone-key')
+    let saved: string | null = null
+    let unreadable = false
+    try {
+      saved = this.platform.store.readSecret('phone-key')
+    } catch (error) {
+      // Not the same as none: a new key now would cut this phone off from every computer it
+      // paired with. Nothing connects this run; the next start reads again.
+      console.error(`[antumi] the phone's key is unreadable: ${String(error)}`)
+      unreadable = true
+    }
     let key: NoiseKeyPair | null = null
     if (saved !== null) {
       try {
@@ -204,11 +214,12 @@ export class Session {
         key = null
       }
     }
-    if (key === null) {
+    if (key === null && !unreadable) {
       key = generateKeyPair(this.platform.random)
       this.platform.store.writeSecret('phone-key', base64UrlEncode(key.privateKey))
     }
     this.key = key
+    if (unreadable) this.notice = say('phone_key_unreadable')
     this.computers = parseComputers(this.platform.store.read('computers'))
     this.lockOnOpen = this.platform.store.read('lock-on-open') === 'true'
     this.palette = paletteOf(this.platform.store.read('palette'))
@@ -221,7 +232,7 @@ export class Session {
     this.autoTranslate = this.platform.store.read('auto-translate') === 'true'
     this.locked = this.lockOnOpen
     this.changed()
-    if (this.computers.length > 0) void this.connect(this.computers[0].key)
+    if (this.computers.length > 0 && key !== null) void this.connect(this.computers[0].key)
   }
 
   computer(): Computer | null {
@@ -1075,7 +1086,8 @@ export class Session {
   async pair(text: string, onCode: (code: string) => void): Promise<string | null> {
     const code = decodePairingCode(text)
     const key = this.key
-    if (code === null || key === null) return say('not_a_pairing_code')
+    if (key === null) return say('phone_key_unreadable')
+    if (code === null) return say('not_a_pairing_code')
     this.disconnect()
     let psk: Uint8Array
     let computerKey: Uint8Array
