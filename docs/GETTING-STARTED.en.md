@@ -172,7 +172,7 @@ Out of quota, or want another agent to carry on? Click the agent's name at the b
 
 ### Add a project to a conversation
 
-If you started chatting without a project, wait until the current turn ends, then choose **Add project…** in the chat header and confirm the folder. The chat keeps its history and the next turn runs in the project folder. Existing files stay in the original folder, whose path appears in the confirmation.
+If you started chatting without a project, wait until the current turn ends, then choose **Add project…** above the message input and confirm the folder. The chat keeps its history and the next turn runs in the project folder. Existing files stay in the original folder, whose path appears in the confirmation.
 
 ### Cross-conversation references
 
