@@ -195,12 +195,20 @@ release 包按架构拆成两个 APK，每部手机只下载自己那一份：`a
 
 鸿蒙原生版（`packages/harmony`）也不上应用商店，在 GitHub Releases 提供**未签名**的 HAP：鸿蒙手机只装给它签过名的包，签名用的是用户自己的华为账号，所以发布的人不签（见 `docs/MOBILE.md` 的「鸿蒙原生版」）。和 Android 版分开发版：版本号在 `packages/harmony/AppScope/app.json5`（`versionName`，`versionCode` 每次加一），`packages/harmony/package.json` 的 `version` 跟着改成同一个，标签用 `harmony-vX.Y.Z`。桌面端和 Android 版的检查更新都不认这种标签。
 
-打包要 HarmonyOS 命令行工具（hvigor 和 SDK），`packages/harmony/local.properties` 里写 `sdk.dir`。发布的 HAP 由维护者自己从标签上的代码打包，不用别人打好的包。发布用的包不能带 `agc.local.json`：它会把自己的包名和客户端 ID 打进包里，`collect:hap` 发现了会拒绝。
+打包要 HarmonyOS 命令行工具，版本和 `build-profile.json5` 的 `compileSdkVersion` 同一条线（26.0.0 用 Command Line Tools 26.0.0 Release，不要按日期挑：6.x 是另一条旧线，最近也在发维护版）。工具只能登录华为开发者联盟后从 [下载页](https://developer.huawei.com/consumer/cn/download/command-line-tools-for-hmos) 下载，许可只允许个人使用、不许转发，所以别用网上的镜像，也别放进公共 CI。发布的 HAP 由维护者自己从标签上的代码打包，不用别人打好的包。发布用的包不能带 `agc.local.json`：它会把自己的包名和客户端 ID 打进包里，`collect:hap` 发现了会拒绝。
+
+工程的 `runtimeOS` 是 `OpenHarmony`，hvigor 不用工具里自带的 SDK，而是把 OpenHarmony SDK 下载到 `local.properties` 的 `sdk.dir`（另建一个空目录，不要指向工具里的 `sdk`，否则报「SDK management mode has changed」）。下载前要接受 OpenAtom 的 OpenHarmony SDK 许可：同意记录是 `<sdk.dir>/licenses/OpenHarmony-SDK.sha256`，内容是许可原文的 SHA-256；没有它会报「SDK license agreement is not accepted」。许可原文换了版本要重新接受。hvigor 还要求用户目录有 `~/.npmrc`，并能从华为的源取 `@ohos` 包：
 
 ```bash
+# 一次性准备（工具解压到 ~/Library/Huawei/command-line-tools）
+echo '@ohos:registry=https://repo.harmonyos.com/npm/' >> ~/.npmrc
+echo "sdk.dir=$HOME/Library/Huawei/OpenHarmony-sdk" > packages/harmony/local.properties
+
+T=~/Library/Huawei/command-line-tools
+export PATH=$T/bin:$T/tool/node/bin:$PATH DEVECO_SDK_HOME=$T/sdk
 cd packages/harmony
 mv agc.local.json /tmp/ 2>/dev/null   # 有的话先挪开
-node <hvigor.js> assembleHap --cwd . -p product=default --no-daemon
+hvigorw assembleHap -p product=default --no-daemon
 pnpm collect:hap                      # 复制到 dist/，并写 SHA256SUMS-harmony
 mv /tmp/agc.local.json . 2>/dev/null
 # → dist/Antumi-X.Y.Z-harmony-unsigned.hap
@@ -217,9 +225,10 @@ HAP 和 `SHA256SUMS-harmony` 传到 Release，标题 `Antumi 鸿蒙版 vX.Y.Z`�
 
 1. 手机打开开发者模式（设置 → 关于本机，连点版本号），并打开 USB 调试或无线调试。
 2. 用自己的华为开发者账号（要实名认证）签名并安装，二选一：
-   - 华为官方的 DevEco Studio：申请调试证书和 profile，签名后安装到手机。
    - 第三方的「小白调试助手」（https://github.com/likuai2010/auto-installer ）：登录华为开发者账号，连上手机，选中这个 HAP，它会签名并安装。它不开源，要在里面登录华为账号，是否信任请自己判断。
-3. 更新时下载新的 HAP，用同一个华为账号照样再装一次，配对和设置都在；换了账号签名的要先卸载旧的。
+   - 华为官方的 DevEco Studio：它不能直接给下载的 HAP 签名，要从源码构建安装：用 DevEco 打开源码里的 `packages/harmony`，在签名配置里勾上「Support HarmonyOS」和自动签名、登录华为账号，然后运行。详见 https://github.com/flyhero/antumi/blob/main/docs/GETTING-STARTED.md#鸿蒙手机签名安装
+3. 调试签名有有效期（没实名认证的账号约 14 天，实名认证后更长），到期后 App 打不开：用同一个华为账号重新签名安装一次，配对和设置都在。
+4. 更新时下载新的 HAP，同样用同一个华为账号签名安装；换了账号签名的要先卸载旧的。
 
 这样装的版本 App 关着时收不到提醒；要推送需要自己构建，见 docs/MOBILE.md 的「鸿蒙原生版」。
 ```

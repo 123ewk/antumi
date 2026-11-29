@@ -75,7 +75,7 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
 
 1. 在 [GitHub Releases](https://github.com/flyhero/antumi/releases) 下载 `Antumi-…-android-arm64-v8a.apk` 并安装，绝大多数手机都用这个；很老的 32 位手机装不上时，改下 `Antumi-…-android-armeabi-v7a.apk`。第一次要允许「安装未知来源应用」；手机提示有风险时，确认来源后选继续安装。
 
-   鸿蒙（HarmonyOS NEXT）手机下载 `Antumi-…-harmony-unsigned.hap`：它没有签名，要手机开着开发者模式，用自己的华为开发者账号（要实名认证）签名后安装：可以用华为官方的 DevEco Studio，也可以用「小白调试助手」这类第三方工具（不开源，要在里面登录华为账号，是否信任请自己判断）。步骤写在那个版本的说明里。这样装的 App 关着时收不到提醒。
+   鸿蒙（HarmonyOS NEXT）手机下载 `Antumi-…-harmony-unsigned.hap`：它没有签名，要手机开着开发者模式，用自己的华为开发者账号（要实名认证）签名后安装：可以用华为官方的 DevEco Studio，也可以用「小白调试助手」这类第三方工具（不开源，要在里面登录华为账号，是否信任请自己判断）。步骤见下面的 [鸿蒙手机：签名安装](#鸿蒙手机签名安装)。
 2. 在 [**设置 → 手机**](antumi:settings/mobile) 打开 **允许手机连接**，点 **添加手机**。
 3. 手机上点 **添加电脑**，扫描电脑上的二维码。扫不了时，在电脑上点 **复制配对链接**，发到手机上点开，或粘贴到 App 里。
 4. 核对手机和电脑上的 6 位确认码，一致后在电脑上选：
@@ -83,6 +83,31 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
    - **允许查看和操作**：能发消息和图片、回答确认、新建会话，也能放宽权限，等于把会话的控制权交给这台手机。
 
 手机和电脑要在同一个 Wi‑Fi 下，电脑开着且没有休眠（可以点状态栏的咖啡杯，打开 **保持唤醒**）。手机丢了，在 **设置 → 手机** 的设备列表里点 **撤销**；手机端的 **设置** 里还可以打开「打开时验证指纹或面容」。
+
+### 鸿蒙手机：签名安装
+
+鸿蒙手机只装给它签过名的包。Releases 里的 HAP 没有签名，要用你自己的华为账号签名后装到你的手机上，每部手机签一次。
+
+![鸿蒙版的下载与签名安装流程](assets/guide/harmony-install.svg)
+
+要准备的：
+
+- 一个华为开发者账号，在 [华为开发者联盟](https://developer.huawei.com/consumer/cn/) 用手机号注册，建议完成实名认证（签名的有效期更长）；
+- 一台电脑和一根能传数据的线。
+
+1. 在 [鸿蒙版的版本](https://github.com/flyhero/antumi/releases?q=harmony-v&expanded=true) 里下载 `Antumi-…-harmony-unsigned.hap`。
+2. 手机上 **设置 → 关于本机**，连续点版本号，打开开发者模式；再到 **设置 → 系统 → 开发者选项** 打开 **USB 调试**。用数据线连上电脑，手机问是否允许调试时点允许。
+3. 签名并安装，二选一：
+   - **小白调试助手**（[第三方](https://github.com/likuai2010/auto-installer)，免费）：登录华为账号，连上手机，选中下载的 HAP，它会签名并安装。最省事，但它不开源，要在里面登录华为账号，是否信任请自己判断。
+   - **DevEco Studio**（华为官方，免费）：DevEco 不能直接给下载的 HAP 签名，这条路是从源码构建安装，用不到第 1 步下载的 HAP。在华为开发者联盟下载安装 DevEco Studio，下载 Antumi 源码，用 DevEco 打开 `packages/harmony`（提示升级或迁移工程时选取消；提示缺 API 26 的 Toolchains 时按提示安装）。到 **File → Project Structure → Project → Signing Configs**，勾上 **Support HarmonyOS** 和 **Automatically generate signature**，登录华为账号：它会签发调试证书，并把连着的这部手机登记进去。然后点运行（▶），它会构建、签名并装到手机上。
+4. 手机桌面出现 Antumi 后，按上面的第 2–4 步扫码配对。
+
+装好以后要知道：
+
+- **签名会过期**：没实名认证的账号约 14 天，实名认证后更长。到期后 App 打不开，用同一个账号重新签名安装，配对和设置都在。
+- **更新**：出新版本时下载新的 HAP，同样用同一个账号签名安装；换了账号签名的要先卸载旧的。
+- **收不到提醒**：这样装的 App 关着时收不到提醒。要推送，得在自己的 AppGallery Connect 登记应用后自己构建，见 [MOBILE.md](MOBILE.md) 的「鸿蒙原生版」。
+- 手机要一直开着开发者模式。
 
 ### 在外面用：配合 Tailscale
 
