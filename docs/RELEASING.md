@@ -180,7 +180,7 @@ release 包按架构拆成两个 APK，每部手机只下载自己那一份：`a
 
 发布前在真机上至少过一遍：扫码配对、确认码一致、看会话、回答确认、发消息和图片、撤销后被拒、断网重连。推标签前先问用户。
 
-两个 APK 都传到 Release。Release 说明写清这一版需要的桌面端最低版本（手机端要求电脑上的 core 支持 `mobile`），再放上下面这段，把版本号换掉：
+两个 APK 都传到 Release，标题 `Antumi Android 手机端 vX.Y.Z`（`mobile-v0.1.7` 及以前叫「Antumi 手机端」，没改），加 `--latest=false`。Release 说明写清这一版需要的桌面端最低版本（手机端要求电脑上的 core 支持 `mobile`），再放上下面这段，把版本号换掉：
 
 ```markdown
 ### 选哪个安装包
@@ -216,7 +216,7 @@ mv /tmp/agc.local.json . 2>/dev/null
 
 发布前用自己的调试证书签一份装到真机上，至少过一遍：扫码配对、确认码一致、看会话、回答确认、发消息和图片。推标签前先问用户。
 
-HAP 和 `SHA256SUMS-harmony` 传到 Release，标题 `Antumi 鸿蒙版 vX.Y.Z`，加 `--latest=false`，免得它顶替桌面端成为 Latest（README 的「最新版本」链接指向 Latest）。说明里写清需要的桌面端最低版本，再放上这段：
+HAP 和 `SHA256SUMS-harmony` 传到 Release，标题 `Antumi 鸿蒙手机端 vX.Y.Z`，加 `--latest=false`，免得它顶替桌面端成为 Latest（README 的「最新版本」链接指向 Latest）。说明里写清需要的桌面端最低版本，再放上这段：
 
 ```markdown
 ### 怎么装
