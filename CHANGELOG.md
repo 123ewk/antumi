@@ -19,6 +19,10 @@
 - 工具栏空间充足时显示面板名称和数量，「端口」采用新的服务器连线图标。
 - 左侧「会话」图标显示有未读回复的会话数量。
 
+### 修复
+
+- 渐变背景下收起侧栏菜单时，会话列表和聊天面板的顶部不再错位。
+
 ### 致谢
 
 - 感谢之前版本的贡献者：@javalover123（CodeArts）、@llleeeooo666（WSL 与 Ubuntu 20.04）、@guobingke（DeepSeek Harness、Antigravity 安装与 Windows 兼容）、@qinsx2002（终端复制与 Git 兼容）、@EchoanH（自定义背景、CLI 代理、Antigravity 与 Windows 修复）、@lyx14（守护进程自动重启、鸿蒙版）、@ifwlzs（Android 后台连接与通知）。

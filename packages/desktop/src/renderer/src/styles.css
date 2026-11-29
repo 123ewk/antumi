@@ -5323,7 +5323,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :is(.sidebar, .statusbar, .window-brand, .title-bar) [data-tooltip]::after { color: var(--palette-bg); }
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .sidebar { border-right-color: transparent; }
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .statusbar { border-top-color: transparent; }
-:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > :not(.sidebar, .utility-panel-dock, .side-panel-separator) {
+:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :where(.app:not([data-framed])) .workspace > :not(.sidebar, .utility-panel-dock, .side-panel-separator) {
   /* The narrower separator below is the workspace's own; panes inside keep theirs. */
   --side-panel-separator-size: 12px;
   margin: 8px 8px 0 0;
@@ -5335,14 +5335,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
 :where(:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > :not(.sidebar, .utility-panel-dock, .side-panel-separator)) { background: var(--bg); overflow: hidden; }
 /* Between the pane and the utility dock, the separator is the gap: as wide as the frame's margins,
    its line shown only to drag, and a wider grip than it looks. */
-:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace { --side-panel-separator-size: 8px; }
-:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > :has(+ .side-panel-separator) { margin-right: 0; }
-:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > .side-panel-separator { margin-top: 8px; }
+:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :where(.app:not([data-framed])) .workspace { --side-panel-separator-size: 8px; }
+:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :where(.app:not([data-framed])) .workspace > :has(+ .side-panel-separator) { margin-right: 0; }
+:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :where(.app:not([data-framed])) .workspace > .side-panel-separator { margin-top: 8px; }
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > .side-panel-separator::before { content: ''; position: absolute; inset: 0 -4px; }
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > .side-panel-separator:not(:hover, :focus-visible, [data-dragging='true'])::after { background: transparent; }
-:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .workspace > :first-child:not(.sidebar) { margin-left: 8px; }
+:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :where(.app:not([data-framed])) .workspace > :first-child:not(.sidebar) { margin-left: 8px; }
 /* In line with the panes, which keep a margin above and beside them here. */
-:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .utility-panel-dock { margin: 8px 8px 0 0; }
+:root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :where(.app:not([data-framed])) .utility-panel-dock { margin: 8px 8px 0 0; }
 
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) .app > .window-brand { background: transparent; backdrop-filter: none; }
 :root[data-backdrop][data-backdrop-scope='frame']:not([data-window='request-popup']) :is(.workspace > :not(.sidebar, .utility-panel-dock, .side-panel-separator), .utility-panel-dock > .side-panel, .panel-window > .side-panel) {
