@@ -395,9 +395,17 @@ export function TerminalIcon() {
   )
 }
 
-// Rings around a point: something listening.
+// Solar Linear Server Path.
 export function PortsIcon() {
-  return <svg {...stroked}><circle cx="10" cy="10" r="1.6" /><path d="M6.6 6.6a4.8 4.8 0 0 0 0 6.8M13.4 6.6a4.8 4.8 0 0 1 0 6.8M4.1 4.1a8.4 8.4 0 0 0 0 11.8M15.9 4.1a8.4 8.4 0 0 1 0 11.8" /></svg>
+  return (
+    <svg {...solarStroked}>
+      <path d="M22 19H14M10 19H2M12 17V14" />
+      <circle cx="12" cy="19" r="2" />
+      <path d="M5 14H19C20.6569 14 22 12.6569 22 11C22 9.34315 20.6569 8 19 8H5C3.34315 8 2 9.34315 2 11C2 12.6569 3.34315 14 5 14Z" />
+      <path d="M5 8H19C20.6569 8 22 6.65685 22 5C22 3.34315 20.6569 2 19 2H5C3.34315 2 2 3.34315 2 5C2 6.65685 3.34315 8 5 8Z" />
+      <path d="M13 5H19M13 11H19M6 5H6.0001M6 11H6.0001" />
+    </svg>
+  )
 }
 
 // An open book, for reading. Its last page lies on the right one and turns over the spine while a

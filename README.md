@@ -223,7 +223,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 | **待办** | Agent 记下要你之后做的事，在检查器里勾掉；总览汇总所有会话。[说明](docs/ARCHITECTURE.md#待办) |
 | **引用与知识库** | 输入框打 `@` 引用文件、项目或以前的会话。Agent 可以把笔记写进你的 Markdown 或 Obsidian 知识库。[说明](docs/GETTING-STARTED.md#跨会话引用) |
 | **聊天命令** | 把常用的指令存成命令，最多固定 3 条在输入框上方，点一下就发。 |
-| **后端放在别处** | 项目和 Agent 在 WSL 里，或在一台 Linux 服务器上：在设置 → 后端位置把后端挪过去，界面留在本机。[WSL](docs/GETTING-STARTED.md#项目和-agent-都在-wsl-里windows) · [远程服务器](docs/REMOTE.md) |
+| **后端放在别处** | 项目和 Agent 在 WSL 里，或在一台 Linux 服务器上：在设置 → 工作区 → 运行位置把后端挪过去，界面留在本机。[WSL](docs/GETTING-STARTED.md#项目和-agent-都在-wsl-里windows) · [远程服务器](docs/REMOTE.md) |
 | **用量** | 统计一段时间内的用量，并估计额度什么时候用完。[说明](docs/USAGE-ANALYTICS.md) |
 
 常用快捷键：看板上 <kbd>N</kbd> 记一条任务，<kbd>⌘</kbd><kbd>K</kbd> 搜索，<kbd>⌘</kbd><kbd>E</kbd> / <kbd>⌘</kbd><kbd>J</kbd> / <kbd>⌘</kbd><kbd>L</kbd> 打开文件、终端、浏览器。都能在设置 → 快捷键里改。
@@ -263,7 +263,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 <details>
 <summary><b>WSL、远程 Linux 能用吗？</b></summary>
 
-能。在设置 → 后端位置把后端挪到 WSL 的发行版或一台 Linux 服务器上，任务、会话和 Agent 都在那边运行，界面留在本机。远程服务器经 SSH 连接，缺 Node 时 Antumi 会自己装；选 WSL 只在 Windows 版里有。详见 [WSL](docs/GETTING-STARTED.md#项目和-agent-都在-wsl-里windows) 和[远程服务器](docs/REMOTE.md)。
+能。在设置 → 工作区 → 运行位置把后端挪到 WSL 的发行版或一台 Linux 服务器上，任务、会话和 Agent 都在那边运行，界面留在本机。远程服务器经 SSH 连接，缺 Node 时 Antumi 会自己装；选 WSL 只在 Windows 版里有。详见 [WSL](docs/GETTING-STARTED.md#项目和-agent-都在-wsl-里windows) 和[远程服务器](docs/REMOTE.md)。
 
 </details>
 

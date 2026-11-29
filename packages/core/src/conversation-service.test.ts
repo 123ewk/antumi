@@ -2276,6 +2276,70 @@ describe('ConversationService', () => {
     await expect(service.setAdditionalProjects(started.id, [root])).rejects.toMatchObject({ reason: 'task-conversation' })
   })
 
+  it('adds a primary project without moving scratch files and continues the same chat from its history', async () => {
+    const project = realpathSync(mkdtempSync(path.join(root, 'project-')))
+    const scratch = await service.create('claude', [])
+    const originalStage = service.stages(scratch.id)[0]!
+    const originalFile = path.join(scratch.workspacePath, 'draft.txt')
+    writeFileSync(originalFile, 'keep me')
+    await service.send(scratch.id, 'Build the API')
+    await settle()
+    const history = service.messages(scratch.id)
+
+    await expect(service.addProject(scratch.id, path.join(project, 'missing'))).rejects.toMatchObject({ reason: 'invalid-workspace' })
+    expect(daemon.killed).toHaveLength(0)
+    const added = await service.addProject(scratch.id, project)
+    expect(added).toMatchObject({ id: scratch.id, projectPaths: [project], workspacePath: project, managedWorkspace: false, sessionId: null })
+    expect(service.messages(scratch.id)).toEqual(history)
+    expect(service.stages(scratch.id)[0]).toMatchObject({ id: originalStage.id, workspacePath: scratch.workspacePath })
+    expect(daemon.spawns).toHaveLength(1)
+    expect(readFileSync(originalFile, 'utf8')).toBe('keep me')
+    expect(existsSync(path.join(project, 'draft.txt'))).toBe(false)
+    await expect(service.addProject(scratch.id, root)).rejects.toMatchObject({ reason: 'conversation-project-fixed' })
+
+    service = serve()
+    const continued = await service.continue(scratch.id)
+    expect(daemon.spawns.at(-1)?.cwd).toBe(project)
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+    expect(handoffFile(continued.sessionId!)).toContain('Build the API')
+    expect(handoffFile(continued.sessionId!)).toContain(`当前目录：${project}`)
+    await service.send(scratch.id, 'Keep going', [], true)
+    await settle()
+    expect(service.messages(scratch.id).some((message) => message.text === 'Keep going')).toBe(true)
+    await service.stop(scratch.id)
+    await service.continue(scratch.id)
+    expect(daemon.spawns.at(-1)?.args).toContain('--resume')
+  })
+
+  it('waits for an idle chat and rejects a second project selection while stopping it', async () => {
+    const project = realpathSync(mkdtempSync(path.join(root, 'project-')))
+    const scratch = await service.create('claude', [])
+    daemon.reply = () => {}
+    await service.send(scratch.id, 'Still working')
+    await expect(service.addProject(scratch.id, project)).rejects.toMatchObject({ reason: 'chat-busy' })
+    expect(daemon.killed).toEqual([])
+
+    daemon.emit(scratch.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+    await settle()
+    const request = daemon.request
+    let release = () => {}
+    const stopping = new Promise<void>((resolve) => { release = resolve })
+    vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      if (method === 'kill') await stopping
+      return request(method, params)
+    })
+    const add = service.addProject(scratch.id, project)
+    try {
+      await vi.waitFor(() => expect(service.get(scratch.id).starting).toBe(true))
+      await expect(service.addProject(scratch.id, root)).rejects.toMatchObject({ reason: 'chat-busy' })
+      await expect(service.send(scratch.id, 'New turn')).rejects.toMatchObject({ reason: 'chat-busy' })
+    } finally {
+      release()
+      await add
+    }
+    expect(service.get(scratch.id).projectPaths).toEqual([project])
+  })
+
   it('deletes a task\'s chat with its task, logs and all', async () => {
     const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
     await service.deleteForTask(task.id)

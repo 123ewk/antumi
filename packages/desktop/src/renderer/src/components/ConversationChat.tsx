@@ -468,6 +468,12 @@ function userAt(block: ChatBlock): number | null {
   return userItem(block)?.at ?? null
 }
 
+function activityStageId(block: ChatBlock): string | undefined {
+  if (block.kind === 'entry') return block.entry.kind === 'item' ? block.entry.item.stageId : block.entry.stage.id
+  if ('turn' in block) return block.turn.stageId
+  if ('tools' in block) return block.tools[0]?.stageId
+}
+
 // The user's own messages are what ↑ steps back through.
 function isUserEntry(entry: TimelineEntry): boolean {
   return entry.kind === 'item' && entry.item.kind === 'user' && !isAgentCallResult(entry.item)
@@ -659,7 +665,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   // Held, not just watched: a panel answering this chat's requests may show it at the same time.
   useEffect(() => (rpc ? holdChat(rpc, id) : undefined), [rpc, id])
 
-  // A new stage starts with a new session; earlier stages do not change.
+  // Adding a project also records where earlier stages ran.
   useEffect(() => {
     if (!rpc) return
     let current = true
@@ -672,7 +678,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     return () => {
       current = false
     }
-  }, [rpc, id, conversation.sessionId])
+  }, [rpc, id, conversation.sessionId, conversation.workspacePath])
 
   const actualItems = page?.items ?? NO_ITEMS
   const items = useMemo(() => withChatDeliveries(actualItems, deliveries), [actualItems, deliveries])
@@ -900,7 +906,11 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   )
   const shorten = useMemo(() => pathShortener(roots), [roots, getLocale()])
   // A reply's shell blocks run in this conversation's own terminal tab, in its folder.
-  const runScope = useMemo(() => ({ key: conversation.id, cwd: conversation.workspacePath }), [conversation.id, conversation.workspacePath, getLocale()])
+  const runScope = useMemo(() => ({ key: JSON.stringify([id, conversation.workspacePath]), cwd: conversation.workspacePath }), [id, conversation.workspacePath])
+  const formerScopes = useMemo(() => new Map(stages.flatMap((stage) => {
+    const cwd = stage.workspacePath
+    return cwd && cwd !== conversation.workspacePath ? [[stage.id, { run: { key: JSON.stringify([id, cwd]), cwd }, roots: [cwd] }] as const] : []
+  })), [id, stages, conversation.workspacePath])
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   // What kind of step the turn is at, and what it has out in the background (subagents, and
   // commands run there), for the working line; the step itself shows in the conversation, just above it.
@@ -981,9 +991,16 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
           // A message's answer opens with the agent's head, under the message: as soon as it is sent
           // and the turn runs, before the agent has said anything, and kept in place once it does.
           const head = sentAt !== null && (next ? userAt(next) === null : live !== null)
+          const stageId = activityStageId(block)
+          const former = stageId ? formerScopes.get(stageId) : undefined
+          const activity = <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
           return (
             <Fragment key={message?.id.startsWith('u:') ? message.id : block.key}>
-              <ActivityBlock conversationId={id} block={block} next={next} task={Boolean(conversation.taskId)} replies={replies} fresh={entering} />
+              {former ? (
+                <ChatRunScope.Provider value={former.run}>
+                  <ChatRoots.Provider value={former.roots}>{activity}</ChatRoots.Provider>
+                </ChatRunScope.Provider>
+              ) : activity}
               {variant !== 'compact' && head && message && <div className="chat-entry" data-fresh={entering || undefined}><TurnHead at={message.at} stageId={message.stageId} live={live} /></div>}
             </Fragment>
           )
