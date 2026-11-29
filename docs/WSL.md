@@ -29,7 +29,7 @@ Windows                                   WSL 发行版
 
 ### Linux 后端包
 
-发版时多一个任务（`release.yml` 的 `linux-backend`）：在 Linux 上按 Linux 打出 `out/backend`（`bundle-backend.mjs --platform linux --linux-backend`，多出转发程序和 `backend-control` 两个入口，别的安装包里都没有），再由 `pack-linux-backend.mjs` 打成 `backend-linux-x64.tar.gz`，旁边一个写着 sha256 和版本的 json。各平台的打包任务都取来放进安装包的 `resources/linux-backend/`（远程服务器也用它，另有 arm64 的一份，见 [REMOTE.md](REMOTE.md)）。本机 `pnpm dist:win` 打的包里没有它，「后端位置」就不给选发行版。
+发版时多一个任务（`release.yml` 的 `linux-backend`）：在 Linux 上按 Linux 打出 `out/backend`（`bundle-backend.mjs --platform linux --linux-backend`，多出转发程序和 `backend-control` 两个入口，别的安装包里都没有），再由 `pack-linux-backend.mjs` 打成 `backend-linux-x64.tar.gz`，旁边一个写着 sha256 和版本的 json。各平台的打包任务都取来放进安装包的 `resources/linux-backend/`（远程服务器也用它，另有 arm64 的一份，见 [REMOTE.md](REMOTE.md)）。本机 `pnpm dist:win` 打的包里没有它，「运行位置」就不给选发行版。
 
 - 里面是全部 `.mjs`、`plugins` 和 Linux 上编译的 node-pty，解开就是发行版里的一份后端。
 - WSL 和 SSH 用的后端在 `ubuntu:20.04` 容器里编，x64 和 arm64 都用这套环境；gcc/g++ 10 来自发行版的软件源，支持 Node 24 的原生模块构建；Python 装 3.9，node-gyp 带的 gyp 要 3.9 以上，镜像默认的是 3.8。node-pty 按新系统库编出来的，旧发行版加载不了，所以后端包的兼容基线是 Ubuntu 20.04。
@@ -41,7 +41,7 @@ Windows                                   WSL 发行版
 
 ### 安装和启动
 
-应用启动时由 `desktop/src/main/app-backend.ts` 看「后端位置」：选了发行版就走下面这几步（`wsl/wsl-backend.ts` 的 `ensureWslBackend`），哪一步不成就说清缺什么、怎么补，并退回本机后端。
+应用启动时由 `desktop/src/main/app-backend.ts` 看「运行位置」：选了发行版就走下面这几步（`wsl/wsl-backend.ts` 的 `ensureWslBackend`），哪一步不成就说清缺什么、怎么补，并退回本机后端。
 
 1. **预检**：发行版存在、是 WSL 2、x64，找登录 shell 的 PATH 上 24 以上的 Node，没有就装一份。登录 shell 的 PATH 只取这一次，后面每次启动都显式带上。
 2. **安装**：`~/.antumi/backend/<版本>-<包的哈希前 12 位>/` 里没有就绪标记时，把后端包经标准输入送进发行版，校验 sha256，解开，最后才改成这个名字。同一版本重新打的包哈希不同，所以也会装。
@@ -87,7 +87,7 @@ core 只认 Linux 路径，界面按路径本身的样子处理，不看自己�
 
 ## 已知的限制
 
-- **数据是两份**。Windows 的 `~/.antumi` 和发行版里的 `~/.antumi` 各有各的任务、会话和设置，「后端位置」切到哪边就看到哪边的。同时连两个后端不在这份设计里。
+- **数据是两份**。Windows 的 `~/.antumi` 和发行版里的 `~/.antumi` 各有各的任务、会话和设置，「运行位置」切到哪边就看到哪边的。同时连两个后端不在这份设计里。
 - **只支持 WSL 2**，一次一个发行版。
 - 项目放在 `/mnt/c/...` 下也能用，但 git 和文件监听会慢，建议放在发行版自己的目录里。
 

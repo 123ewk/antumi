@@ -218,7 +218,7 @@ You can also skip the official account: under Settings → Model providers, conn
 | **To-dos** | An agent records what you need to do later; tick items off in the inspector. The Overview lists them across conversations. [Docs](docs/ARCHITECTURE.md#待办) (Chinese) |
 | **References and a knowledge base** | Type `@` to cite a file, a project or an earlier conversation. An agent can write notes into your Markdown or Obsidian vault. [Docs](docs/GETTING-STARTED.en.md#cross-conversation-references) |
 | **Chat commands** | Save a prompt you use often as a command, and pin up to three above the composer to send with one click. |
-| **Backend elsewhere** | Projects and agents in WSL, or on a Linux server: move the backend there under Settings → Backend location, and keep the interface on your machine. [WSL](docs/GETTING-STARTED.en.md#projects-and-agents-live-in-wsl-windows) · [Remote server](docs/REMOTE.md) (Chinese) |
+| **Backend elsewhere** | Projects and agents in WSL, or on a Linux server: move the backend there under Settings → Workspace → Runtime location, and keep the interface on your machine. [WSL](docs/GETTING-STARTED.en.md#projects-and-agents-live-in-wsl-windows) · [Remote server](docs/REMOTE.md) (Chinese) |
 | **Usage** | Totals over a period, and an estimate of when quota runs out. [Docs](docs/USAGE-ANALYTICS.md) |
 
 Shortcuts you will use: <kbd>N</kbd> on the board to note a task, <kbd>⌘</kbd><kbd>K</kbd> to search, <kbd>⌘</kbd><kbd>E</kbd> / <kbd>⌘</kbd><kbd>J</kbd> / <kbd>⌘</kbd><kbd>L</kbd> for files, the terminal and the browser. All can be changed under Settings → Keyboard shortcuts.
@@ -258,7 +258,7 @@ No. Agents run in a background process, and closing the window does not interrup
 <details>
 <summary><b>Does it work with WSL or a remote Linux machine?</b></summary>
 
-Yes. Under Settings → Backend location, move the backend into a WSL distribution or onto a Linux server; tasks, conversations and agents then run there, and the interface stays on your machine. A remote server is reached over SSH, and Antumi installs Node there if it is missing; WSL is offered only in the Windows app. See [WSL](docs/GETTING-STARTED.en.md#projects-and-agents-live-in-wsl-windows) and [Remote server](docs/REMOTE.md) (Chinese).
+Yes. Under Settings → Workspace → Runtime location, move the backend into a WSL distribution or onto a Linux server; tasks, conversations and agents then run there, and the interface stays on your machine. A remote server is reached over SSH, and Antumi installs Node there if it is missing; WSL is offered only in the Windows app. See [WSL](docs/GETTING-STARTED.en.md#projects-and-agents-live-in-wsl-windows) and [Remote server](docs/REMOTE.md) (Chinese).
 
 </details>
 

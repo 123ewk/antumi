@@ -443,7 +443,7 @@
 .mobile-relay-codes figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; }
 .mobile-relay-reveal { width: 168px; height: 168px; }
 
-/* 后端位置: notes, what went wrong and what to type, between the rows of one card. */
+/* 运行位置: notes and diagnostics between settings rows. */
 .backend-location-block { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; padding: 14px 0; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.6; color: var(--text-muted); }
 .backend-location-block + .settings-row { border-top: 1px solid var(--border); }
 .backend-location-block p { margin: 0; }
