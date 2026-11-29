@@ -377,14 +377,21 @@ export class Session {
     this.welcome = welcome
     this.status = 'online'
     this.changed()
-    rpc.on('conversations.changed', (params: JsonValue) => {
+    // A link given up on (a forgotten computer's, kept a moment to take its push back) still
+    // delivers; what it says must not land in another computer's lists or cache.
+    const on = (method: string, handler: (params: JsonValue) => void): void => {
+      rpc.on(method, (params: JsonValue) => {
+        if (this.rpc === rpc) handler(params)
+      })
+    }
+    on('conversations.changed', (params: JsonValue) => {
       if (!isRecord(params)) return
       const conversation = parseConversation(params['conversation'])
       if (conversation === null) return
       this.conversations.set(conversation.id, conversation)
       this.changed()
     })
-    rpc.on('conversations.deleted', (params: JsonValue) => {
+    on('conversations.deleted', (params: JsonValue) => {
       const id = isRecord(params) ? textOrNull(params['id']) : null
       if (id === null) return
       this.conversations.delete(id)
@@ -392,7 +399,7 @@ export class Session {
       this.deliveries.delete(id)
       this.changed()
     })
-    rpc.on('conversations.chatItems', (params: JsonValue) => {
+    on('conversations.chatItems', (params: JsonValue) => {
       if (!isRecord(params)) return
       const id = textOrNull(params['conversationId'])
       const chat = id === null ? undefined : this.chats.get(id)
@@ -404,7 +411,7 @@ export class Session {
       this.reconcile(id)
       this.changed()
     })
-    rpc.on('conversations.chatDelta', (params: JsonValue) => {
+    on('conversations.chatDelta', (params: JsonValue) => {
       if (!isRecord(params)) return
       const id = textOrNull(params['conversationId'])
       const itemId = textOrNull(params['itemId'])
@@ -414,26 +421,26 @@ export class Session {
       this.chats.set(id, { items: appendChatText(chat.items, textOrNull(params['stageId']), itemId, append), before: chat.before, truncated: chat.truncated })
       this.changed()
     })
-    rpc.on('tasks.changed', (params: JsonValue) => {
+    on('tasks.changed', (params: JsonValue) => {
       const task = isRecord(params) ? parseTask(params['task']) : null
       if (task === null) return
       this.tasks.set(task.id, task)
       this.changed()
     })
-    rpc.on('tasks.deleted', (params: JsonValue) => {
+    on('tasks.deleted', (params: JsonValue) => {
       const id = isRecord(params) ? textOrNull(params['id']) : null
       if (id === null) return
       this.tasks.delete(id)
       this.changed()
     })
-    rpc.on('usage.changed', (params: JsonValue) => {
+    on('usage.changed', (params: JsonValue) => {
       const usage = isRecord(params) ? parseUsage(params['usage']) : null
       if (usage === null) return
       const others = (this.usage ?? []).filter((each: AgentUsage) => each.agent !== usage.agent || each.account !== usage.account)
       this.usage = others.concat([usage])
       this.changed()
     })
-    rpc.on('modelProviders.changed', (params: JsonValue) => {
+    on('modelProviders.changed', (params: JsonValue) => {
       if (!isRecord(params) || !Array.isArray(params['providers'])) return
       this.providers = this.providersOf(params['providers'])
       this.changed()

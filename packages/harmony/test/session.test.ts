@@ -622,6 +622,29 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(phone.computers).toEqual([])
   })
 
+  it('takes nothing from a forgotten computer\'s link while it takes the push back', async () => {
+    await computer.close()
+    computer = await startComputer({
+      'conversations.list': () => [held],
+      'usage.list': () => [],
+      // The computer still talks on the old link before it answers.
+      'mobile.setPush': () => {
+        computer.server.broadcast('conversations.changed', { conversation: conversation({ id: NEW_ID, title: 'From the forgotten computer' }) })
+        computer.server.broadcast('tasks.changed', { task: task({ id: 'task-9' }) })
+        return new Promise((resolve) => setTimeout(() => resolve({ ok: true }), 100))
+      }
+    }, null, ['mobile-push'])
+    const store = new MemoryStore()
+    const phone = session(store)
+    await paired(phone)
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    phone.forget(phone.current!)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(phone.conversations.size).toBe(0)
+    expect(phone.tasks.size).toBe(0)
+    expect([...store.files.keys()].filter((name) => name.startsWith('file:'))).toEqual([])
+  })
+
   it('keeps the phone\'s key when the secret store cannot be read, rather than making a new one', async () => {
     const store = new MemoryStore()
     store.secrets.set('phone-key', 'kept')
