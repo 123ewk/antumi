@@ -55,6 +55,7 @@ describe('squad execution', () => {
     store = new SquadStore(db)
     squads = new SquadService(store, service, chats, { squad: () => {}, run: (run) => changed.push(run) })
     service.setSquads(squads); chats.setSquadGuard((conversation) => squads.guardMember(conversation))
+    chats.setSquadLeader((conversation) => squads.leads(conversation))
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
     daemon.deliver = (event) => {
       if (event.event === 'data') chats.handleData(event)
@@ -387,6 +388,48 @@ describe('squad execution', () => {
     expect(leading.slice(leading.indexOf('--resume'), leading.indexOf('--resume') + 2)).toEqual(['--resume', providerSession])
     await waitFor(() => JSON.stringify(daemon.written(chats.get(conversationId).sessionId!)).includes('只负责协调'))
     expect(daemon.written(planning).filter((frame) => JSON.stringify(frame).includes('"behavior":"allow"'))).toEqual([])
+  })
+
+  it('starts a leader with no agent of its own without the CLI\'s memory, while it plans and while it leads, as its members start', async () => {
+    // What the launch turns off of Claude Code's own memory; null where it is left on.
+    const memoryOff = (index = daemon.spawns.length - 1) => {
+      const { args } = daemon.spawns[index]!
+      return args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') : null
+    }
+    const off = { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
+    expect(squad.members.every((member) => !member.profileId && !member.profile)).toBe(true)
+    // The user's own task, planned by one agent, keeps it.
+    const own = service.create({ title: 'Own', details: 'Mine', repos: service.get(taskId).repos.map((repo) => repo.path), agent: 'claude' })
+    await service.start(own.id)
+    expect(squads.leads(chats.get(service.get(own.id).conversationId!))).toBe(false)
+    expect(memoryOff()).toBeNull()
+    // Planning for the squad: no run yet, and the conversation names none.
+    await squads.start(taskId, false, { permissionMode: 'acceptEdits' }, squad.id, undefined, true)
+    const conversationId = leaderId()
+    expect(chats.get(conversationId)).toMatchObject({ planOnly: true, profile: null })
+    expect(chats.get(conversationId).squadRunId ?? null).toBeNull()
+    expect(squads.runs(taskId)).toEqual([])
+    expect(squads.leads(chats.get(conversationId))).toBe(true)
+    expect(memoryOff()).toEqual(off)
+    const planning = chats.get(conversationId).sessionId!
+    daemon.emit(planning, { type: 'assistant', uuid: 'a-plan', message: { id: 'm-plan', content: [{ type: 'text', text: 'Here is the split.' }] }, parent_tool_use_id: null })
+    daemon.emit(planning, { type: 'control_request', request_id: 'leader-plan', request: {
+      subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: '# Build does it' }, tool_use_id: 'plan-tool'
+    } })
+    await waitFor(() => chats.get(conversationId).chat?.turn === 'awaiting')
+    const item = chats.chatPage(conversationId).items.find((entry) => entry.kind === 'approval' && entry.requestId === 'leader-plan')!
+    // Leading it.
+    const spawned = daemon.spawns.length
+    await squads.start(taskId, false, { permissionMode: 'acceptEdits' }, squad.id, { stageId: item.stageId, requestId: 'leader-plan' })
+    expect(daemon.spawns).toHaveLength(spawned + 1)
+    expect(chats.get(conversationId)).toMatchObject({ workspaceReadOnly: true, planOnly: false })
+    expect(memoryOff()).toEqual(off)
+    // And the member it hands work to.
+    const work = await dispatch(id(2))
+    await releaseLeader()
+    expect(chats.get(current().works.find((each) => each.id === work.id)!.conversationId!).squadRunId).toBe(current().id)
+    expect(daemon.spawns).toHaveLength(spawned + 2)
+    expect(memoryOff()).toEqual(off)
   })
 
   it('hands a leader that moves into the worktree its planning together with its brief', async () => {

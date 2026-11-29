@@ -21,6 +21,9 @@ import { ChannelTaskReports } from './channel-task-reports'
 import { ChannelTaskCards, reworkMessage } from './channel-task-cards'
 import { AgentProfileStore } from './agent-profile-store'
 import { AgentProfileService, readyAgents } from './agent-profile-service'
+import { AgentMemoryStore } from './agent-memory-store'
+import { AgentMemoryService } from './agent-memory-service'
+import { AgentMemoryNotes } from './agent-memory-note'
 import { AgentCliMaintenance } from './agent-cli-maintenance'
 import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
@@ -183,6 +186,7 @@ const wire = new WireLog(paths.sessions, (conversationId, stageId, entries) =>
 
 // Each conversation's to-dos; they go with it.
 const todos = new TodoStore(paths.database, (conversationId, groups) => server?.broadcast('todos.changed', { conversationId, groups }))
+const memoryStore = new AgentMemoryStore(paths.database)
 
 // Built before the task service, which runs its chat tasks in it; each hands the other its events.
 const conversations = new ConversationService(
@@ -231,6 +235,8 @@ const conversations = new ConversationService(
       schedules.conversationDeleted(event.id)
       sources.tasksChanged()
       todos.drop(event.id)
+      memoryNotes.forget(event.id)
+      memories.forgetConversation(event.id)
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
@@ -269,6 +275,9 @@ const conversations = new ConversationService(
       service.recordPlan(event.taskId, event.plan)
     } else if (event.type === 'usage') {
       usage.report(event.agent, event.account, event.report)
+    } else if (event.type === 'forked') {
+      // Outside content that reached the source is in the chat the fork goes on from.
+      memories.forked(event.sourceId, event.id)
     } else {
       const { conversationId, stageId, itemId, append } = event
       watchers(conversationId).forEach((c) => c.notify('conversations.chatDelta', { conversationId, stageId, itemId, append }))
@@ -642,8 +651,27 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
   disabled: () => chatSettings.current().disabledAgents,
   usage: () => standingUsage.list()
 })
+// What each saved agent remembers. A write waits for the user where nobody watched, the work came
+// from outside, or a page of the built-in browser reached the agent: served to it, to whoever it
+// answers to, or to whoever reports back to it, as the browser says the moment it serves one.
+const memories = new AgentMemoryService(memoryStore, {
+  chats: conversations,
+  profiles,
+  taskFromOutside: (taskId) => {
+    const task = store.get(taskId)
+    return Boolean(task?.source || task?.channelSource)
+  },
+  squadRun: (id) => squads.runOf(id),
+  teamCaller: (taskId) => squadCalls?.callerOf(taskId) ?? null,
+  changed: (profileId) => server?.broadcast('agentMemories.changed', { profileId }),
+  unreadable: (directory, reason) => console.error(`[antumi-core] agent memory: ${directory} is given no project entries: ${reason}`)
+})
+browser.onPageServed((conversationId) => memories.readOutside(conversationId))
+const memoryNotes = new AgentMemoryNotes(memories)
+conversations.setAgentMemory(memoryNotes)
 service.setSquads(squads)
 conversations.setSquadGuard((conversation, byUser) => { squads.guardMember(conversation); return profiles.guard(conversation, byUser) })
+conversations.setSquadLeader((conversation) => squads.leads(conversation))
 squads.setProfiles((id) => profiles.get(id))
 conversations.setCallCleanup((id) => profiles.cancelForParent(id))
 service.setDelegationBusy((id) => profiles.busy(id) || Boolean(squadCalls?.summary(id).open))
@@ -1095,7 +1123,7 @@ server = await startRpcServer({
     uploads: new AttachmentUploads(attachments),
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
-    { store: pullRequestStore, changed: (taskId, links) => server?.broadcast('pullRequests.changed', { taskId, links }), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat)
+    { store: pullRequestStore, changed: (taskId, links) => server?.broadcast('pullRequests.changed', { taskId, links }), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 mobile.seed(conversations.list(true, true, true))
@@ -1186,6 +1214,7 @@ async function shutdown(): Promise<void> {
   pullRequestStore.close()
   bookmarks.close()
   browserHistory.close()
+  memoryStore.close()
   browserSites.close()
   mobileStore.close()
   channelStore.close()

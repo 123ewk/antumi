@@ -53,6 +53,11 @@ export type AgentLaunch = {
   // would widen it (folders, readable files, the user's MCP, skills, a vault, bypass). Only an
   // agent whose descriptor says it can is ever handed one.
   lockdown?: { tools: readonly string[] }
+  // Without the memory its CLI keeps by itself (Claude Code's auto memory, Codex's memories): what
+  // the user's own conversations left there is theirs, and a stage running as an agent neither
+  // reads nor adds to it. Project files (CLAUDE.md, AGENTS.md) still load. An adapter whose CLI
+  // has no switch for it ignores this.
+  nativeMemory?: 'off'
 }
 
 // How an agent signs in to more than one account (its descriptor's capabilities.accounts): each in

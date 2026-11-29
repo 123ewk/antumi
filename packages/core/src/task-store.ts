@@ -510,7 +510,53 @@ export const MIGRATIONS = [
      WHEN id GLOB 'request:*' OR id GLOB 'approval:*' OR id GLOB 'question:*' THEN 'requests'
      WHEN id GLOB 'turn:*' AND id NOT GLOB 'turn:*:turn:wechat-*'
        THEN CASE WHEN text LIKE '对话运行失败%' THEN 'failed' ELSE 'completed' END
-   END WHERE state = 'queued';`
+   END WHERE state = 'queued';`,
+  // A saved agent's memory. Its switch is kept beside it, not in the profile: an older desktop
+  // saving the profile would reset it, and a run's snapshot would freeze it. No row: on, epoch 0.
+  `CREATE TABLE agent_memories (
+     id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, project TEXT, text TEXT NOT NULL,
+     origin TEXT NOT NULL, status TEXT NOT NULL, source TEXT,
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+   );
+   CREATE INDEX agent_memories_profile ON agent_memories (profile_id, status);
+   CREATE TABLE agent_memory_settings (
+     profile_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 1, epoch INTEGER NOT NULL DEFAULT 0
+   );
+   CREATE TABLE agent_memory_notes (
+     conversation_id TEXT PRIMARY KEY, provider_session_id TEXT, epoch INTEGER NOT NULL,
+     built_at INTEGER NOT NULL, note TEXT NOT NULL
+   );`,
+  // The conversations outside content reached: one whose agent core served a page of the built-in
+  // browser, and each conversation that one answers to. What they write to a memory waits for the
+  // user from then on, so it is kept rather than read off the tabs or the history, which both go.
+  `CREATE TABLE conversation_outside_content (conversation_id TEXT PRIMARY KEY, at INTEGER NOT NULL);`,
+  // The entry in use a waiting one was written to take the place of, which goes when the user
+  // accepts it. Empty on every entry there before: none of them replaces anything.
+  `ALTER TABLE agent_memories ADD COLUMN replaces TEXT;`,
+  // A conversation that used the built-in browser before the mark was kept goes on holding what it
+  // read then. Said of it, and of each conversation it answers to (the one that delegated to it,
+  // its squad's leader, the caller of its team), from the history, which names who opened each
+  // page. What the user cleared from the history, or what aged out of it, is not known.
+  `INSERT OR IGNORE INTO conversation_outside_content (conversation_id, at)
+   WITH RECURSIVE reached(id, at) AS (
+     SELECT opened_by, MIN(visited_at) FROM browser_history WHERE opened_by != '' GROUP BY opened_by
+     UNION
+     SELECT COALESCE(
+       c.parent_conversation_id,
+       (SELECT json_extract(r.data, '$.leaderConversationId') FROM squad_runs r WHERE r.id = c.squad_run_id),
+       (SELECT s.parent_id FROM squad_calls s WHERE s.task_id = c.task_id)
+     ), reached.at
+     FROM reached JOIN conversations c ON c.id = reached.id
+   )
+   SELECT id, MIN(at) FROM reached WHERE id IN (SELECT id FROM conversations) GROUP BY id;`,
+  // The memory review: the user's words a proposed entry was drawn from, whether it runs for an
+  // agent (on unless turned off), and what the user deleted of what it proposed, so it is not
+  // proposed again.
+  `ALTER TABLE agent_memories ADD COLUMN quote TEXT;
+   ALTER TABLE agent_memory_settings ADD COLUMN review INTEGER NOT NULL DEFAULT 1;
+   CREATE TABLE agent_memory_dismissed (
+     profile_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (profile_id, text)
+   );`
 ]
 
 

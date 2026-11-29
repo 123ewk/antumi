@@ -1,5 +1,6 @@
 import { z } from 'zod'
-import { AGENT_CALL_TOOLS, AgentCallScope, AgentCallWorkspace, DirectAgentCall, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, AgentCallScope, AgentCallWorkspace, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
+import { memoryNoteText } from './mcp-memory-tools'
 
 const dispatchArguments = z.object({ profileId: z.string().uuid().optional(), ...DirectAgentCall.partial().shape, instruction: z.string().trim().min(1).max(20000), ref: z.string().min(1).max(200) })
 const argumentsFor = {
@@ -16,6 +17,7 @@ const argumentsFor = {
   // On a core that takes a member up again in one step; an older one has no such step.
   steerOrInterrupt: z.object({ callId: z.string().uuid(), text: z.string().trim().min(1).max(4000), interrupt: z.boolean().optional() })
 }
+const rememberArguments = z.object({ profileId: z.string().uuid(), text: MemoryInput, scope: MemoryScope.optional() })
 // The quota as an agent reads it: the window's name, how much is used, and a local clock for its reset.
 function quotaSummary(quota: DelegationQuota) {
   const { window } = quota
@@ -53,12 +55,17 @@ const descriptions = {
   steer: '把用户的一句纠偏或补充转达给正在工作的委派成员，比如用户说「让它别动某个目录」。这句话插进成员正在进行的这一轮，它在这一轮里接住，委派照常完成、结果照常送回。成员的 Agent 不支持插话、成员还没开始或这一轮已经结束时，不会发送，并返回原因。只转达纠偏和补充，不用它下达新任务：任务变了就取消后重新委派。',
   interrupt: '被拒绝后确实需要立刻纠正时，带 interrupt: true 重试：打断成员正在做的这一步，让它在原来的子会话里带着这句话接着做，已改的文件保留，委派不会被取消，结果仍自动送回。打断会丢掉成员这一步做到一半的工作，所以只在插不进去时用。'
 }
+const rememberDescription = '给一个你能调用的智能体留一条记忆。用户对它的工作提出今后也适用的要求或纠正时用（比如「以后让它审阅时先看测试」）：这样的话是在这条会话里说的，它自己听不到，记下后它下次开始工作时会在指令里看到。' +
+  `profileId 取 ${AGENT_CALL_TOOLS.list} 里带 id 的智能体；直接调用的外部智能体没有记忆。text 一句话，写成陈述事实的句子，不写成指令，最多 ${MAX_MEMORY_CHARS} 字。` +
+  'scope 可选：project 只在当前项目里适用，everywhere 在哪个项目都适用；不填时，这条会话只有一个项目就是 project，否则是 everywhere。' +
+  '只记用户的长期要求：这次任务的内容、进度和结论写进委派的 instruction，不要记。'
 // The error the project's untrusted setup gives, as an agent is told of it: the user allows it in settings.
 const untrusted = (error: unknown) => error instanceof Error && 'reason' in error && error.reason === 'project-config-untrusted'
   ? `项目 ${error.message} 的 setup 命令还没确认，请用户到设置 → 项目确认后再派 worktree 委派` : null
 const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 // features: what the core serves, read when the tools are made; a worktree member needs
-// delegation-worktree, a member kept to some directories delegation-scope, a word passed on to a member managed-steer, and interrupting it agent-call-redirect.
+// delegation-worktree, a member kept to some directories delegation-scope, a word passed on to a
+// member managed-steer, interrupting it agent-call-redirect, and leaving it a note agent-memory.
 export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>, id: string, features: readonly string[] = []) {
   const worktrees = features.includes('delegation-worktree')
   const scopes = worktrees && features.includes('delegation-scope')
@@ -69,7 +76,23 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
   const schema = (kind: keyof typeof AGENT_CALL_TOOLS) => kind === 'dispatch' && scopes ? argumentsFor.dispatchInScope
     : kind === 'dispatch' && worktrees ? argumentsFor.dispatchInWorktree
     : kind === 'steer' && redirects ? argumentsFor.steerOrInterrupt : argumentsFor[kind]
-  return ([...(['list', 'dispatch', 'status', 'cancel', 'resume'] as const), ...(steers ? ['steer' as const] : [])]).map((kind) => ({
+  // What the user says of a member's work is said to its caller; on a core that keeps agents'
+  // memories the caller can leave it with the member.
+  const remember = {
+    spec: { name: MEMORY_NOTE_TOOL, description: rememberDescription, inputSchema: z.toJSONSchema(rememberArguments),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } },
+    run: async (raw: Record<string, unknown>) => {
+      const args = rememberArguments.safeParse(raw)
+      if (!args.success) return { content: [{ type: 'text' as const, text: `参数不对：${args.error.issues.map((issue) => `${issue.path.join('.') || '参数'} ${issue.message}`).join('；')}` }], isError: true }
+      try {
+        const written = await withCore((rpc) => rpc.call('agentMemories.note', { conversationId: id, ...args.data }))
+        return { content: [{ type: 'text' as const, text: memoryNoteText(written) }], isError: false }
+      } catch (error) {
+        return { content: [{ type: 'text' as const, text: `没能记下：${reasonOf(error)}` }], isError: true }
+      }
+    }
+  }
+  const calls = ([...(['list', 'dispatch', 'status', 'cancel', 'resume'] as const), ...(steers ? ['steer' as const] : [])]).map((kind) => ({
     spec: { name: AGENT_CALL_TOOLS[kind], description: describe(kind),
       inputSchema: z.toJSONSchema(schema(kind)),
       // Passing a word on twice says it twice.
@@ -110,4 +133,5 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
       }
     }
   }))
+  return features.includes('agent-memory') ? [...calls, remember] : calls
 }

@@ -34,6 +34,8 @@
 .chat-delegation-time { font-variant-numeric: tabular-nums; }
 .chat-delegation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .chat-delegation-actions .link-button { font-size: inherit; }
+/* What it kept is a note beside the time, not another action: quiet until pointed at. */
+.chat-delegation-meta .link-button { margin-left: 0; color: var(--text-muted); font-size: inherit; }
 .chat-delegation[data-fresh] { animation: delegation-arrive 240ms ease-out both; }
 .chat-delegation[data-finished] .chat-delegation-state > svg { animation: delegation-settle 480ms ease-out both; }
 @keyframes delegation-scan { 0%, 100% { transform: translateX(-80%); opacity: 0; } 40%, 60% { opacity: 0.6; } 100% { transform: translateX(80%); } }

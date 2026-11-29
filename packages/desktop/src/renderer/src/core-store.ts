@@ -22,6 +22,7 @@ import {
   type RpcConnection,
   type Routine,
   type RpcParams,
+  type RpcResult,
   type SourceDescriptor,
   type SourceInbox,
   type SourceUpdateSummary,
@@ -118,6 +119,12 @@ export type CoreState = {
   conversationDraftCarry: DraftCarry | null
   // Group chats as core keeps them; empty on a core without them.
   agentProfiles: Record<string, AgentProfile>
+  // What each saved agent remembers, as core last listed it: asked for by whatever shows it (see
+  // watchAgentMemories), so an agent nothing has shown yet has no entry here.
+  agentMemories: Record<string, AgentMemoryList>
+  // Why core's latest listing of an agent's memory failed, for where it is shown to say and to ask
+  // again; gone once one is asked for.
+  agentMemoryProblems: Record<string, string>
   agentProfilesTab: 'profiles' | 'squads'
   draftProfileId: string | null
   squads: Record<string, Squad>
@@ -275,6 +282,8 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftIssue: null,
   conversationDraftFrom: null,
   agentProfiles: {},
+  agentMemories: {},
+  agentMemoryProblems: {},
   agentProfilesTab: 'profiles',
   draftProfileId: null,
   squads: {},
@@ -1376,6 +1385,56 @@ export function useProfileDelegationModeSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-profile-delegation-mode') ?? false)
 }
 
+// A core that keeps a memory for each saved agent (agentMemories.*).
+export function useAgentMemorySupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-memory') ?? false)
+}
+
+export type AgentMemoryList = RpcResult<'agentMemories.list'>
+
+// The agents whose memory was asked for over each connection, with the latest asking of each.
+const memoryListings = new WeakMap<RpcConnection, Map<string, number>>()
+
+// Lists an agent's memory again. core only says that it changed, so two listings may be on their
+// way at once: the reply to an earlier asking is the older of the two and is dropped.
+export async function loadAgentMemories(rpc: RpcConnection, profileId: string): Promise<void> {
+  const asked = memoryListings.get(rpc) ?? new Map<string, number>()
+  memoryListings.set(rpc, asked)
+  const asking = (asked.get(profileId) ?? 0) + 1
+  asked.set(profileId, asking)
+  if (useCore.getState().agentMemoryProblems[profileId] !== undefined) useCore.setState((s) => ({ agentMemoryProblems: without(s.agentMemoryProblems, profileId) }))
+  try {
+    const list = await rpc.call('agentMemories.list', { profileId })
+    if (asked.get(profileId) === asking) useCore.setState((s) => ({ agentMemories: { ...s.agentMemories, [profileId]: list } }))
+  } catch (error) {
+    if (asked.get(profileId) !== asking) return
+    // Whatever shows it next asks again; what shows it now says why, rather than wait for good.
+    asked.delete(profileId)
+    const problem = error instanceof RpcError && error.reason ? reasonText(error.reason, error.message) : error instanceof Error ? error.message : String(error)
+    useCore.setState((s) => ({ agentMemoryProblems: { ...s.agentMemoryProblems, [profileId]: problem } }))
+  }
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const { [key]: _gone, ...rest } = record
+  return rest
+}
+
+// Asked for once per connection, by the first thing to show it; agentMemories.changed keeps it
+// current from then on.
+export function watchAgentMemories(rpc: RpcConnection, profileId: string): void {
+  if (!memoryListings.get(rpc)?.has(profileId)) void loadAgentMemories(rpc, profileId)
+}
+
+// What an action here just did to an agent's memory, shown at once: core's listing after it says the
+// same. Nothing to change where it has not been listed.
+export function changeAgentMemories(profileId: string, change: (list: AgentMemoryList) => AgentMemoryList): void {
+  useCore.setState((s) => {
+    const list = s.agentMemories[profileId]
+    return list ? { agentMemories: { ...s.agentMemories, [profileId]: change(list) } } : {}
+  })
+}
+
 // A core that keeps the mode, model and effort a task starts in (Task.launch).
 export function useTaskLaunchSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('task-launch') ?? false)
@@ -1632,6 +1691,10 @@ export function startCoreConnection(scope: 'app' | 'requests' = 'app'): void {
         rpc.on('agentProfiles.changed', ({ profile }) => {
           if (!initialized) profileChanges.set(profile.id, profile)
           useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [profile.id]: profile } }))
+        })
+        // Only that it changed: listed again where something has shown that agent's memory.
+        rpc.on('agentMemories.changed', ({ profileId }) => {
+          if (memoryListings.get(rpc)?.has(profileId)) void loadAgentMemories(rpc, profileId)
         })
         let sourceUpdateChanges: SourceUpdateSummary[] | null = null
         const discussionChanges = new Map<string, Discussion | null>()

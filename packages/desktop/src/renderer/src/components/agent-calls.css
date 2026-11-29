@@ -11,6 +11,9 @@
 .delegation-worktree[data-warn] { color: var(--warning); }
 .delegation-dialog .modal-footer { gap: 8px; justify-content: flex-end; }
 .delegation-history { margin-right: auto; font-size: 12px; }
+/* How much of an entry's limit is written, where a dialog's other way out would be. */
+.agent-call-memory-length { margin-right: auto; color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.agent-call-memory-length[data-over] { color: var(--danger); }
 .delegation-team { margin-bottom: 16px; }
 .delegation-panel-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
 .delegation-panel-header h3 { margin: 0; font-size: inherit; font-weight: 500; }
@@ -57,3 +60,5 @@
 .delegation-delivery-result > header strong { font-weight: 500; color: var(--text); }
 .delegation-delivery-result > header .link-button { margin-left: auto; font-size: inherit; }
 @media (prefers-reduced-motion: reduce) { .delegation-instruction summary::before { transition: none; } .delegation-delivery-body { animation: none; } }
+/* As wide as its choices, not the dialog. */
+.delegation-field > .segmented { align-self: flex-start; }

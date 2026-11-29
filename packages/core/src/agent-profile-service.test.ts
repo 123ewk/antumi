@@ -408,6 +408,11 @@ describe('reusable agent roles and delegated work', () => {
     expect(store.call(call.id).state).toBe('failed')
     expect(chats.messages(parentId).some((message) => message.text.includes('"state":"failed"'))).toBe(true)
   })
+  it('finds a saved agent by id, archived or not, and none under an id nothing was saved with', () => {
+    profiles.archive(reviewer.id, true)
+    expect(profiles.saved(reviewer.id)).toMatchObject({ id: reviewer.id, archivedAt: expect.any(Number) })
+    expect(profiles.saved('7a2d3b5f-2c3d-4e4f-9a0b-1c2d3e4f5a6b')).toBeNull()
+  })
   it('restores queued work and archived roles do not change its saved snapshot', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
     await chats.send(parentId, 'Working')

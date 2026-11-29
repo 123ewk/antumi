@@ -8,7 +8,7 @@ import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { ALLOW_SITE_ALWAYS, canReuseConversation, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
+import { ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, canReuseConversation, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
@@ -51,6 +51,8 @@ import { FREED_ATTACHMENT_GRACE_MS, type AttachmentSweeper } from './attachment-
 export type ConversationEvent =
   | { type: 'changed'; conversation: Conversation }
   | { type: 'deleted'; id: string }
+  // A conversation made from another's chat, told before its agent starts.
+  | { type: 'forked'; id: string; sourceId: string }
   | { type: 'chatItems'; conversationId: string; items: ChatItem[] }
   | { type: 'importedItems'; conversationId: string; items: ChatItem[]; replaceStage?: string }
   | { type: 'prompt'; conversationId: string; stageId: string; ref: string }
@@ -62,6 +64,18 @@ export type ConversationEvent =
 
 type UnattendedRun = { mode: UnattendedMode; permission: ChatPermissionMode; reads?: 'allow' | 'only' }
 type AutomaticInvestigationHooks = { owns(id: string): boolean; takeover(id: string): void; unattended?(id: string): UnattendedRun | null }
+// A saved agent's notes from earlier runs, as its conversation's agent is given them (agent-memory-note.ts).
+// prepare: before a start, the note that process gets, at most `room` long; tools: whether its
+// agent has Antumi's tools to write to its memory with. given: what the conversation's process was
+// started with. named: the provider named the session it runs.
+type AgentMemoryHooks = {
+  prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools: boolean): Promise<string | null>
+  given(conversationId: string): string | null
+  named(conversationId: string, providerSessionId: string): void
+}
+// All a start's instructions may run to: they ride on the command line, which Windows holds to
+// 32,767 characters, and Codex takes them JSON-encoded, which grows them.
+const MAX_INSTRUCTION_CHARS = 24_000
 export type ChatStageRef = { conversationId: string; taskId: string | null; stageId: string; agent: AgentKind; ended: boolean }
 
 // How a task's chat starts a stage: where its agent works (worktrees once the task runs, its projects
@@ -209,6 +223,12 @@ export class ConversationService {
   private agentConcurrency: Partial<Record<AgentKind, number>> = {}
   private automaticInvestigation: AutomaticInvestigationHooks | null = null
   setAutomaticInvestigation(hooks: AutomaticInvestigationHooks): void { this.automaticInvestigation = hooks }
+  private agentMemory: AgentMemoryHooks | null = null
+  setAgentMemory(hooks: AgentMemoryHooks): void { this.agentMemory = hooks }
+  // Whether the conversation is a squad's leader: the chat of a task given to a squad, where the
+  // leader plans and then leads. Nothing on the conversation itself says so.
+  private squadLeader: ((conversation: Conversation) => boolean) | null = null
+  setSquadLeader(leads: (conversation: Conversation) => boolean): void { this.squadLeader = leads }
 
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
@@ -282,7 +302,10 @@ export class ConversationService {
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
       prompt: (stage, ref) => this.emit({ type: 'prompt', conversationId: stage.conversationId, stageId: stage.stageId, ref }),
-      provider: (stage, providerSessionId) => this.store.setProviderSession(stage.stageId, providerSessionId),
+      provider: (stage, providerSessionId) => {
+        this.store.setProviderSession(stage.stageId, providerSessionId)
+        this.agentMemory?.named(stage.conversationId, providerSessionId)
+      },
       activity: (conversationId) => {
         const current = this.store.get(conversationId)
         if (current) this.changed(current)
@@ -1247,6 +1270,7 @@ export class ConversationService {
       }
       this.store.endStage(copyId, null)
     }
+    this.emit({ type: 'forked', id, sourceId })
     this.changed(created)
     await this.start(id, agent, '', false, { fork })
     return this.withChat(this.store.get(id)!)
@@ -1483,6 +1507,13 @@ export class ConversationService {
       this.store.deleteStage(stage.id)
       throw new Rejection('agent-no-lockdown', `${agentDescriptor(agent).label} cannot answer from a chat platform`)
     }
+    // What its agent noted down in earlier runs, read before anything is built: the launch and the
+    // chat stage then say the same. Never for a chat platform's asker. Short of room after the
+    // profile's own instructions, entries are left out; a memory that cannot be read keeps no agent
+    // from starting.
+    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, null).length - 2, Boolean(this.mcp)).catch((error: unknown) => {
+      this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'agent-memory-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
+    })
     const knowledgeBase = locked ? undefined : await this.stageKnowledgeBase(current, stage)
     const skills = locked ? null : await this.skillsFor?.(agent, current.profile?.skills).catch((error: unknown) => {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'skills-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
@@ -1497,6 +1528,10 @@ export class ConversationService {
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
     const { launch } = adapterOf(agent)
     const agentStage = this.agentStage(id, stage)
+    // Running as an agent (a profile's, a squad's member or its leader, a chat platform's asker),
+    // it starts without its CLI's own memory, which is the user's; a conversation of the user's own
+    // keeps it.
+    const nativeMemory = locked || current.profile || current.squadRunId || this.squadLeader?.(current) ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
@@ -1508,6 +1543,7 @@ export class ConversationService {
       mcp: options.mcp,
       todos: false,
       lockdown: { tools: locked.tools(id) },
+      ...nativeMemory,
       ...(provider ? { provider } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
@@ -1532,6 +1568,7 @@ export class ConversationService {
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       ...(knowledgeBase ? { knowledgeBase } : {}),
       ...(skills ? { skills } : {}),
+      ...nativeMemory,
       ...(provider ? { provider } : {}),
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     }
@@ -1639,13 +1676,15 @@ export class ConversationService {
   // forkAt: only while the stage is being opened as a fork; a stage taken back later resumes the
   // session the fork made, which the stage then holds. knowledgeBase and userMcp: only at a start,
   // as its process was given them; a stage taken back keeps what its process started with.
-  private roleInstructions(conversation: Conversation): string {
+  // memory: the note its agent's saved notes make, by default the one its process was started with.
+  private roleInstructions(conversation: Conversation, memory: string | null = this.agentMemory?.given(conversation.id) ?? null): string {
     const profile = conversation.profile
     const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
     if (!this.automaticInvestigation?.owns(conversation.id) && this.delegationAvailable?.(conversation.id) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !isHelper(conversation)) {
-      notes.push('用户用 @ 点名智能体时，先查找对应智能体并委派，不要自行代替它回答。需要其他专业智能体协助时，可用 Antumi 的 antumi_agent_list 查找可调用的智能体（用户配置的，以及本机可直接调用的外部智能体），再用 antumi_agent_dispatch 委派具体子任务（说明目标、必要背景、文件范围和交付要求）。这是独立子会话，不自动继承聊天历史。只读委派和 workspace: worktree 的开发委派派出即开始，在主会话目录里改文件的开发委派等这一轮结束才开始；派出只读审阅后，别再改派给它看的那些文件，等它的结果回来。结果都在这一轮结束后交回，Antumi 会自动继续当前会话，所以派完没有别的事就结束回合。用 antumi_agent_status 查看进度；不要反复轮询。在主会话目录里改文件的开发活能按目录拆开、互不重叠时，派成几个开发委派，各自用 scope 写明能改的目录（包括它运行的命令会写到的目录），它们会同时进行；不传 scope 的开发委派占整个项目，只能一个一个来。跨很多目录、彼此不重叠的机械性改动，可以拆成几个 workspace: worktree 的开发委派同时做：先把自己的改动提交，派出后可以继续做不相关的事，但别改派出去的那些文件；结果回来后合并各个分支（git merge），解决冲突，重新跑检查。')
+      notes.push(`用户用 @ 点名智能体时，先查找对应智能体并委派，不要自行代替它回答。需要其他专业智能体协助时，可用 Antumi 的 antumi_agent_list 查找可调用的智能体（用户配置的，以及本机可直接调用的外部智能体），再用 antumi_agent_dispatch 委派具体子任务（说明目标、必要背景、文件范围和交付要求）。这是独立子会话，不自动继承聊天历史。只读委派和 workspace: worktree 的开发委派派出即开始，在主会话目录里改文件的开发委派等这一轮结束才开始；派出只读审阅后，别再改派给它看的那些文件，等它的结果回来。结果都在这一轮结束后交回，Antumi 会自动继续当前会话，所以派完没有别的事就结束回合。用 antumi_agent_status 查看进度；不要反复轮询。在主会话目录里改文件的开发活能按目录拆开、互不重叠时，派成几个开发委派，各自用 scope 写明能改的目录（包括它运行的命令会写到的目录），它们会同时进行；不传 scope 的开发委派占整个项目，只能一个一个来。${this.agentMemory ? `用户对某个智能体的工作提出今后也适用的要求或纠正时，用 ${MEMORY_NOTE_TOOL} 记进它的记忆：这些话是在这里说的，它自己听不到。` : ''}跨很多目录、彼此不重叠的机械性改动，可以拆成几个 workspace: worktree 的开发委派同时做：先把自己的改动提交，派出后可以继续做不相关的事，但别改派出去的那些文件；结果回来后合并各个分支（git merge），解决冲突，重新跑检查。`)
       notes.push('用户 @团队（含 antumi://squad/<id> 引用）时，用 antumi_team_list 查找准确团队，再用 antumi_team_dispatch 交给该团队，不代替团队完成。指令须带必要背景、项目范围和验收标准。团队在独立任务工作区开发，按当前授权直接执行。派出后结束回合，结果会自动交回；收到有效提交后检查主工作区并在当前授权内合并、解决冲突和重新验证，不自动 push 或接受任务。')
     }
+    if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
   }
 
@@ -2287,6 +2326,11 @@ export class ConversationService {
   // A run nobody watches starting here, or going on (see unattended).
   markUnattended(id: string, mode: UnattendedMode, permission: ChatPermissionMode): void {
     this.unattended.set(id, { mode, permission })
+  }
+
+  // Whether nobody watches the run it is in now: what its agent decides there, the user has not seen.
+  isUnattended(id: string): boolean {
+    return this.unattended.has(id) || Boolean(this.automaticInvestigation?.unattended?.(id))
   }
 
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.

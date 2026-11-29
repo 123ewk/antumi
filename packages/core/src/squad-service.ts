@@ -90,6 +90,16 @@ export class SquadService {
     })
   }
   runs(taskId: string): SquadRun[] { this.tasks.get(taskId); return this.store.runs(taskId) }
+  // Whether the conversation is a squad's leader: the chat of a task given to a squad, from the
+  // moment it is given, so while the leader plans with the user and while it leads.
+  leads(conversation: Pick<Conversation, 'taskId'>): boolean {
+    if (!conversation.taskId) return false
+    try { return Boolean(this.tasks.get(conversation.taskId).squadId) } catch { return false }
+  }
+  // The run a member's conversation names (Conversation.squadRunId); null once it is gone.
+  runOf(id: string): SquadRun | null {
+    try { return this.store.run(id) } catch { return null }
+  }
   private latest(taskId: string): SquadRun | null { return this.store.runs(taskId)[0] ?? null }
   busy(taskId: string): boolean { const run = this.latest(taskId); return Boolean(run && (run.state === 'running' || run.works.some(squadWorkActive))) }
   awaiting(taskId: string): boolean {

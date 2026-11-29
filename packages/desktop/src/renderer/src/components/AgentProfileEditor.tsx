@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from 'react'
 import { agentDescriptor, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, forChannels, allowsChannels, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
-import { perform, useCore, useProfileDelegationModeSupported } from '../core-store'
+import { perform, useAgentMemorySupported, useCore, useProfileDelegationModeSupported } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { t } from '../i18n'
@@ -11,7 +11,7 @@ import { usePreferences } from '../preferences'
 import { useAgentProfileDraft } from '../agent-profile-drafts'
 import { askConfirm } from '../confirm-dialog'
 import { AgentAvatar } from './AgentAvatar'
-import { AgentIcon, CheckIcon, GroupChatIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
+import { AgentIcon, BookmarkIcon, CheckIcon, GroupChatIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { AgentModelPicker } from './AgentModelPicker'
 import { ChatPicker } from './ChatPicker'
 import { modeOptions } from './ChatOptionsBar'
@@ -20,6 +20,8 @@ import { GroupedChecklist } from './GroupedChecklist'
 import type { ChecklistGroup } from '../grouped-checklist'
 import { AgentChannels } from './AgentChannels'
 import { useChannels, useChannelsSupported } from '../channels'
+import { AgentMemories } from './AgentMemories'
+import { useAgentMemories } from '../agent-memories'
 import './agent-profile-editor.css'
 
 // A skill as the checklist names it, and the skills of each repository as its groups.
@@ -41,12 +43,15 @@ function skillRefs(ids: readonly string[], repos: readonly SkillRepo[], current:
 const delegationModes = (agent: AgentKind): DelegationMode[] => DELEGATION_MODES.filter((mode) => mode in agentDescriptor(agent).modes)
 const CALLER_MODE = 'caller'
 
-export function AgentProfileEditor({ profile, seed, template, onSaved }: { profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; onSaved: (profile: AgentProfile) => void }) {
+export type ProfileEditorSection = 'basics' | 'tools' | 'channels' | 'memory'
+
+// initialSection: the one to open on, for whatever leads here about one of them.
+export function AgentProfileEditor({ profile, seed, template, initialSection = 'basics', onSaved }: { profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; initialSection?: ProfileEditorSection; onSaved: (profile: AgentProfile) => void }) {
   const formId = useId()
   const installed = useInstalledAgents()
   const draft = useAgentProfileDraft(profile, seed, template?.id, installed[0] ?? 'claude')
   const { fields, setFields } = draft
-  const [section, setSection] = useState<'basics' | 'tools' | 'channels'>('basics')
+  const [picked, setSection] = useState<ProfileEditorSection>(initialSection)
   const [saved, setSaved] = useState(false)
   const profiles = useCore((state) => state.agentProfiles)
   const squads = useCore((state) => state.squads)
@@ -93,11 +98,23 @@ export function AgentProfileEditor({ profile, seed, template, onSaved }: { profi
   const problem = error ?? (platformUnsupported ? t('ProfileEditor.unsupportedPlatformAgent') : readOnlyUnsupported ? t('AgentTemplates.readOnlyUnsupported') : null)
   const ownedChannels = channels.filter((channel) => channel.profileId === profile?.id)
   const channelSummary = !channelsEnabled ? t('ProfileEditor.notEnabled') : ownedChannels.length === 0 ? t('ProfileEditor.notConnected') : t('ProfileEditor.connectionCount', { count: ownedChannels.length })
+  // Who has a memory is core's to say, a conversation at a time (docs/ARCHITECTURE.md, 智能体记忆);
+  // this only leaves out a page that would stay empty. A saved agent's conversations have one
+  // except those a chat platform opens, and an agent that only answers there has no others. core
+  // still keeps and lists one for it, should it come to work for the user.
+  const remembering = useAgentMemorySupported() && profile !== null && !forChannels(profile) ? profile : null
+  const memory = useAgentMemories(remembering?.id ?? null)
+  const waiting = memory?.memories.filter((each) => each.status === 'pending').length ?? 0
+  const memorySummary = !memory ? t('ProfileEditor.memoryHint') : !memory.enabled ? t('ProfileEditor.memoryOff')
+    : waiting > 0 ? t('ProfileEditor.memoryCountWaiting', { count: memory.memories.length - waiting, waiting }) : t('ProfileEditor.memoryCount', { count: memory.memories.length })
   const sections = [
-    { id: 'basics', title: t('ProfileEditor.basics'), detail: t('ProfileEditor.basicsHint'), icon: PersonIcon },
-    { id: 'tools', title: t('ProfileEditor.tools'), detail: t('ProfileEditor.toolsHint'), icon: PlugIcon },
-    { id: 'channels', title: t('ProfileEditor.channels'), detail: channelSummary, icon: GroupChatIcon }
-  ] as const
+    { id: 'basics', title: t('ProfileEditor.basics'), detail: t('ProfileEditor.basicsHint'), icon: PersonIcon } as const,
+    { id: 'tools', title: t('ProfileEditor.tools'), detail: t('ProfileEditor.toolsHint'), icon: PlugIcon } as const,
+    ...(channelsSupported ? [{ id: 'channels', title: t('ProfileEditor.channels'), detail: channelSummary, icon: GroupChatIcon } as const] : []),
+    ...(remembering ? [{ id: 'memory', title: t('ProfileEditor.memory'), detail: memorySummary, icon: BookmarkIcon } as const] : [])
+  ]
+  // A section this agent does not have, or no longer has, shows the first.
+  const section = sections.some((item) => item.id === picked) ? picked : 'basics'
   const discard = async () => {
     if (!draft.dirty || !await askConfirm({ message: t('ProfileEditor.discardQuestion'), confirm: t('ProfileEditor.discard'), danger: true })) return
     draft.reset()
@@ -112,7 +129,7 @@ export function AgentProfileEditor({ profile, seed, template, onSaved }: { profi
     </header>
     <div className="profile-editor-layout">
       <nav className="profile-editor-nav" aria-label={t('ProfileEditor.navigation')}>
-        {sections.filter((item) => item.id !== 'channels' || channelsSupported).map(({ id, title, detail, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}><Icon /><span><strong>{title}</strong><small>{detail}</small></span></button>)}
+        {sections.map(({ id, title, detail, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}><Icon /><span><strong>{title}</strong><small>{detail}</small></span></button>)}
       </nav>
       <div className="profile-editor-content">
 
@@ -185,10 +202,11 @@ export function AgentProfileEditor({ profile, seed, template, onSaved }: { profi
         <fieldset className="profile-editor-connection" disabled={draft.dirty || busy} aria-label={t('ProfileEditor.channels')}><AgentChannels profileId={profile && allowsChannels(profile) ? profile.id : null} agent={profile?.agent ?? fields.agent} hasProvider={Boolean(profile ? profile.modelProvider : fields.modelProvider)} /></fieldset>
       </>}
   </section>
+  {remembering && <div hidden={section !== 'memory'}><AgentMemories profile={remembering} /></div>}
       </div>
     </div>
     <footer className="profile-editor-save">
-      <div role="status">{problem ? <p className="modal-error" role="alert">{problem}<SupportActions error={problem} /></p> : <><strong>{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</strong><p>{draft.dirty ? t(draft.persisted ? 'ProfileEditor.draftRetained' : 'ProfileEditor.draftMemory') : t(section === 'channels' ? 'ProfileEditor.independentSave' : 'ProfileEditor.saveHint')}</p></>}</div>
+      <div role="status">{problem ? <p className="modal-error" role="alert">{problem}<SupportActions error={problem} /></p> : <><strong>{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</strong><p>{draft.dirty ? t(draft.persisted ? 'ProfileEditor.draftRetained' : 'ProfileEditor.draftMemory') : t(section === 'channels' ? 'ProfileEditor.independentSave' : section === 'memory' ? 'ProfileEditor.memorySaveHint' : 'ProfileEditor.saveHint')}</p></>}</div>
       {draft.dirty && <button type="button" className="button ghost" disabled={busy} onClick={() => void discard()}>{t('ProfileEditor.discard')}</button>}
       <button type="submit" form={formId} className="button primary" disabled={busy || modelPending || readOnlyUnsupported || platformUnsupported || (!draft.dirty && Boolean(profile))}>{t(busy ? 'ProfileEditor.saving' : 'FileEditor.save')}</button>
     </footer>

@@ -216,6 +216,7 @@ ChannelGatewayToCore =
 claude -p --verbose --output-format stream-json --input-format stream-json --include-partial-messages
   --permission-prompt-tool stdio --permission-mode default
   --restricted --tools "" --strict-mcp-config --setting-sources "" --disable-slash-commands --no-chrome
+  --settings '{"autoMemoryEnabled":false,"env":{"CLAUDE_CODE_DISABLE_AUTO_MEMORY":"1"}}'
   --mcp-config '{"mcpServers":{"antumi":{…,"args":[…,"--tool-set","channel"]}}}'
   --allowedTools mcp__antumi__project_list,mcp__antumi__project_search,mcp__antumi__project_read
   --system-prompt <提示词>

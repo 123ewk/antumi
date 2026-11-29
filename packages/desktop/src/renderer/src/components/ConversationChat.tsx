@@ -42,6 +42,7 @@ import { ChatUsageLimitEntry } from './ChatUsageLimit'
 import { ChatWorking, type WorkingPhase } from './ChatWorking'
 import { CopyButton } from './CopyButton'
 import { ChatEditsCard, ChatPaths, ChatToolCard, ChatToolRun, editDisclosures } from './ChatToolCard'
+import { ChatMemoryOwner } from '../agent-memories'
 import { ChatPreviewCard, ChatPreviewRun } from './ChatPreviewCard'
 import { SelectionComment } from './SelectionComment'
 import { effortLabel } from './ChatOptionsBar'
@@ -935,6 +936,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     <InvestigationPrompt.Provider value={investigation}>
     <FoldedTurns.Provider value={foldedTurns}>
     <ChatSurfaceContext.Provider value={shown}>
+    <ChatMemoryOwner.Provider value={conversation.profile?.id ?? null}>
     <ChatAgent.Provider value={agentInfo}>
     <ChatPaths.Provider value={shorten}>
     <StopBackground.Provider value={stopBackground}>
@@ -1041,6 +1043,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     </StopBackground.Provider>
     </ChatPaths.Provider>
     </ChatAgent.Provider>
+    </ChatMemoryOwner.Provider>
     </ChatSurfaceContext.Provider>
     </FoldedTurns.Provider>
     </InvestigationPrompt.Provider>

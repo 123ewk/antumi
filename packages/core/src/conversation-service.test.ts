@@ -1337,7 +1337,9 @@ describe('ConversationService', () => {
     expect(approval('ask-2')).toMatchObject({ resolution: 'denied' })
     const refusals = () => daemon.written(sessionId!).filter((frame) => JSON.stringify(frame).includes('已自动拒绝'))
     expect(refusals()).toHaveLength(1)
+    expect(service.isUnattended(id)).toBe(true)
     owned = false
+    expect(service.isUnattended(id)).toBe(false)
     ask('ask-3', 'gh issue view 26')
     await settle()
     expect(approval('ask-3')).toMatchObject({ resolution: null })
@@ -2588,6 +2590,17 @@ describe('ConversationService', () => {
       expect(JSON.stringify(daemon.written(service.get(fork.id).sessionId ?? ''))).not.toContain('移交文件')
     })
 
+    it('says which conversation a fork was made from before the fork\'s agent starts', async () => {
+      const told: { id: string; sourceId: string; spawns: number }[] = []
+      service = serve((event) => { if (event.type === 'forked') told.push({ id: event.id, sourceId: event.sourceId, spawns: daemon.spawns.length }) })
+      const source = await twoTurns()
+      const spawns = daemon.spawns.length
+      const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant' && item.text === 'echo: first')!
+      const fork = await service.fork(source.id, stageOf(source.id).id, reply.id)
+      expect(told).toEqual([{ id: fork.id, sourceId: source.id, spawns }])
+      expect(daemon.spawns.length).toBe(spawns + 1)
+    })
+
     it('refuses a turn still going, a message it cannot find, and a task\'s conversation', async () => {
       const source = await service.create('claude', [])
       const stage = stageOf(source.id)
@@ -2611,6 +2624,46 @@ describe('ConversationService', () => {
     await expect(service.create('kimi', [], false, { readOnly: true })).rejects.toMatchObject({ reason: 'agent-read-only-unsupported' })
     expect(service.list()).toEqual([])
     expect(daemon.spawns).toEqual([])
+  })
+
+  it('starts whoever runs as an agent without the CLI\'s own memory, and leaves it to the user\'s own conversations', async () => {
+    const memoryOff = (index: number) => {
+      const { args } = daemon.spawns[index]!
+      return args.includes('--settings') ? JSON.parse(args[args.indexOf('--settings') + 1] ?? '{}') : null
+    }
+    const off = { autoMemoryEnabled: false, env: { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } }
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Reviewer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    // The user's own: a plain conversation and a task's chat.
+    const plain = await service.create('claude', [root])
+    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    expect(memoryOff(0)).toBeNull()
+    expect(memoryOff(1)).toBeNull()
+    // A conversation with a saved agent, and one delegated to it.
+    await service.create('claude', [root], false, { profile })
+    await service.create('claude', [root], false, { profile, parentId: plain.id, callId: randomUUID(), readOnly: true })
+    // A squad member with no profile of its own.
+    await service.create('claude', [root], false, {}, null, randomUUID(), null, { runId: randomUUID(), readOnly: false })
+    // Someone asking from a chat platform.
+    service.setChannelTools({ mcp: () => ({ command: 'node', args: ['mcp.mjs'] }), tools: () => ['project_read'] })
+    await service.create('claude', [], undefined, { profile, channel: { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } })
+    expect(daemon.spawns).toHaveLength(6)
+    expect(daemon.clean.has(5)).toBe(true)
+    for (const index of [2, 3, 4, 5]) expect(memoryOff(index), String(index)).toEqual(off)
+    // Codex takes it as config overrides.
+    await codexOpens(service.create('codex', []))
+    expect(daemon.spawns[6]!.args.join(' ')).not.toContain('memories')
+    await codexOpens(service.create('codex', [], false, { profile: { ...profile, agent: 'codex' } }), 'thread-2')
+    expect(daemon.spawns[7]!.args).toEqual(expect.arrayContaining(['features.memories=false', 'memories.generate_memories=false', 'memories.use_memories=false']))
+    // A task's chat once the task is a squad's: its leader, planning and then leading, with no
+    // agent of its own and no run named on the conversation.
+    service.setSquadLeader((conversation) => conversation.taskId === task.id)
+    const planning = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: true, session: 'new' })
+    expect(planning).toMatchObject({ planOnly: true, profile: null })
+    expect(memoryOff(8)).toEqual(off)
+    const leading = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new', workspaceReadOnly: true })
+    expect(leading.squadRunId ?? null).toBeNull()
+    expect(memoryOff(9)).toEqual(off)
+    expect(daemon.spawns).toHaveLength(10)
   })
 
 })
