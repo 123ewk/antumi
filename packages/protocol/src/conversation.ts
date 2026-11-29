@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AgentProfile } from './agent-profile'
-import { ChatContextUse, ChatDecision, ChatTurnActivity } from './chat'
+import { ChatContextUse, ChatDecision, ChatTurnActivity, ChatTurnState } from './chat'
 import { ConversationRoute, ModelProviderId, ProviderRoute } from './model-provider'
 import { ConversationChannel } from './channel'
 import { TaskSource } from './source'
@@ -49,6 +49,14 @@ export const Conversation = z.object({
   // How the agent last stopped: code is null when it was stopped rather than exiting on its own.
   // null before any run has ended. Older cores leave it out.
   lastExit: z.object({ code: z.number().int().nullable(), at: z.number() }).nullable().optional(),
+  // Null until this core observes a live turn settle. Older cores omit it.
+  lastTurn: z.object({ stageId: z.string(), id: z.string(), state: ChatTurnState }).nullable().optional(),
+  delegationDelivery: z.object({
+    batchId: z.string().uuid(),
+    callIds: z.array(z.string()),
+    state: z.enum(['paused', 'uncertain']),
+    reason: z.string().nullable()
+  }).nullable().optional(),
   // Set while a chat-mode agent is running, to tell whether it works or waits on the user.
   // suggestion: what the agent predicts the user will type next, once a turn has ended, until the
   // next message; only when the user has them on. Older cores leave it out.
@@ -62,6 +70,7 @@ export const Conversation = z.object({
     request: ConversationRequest.nullable().optional(),
     // While the turn runs. Older cores leave it out.
     doing: ConversationDoing.nullable().optional(),
+    turnStartedAt: z.number().nullable().optional(),
     // Running only on what the agent left in the background, its turn over: the model and effort
     // change and a message starts a turn, as when idle. Older cores leave it out.
     betweenTurns: z.boolean().optional()

@@ -119,6 +119,13 @@ export const MESSAGES = {
   "TeamCalls.failed": {"zh": "未能完成", "en": "Failed"},
   "TeamCalls.cancelled": {"zh": "已取消", "en": "Cancelled"},
   "TeamCalls.none": {"zh": "还没有团队调用", "en": "No team calls yet"},
+  "DelegationDelivery.paused": {"zh": "结果回传已暂停", "en": "Result delivery paused"},
+  "DelegationDelivery.uncertain": {"zh": "结果是否送达仍待确认，已暂停回传", "en": "Result delivery paused pending confirmation"},
+  "DelegationDelivery.retry": {"zh": "重试回传", "en": "Retry delivery"},
+  "DelegationDelivery.failed": {"zh": "主会话未能接收结果", "en": "Result could not be sent to the parent conversation"},
+  "DelegationDelivery.markHandled": {"zh": "标记已处理", "en": "Mark handled"},
+  "DelegationDelivery.markHandledConfirm": {"zh": "将这批结果标记为已处理？结果仍可从委派卡片查看，后续结果会继续回传。", "en": "Mark these results as handled? They’ll stay on the delegation cards, and later results will resume delivery."},
+  "DelegationDelivery.stateChanged": {"zh": "回传状态已变化，请查看卡片上的最新状态。", "en": "Delivery status changed. Check the latest status on the card."},
 
   "ChatDelivery.sending": { zh: "发送中…", en: "Sending…" },
   "ChatDelivery.failedSummary": { zh: "发送失败", en: "Send failed" },

@@ -1,6 +1,6 @@
 import { stripAnsi } from './ansi-text'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
+import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
@@ -72,6 +72,9 @@ type Live = ChatStage & {
   exitedEarly: { code: number } | null
   stderr: string
   activity: ChatTurnActivity
+  turnStartedAt: number | null
+  lastTurn: NonNullable<Conversation['lastTurn']> | null
+  settledTurns: Set<string>
   suggestion: string | null
   // The open requests while the turn awaits them, by id, as last told to the sink.
   requests: string
@@ -195,6 +198,9 @@ export class ChatHost {
       exitedEarly: null,
       stderr: '',
       activity: driver.activity(),
+      turnStartedAt: null,
+      lastTurn: null,
+      settledTurns: new Set(driver.items.list().filter((item) => item.kind === 'turn').map((item) => item.id)),
       suggestion: driver.suggestion?.() ?? null,
       requests: '',
       doing: '',
@@ -293,6 +299,14 @@ export class ChatHost {
     return this.liveOf(conversationId)?.driver.activity() ?? null
   }
 
+  lastTurn(conversationId: string): Conversation['lastTurn'] {
+    return this.liveOf(conversationId)?.lastTurn ?? null
+  }
+
+  turnStartedAt(conversationId: string): number | null {
+    return this.liveOf(conversationId)?.turnStartedAt ?? null
+  }
+
   doing(conversationId: string): ConversationDoing | null {
     const live = this.liveOf(conversationId)
     return live?.driver.activity() === 'running' ? doingOf(live.driver) : null
@@ -370,7 +384,11 @@ export class ChatHost {
   }
 
   submitted(stage: ChatStage, ref: string): boolean {
-    return this.driverOf(stage).items.delivery(ref) === 'submitted'
+    return this.deliveryReceipt(stage, ref) === 'submitted'
+  }
+
+  deliveryReceipt(stage: ChatStage, ref: string): ReturnType<typeof chatDeliveryStatus> {
+    return this.driverOf(stage).items.delivery(ref) ?? null
   }
 
   private driverOf(stage: ChatStage): ChatDriver {
@@ -838,6 +856,16 @@ export class ChatHost {
 
   private flush(live: Live): void {
     const changed = live.driver.items.drain()
+    const previousTurn = live.lastTurn
+    for (const item of changed.items) {
+      if (item.kind !== 'turn' || live.settledTurns.has(item.id)) continue
+      live.settledTurns.add(item.id)
+      live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state }
+    }
+    const ref = live.driver.activeTurnRef?.()
+    const turnStartedAt = ref ? live.driver.items.get(`u:${ref}`)?.at ?? null : null
+    const turnStartChanged = live.turnStartedAt !== turnStartedAt
+    live.turnStartedAt = turnStartedAt
     const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
     const diagnostic = live.driver.items.drain()
@@ -861,7 +889,7 @@ export class ChatHost {
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''
     const between = betweenTurns(live.driver)
     const steering = this.steerState(live)
-    if (activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering) {
+    if (activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering || turnStartChanged || previousTurn !== live.lastTurn) {
       live.steering = steering
       live.activity = activity
       live.suggestion = suggestion

@@ -26,7 +26,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { channelPlatform, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { channelPlatform, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -254,7 +254,9 @@ const conversations = new ConversationService(
       routines.observe(event.conversationId, event.items)
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
-      if (event.items.some((item) => item.kind === 'turn')) { profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick() }
+      const ended = event.items.some((item) => item.kind === 'turn')
+      if (ended) { profiles.tick(); squadCalls?.tick() }
+      if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && agentResultCallIds(item).length > 0)) delegationDelivery?.tick()
       notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)))
     } else if (event.type === 'importedItems') {
       // Historical turns update open views without counting as new work or triggering automation.
@@ -775,9 +777,11 @@ squadCalls = new SquadCallService(new SquadCallStore(paths.database), service, s
 const teamCalls = squadCalls
 service.setWorkspaceStarts((id) => teamCalls.starts(id))
 squads.registerRunPolicy({ snapshot: (id) => teamCalls.snapshot(id), brief: (id) => teamCalls.brief(id), beforeStart: (id) => teamCalls.beforeStart(id), beforeFinish: (run) => teamCalls.beforeFinish(run), memberAllowed: (member) => teamCalls.memberAllowed(member) })
-delegationDelivery = new DelegationDeliveryService(paths.database, conversations)
-delegationDelivery.register(profiles.deliverySource())
-delegationDelivery.register(teamCalls.deliverySource())
+const delivery = new DelegationDeliveryService(paths.database, conversations, (id) => conversations.refreshDelegation(id))
+delivery.register(profiles.deliverySource())
+delivery.register(teamCalls.deliverySource())
+conversations.setDelegationDelivery(delivery)
+delegationDelivery = delivery
 
 const terminalCommands = new TerminalCommandStore(paths.database, (commands) => server?.broadcast('terminalCommands.changed', { commands }))
 const bookmarks = new BookmarkStore(paths.database, (list) => server?.broadcast('bookmarks.changed', { bookmarks: list }))

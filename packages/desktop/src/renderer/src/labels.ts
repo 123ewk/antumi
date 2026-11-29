@@ -178,6 +178,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'run-in-progress': t('labels.taskIsStartingPleaseWait'),
   'task-not-found': t('labels.taskNotFound'),
   'session-not-found': t('ChatDelivery.agentGone'),
+  'delegation-delivery-state-changed': t('DelegationDelivery.stateChanged'),
   'chat-process-running': t('ChatDelivery.alreadyRunning'),
   'conversation-not-found': t('labels.conversationNotFound'),
   'conversation-running': t('labels.thisConversationSAgentIsStartingTryAgain'),

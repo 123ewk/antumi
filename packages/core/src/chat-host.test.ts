@@ -155,6 +155,21 @@ describe('ChatHost', () => {
     await restarted.open(STAGE, sessionId, first.offsets.at(-1) ?? 0, false)
     expect(restarted.activity(STAGE.conversationId)).toBe('idle')
     expect(second.activity()).toBe(1)
+    expect(restarted.lastTurn(STAGE.conversationId)).toBeNull()
+  })
+
+  it('reports a live turn start and completion separately from the session', async () => {
+    const { host, sessionId } = await started()
+    const reply = daemon.reply
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'hello', [], false, false, 'live')
+    const item = host.items(STAGE).find((item) => item.kind === 'user' && item.id === 'u:live')
+    expect(item?.at).toBeDefined()
+    expect(host.turnStartedAt(STAGE.conversationId)).toBe(item?.at)
+    expect(host.lastTurn(STAGE.conversationId)).toBeNull()
+    reply(sessionId, 'hello')
+    expect(host.turnStartedAt(STAGE.conversationId)).toBeNull()
+    expect(host.lastTurn(STAGE.conversationId)).toMatchObject({ stageId: STAGE.stageId, state: 'completed' })
   })
 
   it('tells of the oldest open request, and tells again when one of several is answered', async () => {

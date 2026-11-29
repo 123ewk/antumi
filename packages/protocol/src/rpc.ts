@@ -585,6 +585,10 @@ export const rpcMethods = {
     params: ConversationRef.extend({ stageId: z.string().uuid(), itemId: z.string().min(1).max(300) }),
     result: Ok
   },
+  'conversations.resolveDelegationDelivery': {
+    params: ConversationRef.extend({ batchId: z.string().uuid(), action: z.enum(['retry', 'markHandled']) }),
+    result: Ok
+  },
   // Switches one of the stage's options to a value its state item offers. The
   // conversation remembers it for its next start.
   'conversations.setOption': { params: ConversationRef.extend({ option: ChatOption, value: z.string().trim().min(1).max(200) }), result: Ok },

@@ -154,6 +154,16 @@ export class ConversationService {
   setImportHooks(hooks: NonNullable<ConversationService['importHooks']>): void { this.importHooks = hooks }
   private delegationStatus: ((id: string) => Conversation['delegation']) | null = null
   setDelegationStatus(status: (id: string) => Conversation['delegation']): void { this.delegationStatus = status }
+  private delegationDelivery: {
+    status(id: string): Conversation['delegationDelivery']
+    resolve(id: string, batchId: string, action: 'retry' | 'markHandled'): Promise<void>
+  } | null = null
+  setDelegationDelivery(delivery: NonNullable<ConversationService['delegationDelivery']>): void { this.delegationDelivery = delivery }
+  async resolveDelegationDelivery(id: string, batchId: string, action: 'retry' | 'markHandled'): Promise<void> {
+    this.writable(id)
+    if (!this.delegationDelivery) throw new Rejection('delegation-delivery-unavailable')
+    await this.delegationDelivery.resolve(id, batchId, action)
+  }
   refreshDelegation(id: string): void { const conversation = this.store.get(id); if (conversation) this.changed(conversation) }
   private delegationAvailable: ((id: string) => boolean) | null = null
   setDelegationAvailable(available: (id: string) => boolean): void { this.delegationAvailable = available }
@@ -2128,6 +2138,15 @@ export class ConversationService {
     return this.checkSentRef(id, ref, since, false)
   }
 
+  delegationReceipt(id: string, ref: string): ReturnType<typeof chatDeliveryStatus> {
+    const conversation = this.get(id)
+    for (const stage of this.store.stages(id).reverse()) {
+      const receipt = this.chats.deliveryReceipt(this.chatStage(conversation, stage), ref)
+      if (receipt !== null) return receipt
+    }
+    return null
+  }
+
   private checkSentRef(id: string, ref: string, since: number, checkUncertain: boolean): boolean {
     const conversation = this.get(id)
     for (const stage of this.store.stages(id)) {
@@ -2850,7 +2869,20 @@ export class ConversationService {
     const route = providerId === null ? null : conversationRoute(providerId, this.routeFor(conversation, conversation.agent), this.providers?.get(providerId)?.name ?? this.store.latestStage(conversation.id, conversation.agent)?.route?.name ?? null)
     const preparing = this.preparingOf(conversation)
     const providerChangePending = Boolean(chosen.providerExplicit && (this.store.latestStage(conversation.id, conversation.agent)?.route?.providerId ?? null) !== providerId)
-    return { ...conversation, providerChangePending, ...(this.delegationStatus ? { delegation: this.delegationStatus(conversation.id) } : {}), ...(preparing ? { preparing } : {}), starting: this.launching.has(conversation.id) || this.providerSwitches.has(conversation.id), chat: turn ? { turn, ...(suggestion ? { suggestion } : {}), ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {}) } : null, chatOptions, route }
+    return {
+      ...conversation, providerChangePending,
+      ...(this.delegationStatus ? { delegation: this.delegationStatus(conversation.id) } : {}),
+      ...(this.delegationDelivery ? { delegationDelivery: this.delegationDelivery.status(conversation.id) } : {}),
+      ...(preparing ? { preparing } : {}),
+      starting: this.launching.has(conversation.id) || this.providerSwitches.has(conversation.id),
+      lastTurn: this.chats.lastTurn(conversation.id),
+      chat: turn ? {
+        turn, ...(turn !== 'idle' ? { turnStartedAt: this.chats.turnStartedAt(conversation.id) } : {}),
+        ...(suggestion ? { suggestion } : {}),
+        ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {})
+      } : null,
+      chatOptions, route
+    }
   }
 
   private changed(value: Conversation): Conversation {

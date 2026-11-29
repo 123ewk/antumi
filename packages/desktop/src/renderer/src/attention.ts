@@ -12,7 +12,7 @@ export type AttentionTarget = ActionableTarget | { kind: 'routines' } | { kind: 
 export const targetKey = (target: AttentionTarget): string =>
   target.kind === 'routines' ? 'routines' : target.kind === 'usage' ? `usage:${target.agent}` : target.kind === 'inbox' ? `inbox:${target.key}` : target.kind === 'pullRequest' ? `pullRequest:${target.taskId}` : `${target.kind}:${target.id}`
 
-export type Notice = { title: string; body: string; target: AttentionTarget }
+export type Notice = { title: string; body: string; target: AttentionTarget; turnKey?: string }
 
 export type Snapshot = {
   tasks: Readonly<Record<string, Task>>
@@ -186,8 +186,6 @@ export function noticesBetween(prev: Snapshot, next: Snapshot, tellWaiting = tru
       const before = prev.conversations[conversation.id]
       const alert = conversationAlert(before, conversation, (taskId) => Boolean(next.tasks[taskId]?.squadId))
       if (!alert) continue
-      // An idle caller can stop looking busy just because its delegation settled.
-      if (alert === 'finished' && before?.chat?.turn !== 'running' && before?.chat?.turn !== 'awaiting') continue
       const { title: rawTitle, target } = named(conversation, next.tasks, next.squadRuns)
       const title = plainTeamMentions(rawTitle)
       if (alert === 'crashed') {
@@ -200,7 +198,11 @@ export function noticesBetween(prev: Snapshot, next: Snapshot, tellWaiting = tru
           ? { title: run.squad.name, body: t('attention.teamMemberNeedsYourApprovalOrAnswer'), target: memberRun ? { kind: 'conversation', id: conversation.id } : target }
           : { title, body: t('attention.agentNeedsYourApprovalOrAnswer'), target })
       } else if (tellFinished) {
-        notices.push({ title, body: alert === 'finishedAsking' ? t('attention.agentFinishedThisTurnAndHasAQuestion') : t('attention.agentFinishedThisTurn'), target })
+        const turn = conversation.lastTurn
+        notices.push({
+          title, body: alert === 'finishedAsking' ? t('attention.agentFinishedThisTurnAndHasAQuestion') : t('attention.agentFinishedThisTurn'), target,
+          ...(turn ? { turnKey: `${conversation.id}:${turn.stageId}:${turn.id}` } : {})
+        })
       }
     }
   }

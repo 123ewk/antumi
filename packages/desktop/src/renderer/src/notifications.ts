@@ -18,6 +18,7 @@ import { activeInboxes } from './source-inboxes'
 export function startNotifications(): void {
   startRequestPopup()
   if (!canNotify()) return
+  const toldTurns = new Set<string>()
   let prev = useCore.getState()
   let badge = -1
   useCore.subscribe((next) => {
@@ -30,7 +31,14 @@ export function startNotifications(): void {
     }
     const away = usePreferences.getState().notifications && !document.hasFocus()
     if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks) && away) {
-      noticesBetween(prev, next, !popupOn(), !islandUp()).forEach(notify)
+      for (const notice of noticesBetween(prev, next, !popupOn(), !islandUp())) {
+        if (notice.turnKey) {
+          if (toldTurns.has(notice.turnKey)) continue
+          toldTurns.add(notice.turnKey)
+          if (toldTurns.size > 500) toldTurns.delete(toldTurns.values().next().value!)
+        }
+        notify(notice)
+      }
     }
     if (next.schedules !== prev.schedules && away) {
       scheduleNoticesBetween(prev.schedules, next.schedules).forEach(notify)
