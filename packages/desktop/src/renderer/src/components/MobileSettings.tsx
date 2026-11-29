@@ -157,9 +157,14 @@ function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onSt
       </SettingsGroup>
       <SettingsGroup title={t('MobileSettings.download')} icon={<DownloadIcon />}>
         <SettingsRow
-          label={t('MobileSettings.app')}
+          label={t('MobileSettings.android')}
           description={t('MobileSettings.downloadDescription')}
-          control={() => <a className="button" href={`${PROJECT_GITHUB_URL}/releases`} target="_blank" rel="noreferrer">{t('MobileSettings.openReleases')}</a>}
+          control={() => <a className="button" href={`${PROJECT_GITHUB_URL}/releases?q=mobile-v&expanded=true`} target="_blank" rel="noreferrer">{t('MobileSettings.openReleases')}</a>}
+        />
+        <SettingsRow
+          label={t('MobileSettings.harmony')}
+          description={t('MobileSettings.harmonyDescription')}
+          control={() => <a className="button" href={`${PROJECT_GITHUB_URL}/releases?q=harmony-v&expanded=true`} target="_blank" rel="noreferrer">{t('MobileSettings.openReleases')}</a>}
         />
       </SettingsGroup>
     </>
