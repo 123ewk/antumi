@@ -25,7 +25,8 @@ export function agentLabel(kind: AgentKind): string {
 export const MEMORY_ORIGIN_LABEL: Record<MemoryOrigin, string> = localized(() => ({
   agent: t('labels.memoryOriginAgent'),
   user: t('labels.memoryOriginUser'),
-  caller: t('labels.memoryOriginCaller')
+  caller: t('labels.memoryOriginCaller'),
+  review: t('labels.memoryOriginReview')
 }))
 
 const SOURCE_FAILURE_TEXT: Record<SourceFailure, string> = localized(() => ({

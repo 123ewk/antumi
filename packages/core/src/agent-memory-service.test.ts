@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentProfile, MAX_EVERYWHERE_MEMORY_CHARS, MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, MAX_PROJECT_MEMORY_CHARS, type TaskSource } from '@antumi/protocol'
+import { AgentProfile, MAX_EVERYWHERE_MEMORY_CHARS, MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, MAX_PROJECT_MEMORY_CHARS, MAX_REVIEW_PENDING, type TaskSource } from '@antumi/protocol'
 import { AgentMemoryService, type MemoryDeps } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentProfileService } from './agent-profile-service'
@@ -118,11 +118,11 @@ describe('a saved agent\'s memory', () => {
     it('gives none while the user has it off, keeping what was kept, and still gives an archived agent its own', async () => {
       const id = asReviewer()
       await memories.remember(id, { text: '先跑测试' })
-      memories.configure(reviewer.id, false)
+      memories.configure(reviewer.id, { enabled: false })
       expect(await memories.of(id)).toBeNull()
       await expect(memories.remember(id, { text: '用 pnpm' })).rejects.toMatchObject({ reason: 'memory-unavailable' })
       expect(memories.list(reviewer.id)).toMatchObject({ enabled: false, memories: [{ text: '先跑测试' }] })
-      memories.configure(reviewer.id, true)
+      memories.configure(reviewer.id, { enabled: true })
       profiles.archive(reviewer.id, true)
       expect(await memories.of(id)).toMatchObject({ profileId: reviewer.id })
       expect(memories.inUse({ profileId: reviewer.id, project }).map((each) => each.text)).toEqual(['先跑测试'])
@@ -897,7 +897,7 @@ describe('a saved agent\'s memory', () => {
       memories.readOutside(browsing)
       expect((await memories.note(browsing, reviewer.id, { text: '看过网页后留的' })).memory.status).toBe('pending')
       expect((await memories.note(open({ investigation: { source: ISSUE, title: 'Sort order' } }), reviewer.id, { text: '排查 issue 时留的' })).memory.status).toBe('pending')
-      memories.configure(reviewer.id, false)
+      memories.configure(reviewer.id, { enabled: false })
       await expect(memories.note(open(), reviewer.id, { text: '关着' })).rejects.toMatchObject({ reason: 'memory-off' })
     })
   })
@@ -931,13 +931,112 @@ describe('a saved agent\'s memory', () => {
       expect(() => memories.remove(first.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
       expect(() => memories.accept(first.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))
       memories.clear(reviewer.id)
-      expect(memories.list(reviewer.id)).toEqual({ memories: [], enabled: true })
+      expect(memories.list(reviewer.id)).toEqual({ memories: [], enabled: true, review: true })
       expect(changed).toEqual([reviewer.id, reviewer.id])
       const unknown = randomUUID()
       expect(() => memories.list(unknown)).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
       expect(() => memories.clear(unknown)).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
-      expect(() => memories.configure(unknown, false)).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      expect(() => memories.configure(unknown, { enabled: false })).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
       await expect(memories.save(unknown, 'x', null)).rejects.toMatchObject({ reason: 'profile-not-found' })
+    })
+  })
+  describe('what the review proposes', () => {
+    const said = ['以后都要连真库跑测试，不要用 mock 数据库', '提交信息写英文']
+    const add = (text: string, quote: string, scope: 'project' | 'everywhere' = 'project') => ({ op: 'add' as const, text, scope, quote })
+
+    it('keeps a proposal that quotes the user, waiting, with their words and where they said it', async () => {
+      const id = asReviewer()
+      const basis = await memories.reviewBasis(reviewer.id, id)
+      expect(basis).toMatchObject({ profileId: reviewer.id, name: 'Reviewer', project, epoch: 0, entries: [], dismissed: [], room: MAX_REVIEW_PENDING })
+      changed = []
+      const kept = memories.proposed(basis!, { conversationId: id }, said, [add('测试连真实数据库，不用 mock', '以后都要连真库跑'), add('提交信息用英文', '提交信息写英文', 'everywhere')])
+      expect(kept.map((each) => [each.text, each.project, each.origin, each.status, each.quote, each.source])).toEqual([
+        ['测试连真实数据库，不用 mock', project, 'review', 'pending', '以后都要连真库跑', { conversationId: id }],
+        ['提交信息用英文', null, 'review', 'pending', '提交信息写英文', { conversationId: id }]
+      ])
+      expect(changed).toEqual([reviewer.id, reviewer.id])
+    })
+
+    it('drops what quotes nothing the user said, quotes too little, or is no entry', async () => {
+      const basis = await memories.reviewBasis(reviewer.id, asReviewer())
+      const kept = memories.proposed(basis!, { conversationId: randomUUID() }, said, [
+        add('测试用真库', '我说过要用真库'), add('测试用真库', '真库'), add('   ', '提交信息写英文'), add('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789', '提交信息写英文')
+      ])
+      expect(kept).toEqual([])
+      expect(texts()).toEqual([])
+    })
+
+    it('matches a quote across the user\'s line breaks and spacing', async () => {
+      const basis = await memories.reviewBasis(reviewer.id, asReviewer())
+      const kept = memories.proposed(basis!, { conversationId: randomUUID() }, ['以后\n都要   连真库跑'], [add('测试用真库', '以后 都要 连真库跑')])
+      expect(kept.map((each) => each.quote)).toEqual(['以后 都要 连真库跑'])
+    })
+
+    it('files a project proposal everywhere where the conversation has no project', async () => {
+      const basis = await memories.reviewBasis(reviewer.id, asReviewer({ projects: [] }))
+      expect(basis?.project).toBeNull()
+      expect(memories.proposed(basis!, { conversationId: randomUUID() }, said, [add('提交信息用英文', '提交信息写英文')])[0]?.project).toBeNull()
+    })
+
+    it('rewrites an entry in use only once the user accepts it, and never the user\'s own or one changed since', async () => {
+      const id = asReviewer()
+      const agents = (await memories.remember(id, { text: '测试用 mock 数据库' })).memory
+      const users = await memories.save(reviewer.id, '提交信息用中文', null)
+      const later = (await memories.remember(id, { text: '先跑 lint' })).memory
+      const basis = await memories.reviewBasis(reviewer.id, id)
+      store.update(later.id, { text: '先跑 lint 再跑测试' })
+      const kept = memories.proposed(basis!, { conversationId: id }, said, [
+        { op: 'update', id: agents.id, text: '测试连真实数据库，不用 mock', quote: '不要用 mock 数据库' },
+        { op: 'update', id: users.id, text: '提交信息用英文', quote: '提交信息写英文' },
+        { op: 'update', id: later.id, text: '不跑 lint', quote: '提交信息写英文' }
+      ])
+      expect(kept).toEqual([expect.objectContaining({ text: '测试连真实数据库，不用 mock', status: 'pending', replaces: agents.id, project })])
+      expect(texts()).toEqual(['active:测试用 mock 数据库', 'active:提交信息用中文', 'active:先跑 lint 再跑测试', 'pending:测试连真实数据库，不用 mock'])
+      memories.accept(kept[0]!.id)
+      expect(texts()).toEqual(['active:提交信息用中文', 'active:先跑 lint 再跑测试', 'active:测试连真实数据库，不用 mock'])
+    })
+
+    it('does not propose again what the user deleted, and tells the next review of it', async () => {
+      const id = asReviewer()
+      const first = memories.proposed((await memories.reviewBasis(reviewer.id, id))!, { conversationId: id }, said, [add('提交信息用英文', '提交信息写英文')])
+      memories.remove(first[0]!.id)
+      const basis = await memories.reviewBasis(reviewer.id, id)
+      expect(basis?.dismissed).toEqual(['提交信息用英文'])
+      expect(memories.proposed(basis!, { conversationId: id }, said, [add('提交信息用英文', '提交信息写英文')])).toEqual([])
+      // Deleting an entry in use is no verdict on a proposal.
+      const kept = await memories.save(reviewer.id, '回复用中文', null)
+      memories.remove(kept.id)
+      expect((await memories.reviewBasis(reviewer.id, id))?.dismissed).toEqual(['提交信息用英文'])
+    })
+
+    it('proposes no more than may wait, and nothing once as many wait', async () => {
+      const id = asReviewer()
+      const many = Array.from({ length: MAX_REVIEW_PENDING + 2 }, (_, index) => add(`规则 ${index} 号`, '提交信息写英文'))
+      expect(memories.proposed((await memories.reviewBasis(reviewer.id, id))!, { conversationId: id }, said, many)).toHaveLength(MAX_REVIEW_PENDING)
+      expect(await memories.reviewBasis(reviewer.id, id)).toBeNull()
+    })
+
+    it('keeps nothing once the user cleared the memory or turned it or the review off, and reads none then', async () => {
+      const id = asReviewer()
+      for (const turnOff of [() => memories.clear(reviewer.id), () => memories.configure(reviewer.id, { review: false }), () => memories.configure(reviewer.id, { enabled: false })]) {
+        memories.configure(reviewer.id, { enabled: true, review: true })
+        const basis = await memories.reviewBasis(reviewer.id, id)
+        turnOff()
+        expect(memories.proposed(basis!, { conversationId: id }, said, [add('提交信息用英文', '提交信息写英文')])).toEqual([])
+      }
+      expect(await memories.reviewBasis(reviewer.id, id)).toBeNull()
+      expect(memories.list(reviewer.id)).toMatchObject({ enabled: false, review: true })
+      memories.configure(reviewer.id, { enabled: true, review: false })
+      expect(await memories.reviewBasis(reviewer.id, id)).toBeNull()
+      expect(memories.list(reviewer.id)).toMatchObject({ enabled: true, review: false })
+    })
+
+    it('loses the quote once the user rewrites the entry', async () => {
+      const id = asReviewer()
+      const [proposal] = memories.proposed((await memories.reviewBasis(reviewer.id, id))!, { conversationId: id }, said, [add('提交信息用英文', '提交信息写英文')])
+      const edited = await memories.save(reviewer.id, '提交信息用英文，主语小写', null, proposal!.id)
+      expect(edited).toMatchObject({ origin: 'user', status: 'active' })
+      expect(edited.quote).toBeUndefined()
     })
   })
 })

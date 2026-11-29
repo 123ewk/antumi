@@ -14,8 +14,12 @@ export const MAX_PROJECT_MEMORY_CHARS = 3_000
 // Entries of one agent waiting for the user to accept them.
 export const MAX_PENDING_MEMORIES = 20
 
-// Who wrote it: the agent itself, the user, or another agent that calls it leaving it a note.
-export const MEMORY_ORIGINS = ['agent', 'user', 'caller'] as const
+// Entries of one agent the review proposed and the user has not yet accepted or deleted.
+export const MAX_REVIEW_PENDING = 5
+
+// Who wrote it: the agent itself, the user, another agent that calls it leaving it a note, or the
+// review drawing it from what the user said (feature agent-memory-review).
+export const MEMORY_ORIGINS = ['agent', 'user', 'caller', 'review'] as const
 export const MemoryOrigin = z.enum(MEMORY_ORIGINS)
 export type MemoryOrigin = z.infer<typeof MemoryOrigin>
 
@@ -58,6 +62,8 @@ export const AgentMemory = z.object({
   // (agentMemories.accept), it does, and that entry goes in the same step. Put to use any other
   // way, it replaces nothing. Absent on every other entry, and from an older core.
   replaces: z.string().optional(),
+  // The user's own words a review entry was drawn from, as they said them. Absent on every other.
+  quote: z.string().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

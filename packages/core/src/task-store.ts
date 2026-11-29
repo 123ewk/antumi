@@ -548,7 +548,15 @@ export const MIGRATIONS = [
      ), reached.at
      FROM reached JOIN conversations c ON c.id = reached.id
    )
-   SELECT id, MIN(at) FROM reached WHERE id IN (SELECT id FROM conversations) GROUP BY id;`
+   SELECT id, MIN(at) FROM reached WHERE id IN (SELECT id FROM conversations) GROUP BY id;`,
+  // The memory review: the user's words a proposed entry was drawn from, whether it runs for an
+  // agent (on unless turned off), and what the user deleted of what it proposed, so it is not
+  // proposed again.
+  `ALTER TABLE agent_memories ADD COLUMN quote TEXT;
+   ALTER TABLE agent_memory_settings ADD COLUMN review INTEGER NOT NULL DEFAULT 1;
+   CREATE TABLE agent_memory_dismissed (
+     profile_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (profile_id, text)
+   );`
 ]
 
 

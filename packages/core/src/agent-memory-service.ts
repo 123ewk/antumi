@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, isHelper, memoryCapacity, memoryUse, type AgentMemory, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
 import type { AgentMemoryNote, AgentMemoryStore, MemoryFields } from './agent-memory-store'
 import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
@@ -38,6 +38,19 @@ export type MemoryDeps = {
 // given nor written, and project is null.
 type Place = Pick<ConversationMemory, 'project' | 'defaultScope'> & { unreadable: string | null }
 type Entry = Omit<MemoryFields, 'profileId'>
+
+// What a review of an agent's memory is shown and goes by (AgentMemoryReviews): the entries that
+// apply where the user spoke, with when each was last changed, what the user deleted of earlier
+// proposals, and how many more it may propose. Read before the model is asked, held against what
+// is kept when its answer comes back.
+export type ReviewBasis = { profileId: string; name: string; project: string | null; epoch: number; entries: AgentMemory[]; dismissed: string[]; room: number }
+// What the review's model proposes: a new entry, or one in use rewritten. quote: the user's words
+// it is drawn from.
+export type ReviewProposal = { op: 'add'; text: string; scope: MemoryScope; quote: string } | { op: 'update'; id: string; text: string; quote: string }
+
+// Shortest a quote may be and still say which words it is.
+const MIN_QUOTE_CHARS = 4
+const flat = (text: string) => text.replace(/\s+/g, ' ').trim()
 
 // What takes no room on the line a reader is shown and can still say something to a model, told
 // by what Unicode says of a character and not by a list of them. \p{C}: all that is no character
@@ -135,9 +148,10 @@ export class AgentMemoryService {
 
   // ---- as the user reads and edits it
 
-  list(profileId: string): { memories: AgentMemory[]; enabled: boolean } {
+  list(profileId: string): { memories: AgentMemory[]; enabled: boolean; review: boolean } {
     this.profile(profileId)
-    return { memories: this.store.list(profileId), enabled: this.store.settings(profileId).enabled }
+    const { enabled, review } = this.store.settings(profileId)
+    return { memories: this.store.list(profileId), enabled, review }
   }
 
   // The user's own entry, in use at once: a new one, or the one named rewritten, which keeps where
@@ -148,12 +162,14 @@ export class AgentMemoryService {
     const scope = project === null ? null : await this.projectKey(project)
     const existing = id === undefined ? null : this.store.get(id)
     if (existing && existing.profileId !== profileId) throw new Rejection('memory-not-found', '这条记忆已经不在了')
-    return this.write(profileId, { text: clean, project: scope, origin: 'user', status: 'active', source: existing?.source ?? null }, existing).memory
+    return this.write(profileId, { text: clean, project: scope, origin: 'user', status: 'active', source: existing?.source ?? null, quote: null }, existing).memory
   }
 
+  // A proposal of the review the user deletes is one it does not make again.
   remove(id: string): void {
     const memory = this.store.get(id)
     this.store.remove(id)
+    if (memory.origin === 'review' && memory.status === 'pending') this.store.dismiss(memory.profileId, memory.text)
     this.deps.changed(memory.profileId)
   }
 
@@ -178,11 +194,68 @@ export class AgentMemoryService {
     this.deps.changed(profileId)
   }
 
-  // Off keeps the entries; its conversations start without them and cannot write.
-  configure(profileId: string, enabled: boolean): void {
+  // Off keeps the entries; its conversations start without them and cannot write. review: whether
+  // the review proposes entries for it.
+  configure(profileId: string, settings: { enabled?: boolean; review?: boolean }): void {
     this.profile(profileId)
-    this.store.setEnabled(profileId, enabled)
+    if (settings.enabled !== undefined) this.store.setEnabled(profileId, settings.enabled)
+    if (settings.review !== undefined) this.store.setReview(profileId, settings.review)
     this.deps.changed(profileId)
+  }
+
+  // ---- as the review proposes entries from what the user said
+
+  // What a review of the agent's memory goes by, for entries that apply where the conversation
+  // works; null where it does not run: the agent is gone, its memory or its review is off, or as
+  // many of its proposals already wait as may.
+  async reviewBasis(profileId: string, conversationId: string): Promise<ReviewBasis | null> {
+    const profile = this.deps.profiles.saved(profileId)
+    const settings = this.store.settings(profileId)
+    if (!profile || !settings.enabled || !settings.review) return null
+    const all = this.store.list(profileId)
+    const room = MAX_REVIEW_PENDING - all.filter((each) => each.origin === 'review' && each.status === 'pending').length
+    if (room <= 0) return null
+    const place = await this.place(this.deps.chats.get(conversationId))
+    const entries = all.filter((each) => each.project === null || each.project === place.project)
+    return { profileId, name: profile.name, project: place.project, epoch: settings.epoch, entries, dismissed: this.store.dismissed(profileId), room }
+  }
+
+  // What the review's model proposed, kept where it holds up, each waiting for the user. It holds
+  // up when it quotes words the user said (said), is not what the user deleted before, and, for a
+  // rewrite, names an entry in use the user did not write and nobody changed since the basis was
+  // read. Nothing is kept once the user cleared the memory or turned it or the review off.
+  proposed(basis: ReviewBasis, source: AgentMemorySource, said: readonly string[], proposals: readonly ReviewProposal[]): AgentMemory[] {
+    const settings = this.store.settings(basis.profileId)
+    if (!this.deps.profiles.saved(basis.profileId) || !settings.enabled || !settings.review || settings.epoch !== basis.epoch) return []
+    const heard = said.map(flat)
+    const dismissed = new Set(this.store.dismissed(basis.profileId))
+    const kept: AgentMemory[] = []
+    for (const proposal of proposals) {
+      if (kept.length >= basis.room) break
+      const quote = oneLine(proposal.quote)
+      if (quote.length < MIN_QUOTE_CHARS || !heard.some((each) => each.includes(flat(quote)))) continue
+      let text: string
+      try { text = this.clean(proposal.text) } catch { continue }
+      if (dismissed.has(text)) continue
+      const entry = { text, origin: 'review' as const, status: 'pending' as const, source, quote: quote.slice(0, MAX_MEMORY_CHARS) }
+      let replacing: AgentMemory | null = null
+      let project = proposal.op === 'add' && proposal.scope === 'project' ? basis.project : null
+      if (proposal.op === 'update') {
+        const read = basis.entries.find((each) => each.id === proposal.id)
+        const now = this.store.find(proposal.id)
+        if (!read || !now || now.profileId !== basis.profileId || now.status !== 'active' || now.origin === 'user' || now.updatedAt !== read.updatedAt) continue
+        replacing = now
+        project = now.project
+      }
+      try {
+        const written = this.write(basis.profileId, { ...entry, project }, replacing)
+        if (written.outcome !== 'folded') kept.push(written.memory)
+      } catch (error) {
+        if (error instanceof Rejection && error.reason === 'memory-pending-full') break
+        if (!(error instanceof Rejection)) throw error
+      }
+    }
+    return kept
   }
 
   // ---- as an agent writes it, for the conversation it runs in
@@ -402,7 +475,7 @@ export class AgentMemoryService {
       // The same words already wait. They wait to replace what this write names only where the same
       // conversation left them: no other says what another's entry removes.
       const linked = held !== null && twin.status === 'pending' && twin.replaces !== held.id && twin.source !== null && twin.source.conversationId === entry.source?.conversationId
-      const memory = promoted ? this.store.update(twin.id, { status: 'active', origin: entry.origin, source: entry.source, replaces: null })
+      const memory = promoted ? this.store.update(twin.id, { status: 'active', origin: entry.origin, source: entry.source, replaces: null, quote: entry.quote ?? null })
         : linked ? this.store.update(twin.id, { replaces: held.id }) : twin
       if (promoted || linked || target) this.deps.changed(profileId)
       return { memory, outcome: 'folded' }
@@ -411,7 +484,7 @@ export class AgentMemoryService {
     else if (all.filter((each) => each.status === 'pending' && each.id !== target?.id).length >= MAX_PENDING_MEMORIES) {
       throw new Rejection('memory-pending-full', `已有 ${MAX_PENDING_MEMORIES} 条记忆在等用户确认，先不要再记，等用户处理后再保存`)
     }
-    const memory = target ? this.store.update(target.id, entry.status === 'active' ? { ...entry, replaces: null } : entry)
+    const memory = target ? this.store.update(target.id, entry.status === 'active' ? { ...entry, replaces: null, quote: entry.quote ?? null } : { ...entry, quote: entry.quote ?? null })
       : this.store.add({ profileId, ...entry, replaces: held?.id ?? null })
     this.deps.changed(profileId)
     return { memory, outcome: target ? 'replaced' : held ? 'replace-held' : 'saved' }

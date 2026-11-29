@@ -4,15 +4,19 @@ import { z } from 'zod'
 import { AgentMemory, AgentMemorySource, type MemoryOrigin, type MemoryStatus } from '@antumi/protocol'
 import { Rejection } from './rejection'
 
-const COLUMNS = 'id, profile_id AS profileId, project, text, origin, status, source, replaces, created_at AS createdAt, updated_at AS updatedAt'
-const Row = AgentMemory.omit({ source: true, replaces: true }).extend({ source: z.string().nullable(), replaces: z.string().nullable() })
-const Settings = z.object({ enabled: z.number(), epoch: z.number() })
+const COLUMNS = 'id, profile_id AS profileId, project, text, origin, status, source, replaces, quote, created_at AS createdAt, updated_at AS updatedAt'
+const Row = AgentMemory.omit({ source: true, replaces: true, quote: true }).extend({ source: z.string().nullable(), replaces: z.string().nullable(), quote: z.string().nullable() })
+const Settings = z.object({ enabled: z.number(), epoch: z.number(), review: z.number() })
+// What the user deleted of the review's proposals, as many as are kept for one agent.
+const MAX_DISMISSED = 50
 
-// replaces: the entry in use this one waits to take the place of; null or absent, none.
-export type MemoryFields = { profileId: string; project: string | null; text: string; origin: MemoryOrigin; status: MemoryStatus; source: AgentMemorySource | null; replaces?: string | null }
+// replaces: the entry in use this one waits to take the place of; null or absent, none. quote: the
+// user's words a review entry was drawn from.
+export type MemoryFields = { profileId: string; project: string | null; text: string; origin: MemoryOrigin; status: MemoryStatus; source: AgentMemorySource | null; replaces?: string | null; quote?: string | null }
 // enabled: whether the agent's conversations run with its memory. epoch: how many times the user
-// cleared it, so a run that read it before then can be told from one that read it since.
-export type MemorySettings = { enabled: boolean; epoch: number }
+// cleared it, so a run that read it before then can be told from one that read it since. review:
+// whether the review proposes entries for it.
+export type MemorySettings = { enabled: boolean; epoch: number; review: boolean }
 // The memory a conversation's agent was last given, as it was written into its instructions: kept
 // so the same provider session is given the same text again. epoch: the one it was read at.
 export const AgentMemoryNote = z.object({
@@ -21,8 +25,8 @@ export const AgentMemoryNote = z.object({
 export type AgentMemoryNote = z.infer<typeof AgentMemoryNote>
 
 function parse(row: unknown): AgentMemory {
-  const { source, replaces, ...rest } = Row.parse(row)
-  return { ...rest, source: source === null ? null : AgentMemorySource.parse(JSON.parse(source)), ...(replaces === null ? {} : { replaces }) }
+  const { source, replaces, quote, ...rest } = Row.parse(row)
+  return { ...rest, source: source === null ? null : AgentMemorySource.parse(JSON.parse(source)), ...(replaces === null ? {} : { replaces }), ...(quote === null ? {} : { quote }) }
 }
 
 // Every saved agent's memory, in the tables TaskStore's migrations create. It holds no rule: what
@@ -59,8 +63,8 @@ export class AgentMemoryStore {
     // Eight hex digits an agent can quote back; one already taken is drawn again.
     let id = randomBytes(4).toString('hex')
     while (this.find(id)) id = randomBytes(4).toString('hex')
-    this.db.prepare('INSERT INTO agent_memories (id, profile_id, project, text, origin, status, source, replaces, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, fields.profileId, fields.project, fields.text, fields.origin, fields.status, fields.source ? JSON.stringify(fields.source) : null, fields.replaces ?? null, at, at)
+    this.db.prepare('INSERT INTO agent_memories (id, profile_id, project, text, origin, status, source, replaces, quote, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, fields.profileId, fields.project, fields.text, fields.origin, fields.status, fields.source ? JSON.stringify(fields.source) : null, fields.replaces ?? null, fields.quote ?? null, at, at)
     return this.get(id)
   }
 
@@ -71,8 +75,8 @@ export class AgentMemoryStore {
     this.db.exec('BEGIN')
     try {
       if (replaced !== undefined) this.db.prepare('DELETE FROM agent_memories WHERE id = ?').run(replaced)
-      this.db.prepare('UPDATE agent_memories SET project = ?, text = ?, origin = ?, status = ?, source = ?, replaces = ?, updated_at = ? WHERE id = ?')
-        .run(next.project, next.text, next.origin, next.status, next.source ? JSON.stringify(next.source) : null, next.replaces ?? null, this.now(), id)
+      this.db.prepare('UPDATE agent_memories SET project = ?, text = ?, origin = ?, status = ?, source = ?, replaces = ?, quote = ?, updated_at = ? WHERE id = ?')
+        .run(next.project, next.text, next.origin, next.status, next.source ? JSON.stringify(next.source) : null, next.replaces ?? null, next.quote ?? null, this.now(), id)
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')
@@ -86,15 +90,33 @@ export class AgentMemoryStore {
   }
 
   settings(profileId: string): MemorySettings {
-    const row = this.db.prepare('SELECT enabled, epoch FROM agent_memory_settings WHERE profile_id = ?').get(profileId)
-    if (!row) return { enabled: true, epoch: 0 }
-    const { enabled, epoch } = Settings.parse(row)
-    return { enabled: enabled !== 0, epoch }
+    const row = this.db.prepare('SELECT enabled, epoch, review FROM agent_memory_settings WHERE profile_id = ?').get(profileId)
+    if (!row) return { enabled: true, epoch: 0, review: true }
+    const { enabled, epoch, review } = Settings.parse(row)
+    return { enabled: enabled !== 0, epoch, review: review !== 0 }
   }
 
   setEnabled(profileId: string, enabled: boolean): void {
     this.db.prepare('INSERT INTO agent_memory_settings (profile_id, enabled) VALUES (?, ?) ON CONFLICT(profile_id) DO UPDATE SET enabled = excluded.enabled')
       .run(profileId, enabled ? 1 : 0)
+  }
+
+  setReview(profileId: string, review: boolean): void {
+    this.db.prepare('INSERT INTO agent_memory_settings (profile_id, review) VALUES (?, ?) ON CONFLICT(profile_id) DO UPDATE SET review = excluded.review')
+      .run(profileId, review ? 1 : 0)
+  }
+
+  // The user deleted a review's proposal; the newest are kept, and told to the next review.
+  dismiss(profileId: string, text: string): void {
+    this.db.prepare('INSERT INTO agent_memory_dismissed (profile_id, text, at) VALUES (?, ?, ?) ON CONFLICT(profile_id, text) DO UPDATE SET at = excluded.at')
+      .run(profileId, text, this.now())
+    this.db.prepare('DELETE FROM agent_memory_dismissed WHERE profile_id = ? AND rowid NOT IN (SELECT rowid FROM agent_memory_dismissed WHERE profile_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)')
+      .run(profileId, profileId, MAX_DISMISSED)
+  }
+
+  // Newest first.
+  dismissed(profileId: string): string[] {
+    return this.db.prepare('SELECT text FROM agent_memory_dismissed WHERE profile_id = ? ORDER BY at DESC, rowid DESC').all(profileId).map((row) => z.object({ text: z.string() }).parse(row).text)
   }
 
   // Every entry goes and the epoch moves on, together: a run that read the memory before cannot

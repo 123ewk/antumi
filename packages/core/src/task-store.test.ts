@@ -322,7 +322,7 @@ describe('TaskStore migrations', () => {
     schema.close()
     const memories = new AgentMemoryStore(file)
     expect(memories.list(id)).toEqual([])
-    expect(memories.settings(id)).toEqual({ enabled: true, epoch: 0 })
+    expect(memories.settings(id)).toEqual({ enabled: true, epoch: 0, review: true })
     expect(memories.note('22222222-2222-4222-8222-222222222222')).toBeNull()
     memories.close()
   })

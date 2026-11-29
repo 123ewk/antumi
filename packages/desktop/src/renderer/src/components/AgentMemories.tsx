@@ -71,6 +71,7 @@ function MemorySource({ conversationId }: { conversationId: string }) {
 export function AgentMemories({ profile }: { profile: AgentProfile }) {
   const headingId = useId()
   const pendingId = useId()
+  const reviewId = useId()
   const list = useAgentMemories(profile.id)
   const problem = useAgentMemoriesProblem(profile.id)
   const rpc = useCore((s) => s.rpc)
@@ -106,8 +107,8 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
     await action()
     setBusy(null)
   }
-  const configure = (enabled: boolean) => act('switch', async () => {
-    if (await perform((rpc) => rpc.call('agentMemories.configure', { profileId: profile.id, enabled }))) changeAgentMemories(profile.id, (current) => ({ ...current, enabled }))
+  const configure = (settings: { enabled: boolean } | { review: boolean }) => act('switch', async () => {
+    if (await perform((rpc) => rpc.call('agentMemories.configure', { profileId: profile.id, ...settings }))) changeAgentMemories(profile.id, (current) => ({ ...current, ...settings }))
   })
   const accept = (memory: AgentMemory) => act(memory.id, async () => {
     const accepted = await perform((rpc) => rpc.call('agentMemories.accept', { id: memory.id }))
@@ -147,6 +148,7 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
         {/* Where focus lands once the entry before it is deleted: its words, not its buttons. */}
         <p className="agent-memory-text" tabIndex={-1} data-memory-text={memory.id}>{memory.text}</p>
         {memory.status === 'pending' && replaces(memory)}
+        {memory.quote && <p className="agent-memory-quote" title={memory.quote}>{t('AgentMemories.quote', { text: memory.quote })}</p>}
         <p className="agent-memory-meta">
           {memory.status === 'pending' && <span title={memory.project ?? undefined}>{memory.project === null ? t('AgentMemories.everywhere') : projectName(memory.project)}</span>}
           <span>{MEMORY_ORIGIN_LABEL[memory.origin]}</span>
@@ -165,12 +167,17 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
   return <section ref={section} className="agent-memories" aria-labelledby={headingId}>
     <div className="profile-editor-section-heading agent-memories-heading">
       <div><h3 id={headingId}>{t('ProfileEditor.memory')}</h3><p>{t('AgentMemories.hint')}</p></div>
-      <Toggle labelId={headingId} checked={list?.enabled ?? false} disabled={!list || busy !== null} onChange={(enabled) => void configure(enabled)} />
+      <Toggle labelId={headingId} checked={list?.enabled ?? false} disabled={!list || busy !== null} onChange={(enabled) => void configure({ enabled })} />
     </div>
     {!list ? (problem
       ? <div className="agent-memories-empty agent-memories-failed" role="alert"><p>{t('AgentMemories.loadFailed', { reason: problem })}</p><button type="button" className="button" disabled={!rpc} onClick={() => { if (rpc) void loadAgentMemories(rpc, profile.id) }}>{t('PluginPage.retry')}</button></div>
       : <p className="agent-memories-empty muted">{t('DashboardPanel.loading')}</p>) : <>
       {!list.enabled && <p className="profile-editor-note">{t('AgentMemories.offNote')}</p>}
+      {/* A core without the review says nothing of it. */}
+      {list.enabled && list.review !== undefined && <div className="agent-memories-review">
+        <div><h4 id={reviewId}>{t('AgentMemories.review')}</h4><p>{t('AgentMemories.reviewHint')}</p></div>
+        <Toggle labelId={reviewId} checked={list.review} disabled={busy !== null} onChange={(review) => void configure({ review })} />
+      </div>}
       <div className="agent-memories-actions">
         <button type="button" className="button" data-memory-add="" disabled={writing === 'new'} onClick={() => write('new')}><PlusIcon />{t('AgentMemories.add')}</button>
         {memories.length > 0 && <button type="button" className="button ghost" disabled={busy !== null} onClick={() => void clear()}>{t('AgentMemories.clear')}</button>}

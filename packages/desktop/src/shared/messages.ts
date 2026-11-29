@@ -12010,6 +12010,10 @@ export const MESSAGES = {
     "zh": "PR 说明",
     "en": "Pull request description"
   },
+  "modelCostFormat.memory": {
+    "zh": "整理记忆",
+    "en": "Memory review"
+  },
   "modelCostFormat.totalPricedEstimable": {
     "zh": "共 {value1} 次 · 可计价 {value2} 次 · 可估算 {value3} 次",
     "en": "{value1} total · {value2} priced · {value3} estimable"
@@ -14154,12 +14158,15 @@ export const MESSAGES = {
   "ProfileEditor.memorySaveHint": {"zh": "记忆的改动立即生效，不经过这里的保存。", "en": "Memory changes apply at once, without saving here."},
   "AgentMemories.hint": {"zh": "开启后，它会记下你的长期要求和项目里的经验，之后每次运行都带上。", "en": "When on, it keeps your standing instructions and what it learns about a project, and starts every run with them."},
   "AgentMemories.offNote": {"zh": "记忆已关闭：已有的条目保留，但它运行时读不到，也不会再写入。", "en": "Memory is off: the entries are kept, but it runs without them and writes no new ones."},
+  "AgentMemories.review": {"zh": "自动整理", "en": "Auto-review"},
+  "AgentMemories.reviewHint": {"zh": "根据你在对话里对它说的话，以及委派交回后你的反馈，提出值得记下的条目，你接受后才生效。由轻量任务的模型来整理。", "en": "Proposes entries from what you tell it in a conversation and your feedback once a delegation comes back. Nothing is used until you accept it. Runs on the model for small jobs."},
+  "AgentMemories.quote": {"zh": "依据：「{text}」", "en": "From: “{text}”"},
   "AgentMemories.add": {"zh": "添加记忆", "en": "Add entry"},
   "AgentMemories.clear": {"zh": "清空", "en": "Clear all"},
   "AgentMemories.clearConfirm": {"zh": "清空「{name}」的全部记忆？{count} 条都会删除，待确认的也在内，无法恢复。", "en": "Clear all of {name}’s memory? {count} {count, plural, one {entry} other {entries}}, including any awaiting review, will be deleted for good."},
   "AgentMemories.empty": {"zh": "还没有记忆。它在对话里记下的要求和经验会出现在这里，你也可以自己添加。", "en": "Nothing remembered yet. What it notes in conversations appears here, and you can add entries yourself."},
   "AgentMemories.pending": {"zh": "待确认", "en": "Awaiting review"},
-  "AgentMemories.pendingHint": {"zh": "写在没人看着的运行里，或它读过外部内容之后。接受前不会被使用。", "en": "Written in a run nobody was watching, or after it read outside content. Not used until you accept."},
+  "AgentMemories.pendingHint": {"zh": "写在没人看着的运行里、它读过外部内容之后，或由自动整理从你说的话里提出。接受前不会被使用。", "en": "Written in a run nobody was watching, after it read outside content, or proposed by auto-review from what you said. Not used until you accept."},
   "AgentMemories.accept": {"zh": "接受", "en": "Accept"},
   "AgentMemories.loadFailed": {"zh": "没能读取记忆：{reason}", "en": "Could not read its memory: {reason}"},
   "AgentMemories.unsavedFirst": {"zh": "这一条还没保存。先保存或取消，再去改别的。", "en": "This entry is not saved yet. Save or cancel it before editing another."},
@@ -14187,6 +14194,7 @@ export const MESSAGES = {
   "labels.memoryOriginAgent": {"zh": "智能体", "en": "Agent"},
   "labels.memoryOriginUser": {"zh": "你", "en": "You"},
   "labels.memoryOriginCaller": {"zh": "主会话", "en": "Calling conversation"},
+  "labels.memoryOriginReview": {"zh": "自动整理", "en": "Auto-review"},
   "labels.memoryFull": {"zh": "这个范围的记忆满了，放不下这一条。先删掉或合并几条。", "en": "This scope’s memory is full. Delete or merge some entries first."},
   "labels.memoryPendingFull": {"zh": "已有 {count} 条记忆待确认，先处理它们。", "en": "{count} entries are already awaiting review. Review them first."},
   "labels.memoryTooLong": {"zh": "一条记忆最多 {count} 字。写成一句话，或拆成几条。", "en": "An entry holds at most {count} characters. Make it one sentence, or split it."},

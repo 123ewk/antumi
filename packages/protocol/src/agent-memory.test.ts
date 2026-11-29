@@ -110,4 +110,17 @@ describe('agentMemories.*', () => {
     expect(rpcSchemas['agentMemories.readHistory'].params.parse({ conversationId, tasks: ['task-1'] })).toEqual({ conversationId, tasks: ['task-1'] })
     expect(rpcSchemas['agentMemories.readHistory'].params.parse({ conversationId, conversations: [conversationId], text: 'x' })).toEqual({ conversationId, conversations: [conversationId] })
   })
+
+  it('says whether the review runs, takes either switch alone, and reads a proposal by the words it stood on', () => {
+    const { profileId } = memory
+    expect(CORE_FEATURES).toContain('agent-memory-review')
+    // An older core says nothing of the review, and an older client sends the memory's switch alone.
+    expect(rpcSchemas['agentMemories.list'].result.parse({ memories: [], enabled: true })).toEqual({ memories: [], enabled: true })
+    expect(rpcSchemas['agentMemories.list'].result.parse({ memories: [], enabled: true, review: false }).review).toBe(false)
+    expect(rpcSchemas['agentMemories.configure'].params.parse({ profileId, enabled: false })).toEqual({ profileId, enabled: false })
+    expect(rpcSchemas['agentMemories.configure'].params.parse({ profileId, review: false })).toEqual({ profileId, review: false })
+    const proposal = AgentMemory.parse({ ...memory, origin: 'review', status: 'pending', quote: '以后都要连真库跑' })
+    expect(proposal).toMatchObject({ origin: 'review', quote: '以后都要连真库跑' })
+    expect(AgentMemory.parse(memory).quote).toBeUndefined()
+  })
 })

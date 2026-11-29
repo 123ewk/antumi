@@ -3,6 +3,11 @@
 .agent-memories-heading > div { flex: 1; min-width: 0; }
 .agent-memories-heading > .switch { flex-shrink: 0; margin-top: 2px; }
 .agent-memories > .profile-editor-note { margin: 0; }
+.agent-memories-review { display: flex; align-items: flex-start; gap: 16px; }
+.agent-memories-review > div { flex: 1; min-width: 0; }
+.agent-memories-review h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.agent-memories-review p { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.agent-memories-review > .switch { flex-shrink: 0; margin-top: 2px; }
 .agent-memories-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .agent-memories-actions .button svg { width: 14px; height: 14px; }
 .agent-memories-empty { margin: 0; padding: 32px 16px; color: var(--text-muted); font-size: 12px; line-height: 1.7; text-align: center; }
@@ -25,6 +30,7 @@
 .agent-memory-text:focus { outline: none; }
 .agent-memory-text:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .agent-memory-replaces { margin: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
+.agent-memory-quote { margin: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
 .agent-memory-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--text-3); font-size: 12px; }
 .agent-memory-meta .link-button { margin-left: 0; }
 .agent-memory-meta .link-button:disabled { color: inherit; cursor: default; text-decoration: none; }

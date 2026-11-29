@@ -166,3 +166,19 @@ it('opens an agent\'s page on its memory for whatever leads there about it, and 
   openAgentProfile(profile.id, 'memory')
   expect(current()).toBe('基础配置')
 })
+
+it('offers the review\'s switch only where core runs one and the memory is on, and says what a proposal stood on', () => {
+  show([memory('a')])
+  expect(render()).not.toContain('自动整理')
+  useCore.setState({ agentMemories: { [profile.id]: { memories: [memory('a')], enabled: false, review: true } } })
+  expect(render()).not.toContain('自动整理')
+  const proposal = memory('b', { origin: 'review', status: 'pending', quote: '以后都要连真库跑', text: '测试连真实数据库' })
+  useCore.setState({ agentMemories: { [profile.id]: { memories: [proposal], enabled: true, review: false } } })
+  const shown = render()
+  expect(shown).toContain('<h4 id="')
+  expect(shown).toMatch(/自动整理<\/h4>/)
+  expect(shown.match(/role="switch"/g)).toHaveLength(2)
+  expect(shown).toContain('依据：「以后都要连真库跑」')
+  // Who wrote it reads as the review.
+  expect(shown).toMatch(/<span>自动整理<\/span>/)
+})

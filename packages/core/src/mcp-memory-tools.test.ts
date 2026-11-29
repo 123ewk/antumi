@@ -110,7 +110,7 @@ describe('memory MCP tools', () => {
     expect(await offered(open({ profile: reviewer }))).toEqual({ profileId: reviewer.id, project, defaultScope: 'project', epoch: 0 })
     expect(await offered(open({ profile: reviewer, parentId: plain }))).toMatchObject({ profileId: reviewer.id })
     for (const id of [plain, open({ profile: direct, parentId: plain }), onChannel, open({ profile: reviewer, discussion: randomUUID() })]) expect(await offered(id), id).toBeNull()
-    memories.configure(reviewer.id, false)
+    memories.configure(reviewer.id, { enabled: false })
     expect(await offered(open({ profile: reviewer }))).toBeNull()
     // A core that keeps no memory is not asked, and one that cannot say offers none.
     asked = []

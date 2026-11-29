@@ -72,19 +72,19 @@ describe('AgentMemoryStore', () => {
   })
 
   it('is on, at epoch 0, for an agent nothing was ever set for, and keeps the switch and the epoch apart', () => {
-    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 0 })
+    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 0, review: true })
     store.setEnabled(PROFILE, false)
-    expect(store.settings(PROFILE)).toEqual({ enabled: false, epoch: 0 })
+    expect(store.settings(PROFILE)).toEqual({ enabled: false, epoch: 0, review: true })
     entry('先跑测试')
     entry('别人的', OTHER)
-    expect(store.clear(PROFILE)).toEqual({ enabled: false, epoch: 1 })
-    expect(store.clear(PROFILE)).toEqual({ enabled: false, epoch: 2 })
+    expect(store.clear(PROFILE)).toEqual({ enabled: false, epoch: 1, review: true })
+    expect(store.clear(PROFILE)).toEqual({ enabled: false, epoch: 2, review: true })
     store.setEnabled(PROFILE, true)
-    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 2 })
+    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 2, review: true })
     expect(store.list(PROFILE)).toEqual([])
     // Clearing one agent's memory is no other's business.
     expect(store.list(OTHER)).toHaveLength(1)
-    expect(store.clear(OTHER)).toEqual({ enabled: true, epoch: 1 })
+    expect(store.clear(OTHER)).toEqual({ enabled: true, epoch: 1, review: true })
   })
 
   it('keeps the note a conversation was last given, one per conversation, until the conversation goes', () => {
@@ -94,6 +94,32 @@ describe('AgentMemoryStore', () => {
     expect(store.note(CONVERSATION)).toEqual({ conversationId: CONVERSATION, providerSessionId: 'session-2', epoch: 1, builtAt: 2000, note: '<agent_memory>new' })
     store.dropNote(CONVERSATION)
     expect(store.note(CONVERSATION)).toBeNull()
+  })
+
+  it('keeps the review\'s switch apart from the memory\'s, and the words a proposal was drawn from', () => {
+    store.setReview(PROFILE, false)
+    expect(store.settings(PROFILE)).toEqual({ enabled: true, epoch: 0, review: false })
+    store.setEnabled(PROFILE, false)
+    expect(store.settings(PROFILE)).toEqual({ enabled: false, epoch: 0, review: false })
+    const proposal = store.add({ profileId: PROFILE, project: null, text: '测试用真库', origin: 'review', status: 'pending', source: null, quote: '以后都要连真库跑' })
+    expect(store.get(proposal.id)).toMatchObject({ origin: 'review', quote: '以后都要连真库跑' })
+    expect(store.update(proposal.id, { quote: null }).quote).toBeUndefined()
+    expect(entry('先跑测试').quote).toBeUndefined()
+  })
+
+  it('keeps the newest of what the user deleted of the review\'s proposals, each once', () => {
+    for (let index = 0; index < 55; index++) {
+      clock += 1
+      store.dismiss(PROFILE, `提议 ${index}`)
+    }
+    clock += 1
+    store.dismiss(PROFILE, '提议 54')
+    store.dismiss(OTHER, '别人的')
+    const dismissed = store.dismissed(PROFILE)
+    expect(dismissed).toHaveLength(50)
+    expect(dismissed.slice(0, 2)).toEqual(['提议 54', '提议 53'])
+    expect(dismissed).not.toContain('提议 4')
+    expect(store.dismissed(OTHER)).toEqual(['别人的'])
   })
 
   it('keeps which conversations outside content reached, for whoever opens the database next, until the conversation goes', () => {
