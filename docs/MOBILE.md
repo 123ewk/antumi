@@ -295,7 +295,7 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 - **签名和推送**：鸿蒙 App 要用在 AppGallery Connect 登记过的包名和证书签名，推送令牌也只发给登记过、开了推送服务的 App，所以每个人用自己华为开发者账号下的 App。在 `packages/harmony/agc.local.json`（git 忽略）里写 `{ "bundleName": "…", "clientId": "…" }`（`clientId` 是 AGC 里该 App 的 OAuth 客户端 ID），`hvigorfile.ts` 构建时把它们写进 app.json 和 module.json；不写时包名是 `app.antumi.next`，没有客户端 ID，拿不到推送令牌，其余照常。签名用自己的证书和 profile（如 SDK 里的 `hap-sign-tool`），证书和 profile 不进仓库。电脑一侧要放好同一个项目的服务账号，见「鸿蒙推送（Push Kit）」。
 - **分发**：不上架，也不提供安装包：调试证书签的包只能装在 profile 里登记过的手机上，所以每人自己构建、签名、安装。
 - **限制**：App 离开前台后很快被系统冻结，连接和本地通知都停，App 关着时只靠电脑经华为推送；华为不允许 App 为此保活。界面文字只有中文；没有检查更新。
-- **验证**：`packages/harmony/test` 的 66 个测试。HarmonyOS 7（API 26）真机上装调试证书签名的包：配对、会话列表、读聊天、翻译回复，经华为推送收到提醒、点开进入那个会话。没在真机上试过：在手机上新建会话或任务、移交、App 锁、第二台电脑、背景图片。
+- **验证**：`packages/harmony/test` 的 70 个测试。HarmonyOS 7（API 26）真机上装调试证书签名的包：配对、会话列表、读聊天、翻译回复，经华为推送收到提醒、点开进入那个会话。没在真机上试过：在手机上新建会话或任务、移交、App 锁、第二台电脑、背景图片。
 
 ## 代码组织
 
