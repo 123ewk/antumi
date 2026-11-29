@@ -76,6 +76,27 @@ describe('agent delegation MCP', () => {
     expect((await older.run({ agent: 'codex', capability: 'develop', instruction: 'Rename', ref: 'r-2', workspace: 'worktree' })).content[0]!.text).toContain('不支持 worktree 委派')
     expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch')).toHaveLength(1)
   })
+  it('offers a member a scope only on a core that keeps members to it', async () => {
+    const sent: { method: string; params: unknown }[] = []
+    const client = createRpcClient((text) => {
+      const frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() }).parse(JSON.parse(text))
+      sent.push(frame)
+      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: {} })))
+    })
+    const features = ['agent-profiles', 'direct-agent-calls', 'delegation-worktree', 'delegation-scope']
+    const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
+    const id = '00000001-0000-4000-8000-000000000000'
+    const dispatch = (tools: ReturnType<typeof agentToolsOverCore>) => tools.find((tool) => tool.spec.name === 'antumi_agent_dispatch')!
+    const able = dispatch(agentToolsOverCore(async (action) => action(rpc), id, features))
+    expect(JSON.stringify(able.spec.inputSchema)).toContain('"scope"')
+    expect(able.spec.description).toContain('scope 互不重叠的开发委派同时开始')
+    await able.run({ agent: 'codex', capability: 'develop', instruction: 'Run the simulation', ref: 's-1', scope: ['sim'] })
+    expect(sent.at(-1)).toMatchObject({ method: 'agentCalls.dispatch', params: { scope: ['sim'] } })
+    const older = dispatch(agentToolsOverCore(async (action) => action(rpc), id, ['agent-profiles', 'direct-agent-calls', 'delegation-worktree']))
+    expect(JSON.stringify(older.spec.inputSchema)).not.toContain('"scope"')
+    expect((await older.run({ agent: 'codex', capability: 'develop', instruction: 'Run the simulation', ref: 's-2', scope: ['sim'] })).content[0]!.text).toContain('不支持 scope')
+    expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch')).toHaveLength(1)
+  })
   it('passes a word on to a member at work, and interrupts it only when asked to', async () => {
     const id = '00000001-0000-4000-8000-000000000000'
     const callId = '00000003-0000-4000-8000-000000000000'
