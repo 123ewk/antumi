@@ -48,7 +48,7 @@ export function TeamCallCard({ call, detail = false }: { call: SquadCall; detail
 export function TeamCalls({ conversationId }: { conversationId: string }) {
   const { calls, error } = useTeamCalls(conversationId)
   if (!calls?.length && !error) return null
-  return <section className="delegation-history"><h3>{t('TeamCalls.title')}</h3>
+  return <section className="delegation-team"><header className="delegation-panel-header"><h3>{t('TeamCalls.title')}</h3></header>
     {error && <p className="modal-error">{error}</p>}
     <ol className="delegation-list">{[...(calls ?? [])].sort((a, b) => b.createdAt - a.createdAt).map((call) => <li className="delegation-item" key={call.id}><TeamCallCard call={call} detail /></li>)}</ol>
   </section>

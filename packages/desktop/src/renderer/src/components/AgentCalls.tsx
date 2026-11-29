@@ -33,8 +33,8 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
   }, [focus, calls?.length])
   const working = calls?.filter(agentCallOpen).length ?? 0
   const ordered = [...(calls ?? [])].sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
-  return <><TeamCalls conversationId={conversation.id} /><section className="delegation-panel" aria-label={t('AgentProfiles.calls')}>
-    <header className="delegation-panel-header"><strong>{t('AgentProfiles.history')}</strong><span className="muted">{calls?.length ?? 0}{working > 0 && ` · ${t('AgentProfiles.running')} ${working}`}</span></header>
+  return <><TeamCalls conversationId={conversation.id} /><section aria-label={t('AgentProfiles.calls')}>
+    <header className="delegation-panel-header"><h3>{t('AgentProfiles.history')}</h3><span className="muted">{calls?.length ?? 0}{working > 0 && ` · ${t('AgentProfiles.running')} ${working}`}</span></header>
     {error && <p className="inspector-empty" role="alert">{error}</p>}
     {!error && calls === null && <p className="inspector-empty muted">{t('AgentProfiles.loadingCalls')}</p>}
     {calls?.length === 0 && <p className="inspector-empty muted">{t('AgentProfiles.noCalls')}</p>}
