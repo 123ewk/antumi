@@ -6,7 +6,7 @@
 
 目前只有 Android 版，不上应用商店，在 GitHub Releases 提供 APK 下载；iOS 见「分发」。
 
-不需要服务器：手机和电脑在同一个局域网，或者都连着用户自己的 Tailscale / ZeroTier 时可用；有自己的服务器时也可以经它转发（见「经自己服务器上的 Antumi 中转」和「经自己的服务器中转」）。App 关着时的提醒经手机上的 UnifiedPush 应用（如 ntfy）推给 App，或者发到一个 ntfy 这类推送地址（见「通知」）。不装这类工具、在外面直接连回电脑，不在范围内。
+不需要服务器：手机和电脑在同一个局域网，或者都连着用户自己的 Tailscale / ZeroTier 时可用；有自己的服务器时也可以经它转发（见「经自己服务器上的 Antumi 中转」和「经自己的服务器中转」）。Android 开着「后台连接」时，不装推送工具也能收到本地会话通知。App 关着时的提醒经手机上的 UnifiedPush 应用（如 ntfy）推给 App，或者发到一个 ntfy 这类推送地址（见「通知」）。不装这类工具、在外面直接连回电脑，不在范围内。
 
 ## 个人微信远程
 
@@ -240,7 +240,15 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 - 合并聊天条目用 `(stageId, itemId)`，`replaceStage` 时整段替换；这部分从桌面端 `chat-state.ts` 抽到了 `protocol/src/chat-merge.ts`，两端共用。
 - `send` 带 `ref`，重试时不会重复发。其他写操作在断线中结果不明时不自动重发。
 - 上传中的图片绑定在连接上，断线后要重新上传。
-- 重连按 1、2、5、10、30 秒退避，只在 App 处于前台时进行；回到前台立即重连。
+- 重连按 1、2、5、10、30 秒退避。回到前台立即重连，Android 已启动后台连接时也会在后台退避，并在默认网络变化后检查现有链路。手动断开与撤销都会暂停对应电脑的自动重连，手动断开的电脑可主动重连，撤销的电脑需要重新配对。
+
+### Android 后台连接
+
+在手机设置里开启「后台连接」，可从当前电脑的设置查看运行状态。首次配对成功或重新打开 App 时，待 Activity 进入前台后按已保存的设置启动。可见的 Activity 请求启动 `connectedDevice` 前台服务，使用固定编号的低优先级系统状态通知，点开回到 Antumi。服务声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_CONNECTED_DEVICE` 和普通权限 `CHANGE_NETWORK_STATE`，后者满足 Android 对该服务类型的网络权限前置条件。`ACCESS_NETWORK_STATE` 用于监听当前默认网络，局域网和已有的中转地址照常参与连接。[Android 前台服务类型](https://developer.android.com/develop/background-work/services/fgs/service-types)
+
+服务用原生计时事件驱动同一个 React Native 运行时里的连接控制器。地址竞速、Noise 握手超时、退避和探活都可在 Activity 暂停后运行。网络变化时用现有只读 RPC 探测加密链路，超时后重连并刷新会话、任务和正在看的聊天。关闭后台连接时停止服务，App 已在后台时同时关闭链路。Android 系统或厂商省电策略会推迟计时或限制网络，深度休眠、进程被杀和系统强制停止期间连接无法保证。滑掉最近任务时关闭服务，系统重启进程时也不会自动拉起它。若系统拒绝启动，可回到 App 前台后在设置中点「启动后台连接」。iOS 继续使用前台重连。[Android Doze 与 App Standby](https://developer.android.com/training/monitoring-device-state/doze-standby)
+
+参考了 SmsForwarder 的启动与停止入口、固定状态通知编号、独立渠道和点回应用的模式，Antumi 的服务与通知代码是独立实现。[SmsForwarder 上游（BSD 2-Clause）](https://github.com/pppscn/SmsForwarder/tree/a142f9270624e96b15ecfae53035581354fb6434)
 
 多个设备回答同一个请求时，core 是最终裁决者：第一份有效回答生效，后到的收到 `chat-request-gone`，手机提示「这个请求已在其他设备处理」并重新拉取这段聊天。各种 Agent 下的并发回答还没有逐一验证。
 
@@ -303,6 +311,12 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 - **注册开发者账号后**：用同一份 React Native 代码打 iOS 包，走 TestFlight。
 
 ## 通知
+
+Android 的「会话通知」默认关闭，可在手机设置里单独开启。Android 13 及以上在开启时请求通知权限，拒绝后可从设置打开系统权限页。会话通知和前台服务状态通知使用各自的渠道。拒绝通知权限时前台服务仍可运行，其状态可能只出现在系统的「活动应用」里。[Android 通知权限](https://developer.android.com/develop/ui/views/notifications/notification-permission)
+
+连着电脑时，手机拿收到的每次会话变化和自己手里的上一份比，按桌面端和推送共用的 `conversationAlert` 判断提醒什么（等你确认、本轮结束、本轮结束并留了问题、Agent 意外退出），不另立规则，也不需要电脑升级。上一份只认这条连接拿到会话列表之后的：缓存可能是几小时前的，拿它比会误报；列表到手前的变化和离线时错过的都不补。这台电脑的「App 推送」开着时本地通知让给推送，避免一件事提醒两次；正在看的那个会话也不提醒，和推送一致。
+
+通知标题是会话标题，正文是提醒种类，锁屏采用私密可见性。点按通知只打开 App 内的会话，等待应用启动及生物识别解锁，再通过当前配对的加密连接确认会话仍可访问。关闭通知、断开或撤销会清理相应提醒及待打开的通知目标。
 
 - App 处于前台时，会话列表和聊天页实时更新。App 关着时靠推送：手机自己的推送（下面的「App 推送」），或电脑上填的推送地址。
 - 「该提醒什么」的规则抽成了 `protocol/src/conversation-alerts.ts` 的 `conversationAlert`（等你确认、本轮结束、本轮结束并留了问题、Agent 意外退出），桌面端的 `noticesBetween` 改为调用它，文案由各端自己写。例程、额度等提醒仍在桌面端。

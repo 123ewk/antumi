@@ -1,0 +1,541 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation } from '@antumi/protocol'
+import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
+import type { NotificationTarget } from './conversation-notifications'
+
+type ServiceEvent = { owner: number; type: 'started' | 'stopped' | 'network' }
+const native = vi.hoisted(() => ({
+  available: true, start: vi.fn(async (_owner: number) => true), stop: vi.fn(), later: vi.fn(),
+  event: (_event: ServiceEvent) => {},
+  listen(onEvent: (event: ServiceEvent) => void) { this.event = onEvent }
+}))
+const app = vi.hoisted(() => ({
+  currentState: 'active' as string | null, listeners: new Set<(state: string) => void>(),
+  addEventListener(_name: string, onChange: (state: string) => void) {
+    this.listeners.add(onChange)
+    return { remove: () => this.listeners.delete(onChange) }
+  }
+}))
+const notices = vi.hoisted(() => ({
+  available: true, show: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
+  tap: () => {},
+  listen(onTap: () => void) { this.tap = onTap; return { remove: () => { this.tap = () => {} } } }
+}))
+const pushNative = vi.hoisted(() => ({
+  distributor: vi.fn((): string | null => null),
+  registration: vi.fn(() => null),
+  register: vi.fn(),
+  unregister: vi.fn(),
+  setOnScreen: vi.fn(),
+  addListener: () => ({ remove() {} })
+}))
+const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
+vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
+vi.mock('expo', () => ({ requireOptionalNativeModule: (name: string) => name === 'AntumiPush' ? pushNative : null }))
+vi.mock('expo-application', () => ({ nativeApplicationVersion: '0.1' }))
+vi.mock('expo-device', () => ({ deviceName: 'Phone' }))
+vi.mock('expo-crypto', () => ({}))
+vi.mock('./android-connection', () => ({ androidNotices: notices, backgroundService: native, scheduleLink: native.later }))
+vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
+vi.mock('./storage', () => ({
+  phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
+  readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
+  dropCache: vi.fn(), writeCache: vi.fn(async () => {})
+}))
+
+import { loadComputers, loadSettings, saveComputers } from './storage'
+
+const computer = { key: base64Url.encode(new Uint8Array(32)), name: 'Computer', port: 8000, hosts: ['localhost'], bridges: [], deviceId: 'phone', access: 'view' as const, pairedAt: 1, lastOnlineAt: null }
+const pairingCode = encodePairingCode({ v: MOBILE_PROTOCOL_VERSION, ...computer, pairing: 'pair', psk: computer.key })
+const otherKey = base64Url.encode(new Uint8Array(32).fill(1))
+const otherCode = encodePairingCode({ v: MOBILE_PROTOCOL_VERSION, ...computer, key: otherKey, pairing: 'other', psk: computer.key })
+let session: typeof import('./session')
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+function link() {
+  const close = vi.fn()
+  const call = vi.fn(async () => [])
+  const ended = deferred<string>()
+  const connection: MobileConnection = {
+    welcome: { type: 'welcome', computer: computer.name, deviceId: 'phone', access: 'view', serverVersion: '0.1', features: [] },
+    url: 'ws://localhost:8000/', close, closed: ended.promise, on: () => () => {}, call: call as MobileConnection['call'], receive: vi.fn(), failAll: vi.fn()
+  }
+  return { connection, call, close, ended }
+}
+
+function foreground(state: 'active' | 'background') {
+  app.currentState = state
+  app.listeners.forEach((listener) => listener(state))
+}
+
+beforeEach(async () => {
+  vi.resetModules()
+  vi.clearAllMocks()
+  transport.mockReset()
+  pushNative.distributor.mockReset()
+  app.listeners.clear()
+  app.currentState = 'active'
+  native.later.mockImplementation((callback: () => void, delay: number) => {
+    const handle = setTimeout(callback, delay)
+    return () => clearTimeout(handle)
+  })
+  session = await import('./session')
+})
+
+describe('phone link ownership', () => {
+  it.each(['active', 'background', null])('restores saved background connection from boot when AppState is %s', async (initial) => {
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: true, conversationAlerts: false })
+    app.currentState = initial
+    const live = link()
+    transport.mockResolvedValueOnce(live.connection)
+    await session.boot()
+    if (initial !== 'active') {
+      expect(native.start).not.toHaveBeenCalled()
+      expect(transport).not.toHaveBeenCalled()
+      foreground('active')
+    }
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(native.start).toHaveBeenCalledOnce()
+    const owner = native.start.mock.calls[0]![0]
+    native.event({ type: 'started', owner })
+    foreground('background')
+    expect(live.close).not.toHaveBeenCalled()
+    expect(transport).toHaveBeenCalledOnce()
+    await session.disconnect()
+  })
+
+  it.each(['active', 'background'])('starts the saved preference after first pairing from %s', async (appState) => {
+    const { push } = await import('./navigation')
+    await session.boot()
+    await session.setBackgroundConnection(true)
+    expect(native.start).not.toHaveBeenCalled()
+    const pending = deferred<MobileConnection>()
+    transport.mockReturnValueOnce(pending.promise)
+    const route = { name: 'pair' } as const
+    push(route)
+    const pairing = session.pair(pairingCode, () => {}, route)
+    if (appState === 'background') foreground('background')
+    const paired = link()
+    pending.resolve(paired.connection)
+    expect(await pairing).toBeNull()
+    if (appState === 'background') {
+      expect(native.start).not.toHaveBeenCalled()
+      expect(paired.close).toHaveBeenCalledOnce()
+      transport.mockResolvedValueOnce(link().connection)
+      foreground('active')
+      await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    }
+    expect(native.start).toHaveBeenCalledOnce()
+    expect(transport).toHaveBeenCalledTimes(appState === 'active' ? 1 : 2)
+    await session.disconnect()
+  })
+
+  it.each(['back', 'leave'])('keeps A when the pairing page is dismissed by %s and B approves late', async (way) => {
+    const { pop, push, reset, useNavigation } = await import('./navigation')
+    const live = link()
+    transport.mockResolvedValueOnce(live.connection)
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    reset({ name: 'conversations' })
+    await session.setBackgroundConnection(true)
+    const owner = native.start.mock.calls[0]![0]
+    native.event({ type: 'started', owner })
+
+    const pending = deferred<MobileConnection>()
+    transport.mockReturnValueOnce(pending.promise)
+    const route = { name: 'pair' } as const
+    push(route)
+    const code = vi.fn()
+    const first = session.pair(otherCode, code, route)
+    const options = transport.mock.calls[1]![0]
+    options.onPairingCode?.('123456')
+    expect(code).toHaveBeenCalledWith('123456')
+    expect(live.close).not.toHaveBeenCalled()
+    expect(native.stop).not.toHaveBeenCalled()
+    if (way === 'back') pop()
+    else reset({ name: 'computers' })
+    expect(options.signal?.aborted).toBe(true)
+    options.onPairingCode?.('654321')
+    expect(code).toHaveBeenCalledOnce()
+
+    const next = deferred<MobileConnection>()
+    transport.mockReturnValueOnce(next.promise)
+    const nextRoute = { name: 'pair' } as const
+    push(nextRoute)
+    const unmount = new AbortController()
+    const second = session.pair(otherCode, () => {}, nextRoute, unmount.signal)
+    const late = link()
+    pending.resolve(late.connection)
+    expect(await first).not.toBeNull()
+    expect(late.close).toHaveBeenCalledOnce()
+    expect(useNavigation.getState().stack.at(-1)).toBe(nextRoute)
+    expect(session.useSession.getState().computers.map((entry) => entry.key)).toEqual([computer.key])
+    expect(session.useSession.getState()).toMatchObject({ current: computer.key, status: 'online', backgroundState: 'running' })
+    expect(native.stop).not.toHaveBeenCalled()
+
+    const approved = link()
+    next.resolve(approved.connection)
+    expect(await second).toBeNull()
+    unmount.abort()
+    expect(approved.close).not.toHaveBeenCalled()
+    expect(live.close).toHaveBeenCalledOnce()
+    expect(native.stop).toHaveBeenCalledExactlyOnceWith(owner)
+    expect(native.start).toHaveBeenCalledTimes(2)
+    expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+    expect(session.useSession.getState().computers.map((entry) => entry.key)).toEqual([otherKey, computer.key])
+    await session.disconnect()
+  })
+
+  it('cancels a handshake and ignores later foreground events after manual disconnect', async () => {
+    const { boot, connect, disconnect, useSession } = session
+    await boot()
+    useSession.setState({ computers: [computer] })
+    const pending = deferred<MobileConnection>()
+    transport.mockReturnValueOnce(pending.promise)
+    const connecting = connect(computer.key)
+    await vi.waitFor(() => expect(useSession.getState().status).toBe('connecting'))
+    await vi.waitFor(() => expect(transport).toHaveBeenCalledTimes(1))
+    await disconnect()
+    expect(transport.mock.calls[0]![0].signal?.aborted).toBe(true)
+    const late = link()
+    pending.resolve(late.connection)
+    await connecting
+    foreground('background')
+    foreground('active')
+    expect(late.close).toHaveBeenCalledOnce()
+    expect(transport).toHaveBeenCalledTimes(1)
+    expect(useSession.getState().status).toBe('disconnected')
+  })
+
+  it('reconnects on network recovery in the background and stops after disabling it', async () => {
+    const { boot, connect, disconnect, setBackgroundConnection, useSession } = session
+    await boot()
+    useSession.setState({ computers: [computer] })
+    transport.mockClear()
+    const live = link()
+    transport.mockResolvedValueOnce(live.connection)
+    await connect(computer.key)
+    await setBackgroundConnection(true)
+    const events = native.event
+    const owner = native.start.mock.calls.at(-1)![0]
+    events({ type: 'started', owner })
+    foreground('background')
+    expect(live.close).not.toHaveBeenCalled()
+    live.ended.resolve('lost')
+    await vi.waitFor(() => expect(useSession.getState().status).toBe('offline'))
+    const recovered = link()
+    transport.mockResolvedValueOnce(recovered.connection)
+    events({ type: 'network', owner })
+    await vi.waitFor(() => expect(useSession.getState().status).toBe('online'))
+    await setBackgroundConnection(false)
+    expect(recovered.close).toHaveBeenCalledOnce()
+    expect(native.stop).toHaveBeenCalled()
+    events({ type: 'network', owner })
+    expect(transport).toHaveBeenCalledTimes(2)
+    expect(useSession.getState().status).toBe('offline')
+    await disconnect()
+  })
+
+  it('routes cold and warm notification taps and tells of live changes by the shared rule', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const { boot, setBackgroundConnection, setConversationAlerts, startNotificationRouting, unlock, useSession } = session
+    await boot()
+    useSession.setState({ computers: [computer] })
+    const approval = { requestId: 'old', kind: 'approval' as const, tool: null, title: 'tool', decisions: [], open: 1 }
+    const conversation: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: '', titleLocked: false, agent: 'claude', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+      chat: { turn: 'awaiting', request: approval }
+    }
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: conversation.id }
+    const { connection, ended } = link()
+    const call = vi.fn((method: string) => method === 'conversations.get' ? conversation : method === 'conversations.list' ? [conversation] : [])
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: call(method) }))
+    })
+    const changed = (value: Conversation) => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: value }
+    }))
+    transport.mockResolvedValueOnce({ ...connection, ...rpc })
+    reset({ name: 'conversations' })
+    await setConversationAlerts(true)
+    useSession.setState({ current: computer.key, status: 'offline', locked: true })
+    notices.take.mockResolvedValueOnce(target)
+    const stopRouting = startNotificationRouting()
+    try {
+      foreground('active')
+      await vi.waitFor(() => expect(useSession.getState().status).toBe('online'))
+      await setBackgroundConnection(true)
+      const initialOwner = native.start.mock.calls.at(-1)![0]
+      native.event({ owner: initialOwner, type: 'started' })
+      foreground('background')
+      expect(useSession.getState().backgroundState).toBe('running')
+      changed(conversation)
+      expect(notices.show).not.toHaveBeenCalled()
+      const question = { ...conversation, chat: { turn: 'idle' as const, request: { ...approval, requestId: 'ask', kind: 'question' as const, async: true } } }
+      changed(question)
+      changed(question)
+      changed({ ...conversation, chat: { turn: 'awaiting', request: { ...approval, requestId: 'new' } } })
+      changed({ ...conversation, chat: { turn: 'idle' } })
+      changed({ ...conversation, chat: { turn: 'idle' } })
+      expect(notices.show.mock.calls).toEqual([[target, 'finishedAsking', ''], [target, 'waiting', ''], [target, 'finished', '']])
+      expect(call).not.toHaveBeenCalledWith('conversations.get')
+      foreground('active')
+      unlock()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: conversation.id }))
+
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: conversation.id }))
+
+      await setConversationAlerts(false)
+      changed({ ...conversation, chat: { turn: 'awaiting', request: { ...approval, requestId: 'disabled' } } })
+      expect(notices.show).toHaveBeenCalledTimes(3)
+      expect(notices.clear).toHaveBeenCalledWith(undefined, undefined)
+      expect(useSession.getState().status).toBe('online')
+      await setConversationAlerts(true)
+      await setBackgroundConnection(true)
+      const owner = native.start.mock.calls.at(-1)![0]
+      native.event({ owner, type: 'started' })
+      ended.resolve('revoked')
+      await vi.waitFor(() => expect(useSession.getState().status).toBe('revoked'))
+      expect(notices.clear).toHaveBeenLastCalledWith(computer.key, undefined)
+      expect(native.stop).toHaveBeenLastCalledWith(owner)
+    } finally {
+      stopRouting()
+    }
+  })
+
+  it('tells of live changes only after the list, and not while pushes or the screen already do', async () => {
+    const push = await import('./push')
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    await session.setConversationAlerts(true)
+    const build: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Fix the build', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+      chat: { turn: 'awaiting', request: { requestId: 'offline', kind: 'approval', tool: null, title: 'tool', decisions: [], open: 1 } }
+    }
+    const docs: Conversation = { ...build, id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', title: 'Write docs', chat: { turn: 'running' } }
+    const list = deferred<void>()
+    let listId: number | undefined
+    const reply = (id: number, result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      if (method === 'conversations.list') { listId = id; list.resolve() }
+      else reply(id, [])
+    })
+    const changed = (conversation: Conversation, turn: 'idle' | 'running' | 'awaiting') => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.changed',
+      params: { conversation: { ...conversation, chat: turn === 'awaiting' ? build.chat : { turn } } }
+    }))
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const connecting = session.connect(computer.key)
+    await list.promise
+    // Before the list there is nothing live to compare with; the frame still wins over the list.
+    changed(docs, 'idle')
+    reply(listId!, [build, docs])
+    await connecting
+    expect(session.useSession.getState().conversations[docs.id]?.chat?.turn).toBe('idle')
+    changed(docs, 'idle')
+    changed(build, 'running')
+    changed(build, 'idle')
+
+    push.usePush.setState({ state: { kind: 'on' } })
+    changed(docs, 'running')
+    changed(docs, 'awaiting')
+    push.usePush.setState({ state: { kind: 'off' } })
+    push.showingConversation(docs.id)
+    changed(docs, 'running')
+    changed(docs, 'idle')
+    push.showingConversation(null)
+    changed(docs, 'awaiting')
+    expect(notices.show.mock.calls.map(([target, alert, title]) => [target.conversation, alert, title]))
+      .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs']])
+    await session.disconnect()
+  })
+
+  it.each(['replies', 'times out'])('closes only the forgotten link when push unregister %s during a pending save', async (outcome) => {
+    const { reset, useNavigation } = await import('./navigation')
+    const other = { ...computer, key: otherKey, name: 'Other' }
+    const chat: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: '', titleLocked: false, agent: 'claude', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0
+    }
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: chat.id }
+    const staleTap = deferred<NotificationTarget>()
+    const unregister = deferred<unknown>()
+    const saved = deferred<void>()
+    const forgetSettled = vi.fn()
+    const pushKey = deferred<{ key: string }>()
+    const oldLookup = deferred<Conversation>()
+    const methods = vi.fn()
+    const makeLink = (supportsPush: boolean) => {
+      const live = link()
+      if (supportsPush) live.connection.welcome.features.push('mobile-push')
+      const rpc = createRpcClient(async (frame) => {
+        const { id, method, params } = JSON.parse(frame)
+        methods(method, params)
+        const result = method === 'mobile.setPush' ? await unregister.promise
+          : method === 'mobile.pushKey' ? await pushKey.promise
+            : method === 'conversations.get' ? (supportsPush ? await oldLookup.promise : chat)
+              : method === 'conversations.list' ? [{ ...chat, chat: { turn: 'running' } }] : []
+        rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })
+      const finished = () => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'conversations.changed', params: { conversation: { ...chat, chat: { turn: 'idle' } } }
+      }))
+      return { connection: { ...live.connection, ...rpc }, close: live.close, finished }
+    }
+    const oldLink = makeLink(true)
+    const otherLink = makeLink(false)
+    pushNative.distributor.mockReturnValue('test-distributor')
+    transport.mockResolvedValueOnce(oldLink.connection).mockResolvedValueOnce(otherLink.connection)
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer, other])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: false, conversationAlerts: true })
+    await session.boot()
+    reset({ name: 'conversations' })
+    const stopRouting = session.startNotificationRouting()
+    try {
+      await vi.waitFor(() => expect(methods).toHaveBeenCalledWith('mobile.pushKey', {}))
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await vi.waitFor(() => expect(methods).toHaveBeenCalledWith('conversations.get', { id: chat.id }))
+      methods.mockClear()
+      notices.take.mockReturnValueOnce(staleTap.promise)
+      notices.tap()
+      vi.mocked(saveComputers).mockImplementationOnce(() => saved.promise)
+      const forgetting = session.forget(computer.key)
+      void forgetting.then(forgetSettled, forgetSettled)
+      expect(methods).toHaveBeenCalledWith('mobile.setPush', { subscription: null })
+      expect(oldLink.close).not.toHaveBeenCalled()
+      expect(pushNative.unregister).toHaveBeenCalledExactlyOnceWith(computer.key)
+      expect(notices.clear).toHaveBeenCalledWith(computer.key, undefined)
+      oldLink.finished()
+      expect(notices.show).not.toHaveBeenCalled()
+      expect(session.openComputer(computer.key)).toBe(false)
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await Promise.resolve()
+      expect(methods).not.toHaveBeenCalledWith('conversations.get', { id: chat.id })
+
+      await session.connect(otherKey)
+      expect(saveComputers).toHaveBeenLastCalledWith([other])
+      pushKey.resolve({ key: 'late-key' })
+      otherLink.finished()
+      const otherTarget = { ...target, computer: otherKey }
+      expect(notices.show).toHaveBeenCalledExactlyOnceWith(otherTarget, 'finished', '')
+      notices.take.mockResolvedValueOnce(otherTarget)
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: chat.id }))
+      reset({ name: 'conversations' })
+      oldLookup.resolve(chat)
+      if (outcome === 'replies') unregister.resolve({ ok: true })
+      else {
+        const deadline = native.later.mock.calls.find(([, delay]) => delay === 10_000)
+        expect(deadline).toBeDefined()
+        deadline?.[0]()
+      }
+      await vi.waitFor(() => expect(oldLink.close).toHaveBeenCalledOnce())
+      expect(otherLink.close).not.toHaveBeenCalled()
+      expect(forgetSettled).not.toHaveBeenCalled()
+      saved.resolve()
+      await forgetting
+      staleTap.resolve(target)
+      await Promise.resolve()
+      expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+      expect(session.useSession.getState()).toMatchObject({ current: otherKey, status: 'online', computers: [{ key: otherKey }] })
+      expect(otherLink.close).not.toHaveBeenCalled()
+      expect(pushNative.register).not.toHaveBeenCalled()
+      expect(oldLink.close).toHaveBeenCalledOnce()
+    } finally {
+      saved.resolve()
+      unregister.resolve({ ok: true })
+      pushKey.resolve({ key: 'late-key' })
+      oldLookup.resolve(chat)
+      staleTap.resolve(target)
+      stopRouting()
+      await session.disconnect()
+    }
+  })
+
+  it('opens ntfy and local notification taps through the App entry point', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const localId = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const coldId = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const warmId = '7504e048-33ca-4672-8c77-75ad298eec6c'
+    const chat: Conversation = {
+      id: localId, title: '', titleLocked: false, agent: 'claude', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0
+    }
+    const chatLink = (id: string, key = computer.key) => encodeChatLink({ computer: key, conversation: id })
+    const removeUrl = vi.fn()
+    let openUrl: ((event: { url: string }) => void) | undefined
+    const cleanups: (() => void)[] = []
+    const mocks = {
+      'expo-status-bar': 'StatusBar', 'react-native-safe-area-context': 'SafeAreaProvider',
+      'react-native-keyboard-controller': 'KeyboardProvider', 'lucide-react-native': 'Fingerprint',
+      './components/ui': 'Button', './screens/ChatScreen': 'ChatScreen',
+      './screens/ComputersScreen': 'ComputersScreen', './screens/ConversationsScreen': 'ConversationsScreen',
+      './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
+      './screens/PairScreen': 'PairScreen', './screens/SettingsScreen': 'SettingsScreen',
+      './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
+      'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
+    }
+    for (const [path, name] of Object.entries(mocks)) vi.doMock(path, () => ({ [name]: () => null }))
+    vi.doMock('./theme', () => ({ useTheme: () => ({}) }))
+    vi.doMock('react', () => ({
+      useEffect(effect: () => () => void) { cleanups.push(effect()) }
+    }))
+    vi.doMock('./session', () => ({
+      ...session,
+      useSession: Object.assign(() => false, { getState: session.useSession.getState })
+    }))
+    vi.doMock('react-native', () => ({
+      AppState: app, BackHandler: { addEventListener: () => ({ remove() {} }) },
+      Linking: {
+        getInitialURL: async () => chatLink(coldId),
+        addEventListener: (_event: string, listener: typeof openUrl) => {
+          openUrl = listener
+          return { remove: removeUrl }
+        }
+      },
+      StyleSheet: { create: (styles: unknown) => styles }, Text: 'Text', View: 'View'
+    }))
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'conversations.get' ? chat : [] }))
+    })
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: false, conversationAlerts: true })
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const currentRoute = () => useNavigation.getState().stack.at(-1)
+    try {
+      const { App } = await import('./App')
+      App()
+      await vi.waitFor(() => expect(currentRoute()).toEqual({ name: 'chat', id: coldId }))
+      openUrl?.({ url: chatLink(warmId) })
+      expect(currentRoute()).toEqual({ name: 'chat', id: warmId })
+      openUrl?.({ url: chatLink(coldId, otherKey) })
+      expect(currentRoute()).toEqual({ name: 'chat', id: warmId })
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: computer.pairedAt, conversation: localId })
+      notices.tap()
+      await vi.waitFor(() => expect(currentRoute()).toEqual({ name: 'chat', id: localId }))
+    } finally {
+      cleanups.forEach((cleanup) => cleanup())
+      for (const path of [...Object.keys(mocks), './theme', 'react', './session', 'react-native']) vi.doUnmock(path)
+      await session.disconnect()
+    }
+    expect(removeUrl).toHaveBeenCalledOnce()
+  })
+})
