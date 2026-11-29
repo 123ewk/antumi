@@ -10,7 +10,7 @@ import type { Socket, SocketFactory, SocketHandlers } from './socket'
 // computer's key, then carry JSON-RPC frames. The same as packages/protocol/src/mobile/connector.ts,
 // minus the RPC client, which sits on top (rpc.ts).
 
-export type ConnectFailure = 'unreachable' | 'rejected' | 'wrong-computer' | 'protocol' | 'timeout'
+export type ConnectFailure = 'unreachable' | 'rejected' | 'wrong-computer' | 'protocol' | 'timeout' | 'cancelled'
 
 export class MobileConnectError extends Error {
   readonly reason: ConnectFailure
@@ -37,6 +37,41 @@ export interface ConnectOptions {
   onPairingCode?: (code: string) => void
   connectTimeoutMs?: number
   confirmTimeoutMs?: number
+  cancel?: ConnectCancel
+}
+
+// Stops a connect or a pairing still under way, as protocol's connector takes an AbortSignal:
+// the user left the pairing page, so its sockets and the wait for the computer's answer end now.
+export class ConnectCancel {
+  private done: boolean = false
+  private readonly listeners: Array<() => void> = []
+
+  get cancelled(): boolean {
+    return this.done
+  }
+
+  cancel(): void {
+    if (this.done) return
+    this.done = true
+    for (const listener of this.listeners.splice(0)) listener()
+  }
+
+  // Runs listener on cancel, at once when already cancelled; the returned function unhooks it.
+  onCancel(listener: () => void): () => void {
+    if (this.done) {
+      listener()
+      return (): void => {}
+    }
+    this.listeners.push(listener)
+    return (): void => {
+      const index = this.listeners.indexOf(listener)
+      if (index >= 0) this.listeners.splice(index, 1)
+    }
+  }
+}
+
+function cancelled(): MobileConnectError {
+  return new MobileConnectError('connection cancelled', 'cancelled')
 }
 
 // A secured link: frames out with send(), frames in through onFrame, which the RPC client sets.
@@ -147,9 +182,11 @@ function firstOpen(urls: string[], options: ConnectOptions): Promise<Opened | nu
     const timers: Array<ReturnType<typeof setTimeout>> = []
     let next = 0
     let done = false
+    let unhook: () => void = () => {}
     const finish = (winner: Opened | null): void => {
       if (done) return
       done = true
+      unhook()
       for (const timer of timers) clearTimeout(timer)
       for (const each of trying.slice()) {
         if (winner === null || each.socket !== winner.socket) each.socket.close()
@@ -187,6 +224,7 @@ function firstOpen(urls: string[], options: ConnectOptions): Promise<Opened | nu
       timers.push(giveUp)
       timers.push(setTimeout(start, HEAD_START_MS))
     }
+    if (options.cancel !== undefined) unhook = options.cancel.onCancel(() => finish(null))
     start()
   })
 }
@@ -195,6 +233,8 @@ async function secure(opened: Opened, options: ConnectOptions): Promise<MobileCo
   const socket = opened.socket
   const incoming = opened.incoming
   const timeout = options.connectTimeoutMs ?? 5000
+  // Closing the socket ends whatever read is waiting on it.
+  const unhook = options.cancel !== undefined ? options.cancel.onCancel(() => socket.close()) : (): void => {}
   try {
     if (incoming.isEnded) throw new MobileConnectError(`cannot reach ${opened.url}`, 'unreachable')
     const opening: MobileOpening = { antumi: 'mobile', v: MOBILE_PROTOCOL_VERSION, mode: options.mode }
@@ -256,9 +296,13 @@ async function secure(opened: Opened, options: ConnectOptions): Promise<MobileCo
       }
     }
     if (incoming.isEnded) markClosed(reason)
+    if (options.cancel !== undefined && options.cancel.cancelled) throw cancelled()
+    unhook()
     return connection
   } catch (error) {
+    unhook()
     socket.close()
+    if (options.cancel !== undefined && options.cancel.cancelled) throw cancelled()
     if (error instanceof MobileConnectError) throw error
     if (error instanceof NoiseError) throw new MobileConnectError(error.message, 'protocol')
     throw error
@@ -272,6 +316,10 @@ export async function connectMobile(options: ConnectOptions): Promise<MobileConn
   let last: Error = new MobileConnectError('no address to try', 'unreachable')
   while (left.length > 0) {
     const opened = await firstOpen(left, options)
+    if (options.cancel !== undefined && options.cancel.cancelled) {
+      if (opened !== null) opened.socket.close()
+      throw cancelled()
+    }
     if (opened === null) {
       last = new MobileConnectError(`cannot reach ${left.join(', ')}`, 'unreachable')
       break
@@ -283,7 +331,7 @@ export async function connectMobile(options: ConnectOptions): Promise<MobileConn
     } catch (error) {
       if (!(error instanceof Error)) throw error
       last = error
-      if (error instanceof MobileConnectError && (error.reason === 'rejected' || error.reason === 'wrong-computer')) throw error
+      if (error instanceof MobileConnectError && (error.reason === 'rejected' || error.reason === 'wrong-computer' || error.reason === 'cancelled')) throw error
     }
   }
   throw last

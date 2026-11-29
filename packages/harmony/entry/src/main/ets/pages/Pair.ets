@@ -32,6 +32,11 @@ struct PairPage {
     this.checkScanner();
   }
 
+  // Leaving the page gives the pairing up, as on Android, so the computer's prompt is not left open.
+  aboutToDisappear(): void {
+    if (this.session !== null) this.session.cancelPairing();
+  }
+
   private async checkScanner(): Promise<void> {
     this.canScan = await scannerAvailable();
   }

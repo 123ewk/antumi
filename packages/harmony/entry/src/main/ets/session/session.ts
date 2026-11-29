@@ -1,5 +1,5 @@
 import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode, concatBytes } from '../link/bytes'
-import { MobileConnectError, computerUrls, connectMobile } from '../link/connector'
+import { ConnectCancel, MobileConnectError, computerUrls, connectMobile } from '../link/connector'
 import type { MobileConnection } from '../link/connector'
 import { isRecord, recordOrNull, textOrNull } from '../link/json'
 import type { JsonRecord, JsonValue } from '../link/json'
@@ -147,6 +147,8 @@ export class Session {
   private readonly platform: SessionPlatform
   private key: NoiseKeyPair | null = null
   private rpc: RpcClient | null = null
+  // The pairing under way, which leaving the pairing page cancels.
+  private pairing: ConnectCancel | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private attempt: number = 0
   private active: boolean = true
@@ -299,6 +301,7 @@ export class Session {
   // For good: nothing reconnects after this.
   close(): void {
     this.closed = true
+    this.cancelPairing()
     this.disconnect()
   }
 
@@ -1095,7 +1098,6 @@ export class Session {
     const key = this.key
     if (key === null) return say('phone_key_unreadable')
     if (code === null) return say('not_a_pairing_code')
-    this.disconnect()
     let psk: Uint8Array
     let computerKey: Uint8Array
     try {
@@ -1104,12 +1106,24 @@ export class Session {
     } catch {
       return say('not_a_pairing_code')
     }
+    // The computer this phone is on stays until the new one is paired, as on Android.
+    this.cancelPairing()
+    const cancel = new ConnectCancel()
+    this.pairing = cancel
     try {
       const link = await connectMobile({
         urls: computerUrls(code.hosts, code.port, code.bridges), mode: 'pair', staticKey: key, computerKey: computerKey,
         pairingId: code.pairing, psk: psk, hello: this.platform.hello, random: this.platform.random, socket: this.platform.socket,
-        onPairingCode: onCode
+        onPairingCode: (value: string) => {
+          if (this.pairing === cancel) onCode(value)
+        },
+        cancel: cancel
       })
+      if (this.pairing !== cancel) {
+        link.close()
+        return say('pairing_cancelled')
+      }
+      this.pairing = null
       if (this.closed) {
         link.close()
         return say('pairing_failed', say('closed'))
@@ -1129,11 +1143,18 @@ export class Session {
       await this.connected(link, computer)
       return null
     } catch (error) {
-      // The computer this phone was on before goes on, the link to it having been closed for this.
-      const previous = this.current
-      if (previous !== null && this.rpc === null) void this.connect(previous)
+      if (cancel.cancelled) return say('pairing_cancelled')
       return say('pairing_failed', asError(error).message)
+    } finally {
+      if (this.pairing === cancel) this.pairing = null
     }
+  }
+
+  // The user left the pairing page: its sockets close and the computer's prompt goes unanswered.
+  cancelPairing(): void {
+    const pairing = this.pairing
+    this.pairing = null
+    if (pairing !== null) pairing.cancel()
   }
 
   forget(computerKey: string): void {

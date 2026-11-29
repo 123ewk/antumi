@@ -622,6 +622,42 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(phone.computers).toEqual([])
   })
 
+  it('stays on its computer while pairing another, and gives the pairing up when the user leaves', async () => {
+    const phone = session()
+    await paired(phone)
+    const first = phone.current
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    const other = await startComputer({ 'conversations.list': () => [], 'usage.list': () => [] })
+    try {
+      const pairing = await other.mobile.beginPairing()
+      const pairingDone = phone.pair(pairing.uri, () => {})
+      await until(() => other.mobile.status().pairing?.request ?? undefined)
+      expect(phone.current).toBe(first)
+      expect(phone.status).toBe('online')
+      // Still live: the computer's news reaches it.
+      computer.server.broadcast('conversations.changed', { conversation: conversation({ title: 'Still here' }) })
+      await until(() => (phone.conversations.get(ID)?.title === 'Still here' ? true : undefined))
+      phone.cancelPairing()
+      expect(await pairingDone).toBe(STRINGS.get('pairing_cancelled'))
+      expect(phone.computers).toHaveLength(1)
+      expect(phone.current).toBe(first)
+      expect(phone.status).toBe('online')
+    } finally {
+      await other.close()
+    }
+  })
+
+  it('pairs again with the computer it is on', async () => {
+    const phone = session()
+    await paired(phone)
+    const device = phone.welcome!.deviceId
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    await paired(phone)
+    await until(() => (phone.status === 'online' && phone.conversations.size > 0 ? true : undefined))
+    expect(phone.computers).toHaveLength(1)
+    expect(phone.welcome!.deviceId).toBe(device)
+  })
+
   it('takes nothing from a forgotten computer\'s link while it takes the push back', async () => {
     await computer.close()
     computer = await startComputer({
