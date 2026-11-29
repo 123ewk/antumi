@@ -8,6 +8,7 @@ import { ImageBytes, Session } from '../session/session';
 import { say } from '../model/words';
 import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
 import { PaletteColors } from '../model/palettes';
+import { LOCKED_KEY } from '../platform/AppLock';
 
 const EXTENSIONS: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 
@@ -29,6 +30,7 @@ async function pictureOf(bytes: ImageBytes): Promise<image.PixelMap> {
 @Component
 export struct ChatImageView {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
+  @StorageProp(LOCKED_KEY) locked: boolean = false;
   @Prop picture: ChatImage;
   @Prop longSide: number = 220;
   session: Session | null = null;
@@ -234,6 +236,6 @@ export struct ChatImageView {
       this.resetZoom();
       this.viewing = true;
     })
-    .bindContentCover(this.viewing, this.Viewer(), { modalTransition: ModalTransition.ALPHA, onDisappear: () => this.resetZoom() })
+    .bindContentCover(this.viewing && !this.locked, this.Viewer(), { modalTransition: ModalTransition.ALPHA, onDisappear: () => this.resetZoom() })
   }
 }

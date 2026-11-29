@@ -10,6 +10,7 @@ import { MarkdownView } from '../common/MarkdownView';
 import { ChatImageView } from '../common/ChatImageView';
 import { pickPhotos, PickedPhoto } from '../platform/PhotoPicker';
 import { confirmTap, tap } from '../platform/Haptics';
+import { LOCKED_KEY } from '../platform/AppLock';
 import { ModelProvider, agentTakesProviders, effortName, providerServes } from '../model/usage';
 import { say } from '../model/words';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
@@ -39,6 +40,7 @@ export function ChatBuilder(name: string, param: Object) {
 @Component
 struct ChatPage {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
+  @StorageProp(LOCKED_KEY) locked: boolean = false;
   @State version: number = 0;
   @State draft: string = '';
   // Pictures already uploaded for the message being written, and how many are still going up.
@@ -1214,7 +1216,7 @@ struct ChatPage {
             this.picking = '';
             this.optionsOpen = true;
           })
-          .bindSheet(this.optionsOpen, this.OptionsSheet(), {
+          .bindSheet(this.optionsOpen && !this.locked, this.OptionsSheet(), {
             height: SheetSize.MEDIUM,
             title: { title: $r('app.string.options') },
             backgroundColor: this.colors.bg,

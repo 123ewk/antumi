@@ -7,6 +7,7 @@ import { AgentChips, StartOptionsView, StartPick, loadModels } from '../common/S
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
 import { confirmTap, tap } from '../platform/Haptics';
+import { LOCKED_KEY } from '../platform/AppLock';
 
 @Builder
 export function NewTaskBuilder(name: string, param: Object) {
@@ -17,6 +18,7 @@ export function NewTaskBuilder(name: string, param: Object) {
 @Component
 struct NewTaskPage {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
+  @StorageProp(LOCKED_KEY) locked: boolean = false;
   @State title: string = '';
   @State details: string = '';
   @State projects: string[] | null = null;
@@ -213,7 +215,7 @@ struct NewTaskPage {
               .onClick(() => {
                 this.choosingProjects = true;
               })
-              .bindSheet(this.choosingProjects, this.ProjectsSheet(), {
+              .bindSheet(this.choosingProjects && !this.locked, this.ProjectsSheet(), {
                 height: SheetSize.MEDIUM,
                 title: { title: $r('app.string.projects') },
                 backgroundColor: this.colors.bg,

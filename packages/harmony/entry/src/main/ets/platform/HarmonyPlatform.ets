@@ -10,6 +10,7 @@ import { Session, SessionPlatform, SessionStore } from '../session/session';
 import { useWords } from '../model/words';
 import { harmonySocket } from './HarmonySocket';
 import { pushToken } from './HmsKits';
+import { LOCKED_KEY } from './AppLock';
 
 const NOT_FOUND = 24000002;
 
@@ -179,6 +180,9 @@ export function appSession(context: common.UIAbilityContext): Session {
   };
   const session = new Session(platform);
   shared = session;
+  session.subscribe(() => {
+    if (AppStorage.get<boolean>(LOCKED_KEY) !== session.locked) AppStorage.setOrCreate<boolean>(LOCKED_KEY, session.locked);
+  });
   session.boot();
   return session;
 }

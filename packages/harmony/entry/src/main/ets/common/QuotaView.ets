@@ -3,6 +3,7 @@ import { agentName, ago } from '../model/conversation';
 import { say } from '../model/words';
 import { PALETTE_KEY, Radius, Space, currentColors } from './Theme';
 import { PaletteColors } from '../model/palettes';
+import { LOCKED_KEY } from '../platform/AppLock';
 
 interface Shown {
   usage: AgentUsage;
@@ -19,6 +20,7 @@ function toneOf(usedPercent: number, normal: string, colors: PaletteColors): str
 @Component
 export struct QuotaStrip {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
+  @StorageProp(LOCKED_KEY) locked: boolean = false;
   @Prop usage: AgentUsage[] = [];
   @Prop now: number = Date.now();
   @State open: boolean = false;
@@ -129,7 +131,7 @@ export struct QuotaStrip {
       .onClick(() => {
         this.open = true;
       })
-      .bindSheet(this.open, this.Cards(), {
+      .bindSheet(this.open && !this.locked, this.Cards(), {
         height: SheetSize.MEDIUM,
         title: { title: $r('app.string.quota') },
         backgroundColor: this.colors.bg,

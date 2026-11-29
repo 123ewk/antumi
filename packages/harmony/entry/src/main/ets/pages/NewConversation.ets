@@ -6,6 +6,7 @@ import { sessionFor } from '../common/SessionPage';
 import { AgentChips, StartOptionsView, StartPick, loadModels } from '../common/StartOptions';
 import { PALETTE_KEY, Radius, Space, currentColors } from '../common/Theme';
 import { PaletteColors } from '../model/palettes';
+import { LOCKED_KEY } from '../platform/AppLock';
 
 @Builder
 export function NewConversationBuilder(name: string, param: Object) {
@@ -18,6 +19,7 @@ export function NewConversationBuilder(name: string, param: Object) {
 @Component
 struct NewConversationPage {
   @StorageProp(PALETTE_KEY) colors: PaletteColors = currentColors();
+  @StorageProp(LOCKED_KEY) locked: boolean = false;
   @State text: string = '';
   @State projects: string[] | null = null;
   @State picked: string[] = [];
@@ -263,7 +265,7 @@ struct NewConversationPage {
             .borderRadius(Radius.xl)
             .backgroundColor(this.colors.surface)
             .border({ width: 1, color: this.colors.border })
-            .bindSheet(this.choosingProjects, this.ProjectsSheet(), {
+            .bindSheet(this.choosingProjects && !this.locked, this.ProjectsSheet(), {
               height: SheetSize.MEDIUM,
               title: { title: $r('app.string.projects') },
               backgroundColor: this.colors.bg,

@@ -7,6 +7,10 @@ import { say } from '../model/words';
 // Android app asks the system. Nothing of the user's leaves the system's prompt; the app only
 // learns whether it passed.
 
+// Whether the app is locked, for what draws above the lock screen (sheets, the picture viewer) to
+// close: they sit in a layer over the pages, which the lock screen cannot cover.
+export const LOCKED_KEY = 'antumi.locked';
+
 const KINDS: userAuth.UserAuthType[] = [userAuth.UserAuthType.FINGERPRINT, userAuth.UserAuthType.FACE, userAuth.UserAuthType.PIN];
 
 // Whether the phone has any of them set up: the PIN alone is enough.
