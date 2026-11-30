@@ -19,6 +19,7 @@ import { perform, useCore } from '../core-store'
 import { shownAccountName } from '../agent-accounts'
 import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
 import { forkConversation } from './ConversationActions'
+import { editMessage } from '../message-edits'
 import { agentLabel, chatDayAndTime, dayAndTime, messageTime } from '../labels'
 import { usePreferences } from '../preferences'
 import { ChatDock } from './ChatDock'
@@ -57,7 +58,7 @@ import { InvestigationPreparing } from './InvestigationPreparing'
 import { InvestigationReference } from './InvestigationReference'
 import { TranslateButton, useTranslated } from './TranslateButton'
 import { ChatFind, useChatFindState, type ChatHistoryResult } from './ChatFind'
-import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, FileChangesIcon, AgentIcon, ForkIcon } from './icons'
+import { ArrowDownIcon, ChevronDownIcon, ChevronRightIcon, FileChangesIcon, AgentIcon, ForkIcon, PencilIcon } from './icons'
 import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
@@ -197,11 +198,24 @@ function ForkButton({ item }: { item: ChatItem }) {
   )
 }
 
+// Edits the message where it is, the chat going on from it with the new text in its place, or,
+// where that cannot be, forks before it.
+function EditButton({ item }: { item: UserItem }) {
+  const surface = useChatSurface()
+  if (!surface.edit) return null
+  return (
+    <button type="button" className="copy-button fork-button" aria-label={t('ConversationChat.editMessage')} data-tooltip={t('ConversationChat.editMessageTooltip')} onClick={() => surface.edit?.(item)}>
+      <PencilIcon />
+    </button>
+  )
+}
+
 function UserMessageFooter({ item }: { item: UserItem }) {
   return (
     <div className="chat-user-footer">
       <MessageTime at={item.at} />
       {saidText(item.text) && <CopyButton text={withoutQuoteMarkers(saidText(item.text))} label={t('ConversationChat.copyMessage')} />}
+      <EditButton item={item} />
       <ForkButton item={item} />
     </div>
   )
@@ -639,7 +653,9 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const view = useRef<HTMLDivElement>(null)
   const forkSupported = useCore((s) => s.rpc?.features.includes('conversation-fork') ?? false)
   const fork = useCallback((item: ChatItem) => void forkConversation(conversation.id, item), [conversation.id])
-  const own = useMemo(() => conversationSurface(conversation, onHandoff ?? null, forkSupported ? fork : null), [conversation, onHandoff, forkSupported, fork, getLocale()])
+  const rewindSupported = useCore((s) => s.rpc?.features.includes('conversation-rewind') ?? false)
+  const edit = useCallback((item: UserItem) => void editMessage(conversation.id, item), [conversation.id])
+  const own = useMemo(() => conversationSurface(conversation, onHandoff ?? null, forkSupported ? fork : null, forkSupported && rewindSupported ? edit : null), [conversation, onHandoff, forkSupported, fork, rewindSupported, edit, getLocale()])
   const shown = surface ?? own
   const rpc = useCore((s) => s.rpc)
   const page = useChat((s) => s[id])

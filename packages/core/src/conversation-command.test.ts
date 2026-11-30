@@ -144,10 +144,11 @@ describe('chatCommand', () => {
     // One --settings: a second would replace it. Both keys, as a settings.json env block undoes either alone.
     expect(claude.args.filter((arg) => arg === '--settings')).toHaveLength(1)
     expect(settings(claude.args)).toEqual(off)
-    // Nothing through the process environment, so an account's or a provider's is as it was.
-    expect(claude.env).toBeUndefined()
+    // Nothing through the process environment but the file checkpoints, so an account's or a provider's is as it was.
+    const checkpoints = { CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' }
+    expect(claude.env).toEqual(checkpoints)
     const account = { id: 'work', env: { CLAUDE_CONFIG_DIR: '/accounts/work' } }
-    expect(chatCommand('claude', 's', false, null, [], { nativeMemory: 'off', account }).env).toEqual(account.env)
+    expect(chatCommand('claude', 's', false, null, [], { nativeMemory: 'off', account }).env).toEqual({ ...account.env, ...checkpoints })
     // Locked down too, beside what already keeps the user's settings out.
     const lockdown = { tools: ['project_read'] }
     const locked = chatCommand('claude', 's', false, null, [], { nativeMemory: 'off', lockdown }).args

@@ -321,7 +321,7 @@ export function createRpcHandlers(
       return OK
     })
   }
-  const interruptUserTurn = async (id: string, check?: () => void) => {
+  const interruptUserTurn = async (id: string, check?: () => void, settle = false) => {
     check?.()
     const child = conversations.get(id)
     if (child.agentCallId && child.parentConversationId) { await profiles?.cancel(child.parentConversationId, child.agentCallId); return OK }
@@ -330,6 +330,7 @@ export function createRpcHandlers(
     const run = squads?.roster(id)
     if (run?.leaderConversationId === id && run.state === 'running') await squads?.control(run.id, 'stop')
     else await conversations.interrupt(id)
+    if (settle) await conversations.settled(id)
     return OK
   }
   const respondAsUser = async (id: string, requestId: string, answer: ChatAnswer) => {
@@ -737,6 +738,17 @@ export function createRpcHandlers(
     'conversations.continue': ({ id, allowBypass, skipProjectSetup }) => continueAsUser(id, allowBypass, skipProjectSetup),
     'conversations.handoff': ({ id, agent, note, stopRunning, allowBypass, permissionMode, model, effort, references, images, modelProvider }) => { sources.automatic?.takeover(id); return conversations.handoff(id, agent, note, stopRunning, allowBypass, { permissionMode, model, effort, references, images, modelProvider }) },
     'conversations.fork': ({ id, stageId, itemId }) => conversations.fork(id, stageId, itemId),
+    'conversations.rewindCheck': ({ id, stageId, itemId }) => conversations.rewindCheck(id, stageId, itemId),
+    'conversations.rewind': ({ id, stageId, itemId, text, images, references, restoreFiles }) => {
+      notChannel(id)
+      return userSent(id, async () => {
+        profiles?.guardUser(id, true)
+        squads?.guardUser(id, true)
+        const result = await conversations.rewind(id, stageId, itemId, text, images, references, restoreFiles)
+        reviews?.userSaid(id, text)
+        return result
+      })
+    },
     // A mode the user picks is theirs to answer for: a run nobody watched stops answering for them.
     'conversations.setModelProvider': ({ id, modelProvider }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setModelProvider(id, modelProvider) },
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
@@ -753,7 +765,7 @@ export function createRpcHandlers(
     'conversations.retryUsageLimit': async ({ id, stageId, itemId }) => { notChannel(id); await limits.retry(id, stageId, itemId); sources.automatic?.answered(id); return OK },
     'conversations.retryTurn': async ({ id, stageId, itemId }) => { notChannel(id); await conversations.retryTurn(id, stageId, itemId); sources.automatic?.answered(id); return OK },
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
-    'conversations.interrupt': ({ id }) => interruptUserTurn(id),
+    'conversations.interrupt': ({ id, settle }) => interruptUserTurn(id, undefined, settle),
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },
     'conversations.respond': ({ id, requestId, ...answer }) => respondAsUser(id, requestId, answer),
     // Read after subscribing, so an item that changes in between reaches the client either way.

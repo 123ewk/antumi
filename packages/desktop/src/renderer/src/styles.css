@@ -9012,6 +9012,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* One message waiting: the label and the message on one line, no list. */
 .chat-queue-one { flex-direction: row; align-items: baseline; min-height: 28px; padding: 4px 12px; }
 .chat-queue-one .chat-queue-label { flex: none; }
+/* A message edited where it is: what sending does, the files to put back, the way out. */
+.chat-editing { flex-wrap: wrap; gap: 4px 12px; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.chat-editing .chat-queue-label { flex: 1 1 auto; min-width: 0; }
+.chat-editing-files { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); cursor: pointer; }
+.chat-editing .link-button { margin-left: auto; }
 .chat-queue-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .chat-queued {
   display: flex;

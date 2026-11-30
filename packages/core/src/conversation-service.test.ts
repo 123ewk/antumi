@@ -560,6 +560,21 @@ describe('ConversationService', () => {
     expect(service.sentRef(first.id, 'steer', 0)).toBe(true)
   })
 
+  it('settles an interrupted turn only once the agent says it ended, and at once when idle', async () => {
+    const first = await service.create('claude', [])
+    await service.settled(first.id)
+    daemon.reply = () => {}
+    await service.send(first.id, 'long work')
+    await service.interrupt(first.id)
+    let settled = false
+    const waiting = service.settled(first.id).then(() => { settled = true })
+    await settle()
+    expect(settled).toBe(false)
+    daemon.emit(first.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+    await waiting
+    expect(service.get(first.id).chat?.turn).toBe('idle')
+  })
+
   it('does not stop a replacement session when an earlier cancel fails late', async () => {
     const first = await codexOpens(service.create('codex', []))
     await service.send(first.id, 'first')
@@ -1533,7 +1548,7 @@ describe('ConversationService', () => {
 
   it('marks what its agent starts as the conversation\'s, to find a server the agent outlives', async () => {
     const created = await service.create('claude', [])
-    expect(daemon.spawns.at(-1)?.env).toEqual({ ANTUMI_OWNER: `conversation:${created.id}` })
+    expect(daemon.spawns.at(-1)?.env).toMatchObject({ ANTUMI_OWNER: `conversation:${created.id}` })
   })
 
   it('offers a new chat the models the agent listed last, after a restart too, and starts with one picked', async () => {
@@ -2687,6 +2702,49 @@ describe('ConversationService', () => {
       expect(args).not.toContain('--resume')
       expect(userTexts(fork.id)).toEqual([])
       expect(JSON.stringify(daemon.written(service.get(fork.id).sessionId ?? ''))).not.toContain('移交文件')
+    })
+
+    it('edits a message where it is: the chat from it taken back, the session from the turn before, the files put back', async () => {
+      const source = await twoTurns()
+      const stage = stageOf(source.id)
+      const second = service.chatPage(source.id).items.find((item) => item.kind === 'user' && item.text === 'second')!
+      expect(await service.rewindCheck(source.id, stage.id, second.id)).toEqual({ inPlace: true, reason: null, files: true, preview: { canRewind: true, files: ['/work/a.txt'], insertions: 1, deletions: 1, error: null } })
+      const checkpoint = daemon.written(stage.sessionId!).map((frame) => Reflect.get(Object(frame), 'uuid')).filter(Boolean)[1]
+      const result = await service.rewind(source.id, stage.id, second.id, 'second, better', [], undefined, true)
+      await settle()
+      expect(result.files).toMatchObject({ canRewind: true, files: ['/work/a.txt'] })
+      expect(daemon.spawns.at(-1)!.args).toEqual(expect.arrayContaining(['--resume', stage.providerSessionId, '--resume-session-at', 'uuid-first', '--fork-session']))
+      const resumed = service.get(source.id).sessionId!
+      expect(daemon.written(resumed)).toEqual(expect.arrayContaining([expect.objectContaining({ request: { subtype: 'rewind_files', user_message_id: checkpoint } })]))
+      // The same conversation: what followed the message is gone from it, the edit in its place.
+      expect(userTexts(source.id)).toEqual(['first', 'second, better'])
+      expect(service.chatPage(source.id).items.filter((item) => item.kind === 'assistant').map((item) => item.text)).toEqual(['echo: first', 'echo: second, better'])
+      expect(service.stages(source.id)[0]).toMatchObject({ id: stage.id, rewoundAt: second.at })
+      expect(store.messages(source.id).map((message) => message.text)).toEqual(['first', 'echo: first', 'second, better', 'echo: second, better'])
+      expect(service.chatPage(source.id).items.some((item) => item.kind === 'notice' && item.text === '已撤回 1 个文件的改动')).toBe(true)
+      // A fork of it later leaves the taken-back turn behind too.
+      const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant' && item.text === 'echo: second, better')!
+      const fork = await service.fork(source.id, stageOf(source.id).id, reply.id)
+      expect(userTexts(fork.id)).toEqual(['first', 'second, better'])
+    })
+
+    it('edits the first message afresh, and only forks where the message is not in the latest stage or the agent cannot', async () => {
+      const source = await twoTurns()
+      const stage = stageOf(source.id)
+      const first = service.chatPage(source.id).items.find((item) => item.kind === 'user' && item.text === 'first')!
+      await service.rewind(source.id, stage.id, first.id, 'first, better')
+      await settle()
+      expect(daemon.spawns.at(-1)!.args).toContain('--session-id')
+      expect(userTexts(source.id)).toEqual(['first, better'])
+      const edited = service.chatPage(source.id).items.find((item) => item.kind === 'user' && item.text === 'first, better')!
+      expect(await service.rewindCheck(source.id, stage.id, first.id).catch((error: unknown) => error)).toMatchObject({ reason: 'chat-item-not-found' })
+      expect(await service.rewindCheck(source.id, stageOf(source.id).id, edited.id)).toMatchObject({ inPlace: true })
+      await service.stop(source.id)
+      await service.continue(source.id)
+      expect(await service.rewindCheck(source.id, edited.stageId, edited.id)).toMatchObject({ inPlace: false, reason: '只能在原处编辑最近这段对话里的消息' })
+      await expect(service.rewind(source.id, edited.stageId, edited.id, 'again')).rejects.toMatchObject({ reason: 'rewind-unsupported' })
+      const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant')!
+      await expect(service.rewindCheck(source.id, reply.stageId, reply.id)).rejects.toMatchObject({ reason: 'invalid-params' })
     })
 
     it('says which conversation a fork was made from before the fork\'s agent starts', async () => {

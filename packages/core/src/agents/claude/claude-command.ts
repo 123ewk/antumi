@@ -111,9 +111,10 @@ export function claudeCommand(launch: AgentLaunch): AgentCommand {
   const model = provider && preferred.model
     ? claudeLaunchModelId(preferred.model)
     : preferred.model ?? (providerDefault ? claudeModelId(providerDefault) : undefined)
-  // A provider is reached with a key, not an account: it takes the place of one.
-  const env = provider ? claudeProviderEnv(provider) : launch.account?.env
-  return { command: 'claude', ...(env ? { env } : {}), args: [
+  // A provider is reached with a key, not an account: it takes the place of one. Checkpoints of
+  // the files it edits let an edited message put them back (rewind_files).
+  const env = { ...(provider ? claudeProviderEnv(provider) : launch.account?.env), CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' }
+  return { command: 'claude', env, args: [
     '-p', '--verbose', '--output-format', 'stream-json', '--input-format', 'stream-json',
     '--include-partial-messages', '--permission-prompt-tool', 'stdio',
     // Makes bypass a mode the user can switch to, without starting in it.
