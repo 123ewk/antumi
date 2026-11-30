@@ -575,6 +575,30 @@ describe('reusable agent roles and delegated work', () => {
     expect(store.call(call.id).state).toBe('running')
   })
 
+  // #44: the user's continue and send are two calls; the launch's end must not let it go in between.
+  it.each(['readOnly', 'scoped'] as const)('keeps a caller the user wakes while a %s member works until that turn is over', async (kind) => {
+    await chats.send(parentId, 'Get the work done')
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    mkdirSync(path.join(chats.get(parentId).projectPaths[0]!, 'src'))
+    const call = kind === 'readOnly'
+      ? await profiles.dispatch(parentId, reviewer.id, 'Review the module')
+      : await profiles.dispatch(parentId, developer.id, 'Edit the module', undefined, 'shared', ['src'])
+    complete(chats.get(parentId).sessionId!, 'delegated')
+    await waitFor(() => store.call(call.id).state === 'running' && chats.get(parentId).sessionId === null)
+    const woken = await chats.continue(parentId, undefined, undefined, false, true)
+    expect(woken.sessionId).not.toBeNull()
+    delivery.tick(); await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(chats.get(parentId).sessionId).toBe(woken.sessionId)
+    await chats.send(parentId, 'Anything back yet?', [], false, false, undefined, undefined, true)
+    expect(chats.get(parentId).chat?.turn).toBe('running')
+    expect(sent(woken.sessionId!).at(-1)).toContain('Anything back yet?')
+    complete(woken.sessionId!, 'Still waiting on the member')
+    await waitFor(() => chats.get(parentId).sessionId === null)
+    expect(chats.messages(parentId).some((message) => message.role === 'assistant' && message.text === 'Still waiting on the member')).toBe(true)
+    expect(store.call(call.id).state).toBe('running')
+    await profiles.cancelForParent(parentId)
+  })
+
   it('returns the caller slot through the delivery coordinator before starting a queued member', async () => {
     await chats.send(parentId, 'Get a review')
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 1 } }, () => { profiles.tick(); delivery?.tick() })

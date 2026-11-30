@@ -21,7 +21,7 @@ const Batch = z.object({
   blocked: z.enum(['paused', 'uncertain']).nullable().default(null), reason: z.string().nullable().default(null)
 })
 type Batch = z.infer<typeof Batch>
-type Chats = Pick<ConversationService, 'get' | 'turnOver' | 'capacityAvailable' | 'resumeDelegation' | 'send' | 'delegationReceipt' | 'agentIdle' | 'stop'>
+type Chats = Pick<ConversationService, 'get' | 'turnOver' | 'capacityAvailable' | 'resumeDelegation' | 'send' | 'delegationReceipt' | 'agentIdle' | 'awaitingMessage' | 'stop'>
 
 const RETRY_DELAYS = [2_000, 10_000, 30_000] as const
 const WAIT_FOR_CHANGE = new Set(['chat-busy', 'chat-starting', 'conversation-running', 'agent-call-writing', 'agent-capacity', 'core-stopping'])
@@ -148,7 +148,9 @@ export class DelegationDeliveryService {
 
     const entries = sources.flatMap((source) => source.pending(parentId))
     if (!saved && !entries.length) {
-      if (parent.sessionId && sources.some((source) => source.active(parentId)) && this.chats.agentIdle(parentId)) await this.chats.stop(parentId)
+      // One woken for a message keeps its agent until that message's turn is over.
+      if (parent.sessionId && sources.some((source) => source.active(parentId)) && this.chats.agentIdle(parentId) &&
+        !this.chats.awaitingMessage(parentId)) await this.chats.stop(parentId)
       return
     }
     const pending = saved ? stillPending(saved, entries) : entries
