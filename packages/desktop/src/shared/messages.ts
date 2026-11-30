@@ -13071,7 +13071,7 @@ export const MESSAGES = {
   "ModelProviderSettings.responsesUrl": { "zh": "OpenAI Responses 地址", "en": "OpenAI Responses endpoint" },
   "ModelProviderSettings.chatUrl": { "zh": "OpenAI Chat Completions 地址", "en": "OpenAI Chat Completions endpoint" },
   "ModelProviderSettings.openaiUrlHint": { "zh": "Codex 要 Responses，OpenCode 两种都行。填到 /responses 或 /chat/completions 之前那一级。", "en": "Codex needs Responses; OpenCode takes either. Give the address up to, not including, /responses or /chat/completions." },
-  "ModelProviderSettings.badUrl": { "zh": "地址要用 https://（http:// 只能连本机），不能带账号密码、? 参数或 # 片段。", "en": "Use https:// (http:// only for this machine), with no user name, password, ? query or # fragment." },
+  "ModelProviderSettings.badUrl": { "zh": "地址要用 http:// 或 https://，不能带账号密码、? 参数或 # 片段。", "en": "Use http:// or https://, with no user name, password, ? query or # fragment." },
   "ModelProviderSettings.testing": { "zh": "正在测试，每个接口和模型各发一个很短的请求……", "en": "Testing: one short request per endpoint and model…" },
   "ModelProviderSettings.noResponse": { "zh": "没有回应", "en": "no response" },
   "ModelProviderSettings.probeFailedHint": { "zh": "可能是 Key、地址或模型名不对，以服务商返回的原话为准。", "en": "The key, address or model name may be wrong; the provider's own words above say which." },
