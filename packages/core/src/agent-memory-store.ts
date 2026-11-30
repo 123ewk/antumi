@@ -71,12 +71,16 @@ export class AgentMemoryStore {
   // replaced: an entry this one takes the place of with the change, gone in the same step, so
   // that the two never both stand and never both go.
   update(id: string, patch: Partial<Omit<MemoryFields, 'profileId'>>, replaced?: string): AgentMemory {
-    const next = { ...this.get(id), ...patch }
+    const current = this.get(id)
+    const next = { ...current, ...patch }
+    // Every change moves updatedAt on, even within the millisecond it was read in: a review keeps
+    // a rewrite only where updatedAt still matches what it read.
+    const at = Math.max(this.now(), current.updatedAt + 1)
     this.db.exec('BEGIN')
     try {
       if (replaced !== undefined) this.db.prepare('DELETE FROM agent_memories WHERE id = ?').run(replaced)
       this.db.prepare('UPDATE agent_memories SET project = ?, text = ?, origin = ?, status = ?, source = ?, replaces = ?, quote = ?, updated_at = ? WHERE id = ?')
-        .run(next.project, next.text, next.origin, next.status, next.source ? JSON.stringify(next.source) : null, next.replaces ?? null, next.quote ?? null, this.now(), id)
+        .run(next.project, next.text, next.origin, next.status, next.source ? JSON.stringify(next.source) : null, next.replaces ?? null, next.quote ?? null, at, id)
       this.db.exec('COMMIT')
     } catch (error) {
       this.db.exec('ROLLBACK')

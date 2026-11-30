@@ -15,7 +15,7 @@ describe('durable delegation result delivery', () => {
   let tasks: TaskStore
   let delivery: DelegationDeliveryService
   let parent: Conversation
-  let chats: Pick<ConversationService, 'get' | 'turnOver' | 'capacityAvailable' | 'resumeDelegation' | 'send' | 'delegationReceipt' | 'agentIdle' | 'stop'>
+  let chats: Pick<ConversationService, 'get' | 'turnOver' | 'capacityAvailable' | 'resumeDelegation' | 'send' | 'delegationReceipt' | 'agentIdle' | 'awaitingMessage' | 'stop'>
   let now: number
   let entries: DelegationEntry[]
   let acknowledgeFails: boolean
@@ -46,7 +46,7 @@ describe('durable delegation result delivery', () => {
     entries = []; accepted = new Map(); acknowledgeFails = false; now = Date.now()
     chats = { get: () => parent, turnOver: () => true, capacityAvailable: () => true, resumeDelegation: async () => parent,
       send: vi.fn(async (_id, text, _images, _bypass, _interrupt, ref) => { if (ref && !accepted.has(ref)) accepted.set(ref, text); }),
-      delegationReceipt: (_id, ref) => accepted.has(ref) ? 'submitted' : null, agentIdle: () => true, stop: vi.fn(async () => parent) }
+      delegationReceipt: (_id, ref) => accepted.has(ref) ? 'submitted' : null, agentIdle: () => true, awaitingMessage: () => false, stop: vi.fn(async () => parent) }
     delivery = openDelivery()
   })
   afterEach(async () => { await delivery.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
@@ -94,6 +94,15 @@ describe('durable delegation result delivery', () => {
     expect(accepted.size).toBe(0)
     delivery.register(source('agent')); delivery.tick()
     await expect.poll(() => accepted.size).toBe(1)
+  })
+  it('lets an idle caller go while its members work, unless it was woken for a message not yet sent', async () => {
+    delivery.register({ ...source('agent'), active: () => true })
+    chats.awaitingMessage = () => true
+    delivery.tick(); await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(chats.stop).not.toHaveBeenCalled()
+    chats.awaitingMessage = () => false
+    delivery.tick()
+    await expect.poll(() => vi.mocked(chats.stop).mock.calls.length).toBe(1)
   })
   it('does not replay an unsent result read while the caller could not resume', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

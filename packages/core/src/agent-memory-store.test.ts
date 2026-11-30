@@ -48,6 +48,8 @@ describe('AgentMemoryStore', () => {
     clock = 3000
     expect(store.update(first.id, { text: '先跑 pnpm test', status: 'pending', origin: 'user' }))
       .toMatchObject({ id: first.id, text: '先跑 pnpm test', status: 'pending', origin: 'user', project: null, createdAt: 1000, updatedAt: 3000 })
+    // A change within the same millisecond still reads as one.
+    expect(store.update(first.id, { text: '先跑 pnpm test 和 lint' }).updatedAt).toBe(3001)
     store.remove(first.id)
     expect(store.find(first.id)).toBeNull()
     expect(() => store.get(first.id)).toThrow(expect.objectContaining({ reason: 'memory-not-found' }))

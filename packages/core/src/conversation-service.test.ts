@@ -2340,6 +2340,41 @@ describe('ConversationService', () => {
     expect(service.get(scratch.id).projectPaths).toEqual([project])
   })
 
+  // #44: a client readies the agent, then sends; nothing should let it go as idle in between.
+  it('holds an agent readied for a message as awaiting it until one goes, and refuses one while it stops', async () => {
+    const chat = await service.create('claude', [root], false, { deferStart: true })
+    daemon.reply = () => {}
+    const continued = await service.continue(chat.id, undefined, undefined, false, true)
+    expect(service.awaitingMessage(chat.id)).toBe(true)
+    await service.send(chat.id, 'First')
+    expect(service.awaitingMessage(chat.id)).toBe(false)
+    daemon.emit(continued.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+    await settle()
+    expect(service.agentIdle(chat.id)).toBe(true)
+    expect(service.awaitingMessage(chat.id)).toBe(false)
+    await service.continue(chat.id)
+    expect(service.awaitingMessage(chat.id)).toBe(true)
+
+    const request = daemon.request
+    let release = () => {}
+    const killing = new Promise<void>((resolve) => { release = resolve })
+    let killed = false
+    vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      if (method === 'kill') { killed = true; await killing }
+      return request(method, params)
+    })
+    const stop = service.stop(chat.id)
+    try {
+      await vi.waitFor(() => expect(killed).toBe(true))
+      await expect(service.send(chat.id, 'Too late')).rejects.toMatchObject({ reason: 'chat-busy' })
+    } finally {
+      release()
+      await stop
+    }
+    expect(service.get(chat.id).sessionId).toBeNull()
+    expect(service.messages(chat.id).some((message) => message.text === 'Too late')).toBe(false)
+  })
+
   it('deletes a task\'s chat with its task, logs and all', async () => {
     const started = await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
     await service.deleteForTask(task.id)
