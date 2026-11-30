@@ -128,6 +128,8 @@ type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: 
 const CHAT_PAGE_ITEMS = 1000
 const STOP_GRACE_MS = 5000
 const KILL_GRACE_MS = 2000
+// How long settled() waits for an interrupted turn to end before letting the caller go on.
+const SETTLE_TIMEOUT_MS = 20_000
 // How long a stage folder waits before it goes where no process can be seen using it, and how
 // often one still in use is looked at again.
 const LAUNCH_SWEEP_GRACE_MS = 30_000
@@ -254,6 +256,8 @@ export class ConversationService {
   inspectLaunches: (dirs: readonly string[]) => Promise<Set<string> | null> = (dirs) => foldersInUse(dirs)
   // Agents being stopped after a cancel they may not obey (AgentAdapter.turns.stopAfterCancel).
   private readonly cancelStops = new Map<string, Promise<void>>()
+  // Callers waiting for a conversation's turn to have ended (settled()).
+  private readonly settleWaiters = new Map<string, Set<() => void>>()
   // The tail of each conversation's sends and retries, for an agent that takes them one at a time.
   private readonly serialActions = new Map<string, Promise<void>>()
   // Antumi's own questions waiting on the user, by request id.
@@ -2520,6 +2524,26 @@ export class ConversationService {
     }
   }
 
+  // Once the turn an interrupt stopped has ended, and an agent stopped with it has gone, so what is
+  // sent next starts a turn of its own; or after timeoutMs, when the agent never says.
+  settled(id: string, timeoutMs = SETTLE_TIMEOUT_MS): Promise<void> {
+    this.get(id)
+    if (this.turnSettled(id)) return Promise.resolve()
+    return new Promise((resolve) => {
+      const waiting = this.settleWaiters.get(id) ?? new Set<() => void>()
+      const done = () => {
+        clearTimeout(timer)
+        waiting.delete(done)
+        if (!waiting.size) this.settleWaiters.delete(id)
+        resolve()
+      }
+      const timer = setTimeout(done, timeoutMs)
+      timer.unref()
+      waiting.add(done)
+      this.settleWaiters.set(id, waiting)
+    })
+  }
+
   async interrupt(id: string): Promise<void> {
     if (this.launching.get(id)?.opening) {
       await this.stop(id)
@@ -2987,7 +3011,17 @@ export class ConversationService {
   private changed(value: Conversation): Conversation {
     const decorated = this.withChat(value)
     this.emit({ type: 'changed', conversation: decorated })
+    const waiting = this.settleWaiters.get(value.id)
+    if (waiting?.size && this.turnSettled(value.id)) for (const done of [...waiting]) done()
     return decorated
+  }
+
+  // No turn under way, and no agent being stopped after a cancel.
+  private turnSettled(id: string): boolean {
+    const sessionId = this.store.get(id)?.sessionId
+    if (sessionId && (this.stopping.has(sessionId) || this.cancelStops.has(sessionId))) return false
+    const activity = this.chats.activity(id)
+    return activity === null || activity === 'idle'
   }
 }
 

@@ -560,6 +560,21 @@ describe('ConversationService', () => {
     expect(service.sentRef(first.id, 'steer', 0)).toBe(true)
   })
 
+  it('settles an interrupted turn only once the agent says it ended, and at once when idle', async () => {
+    const first = await service.create('claude', [])
+    await service.settled(first.id)
+    daemon.reply = () => {}
+    await service.send(first.id, 'long work')
+    await service.interrupt(first.id)
+    let settled = false
+    const waiting = service.settled(first.id).then(() => { settled = true })
+    await settle()
+    expect(settled).toBe(false)
+    daemon.emit(first.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+    await waiting
+    expect(service.get(first.id).chat?.turn).toBe('idle')
+  })
+
   it('does not stop a replacement session when an earlier cancel fails late', async () => {
     const first = await codexOpens(service.create('codex', []))
     await service.send(first.id, 'first')
