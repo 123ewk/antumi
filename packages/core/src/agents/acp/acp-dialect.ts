@@ -88,6 +88,10 @@ export interface AcpDialect {
   // checked where initialize names the agent's version; a release without it answers the request
   // as an unknown method, and the process takes none from then on.
   readonly steer?: AcpSteer & { since?: string }
+  // Its own request that takes the session back to just before one of the user's messages, named by
+  // the userMessageId its answer to that prompt carried (AgentAdapter.session.rewind); outcome: null
+  // once done, or why not.
+  readonly rewind?: { method: string; params(sessionId: string, userMessageId: string, files: boolean): Record<string, unknown>; outcome(result: unknown): string | null }
   // A transport error the agent wrote as the end of its reply: the reply without it, and what to say.
   providerError?(text: string): { rest: string; summary: string; detail: string } | null
 }

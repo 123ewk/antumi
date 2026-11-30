@@ -156,6 +156,10 @@ export class AcpDriver implements ChatDriver {
   private steerBy: AcpSteer | null = null
   private steers = 0
   private readonly steering = new Map<string, Steering>()
+  // Each prompt's user message as the agent named it in its answer, by ref; the rewinds asked for
+  // and their answers (null: done).
+  private readonly userMessages = new Map<string, string>()
+  private readonly rewinds = new Map<string, string | null | 'pending'>()
   private session: string | null = null
   private exited = false
   private startError: string | null = null
@@ -305,6 +309,22 @@ export class AcpDriver implements ChatDriver {
   activity(): ChatTurnActivity { return this.pending.size || this.antumi.pending ? 'awaiting' : this.turn || this.changing() ? 'running' : 'idle' }
   providerSessionId(): string | null { return this.session }
   canSteer(): boolean { return Boolean(this.steerBy && this.session && this.turn && !this.stopping) }
+
+  rewindTarget(ref: string): unknown { return this.dialect.rewind ? this.userMessages.get(ref) ?? null : null }
+
+  rewindTo(target: unknown, _text: string, files: boolean): { frame: unknown; sends: boolean } {
+    const rewind = this.dialect.rewind
+    if (!rewind || typeof target !== 'string') throw new Rejection('rewind-unsupported', `${this.name} 不能在原处回退这条消息`)
+    if (!this.ready() || !this.session) throw new Rejection('chat-starting', `${this.name} 尚未就绪`)
+    if (this.turn) throw new Rejection('chat-busy', `${this.name} 正在处理上一条消息`)
+    return { frame: rpc(this.id(`rewind-${this.rewinds.size + 1}`), rewind.method, rewind.params(this.session, target, files)), sends: false }
+  }
+
+  rewound(frame: unknown): string | null | 'pending' {
+    const id = Frame.safeParse(frame).data?.id
+    const answer = id === undefined ? undefined : this.rewinds.get(keyOf(id))
+    return answer === undefined ? 'pending' : answer
+  }
 
   steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
     if (!this.steerBy) throw new Rejection('chat-no-steer', `${this.name} ACP 不支持向正在执行的回合追加消息`)
@@ -477,6 +497,7 @@ export class AcpDriver implements ChatDriver {
         this.requests.set(keyOf(frame.id), { method: frame.method, params: frame.params })
         this.serial++
       }
+      if (frame.method === this.dialect.rewind?.method && frame.id !== undefined) this.rewinds.set(keyOf(frame.id), 'pending')
       if (frame.method === this.steerBy?.method && frame.id !== undefined) {
         this.steers++
         const blocks = z.array(Content).safeParse(z.record(z.string(), z.unknown()).safeParse(frame.params).data?.[this.steerBy.key]).data ?? []
@@ -589,6 +610,10 @@ export class AcpDriver implements ChatDriver {
     if (!request) return
     this.requests.delete(id)
     this.initial.delete(id)
+    if (request.method === this.dialect.rewind?.method) {
+      this.rewinds.set(id, frame.error ? frame.error.message : this.dialect.rewind.outcome(frame.result))
+      return
+    }
     if (this.steering.has(id)) {
       if (frame.error?.code === METHOD_NOT_FOUND) this.steerBy = null
       this.steered(id, frame.error ? (frame.error.code === METHOD_NOT_FOUND ? `这个版本的 ${this.name} 不支持插话` : frame.error.message) : this.steerBy?.outcome(frame.result) ?? null, at)
@@ -677,7 +702,9 @@ export class AcpDriver implements ChatDriver {
       // A log from before the catalog came second has it already.
       if (this.modelsRead) this.nextInitial(at)
     } else if (request.method === 'session/prompt') {
-      const stop = z.looseObject({ stopReason: z.string().optional() }).safeParse(frame.result).data?.stopReason
+      const answered = z.looseObject({ stopReason: z.string().optional(), userMessageId: z.string().optional() }).safeParse(frame.result).data
+      const stop = answered?.stopReason
+      if (answered?.userMessageId && this.turn) this.userMessages.set(this.turn.ref, answered.userMessageId)
       // Some CLI releases report provider failures as a text chunk followed by end_turn, after any
       // reply they already wrote. The raw line is not the answer.
       const provider = this.peelProviderError(at)

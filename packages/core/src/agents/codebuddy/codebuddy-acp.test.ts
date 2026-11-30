@@ -159,4 +159,23 @@ describe('CodeBuddy Code ACP', () => {
     expect(driver.canSteer()).toBe(false)
     expect(() => driver.steer('again')).toThrow()
   })
+  it('takes its session back to just before a message with its rollback, named by the userMessageId its prompt answer gave', () => {
+    const driver = opened()
+    const prompt = Frame.parse(driver.send('first try').logged)
+    driver.apply({ dir: 'out', at: 5, frame: prompt, ref: 'r1' })
+    receive(driver, { id: prompt.id, result: { stopReason: 'end_turn', userMessageId: 'um-1' } })
+    expect(driver.rewindTarget('r1')).toBe('um-1')
+    const { frame, sends } = driver.rewindTo('um-1', 'second try', false)
+    expect(sends).toBe(false)
+    expect(Frame.parse(frame)).toMatchObject({ method: '_codebuddy.ai/session/rollback', params: { sessionId: 'provider-session', targetMessageId: 'um-1', files: false, reason: 'resend_edit' } })
+    send(driver, frame)
+    expect(driver.rewound(frame)).toBe('pending')
+    receive(driver, { id: Frame.parse(frame).id, result: { applied: true, actualForkPointId: 'fp' } })
+    expect(driver.rewound(frame)).toBeNull()
+
+    const failed = driver.rewindTo('um-1', 'x', true).frame
+    send(driver, failed)
+    receive(driver, { id: Frame.parse(failed).id, error: { code: -32010, message: 'File backup metadata is unavailable' } })
+    expect(driver.rewound(failed)).toBe('File backup metadata is unavailable')
+  })
 })

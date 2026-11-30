@@ -2,7 +2,7 @@ import { stripAnsi } from './ansi-text'
 import { randomUUID } from 'node:crypto'
 import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
-import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
+import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { chatDeliveryStatus } from './chat-delivery-status'
 import { clip } from './chat-items'
@@ -677,6 +677,32 @@ export class ChatHost {
     const live = this.running(conversationId)
     this.record(live, { dir: 'note', at: this.now(), level, text })
     this.flush(live)
+  }
+
+  // What names a user message to an agent that takes its session back in place (ChatDriver.rewindTarget).
+  rewindTarget(stage: ChatStage, ref: string): unknown {
+    return this.driverOf(stage).rewindTarget?.(ref) ?? null
+  }
+
+  // Has the running agent take its session back to just before a message, and waits for its answer.
+  // Where its request goes on with the text, the text goes as the message with this ref: true then.
+  async rewindTo(conversationId: string, target: unknown, text: string, files: boolean, ref: string = randomUUID(), references?: ChatReference[]): Promise<boolean> {
+    const live = this.running(conversationId)
+    if (!live.driver.rewindTo || !live.driver.rewound) throw new Rejection('rewind-unsupported', 'this agent cannot take its session back')
+    const { frame, sends } = live.driver.rewindTo(target, text, files)
+    const sent = sends ? this.dispatch(live, { wire: frame, logged: frame }, ref, [], references) : this.write(live, frame)
+    this.flush(live)
+    await sent
+    const until = Date.now() + 30_000
+    while (true) {
+      const answer = live.driver.rewound(frame)
+      if (answer === null) return sends
+      if (answer === NO_FILES_TO_REWIND) throw new Rejection('rewind-no-files', answer)
+      if (answer !== 'pending') throw new Rejection('rewind-failed', answer)
+      if (this.liveOf(conversationId) !== live) throw new Rejection('chat-not-running')
+      if (Date.now() >= until) throw new Rejection('rewind-timeout', 'Agent 没有回应回退会话的请求')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
   }
 
   // The checkpoint an agent took of the files as a message went out (ChatDriver.checkpointOf).

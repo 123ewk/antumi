@@ -27,6 +27,15 @@ export const codebuddyDialect: AcpDialect = {
   },
   subagentOf: (update) => SubagentStep.safeParse(update).data?._meta['codebuddy.ai/parentToolCallId'] ?? null,
   planApprovalSetsMode: true,
+  // Its ACP extension cuts the session at the edited message's parent; the edit then goes as a prompt.
+  rewind: {
+    method: '_codebuddy.ai/session/rollback',
+    params: (sessionId, userMessageId, files) => ({ sessionId, targetMessageId: userMessageId, files, reason: 'resend_edit' }),
+    outcome: (answer) => {
+      const rolled = z.looseObject({ applied: z.boolean(), error: z.string().optional() }).safeParse(answer).data
+      return rolled?.applied ? null : rolled?.error ?? 'CodeBuddy 没有回退会话'
+    }
+  },
   // session/steer buffers the message and the turn takes it before its next model request.
   steer: {
     method: 'session/steer',

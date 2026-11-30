@@ -1334,8 +1334,9 @@ export class ConversationService {
   }
 
   // Where an edit of one of the user's messages can go: in place only in the conversation's latest
-  // stage, on an agent that takes its session over at a turn (a fork point), where the turn before
-  // the message is its own; anything else forks instead.
+  // stage, on an agent that takes its own session back to the message (session.rewind: in a new
+  // stage resuming it), or one that takes its session over at a turn (a fork point) where the turn
+  // before the message is its own; anything else forks instead.
   private rewindPoint(id: string, stageId: string, itemId: string) {
     const conversation = this.own(id)
     if (isHelper(conversation) || conversation.channel) throw new Rejection('invalid-params', '这类会话不能编辑消息')
@@ -1344,21 +1345,29 @@ export class ConversationService {
     const { before, cutStage, stages, fork, agent, earlier } = point
     if (!before) throw new Rejection('invalid-params', '只能编辑你发的消息')
     const latest = stages.at(-1)
-    const reason = latest?.id !== cutStage.id ? '只能在原处编辑最近这段对话里的消息'
-      : adapterOf(cutStage.agent).session.nativeFork !== 'any' ? `${agentDescriptor(cutStage.agent).label} 不能从中间接着它的会话`
-        : earlier && (agent !== cutStage.agent || fork.providerSessionId === null) ? '它前面那一轮不在这个 Agent 的会话里'
-          : earlier && fork.at === null ? '它前面那一轮被中断了，没有可以接着的回复'
-            : null
+    const { label } = agentDescriptor(cutStage.agent)
+    const { rewind, nativeFork } = adapterOf(cutStage.agent).session
     const ref = before.id.startsWith('u:') ? before.id.slice(2) : null
-    const checkpoint = reason === null && ref ? this.chats.checkpoint(this.chatStage(conversation, cutStage), ref) : null
-    return { ...point, conversation, before, reason, checkpoint }
+    const target = rewind && ref ? this.chats.rewindTarget(this.chatStage(conversation, cutStage), ref) : null
+    const later = point.items.slice(point.items.indexOf(before) + 1).some((item) => item.kind === 'user')
+    const reason = latest?.id !== cutStage.id ? '只能在原处编辑最近这段对话里的消息'
+      : rewind ? (rewind.messages === 'latest' && later ? `${label} 只能在原处编辑最后一条消息`
+        : target === null ? '这条消息发出时没有记下它在会话里的位置' : null)
+        : nativeFork !== 'any' ? `${label} 不能从中间接着它的会话`
+          : earlier && (agent !== cutStage.agent || fork.providerSessionId === null) ? '它前面那一轮不在这个 Agent 的会话里'
+            : earlier && fork.at === null ? '它前面那一轮被中断了，没有可以接着的回复'
+              : null
+    const checkpoint = reason === null && !rewind && ref ? this.chats.checkpoint(this.chatStage(conversation, cutStage), ref) : null
+    // In place by the agent itself, or by a fork of its session at the turn before.
+    const inPlace = reason === null && rewind ? { target, files: rewind.files } : null
+    return { ...point, conversation, before, reason, checkpoint, inPlace }
   }
 
   async rewindCheck(id: string, stageId: string, itemId: string): Promise<{ inPlace: boolean; reason: string | null; files: boolean; preview: FileRewind | null }> {
-    const { reason, checkpoint, cutStage } = this.rewindPoint(id, stageId, itemId)
+    const { reason, checkpoint, cutStage, inPlace } = this.rewindPoint(id, stageId, itemId)
     const live = checkpoint !== null && this.get(id).sessionId !== null && this.store.activeStage(id)?.id === cutStage.id
     const preview = live ? await this.chats.rewindFiles(id, checkpoint, true).catch(() => null) : null
-    return { inPlace: reason === null, reason, files: checkpoint !== null, preview }
+    return { inPlace: reason === null, reason, files: checkpoint !== null || Boolean(inPlace?.files), preview }
   }
 
   // The chat taken back to just before one of the user's messages, and the edited text sent there:
@@ -1366,8 +1375,9 @@ export class ConversationService {
   // handoffs and search lose those turns, and the agent goes on in a new stage from the turn before.
   async rewind(id: string, stageId: string, itemId: string, text: string, imageIds: readonly string[] = [], references?: ChatReference[], restoreFiles = false): Promise<{ files: FileRewind | null }> {
     const point = this.rewindPoint(id, stageId, itemId)
-    const { reason, checkpoint, cutStage, before, items, fork, agent } = point
+    const { reason, checkpoint, cutStage, before, items, fork, agent, inPlace } = point
     if (reason !== null) throw new Rejection('rewind-unsupported', reason)
+    if (inPlace && imageIds.length) throw new Rejection('chat-images-unsupported', '在原处编辑的消息不能带图片')
     if (this.get(id).sessionId && this.store.activeStage(id)?.id === cutStage.id) {
       if (this.chats.activity(id) !== 'idle') {
         await this.interrupt(id)
@@ -1376,11 +1386,30 @@ export class ConversationService {
       await this.stop(id)
     }
     if (this.get(id).sessionId) throw new Rejection('conversation-running')
-    const taken = items.slice(items.indexOf(before)).flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [`chat:${item.id.slice(2)}:user`, `chat:${item.id.slice(2)}:assistant`] : []))
-    this.store.deleteMessages(cutStage.id, taken)
-    this.store.rewindStage(cutStage.id, before.at)
-    const conversation = this.get(id)
-    this.emit({ type: 'importedItems', conversationId: id, items: this.chats.items(this.chatStage(conversation, this.store.stage(cutStage.id)!)), replaceStage: cutStage.id })
+    const takeBack = () => {
+      const taken = items.slice(items.indexOf(before)).flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [`chat:${item.id.slice(2)}:user`, `chat:${item.id.slice(2)}:assistant`] : []))
+      this.store.deleteMessages(cutStage.id, taken)
+      this.store.rewindStage(cutStage.id, before.at)
+      this.emit({ type: 'importedItems', conversationId: id, items: this.chats.items(this.chatStage(this.get(id), this.store.stage(cutStage.id)!)), replaceStage: cutStage.id })
+    }
+    if (inPlace) {
+      // The same session again, which the agent then takes back itself; the chat follows only once
+      // it has, so a refusal leaves the two as they were.
+      await this.start(id, cutStage.agent, '', false, { byUser: true })
+      let restoring = restoreFiles && inPlace.files
+      const sent = await this.chats.rewindTo(id, inPlace.target, text, restoring, undefined, references).catch((error: unknown) => {
+        // Nothing of the files to put back: the session alone, as asked otherwise.
+        if (!(error instanceof Rejection && error.reason === 'rewind-no-files')) throw error
+        restoring = false
+        this.chats.note(id, 'info', error.message)
+        return this.chats.rewindTo(id, inPlace.target, text, false, undefined, references)
+      })
+      takeBack()
+      if (restoring) this.chats.note(id, 'info', '已撤回这一轮的文件改动')
+      if (!sent) await this.send(id, text, imageIds, false, false, undefined, references, true)
+      return { files: null }
+    }
+    takeBack()
     await this.start(id, agent, '', false, { fork, byUser: true })
     let files: FileRewind | null = null
     if (restoreFiles && checkpoint) {

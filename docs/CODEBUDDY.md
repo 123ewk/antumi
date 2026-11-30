@@ -46,6 +46,8 @@ Antumi 的 MCP 和用户选择的 MCP 随会话传入，不改写 CodeBuddy 配�
 
 Agent 工作时可以插话：Antumi 用它 ACP 的 `session/steer` 把消息交给正在跑的这一轮，它在下一次请求模型前读到；回合刚结束（`idle`）或已换了一轮（`stale`）时消息排到回合结束后发送。不认识这个请求的旧版本回 `-32601`，那个进程之后只能排队或打断并发送。
 
+发过的消息可以在原处「编辑」后重发：Antumi 用 ACP 扩展 `_codebuddy.ai/session/rollback` 把会话截到那条消息之前（以 `session/prompt` 回应里的 `userMessageId` 指定），再发出改过的消息。它的文件回滚依赖桌面版沙箱的备份，命令行下不可用，所以只回退对话，文件保持原样。
+
 暂不注入 Antumi 技能库、不使用 Antumi 托管的模型服务商，也不支持额度查询。CodeBuddy 自己的 `models.json` 自定义模型照常生效；它的用户技能（`~/.codebuddy/skills`，随 `CODEBUDDY_CONFIG_DIR` 移动）会显示在 Antumi 的技能库旁边。
 
 ## 参考与验证

@@ -53,6 +53,10 @@ export function messageText(text: string, images: readonly ChatImage[]): string 
 
 // What the chat says of a message meant for the running turn alone that the agent refused: it went
 // nowhere, so the words are kept here for the user to send again.
+// What a driver's rewound answers where the files were asked back but the agent has none to put
+// back: the session can still be taken back without them.
+export const NO_FILES_TO_REWIND = '这一轮没有可撤回的文件改动'
+
 export function steerRefusedText(text: string, why: string): string {
   const said = text.length > 300 ? `${text.slice(0, 300)}…` : text
   return `没能插进正在进行的这一轮（${why}），这句话没有发送：${said}`
@@ -191,6 +195,13 @@ export interface ChatDriver {
   checkpointOf?(ref: string): string | null
   rewindFiles?(checkpoint: string, dryRun: boolean): unknown
   fileRewind?(frame: unknown): FileRewind | 'pending'
+  // For an agent that takes its own session back in place (AgentAdapter.session.rewind): what names
+  // the user's message with this ref to it, or null; rewindTo is the request that takes the session
+  // back to just before it (sends: the request goes on with the text, as a turn of its own),
+  // rewound reads the answer: null once done, or why not.
+  rewindTarget?(ref: string): unknown
+  rewindTo?(target: unknown, text: string, files: boolean): { frame: unknown; sends: boolean }
+  rewound?(frame: unknown): string | null | 'pending'
   // For an agent whose turns Antumi watches for a stall (AgentAdapter.turns.firstFrameTimeoutMs).
   turnSignal?(frame: unknown, dir: 'in' | 'out'): TurnSignal | null
 }
