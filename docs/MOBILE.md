@@ -62,7 +62,7 @@ core 按[腾讯 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/ma
 | 会话列表（等你、在跑、最近）、读聊天记录、加载更早的消息 | 终端、文件编辑、Git |
 | 回答请求（全部选项）、回答问答卡 | 内置浏览器 |
 | 发文字和图片、打断本轮、继续已停的会话；把聊天里的图片存到相册 | 设置、账号、服务商、MCP、插件、来源凭据 |
-| 改权限模式、模型和推理强度 | 删除会话、添加任意项目路径 |
+| 改权限模式、模型和推理强度；归档、删除独立会话 | 添加任意项目路径 |
 | 在最近项目里新建会话（可选 worktree、权限模式、模型和推理强度） | 结束 Agent 进程、停后台工具 |
 | 任务看板：在最近项目里新建任务、开始、接受或标记完成、取消 | 不经局域网、Tailscale 或中转服务器的远程连接；内置地址、对所有人开放的公共中转 |
 | App 自己的推送（UnifiedPush）和 ntfy 推送、打开时验证指纹或面容、检查更新 | |
@@ -215,11 +215,14 @@ Noise 的一条传输消息最多 65535 字节，而一个附件块是 512 KiB�
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`handoff`（只限独立会话）、`create`（只能用最近项目）、`projects.branches`（同样只限最近项目）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有）、`stopBackground`（单独停下一项后台工作，core 说 `mobile-background` 时才有）、`todos.check`（勾掉或改回一项待办，增删改留在电脑上） | ✓ | |
+| 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
 | 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed` | ✓ | ✓ |
 
 说明：
+
+- Android 会话列表长按或左滑打开归档、删除菜单；仅在可操作且 core 声明 `mobile-conversation-actions` 时提供。正在工作的会话等本轮结束才能归档，删除前确认并提示会同时删除委派、停止 Agent，项目文件和 worktree 保留。任务会话、委派成员、小队和群聊成员不提供此菜单。归档的会话可在电脑端恢复。
 
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 手机新建会话时，core 检查每个项目路径都在 `projects.recent()` 里，并且不能带 `helperOf` 和 `profileId`，否则以 `mobile-project-not-recent` 拒绝。`projects.branches` 也只答最近项目，手机用它判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
@@ -391,6 +394,7 @@ Android 的「会话通知」默认关闭，可在手机设置里单独开启。
 - 手机端通过 TypeScript 类型检查，`expo export --platform android` 能打出 Hermes 字节码包。
 
 - Android 模拟器（API 36.1，arm64）上的 release 包，连临时 `ANTUMI_HOME` 的真实 core 和 Claude Code：配对链接打开 App 并完成配对、两边确认码一致、会话列表（等你 / 在跑 / 最近）、聊天页实时更新、在手机上批准写文件（Agent 真的写出了文件）、发文字、发图片（Agent 看到了图）、改权限模式（core 里生效）、在最近项目里新建会话、检查更新、core 退出后显示离线并在它回来后自动重连、撤销后显示被撤销并清掉缓存、同一部手机重新配对沿用原来的设备 ID、中文和英文界面、深色模式。
+- Android 模拟器（API 36.1，arm64）上的独立调试包，连接临时 `ANTUMI_HOME` 的真实 core：长按和左滑打开会话菜单、归档后列表与电脑端记录同步、确认删除和取消删除、纵向滚动不触发菜单、只读连接不提供菜单、权限切换后自动重连并刷新菜单。
 - 桌面端的 设置 → 手机 页面：截图核对了开关、状态、二维码、确认框和设备列表。
 
 还没有验证的：

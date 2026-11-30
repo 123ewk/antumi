@@ -163,9 +163,17 @@ export const ConversationStage = z.object({
   // The model provider it ran on; null on the agent's own account. Older cores leave it out.
   route: ProviderRoute.nullable().optional(),
   // The agent account it ran on (AgentAccount.id); null on a provider. Older cores leave it out.
-  account: z.string().nullable().optional()
+  account: z.string().nullable().optional(),
+  // What it showed from then on (items first seen at or after) was taken back when the user edited
+  // the message there and sent it again (conversations.rewind).
+  rewoundAt: z.number().nullable().optional()
 })
 export type ConversationStage = z.infer<typeof ConversationStage>
+
+// The files an agent changed since a message, which it can put back as they were before it (from
+// its own checkpoints): what it would change, or why it cannot.
+export const FileRewind = z.object({ canRewind: z.boolean(), files: z.array(z.string()), insertions: z.number(), deletions: z.number(), error: z.string().nullable() })
+export type FileRewind = z.infer<typeof FileRewind>
 
 export const ConversationMessage = z.object({
   sequence: z.number().int().positive(),

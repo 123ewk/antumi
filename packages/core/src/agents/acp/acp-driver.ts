@@ -5,12 +5,13 @@ import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
 import { AntumiRequests } from '../../antumi-requests'
 import { markKeptImages, keepImageBlocks, stripImageBytes } from '../../image-frames'
-import { messageText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage, type TurnSignal } from '../../chat-driver'
+import { messageText, steerRefusedText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage, type TurnSignal } from '../../chat-driver'
 import { Rejection } from '../../rejection'
 import { referencePathIn } from '../../reference-paths'
 import { startNote } from '../../agent-prompt'
 import { withoutCost } from '../../model-metering'
-import type { AcpDialect, AcpTodos } from './acp-dialect'
+import semver from 'semver'
+import type { AcpDialect, AcpSteer, AcpTodos } from './acp-dialect'
 import { AcpConfig, AcpConfigs, valuesOf, type AcpOptionValue } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -28,7 +29,9 @@ const Opened = Configs.extend({
 const Initialized = z.looseObject({
   protocolVersion: z.union([z.literal(1), z.literal('1')]),
   agentCapabilities: z.looseObject({ loadSession: z.boolean().optional(), promptCapabilities: z.looseObject({ image: z.boolean().optional() }).optional(), sessionCapabilities: z.looseObject({ resume: z.looseObject({}).optional(), additionalDirectories: z.union([z.boolean(), z.looseObject({})]).optional(), fork: z.unknown().optional() }).optional() }).optional(),
-  authMethods: z.array(z.looseObject({ id: z.string() })).optional()
+  authMethods: z.array(z.looseObject({ id: z.string() })).optional(),
+  agentInfo: z.looseObject({ version: z.string().optional() }).optional(),
+  _meta: z.looseObject({ steering: z.looseObject({ supported: z.boolean().optional() }).optional() }).nullish()
 })
 const Content = z.looseObject({ type: z.string(), text: z.string().optional(), data: z.string().optional() })
 const Update = z.looseObject({
@@ -68,6 +71,18 @@ function writtenPaths(tool: z.infer<typeof Permission>['toolCall']): string[] {
 }
 // A notification has no id to clear it by once sent, so it goes under this key.
 const READ_ONLY_CANCEL = 'read-only-cancel'
+const METHOD_NOT_FOUND = -32601
+// The steering extension an agent offers in initialize (_meta.steering.supported). Antumi asks it
+// never to start a turn of its own: a message that came after the turn is refused instead.
+const STEERING: AcpSteer = {
+  method: '_session/steering',
+  key: 'prompt',
+  meta: { steering: { idleBehavior: 'promptRequired' } },
+  outcome: (answer) => {
+    const outcome = z.looseObject({ outcome: z.string() }).safeParse(answer).data?.outcome
+    return outcome === 'injected' || outcome === 'startedNewTurn' ? null : outcome === 'promptRequired' ? '这一轮刚好结束了' : `未知结果 ${outcome ?? ''}`.trim()
+  }
+}
 // The requests that open the session a stage works in.
 const RESTORING: ReadonlySet<string> = new Set(['session/load', 'session/resume'])
 const OPENING: ReadonlySet<string> = new Set(['session/new', ...RESTORING, 'session/fork'])
@@ -83,6 +98,7 @@ const PermissionOutcome = z.looseObject({ outcome: z.looseObject({ outcome: z.st
 type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; multiple?: ReadonlySet<string> }
 const FORM = 'elicitation/create'
 type Request = { method: string; params: unknown }
+type Steering = { text: string; images: ChatImage[]; ref: string; strict: boolean }
 type ThoughtLevel = { id: string; name: string; values: AcpOptionValue[] }
 
 // Speaks the Agent Client Protocol for any agent, asking its dialect for what the agent adds.
@@ -136,6 +152,14 @@ export class AcpDriver implements ChatDriver {
   private images = false
   private directories = false
   private forks = false
+  // How it takes a message into the running turn, once initialize said it does; null: it takes none.
+  private steerBy: AcpSteer | null = null
+  private steers = 0
+  private readonly steering = new Map<string, Steering>()
+  // Each prompt's user message as the agent named it in its answer, by ref; the rewinds asked for
+  // and their answers (null: done).
+  private readonly userMessages = new Map<string, string>()
+  private readonly rewinds = new Map<string, string | null | 'pending'>()
   private session: string | null = null
   private exited = false
   private startError: string | null = null
@@ -206,7 +230,7 @@ export class AcpDriver implements ChatDriver {
       const parsed = Frame.safeParse(record.frame)
       if (parsed.success) {
         if (record.dir === 'in') this.receive(parsed.data, record.at)
-        else this.sent(parsed.data, record.at, record.ref, record.images ?? [])
+        else this.sent(parsed.data, record.at, record.ref, record.images ?? [], record.strict ?? false)
       }
     } else if (record.dir === 'queue') {
       if (record.text === null && record.ref === this.execution?.ref) this.execution = null
@@ -223,7 +247,7 @@ export class AcpDriver implements ChatDriver {
       this.cancelPending(record.at)
       this.finish(this.stopping ? 'interrupted' : 'failed', this.startError ?? (record.stderr.trim() || `${this.name} 进程已退出`), record.at)
     }
-    this.state.set({ queued: this.queue.first, queue: this.queue.view, steerable: false })
+    this.state.set({ queued: this.queue.first, queue: this.queue.view, steerable: this.canSteer() })
     this.state.publish(record.at)
   }
 
@@ -284,8 +308,34 @@ export class AcpDriver implements ChatDriver {
 
   activity(): ChatTurnActivity { return this.pending.size || this.antumi.pending ? 'awaiting' : this.turn || this.changing() ? 'running' : 'idle' }
   providerSessionId(): string | null { return this.session }
-  canSteer(): boolean { return false }
-  steer(): ChatOutgoing { throw new Rejection('chat-no-steer', `${this.name} ACP 不支持向正在执行的回合追加消息`) }
+  canSteer(): boolean { return Boolean(this.steerBy && this.session && this.turn && !this.stopping) }
+
+  rewindTarget(ref: string): unknown { return this.dialect.rewind ? this.userMessages.get(ref) ?? null : null }
+
+  rewindTo(target: unknown, _text: string, files: boolean): { frame: unknown; sends: boolean } {
+    const rewind = this.dialect.rewind
+    if (!rewind || typeof target !== 'string') throw new Rejection('rewind-unsupported', `${this.name} 不能在原处回退这条消息`)
+    if (!this.ready() || !this.session) throw new Rejection('chat-starting', `${this.name} 尚未就绪`)
+    if (this.turn) throw new Rejection('chat-busy', `${this.name} 正在处理上一条消息`)
+    return { frame: rpc(this.id(`rewind-${this.rewinds.size + 1}`), rewind.method, rewind.params(this.session, target, files)), sends: false }
+  }
+
+  rewound(frame: unknown): string | null | 'pending' {
+    const id = Frame.safeParse(frame).data?.id
+    const answer = id === undefined ? undefined : this.rewinds.get(keyOf(id))
+    return answer === undefined ? 'pending' : answer
+  }
+
+  steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+    if (!this.steerBy) throw new Rejection('chat-no-steer', `${this.name} ACP 不支持向正在执行的回合追加消息`)
+    if (!this.canSteer()) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
+    if (images.length && !this.images) throw new Rejection('chat-images-unsupported', `此 ${this.name} CLI 不支持图片输入`)
+    const { method, key, meta } = this.steerBy
+    const id = this.id(`steer-${this.steers + 1}`)
+    const params = (prompt: unknown[]) => ({ sessionId: this.session, [key]: prompt, ...(meta ? { _meta: meta } : {}) })
+    const wire = rpc(id, method, params([{ type: 'text', text }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]))
+    return { wire, logged: rpc(id, method, params([{ type: 'text', text }])) }
+  }
   queuedToSend() { return this.ready() && !this.turn && !this.changing() ? this.execution ?? this.queue.next() : null }
   takeMessages(): StageMessage[] { const taken = this.messages; this.messages = []; return taken }
 
@@ -441,11 +491,19 @@ export class AcpDriver implements ChatDriver {
     return stripImageBytes(kept ?? frame)
   }
 
-  private sent(frame: Frame, at: number, ref: string | undefined, images: readonly ChatImage[]): void {
+  private sent(frame: Frame, at: number, ref: string | undefined, images: readonly ChatImage[], strict = false): void {
     if (frame.method) {
       if (frame.id !== undefined) {
         this.requests.set(keyOf(frame.id), { method: frame.method, params: frame.params })
         this.serial++
+      }
+      if (frame.method === this.dialect.rewind?.method && frame.id !== undefined) this.rewinds.set(keyOf(frame.id), 'pending')
+      if (frame.method === this.steerBy?.method && frame.id !== undefined) {
+        this.steers++
+        const blocks = z.array(Content).safeParse(z.record(z.string(), z.unknown()).safeParse(frame.params).data?.[this.steerBy.key]).data ?? []
+        const text = blocks.map((part) => part.text ?? '').join('')
+        this.steering.set(keyOf(frame.id), { text, images: [...images], ref: ref ?? this.id(`steer-${this.steers}`), strict })
+        return
       }
       if (frame.method === 'initialize') this.initSent = true
       else if (frame.method === 'authenticate') this.authSent = true
@@ -504,6 +562,26 @@ export class AcpDriver implements ChatDriver {
     this.pending.delete(id)
   }
 
+  // The agent's answer to a message sent into the turn: taken, it shows as the user's; refused, it
+  // waits for the turn's end, saying why; one meant for that turn alone is dropped instead.
+  private steered(id: string, error: string | null, at: number): void {
+    const message = this.steering.get(id)
+    if (!message) return
+    this.steering.delete(id)
+    if (error && message.strict) {
+      this.items.notice('warning', steerRefusedText(message.text, error), at, { id: `steer-refused:${message.ref}` })
+      return
+    }
+    if (error) {
+      this.queue.add(message.text, message.ref, message.images)
+      this.items.notice('info', `没能插进正在进行的这一轮（${error}），已排到回合结束后发送`, at)
+      return
+    }
+    this.queue.sent(message.ref)
+    this.items.put({ id: `u:${message.ref}`, kind: 'user', text: message.text, images: message.images, steer: true }, at)
+    this.messages.push({ role: 'user', text: messageText(message.text, message.images), eventKey: `chat:${message.ref}:user`, complete: false })
+  }
+
   private receive(frame: Frame, at: number): void {
     if (this.todos && frame.method === this.todos.method) {
       const scope = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
@@ -532,6 +610,15 @@ export class AcpDriver implements ChatDriver {
     if (!request) return
     this.requests.delete(id)
     this.initial.delete(id)
+    if (request.method === this.dialect.rewind?.method) {
+      this.rewinds.set(id, frame.error ? frame.error.message : this.dialect.rewind.outcome(frame.result))
+      return
+    }
+    if (this.steering.has(id)) {
+      if (frame.error?.code === METHOD_NOT_FOUND) this.steerBy = null
+      this.steered(id, frame.error ? (frame.error.code === METHOD_NOT_FOUND ? `这个版本的 ${this.name} 不支持插话` : frame.error.message) : this.steerBy?.outcome(frame.result) ?? null, at)
+      return
+    }
     const probing = String(frame.id).startsWith(this.id('probe-'))
     if (request.method === this.dialect.models?.method) {
       this.modelsRead = true
@@ -583,6 +670,10 @@ export class AcpDriver implements ChatDriver {
       // Early agents said true; the protocol now names the capability with an object.
       this.directories = Boolean(init.data.agentCapabilities?.sessionCapabilities?.additionalDirectories)
       this.forks = Boolean(init.data.agentCapabilities?.sessionCapabilities?.fork)
+      const own = this.dialect.steer
+      const version = init.data.agentInfo?.version
+      const ownOk = own && (!own.since || !version || !semver.valid(version) || semver.gte(version, own.since))
+      this.steerBy = ownOk ? own : init.data._meta?.steering?.supported ? STEERING : null
       const auth = init.data.authMethods ?? []
       const wanted = this.dialect.authMethod
       this.auth = wanted !== undefined && auth.some((method) => method.id === wanted)
@@ -611,7 +702,9 @@ export class AcpDriver implements ChatDriver {
       // A log from before the catalog came second has it already.
       if (this.modelsRead) this.nextInitial(at)
     } else if (request.method === 'session/prompt') {
-      const stop = z.looseObject({ stopReason: z.string().optional() }).safeParse(frame.result).data?.stopReason
+      const answered = z.looseObject({ stopReason: z.string().optional(), userMessageId: z.string().optional() }).safeParse(frame.result).data
+      const stop = answered?.stopReason
+      if (answered?.userMessageId && this.turn) this.userMessages.set(this.turn.ref, answered.userMessageId)
       // Some CLI releases report provider failures as a text chunk followed by end_turn, after any
       // reply they already wrote. The raw line is not the answer.
       const provider = this.peelProviderError(at)

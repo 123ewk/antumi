@@ -537,6 +537,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
       const { [id]: _deliveries, ...deliveries } = state.deliveries
       return { conversations, chats, deliveries }
     })
+    saveCacheSoon()
   })
   link.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
     if (connection !== link) return
@@ -794,6 +795,14 @@ export async function retryTurn(id: string, stageId: string, itemId: string): Pr
 
 export async function interrupt(id: string): Promise<void> {
   await call('conversations.interrupt', { id })
+}
+
+export async function archiveConversation(id: string): Promise<boolean> {
+  return (await call('conversations.setArchived', { id, archived: true })) !== null
+}
+
+export async function deleteConversation(id: string): Promise<boolean> {
+  return (await call('conversations.delete', { id })) !== null
 }
 
 export async function continueChat(id: string): Promise<void> {

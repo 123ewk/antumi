@@ -557,7 +557,8 @@ export const MIGRATIONS = [
    CREATE TABLE agent_memory_dismissed (
      profile_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (profile_id, text)
    );`,
-  `ALTER TABLE conversation_stages ADD COLUMN workspace_path TEXT;`
+  `ALTER TABLE conversation_stages ADD COLUMN workspace_path TEXT;`,
+  `ALTER TABLE conversation_stages ADD COLUMN rewound_at INTEGER;`
 ]
 
 

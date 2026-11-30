@@ -142,6 +142,10 @@ export interface AgentAdapter {
     // How it takes its own session over in a fork: at any turn (a fork point), only whole (so only
     // from the latest turn), or not at all. Where it cannot, the fork starts from a handoff.
     nativeFork: 'any' | 'latest' | 'none'
+    // Takes its own session back to just before one of the user's messages and goes on in it (the
+    // driver's rewindTo): any of them, or only the latest; files: putting back what it changed too.
+    // Without it, an edit in place forks the session where nativeFork is 'any'.
+    rewind?: { messages: 'any' | 'latest'; files: boolean }
   }
   // How long its handshake may take, where the host's own wait is too short.
   readonly startTimeoutMs?: number

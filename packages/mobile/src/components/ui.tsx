@@ -218,7 +218,7 @@ export function ListGroup({ children, title }: { children: ReactNode; title?: st
   )
 }
 
-export function ListRow({ leading, title, subtitle, subtitleTone, subtitleLines = 1, trailing, onPress, chevron = Boolean(onPress) }: {
+export function ListRow({ leading, title, subtitle, subtitleTone, subtitleLines = 1, trailing, onPress, onLongPress, chevron = Boolean(onPress) }: {
   leading?: ReactNode
   title: string
   subtitle?: string | null
@@ -226,6 +226,7 @@ export function ListRow({ leading, title, subtitle, subtitleTone, subtitleLines 
   subtitleLines?: number
   trailing?: ReactNode
   onPress?: () => void
+  onLongPress?: () => void
   chevron?: boolean
 }) {
   const theme = useTheme()
@@ -234,6 +235,7 @@ export function ListRow({ leading, title, subtitle, subtitleTone, subtitleLines 
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
       disabled={!onPress}
+      onLongPress={onLongPress}
       onPress={onPress ? () => {
         tap()
         onPress()
