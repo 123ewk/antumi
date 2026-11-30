@@ -17,17 +17,21 @@ const app = vi.hoisted(() => ({
   }
 }))
 const notices = vi.hoisted(() => ({
-  available: true, show: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
+  available: true, show: vi.fn(), showFailure: vi.fn(), showTaskReview: vi.fn(), clear: vi.fn(), take: vi.fn(async (): Promise<NotificationTarget | null> => null),
   tap: () => {},
   listen(onTap: () => void) { this.tap = onTap; return { remove: () => { this.tap = () => {} } } }
 }))
 const pushNative = vi.hoisted(() => ({
   distributor: vi.fn((): string | null => null),
-  registration: vi.fn(() => null),
+  failurePayloadVersion: vi.fn((): number | undefined => undefined),
+  supportsTaskReview: vi.fn((): boolean | undefined => undefined),
+  registration: vi.fn((): Record<string, unknown> | null => null),
   register: vi.fn(),
+  stop: vi.fn(),
   unregister: vi.fn(),
   setOnScreen: vi.fn(),
-  addListener: () => ({ remove() {} })
+  changed: (_event: { instance: string }) => {},
+  addListener(_event: string, listener: (event: { instance: string }) => void) { this.changed = listener; return { remove() {} } }
 }))
 const transport = vi.hoisted(() => vi.fn<(options: MobileConnectOptions) => Promise<MobileConnection>>())
 vi.mock('react-native', () => ({ AppState: app, Platform: { OS: 'android' } }))
@@ -59,7 +63,7 @@ function deferred<T>() {
 
 function link() {
   const close = vi.fn()
-  const call = vi.fn(async () => [])
+  const call = vi.fn(async (_method?: string): Promise<unknown[]> => [])
   const ended = deferred<string>()
   const connection: MobileConnection = {
     welcome: { type: 'welcome', computer: computer.name, deviceId: 'phone', access: 'view', serverVersion: '0.1', features: [] },
@@ -78,6 +82,9 @@ beforeEach(async () => {
   vi.clearAllMocks()
   transport.mockReset()
   pushNative.distributor.mockReset()
+  pushNative.registration.mockReset()
+  pushNative.failurePayloadVersion.mockReset()
+  pushNative.supportsTaskReview.mockReset()
   app.listeners.clear()
   app.currentState = 'active'
   native.later.mockImplementation((callback: () => void, delay: number) => {
@@ -85,6 +92,38 @@ beforeEach(async () => {
     return () => clearTimeout(handle)
   })
   session = await import('./session')
+})
+
+describe('local alerts while a push registration is unconfirmed', () => {
+  const running: Conversation = {
+    id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Codex reply', titleLocked: false, agent: 'codex', workspacePath: '/work',
+    projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+    chat: { turn: 'running' }, lastTurn: null
+  }
+  it.each([
+    ['tells of a finished turn while the distributor has not answered', null],
+    ['tells of a finished turn while the distributor needs action', { failed: 'ACTION_REQUIRED' }]
+  ])('%s', async (_label, registration) => {
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(registration)
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    await session.setConversationAlerts(true)
+    const { connection } = link()
+    connection.welcome.features.push('mobile-push')
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const result = method === 'conversations.list' ? [running] : method === 'mobile.pushKey' ? { key: computer.key } : []
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    transport.mockResolvedValueOnce({ ...connection, ...rpc })
+    await session.connect(computer.key)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.changed',
+      params: { conversation: { ...running, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 't1', state: 'completed' } } } }))
+    expect(notices.show).toHaveBeenCalledOnce()
+    await session.disconnect()
+  })
 })
 
 describe('phone link ownership', () => {
@@ -315,7 +354,7 @@ describe('phone link ownership', () => {
     }
   })
 
-  it('tells of live changes only after the list, and not while pushes or the screen already do', async () => {
+  it('tells of live changes only after the list and outside the conversation on screen', async () => {
     const push = await import('./push')
     await session.boot()
     session.useSession.setState({ computers: [computer] })
@@ -350,18 +389,331 @@ describe('phone link ownership', () => {
     changed(build, 'running')
     changed(build, 'idle')
 
-    push.usePush.setState({ state: { kind: 'on' } })
     changed(docs, 'running')
     changed(docs, 'awaiting')
-    push.usePush.setState({ state: { kind: 'off' } })
     push.showingConversation(docs.id)
     changed(docs, 'running')
     changed(docs, 'idle')
     push.showingConversation(null)
     changed(docs, 'awaiting')
     expect(notices.show.mock.calls.map(([target, alert, title]) => [target.conversation, alert, title]))
-      .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs']])
+      .toEqual([[build.id, 'finished', 'Fix the build'], [docs.id, 'waiting', 'Write docs'], [docs.id, 'waiting', 'Write docs']])
     await session.disconnect()
+  })
+
+  it.each(['cold start', 'computer switch'])('leaves alerts to push only once the computer accepts the subscription after %s', async (entry) => {
+    const subscription = { endpoint: 'https://push.invalid/test', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(subscription)
+    vi.resetModules()
+    app.listeners.clear()
+    session = await import('./session')
+    const { usePush } = await import('./push')
+    await session.boot()
+    const other = { ...computer, key: otherKey }
+    session.useSession.setState({ computers: [computer, other] })
+    await session.setConversationAlerts(true)
+
+    const running: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Codex reply', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+      chat: { turn: 'running' }, lastTurn: null
+    }
+    function pushLink() {
+      const pending: number[] = []
+      const { connection } = link()
+      connection.welcome.serverVersion = '0.22.2'
+      connection.welcome.features.push('mobile-push')
+      const rpc = createRpcClient((frame) => {
+        const { id, method } = JSON.parse(frame)
+        if (method === 'mobile.setPush') pending.push(id)
+        else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'conversations.list' ? [running] : [] }))
+      })
+      function pushReply(accepted: boolean) {
+        const id = pending.shift()
+        expect(id).toBeDefined()
+        rpc.receive(JSON.stringify(accepted
+          ? { jsonrpc: '2.0', id, result: { ok: true } }
+          : { jsonrpc: '2.0', id, error: { code: -32603, message: 'registration refused' } }))
+      }
+      const finish = (id: string) => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'conversations.changed',
+        params: { conversation: { ...running, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id, state: 'completed' } } }
+      }))
+      return { connection: { ...connection, ...rpc }, finish, pending, pushReply }
+    }
+
+    try {
+      if (entry === 'computer switch') {
+        const first = pushLink()
+        transport.mockResolvedValueOnce(first.connection)
+        await session.connect(computer.key)
+        first.pushReply(true)
+        await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('on'))
+      }
+
+      const next = pushLink()
+      transport.mockResolvedValueOnce(next.connection)
+      await session.connect(other.key)
+      expect(next.pending).toHaveLength(1)
+      expect(session.useSession.getState().conversations[running.id]?.chat?.turn).toBe('running')
+      // Until this computer accepts the subscription, the phone tells of the turn itself.
+      next.finish('pending')
+      next.finish('pending')
+      expect(notices.show).toHaveBeenCalledTimes(1)
+
+      next.pushReply(false)
+      await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('failed'))
+      next.finish('rejected')
+      expect(notices.show).toHaveBeenCalledTimes(2)
+
+      const retry = session.pushTurnedOn()
+      next.pushReply(true)
+      await retry
+      expect(usePush.getState().state).toEqual({ kind: 'on', computerKey: other.key })
+      next.finish('accepted')
+      expect(notices.show).toHaveBeenCalledTimes(2)
+
+      pushNative.registration.mockReturnValue(null)
+      pushNative.changed({ instance: other.key })
+      next.finish('unregister-pending')
+      expect(notices.show).toHaveBeenCalledTimes(3)
+      next.pushReply(false)
+      next.finish('unregister-rejected')
+      expect(notices.show).toHaveBeenCalledTimes(4)
+      pushNative.changed({ instance: other.key })
+      next.pushReply(true)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      next.finish('unregister-confirmed')
+      next.finish('unregister-confirmed')
+      const target = { computer: other.key, pairedAt: other.pairedAt, conversation: running.id }
+      expect(notices.show).toHaveBeenCalledTimes(5)
+      expect(notices.show).toHaveBeenLastCalledWith(target, 'finished', running.title)
+
+      pushNative.registration.mockReturnValue(subscription)
+      pushNative.changed({ instance: other.key })
+      next.finish('replacement-pending')
+      expect(notices.show).toHaveBeenCalledTimes(6)
+      next.pushReply(true)
+      await vi.waitFor(() => expect(usePush.getState().state.kind).toBe('on'))
+      next.finish('replacement-accepted')
+      expect(notices.show).toHaveBeenCalledTimes(6)
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+
+  it.each([
+    { server: true, nativeVersion: 2, expected: 2 },
+    { server: false, nativeVersion: 2, expected: undefined },
+    { server: true, nativeVersion: undefined, expected: undefined }
+  ])('registers native failure and review support only when supported by both sides ($server, $nativeVersion)', async ({ server, nativeVersion, expected }) => {
+    const endpoint = { endpoint: 'https://push.invalid/a', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(endpoint)
+    pushNative.failurePayloadVersion.mockReturnValueOnce(nativeVersion)
+    pushNative.supportsTaskReview.mockReturnValueOnce(nativeVersion === 2)
+    const { connection } = link()
+    connection.welcome.features.push('mobile-push')
+    if (server) connection.welcome.features.push('mobile-push-failure-v2', 'mobile-push-task-review')
+    const sent = vi.fn()
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      sent(method, params)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: { ok: true } }))
+    })
+    const { syncPush } = await import('./push')
+    await syncPush({ ...connection, ...rpc }, computer, true, () => true)
+    expect(sent).toHaveBeenCalledExactlyOnceWith('mobile.setPush', {
+      subscription: expected === undefined ? endpoint : { ...endpoint, failurePayloadVersion: expected, taskReviewPairedAt: computer.pairedAt }
+    })
+  })
+
+  it.each(['turned off', 'unregistered', 'failed', 'replacement', 'out of order', 're-paired'])('discards an obsolete push reply after %s', async (change) => {
+    const first = { endpoint: 'https://push.invalid/a', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) }
+    const second = { ...first, endpoint: 'https://push.invalid/b' }
+    pushNative.distributor.mockReturnValue('test-distributor')
+    pushNative.registration.mockReturnValue(first)
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const { usePush } = await import('./push')
+    const pending: { id: number; subscription: unknown; receive: (frame: string) => void }[] = []
+    function pushLink() {
+      const { connection } = link()
+      connection.welcome.features.push('mobile-push')
+      const rpc = createRpcClient((frame) => {
+        const { id, method, params } = JSON.parse(frame)
+        if (method === 'mobile.setPush') pending.push({ id, subscription: params.subscription, receive: rpc.receive })
+        else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'mobile.pushKey' ? { key: computer.key } : [] }))
+      })
+      return { ...connection, ...rpc }
+    }
+    function reply(index: number, accepted = true) {
+      const { id, receive } = pending[index]!
+      receive(JSON.stringify(accepted ? { jsonrpc: '2.0', id, result: { ok: true } }
+        : { jsonrpc: '2.0', id, error: { code: -32603, message: 'registration refused' } }))
+    }
+    const { push } = await import('./navigation')
+    transport.mockResolvedValueOnce(pushLink())
+    try {
+      await session.connect(computer.key)
+      expect(pending[0]?.subscription).toEqual(first)
+      const expected = change === 'turned off' ? 'off' : change === 'failed' || change === 'out of order' ? 'failed' : 'pending'
+      switch (change) {
+        case 'turned off': {
+          const stopping = session.pushTurnedOff()
+          expect(pending[1]?.subscription).toBeNull()
+          reply(1)
+          await stopping
+          break
+        }
+        case 'unregistered':
+          pushNative.registration.mockReturnValue(null)
+          pushNative.changed({ instance: computer.key })
+          break
+        case 'failed':
+          pushNative.registration.mockReturnValue({ failed: 'ACTION_REQUIRED' })
+          pushNative.changed({ instance: computer.key })
+          break
+        case 'replacement':
+        case 'out of order':
+          pushNative.registration.mockReturnValue(second)
+          pushNative.changed({ instance: computer.key })
+          expect(pending[1]?.subscription).toEqual(second)
+          if (change === 'out of order') reply(1, false)
+          break
+        case 're-paired': {
+          pushNative.registration.mockReturnValue(second)
+          transport.mockResolvedValueOnce(pushLink())
+          const route = { name: 'pair' } as const
+          push(route)
+          expect(await session.pair(pairingCode, () => {}, route)).toBeNull()
+          expect(pending[1]?.subscription).toEqual(second)
+          expect(session.useSession.getState().computers.find((entry) => entry.key === computer.key)?.pairedAt).not.toBe(computer.pairedAt)
+          break
+        }
+      }
+      reply(0)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(usePush.getState().state.kind).toBe(expected)
+      if (change === 'unregistered') {
+        expect(pending[1]?.subscription).toBeNull()
+        reply(1)
+      }
+      if (change === 'replacement' || change === 're-paired') {
+        reply(1)
+        await vi.waitFor(() => expect(usePush.getState().state).toEqual({ kind: 'on', computerKey: computer.key }))
+      }
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it.each(['first connection', 'reconnect', 'task change', 'task list rejection', 'task change then disconnect', 'ownership in frame before disconnect', 'disconnect before ownership', 'legacy reassignment'])('keeps both observed rounds until task ownership is known after %s', async (entry) => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    await session.setConversationAlerts(true)
+    const ordinaryTask = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    const teamTask = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+    const running: Conversation = {
+      id: '21d98f36-e912-44ca-b990-bbac0f48895b', title: 'Ordinary', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0, taskId: ordinaryTask,
+      chat: { turn: 'running' }, lastTurn: null
+    }
+    const team: Conversation = { ...running, id: '19e0a16e-0da5-493a-98fb-2ac779bf0a04', taskId: teamTask, title: 'Coordination' }
+    const row = { title: '', details: '', status: 'pending', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
+    const teamRow = { ...row, id: teamTask, squadId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }
+    const taskRows = [{ ...row, id: ordinaryTask, status: 'running', squadId: null }, teamRow]
+    if (entry === 'reconnect') {
+      const first = link()
+      first.call.mockImplementation(async (method?: string) => method === 'tasks.list' ? [{ id: teamTask }] : [])
+      transport.mockResolvedValueOnce(first.connection)
+      await session.connect(computer.key)
+      first.ended.resolve('lost')
+      await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+    }
+    const tasksRequested = deferred<number>()
+    const { connection, ended } = link()
+    const result = (id: number, value: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: value }))
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      if (method === 'tasks.list') tasksRequested.resolve(id)
+      else result(id, method === 'conversations.list' ? [running, team] : [])
+    })
+    const finish = (conversation: Conversation, turn = 'turn', ordinaryTask?: boolean) => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.changed',
+      params: { ordinaryTask, conversation: { ...conversation, chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: turn, state: 'completed' } } }
+    }))
+    transport.mockResolvedValueOnce({ ...connection, ...rpc })
+    try {
+      const connecting = session.connect(computer.key)
+      const taskListId = await tasksRequested.promise
+      finish(team)
+      finish(running)
+      finish(running, 'second-turn')
+      finish(running, 'second-turn')
+      expect(notices.show).not.toHaveBeenCalled()
+      if (entry.endsWith('before disconnect') || entry === 'disconnect before ownership') {
+        if (entry === 'ownership in frame before disconnect') {
+          finish(team, 'known-team', false)
+          finish(running, 'known-ordinary', true)
+        }
+        ended.resolve('lost')
+        await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+        result(taskListId, taskRows)
+        await connecting
+        const next = link()
+        next.call.mockImplementation(async (method) => method === 'tasks.list' ? taskRows : [])
+        transport.mockResolvedValueOnce(next.connection)
+        await session.connect(computer.key)
+        expect(notices.show).toHaveBeenCalledTimes(entry === 'ownership in frame before disconnect' ? 1 : 0)
+        return
+      }
+      const changeTask = (task: { id: string; status: string; squadId: string | null }) => rpc.receive(JSON.stringify({
+        jsonrpc: '2.0', method: 'tasks.changed', params: { task }
+      }))
+      if (entry === 'legacy reassignment') {
+        changeTask({ ...teamRow, squadId: null })
+        expect(notices.show).not.toHaveBeenCalled()
+        result(taskListId, taskRows)
+        await connecting
+        expect(notices.show).toHaveBeenCalledTimes(2)
+        return
+      }
+      if (entry === 'task list rejection') {
+        rpc.receive(JSON.stringify({ jsonrpc: '2.0', id: taskListId, error: { code: -32603, message: 'list rejected' } }))
+        await connecting
+      }
+      if (entry.startsWith('task')) {
+        changeTask(teamRow)
+        changeTask(taskRows[0]!)
+        expect(notices.show).toHaveBeenCalledTimes(2)
+        finish(running, 'third-turn')
+        expect(notices.show).toHaveBeenCalledTimes(3)
+        if (entry === 'task change then disconnect') {
+          ended.resolve('lost')
+          await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+          result(taskListId, taskRows)
+          await connecting
+          expect(notices.show).toHaveBeenCalledTimes(3)
+        } else if (entry !== 'task list rejection') {
+          result(taskListId, [])
+          await connecting
+          finish(running, 'fourth-turn')
+          expect(notices.show).toHaveBeenCalledTimes(4)
+        }
+      } else {
+        result(taskListId, taskRows)
+        await connecting
+        expect(notices.show).toHaveBeenCalledTimes(2)
+      }
+      for (const call of notices.show.mock.calls) expect(call).toEqual([
+        { computer: computer.key, pairedAt: computer.pairedAt, conversation: running.id }, 'finished', running.title
+      ])
+    } finally {
+      await session.disconnect()
+    }
   })
 
   it.each(['replies', 'times out'])('closes only the forgotten link when push unregister %s during a pending save', async (outcome) => {
@@ -463,6 +815,203 @@ describe('phone link ownership', () => {
       pushKey.resolve({ key: 'late-key' })
       oldLookup.resolve(chat)
       staleTap.resolve(target)
+      stopRouting()
+      await session.disconnect()
+    }
+  })
+
+  it('does not notify for review snapshots and opens a delivered task only after unlock', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const id = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const task = { id, title: 'Delivered', details: '', status: 'review', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
+    const request = vi.fn()
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      request(method)
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'tasks.list' ? [task] : [] }))
+    })
+    const event = (method: string, params: object) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', method, params }))
+    const delivery = { id: '21d98f36-e912-44ca-b990-bbac0f48895b', taskId: id }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: true, backgroundConnection: false, conversationAlerts: true })
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const stopRouting = session.startNotificationRouting()
+    try {
+      await session.boot()
+      await vi.waitFor(() => expect(session.useSession.getState().tasks[id]?.status).toBe('review'))
+      expect(notices.showTaskReview).not.toHaveBeenCalled()
+      event('tasks.changed', { task })
+      expect(notices.showTaskReview).not.toHaveBeenCalled()
+      event('tasks.reviewReady', delivery)
+      expect(notices.showTaskReview).toHaveBeenCalledExactlyOnceWith({ computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: false }, delivery.id)
+      const lookupCount = request.mock.calls.filter(([method]) => method === 'tasks.list').length
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: 0, task: id, pushed: false })
+      notices.tap()
+      expect(useNavigation.getState().stack.at(-1)?.name).toBe('conversations')
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: false })
+      notices.tap()
+      await Promise.resolve()
+      expect(request.mock.calls.filter(([method]) => method === 'tasks.list')).toHaveLength(lookupCount)
+      session.unlock()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'task', id }))
+      expect(session.useSession.getState().welcome?.access).toBe('view')
+
+      await session.setConversationAlerts(false)
+      pushNative.distributor.mockReturnValue('ntfy')
+      pushNative.registration.mockReturnValue({ endpoint: 'https://example.invalid/up', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) })
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce({ computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: true })
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'task', id }))
+      event('tasks.changed', { task: { ...task, status: 'done' } })
+      expect(notices.showTaskReview).toHaveBeenCalledOnce()
+    } finally {
+      stopRouting()
+      await session.disconnect()
+    }
+  })
+
+  it.each(['unregistered before tap', 'failed before tap', 'failed before unlock', 'turned off before unlock', 'forgotten before unlock', 'old pairing', 'task unavailable'] as const)(
+    'routes a delivered review according to current pairing and access when %s', async (change) => {
+      const { reset, useNavigation } = await import('./navigation')
+      const { usePush } = await import('./push')
+      const id = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+      const task = { id, title: 'Delivered', details: '', status: 'review', repos: [], dependsOn: [], agent: 'codex', createdAt: 0, updatedAt: 0 }
+      const target = { computer: computer.key, pairedAt: computer.pairedAt, task: id, pushed: true }
+      const delivery = { id: '21d98f36-e912-44ca-b990-bbac0f48895b', taskId: id }
+      const lookups: string[] = []
+      let available = true
+      const rpc = createRpcClient((frame) => {
+        const { id, method } = JSON.parse(frame)
+        lookups.push(method)
+        const result = method === 'tasks.list' && available ? [task] : method === 'mobile.setPush' ? { ok: true } : []
+        rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })
+      vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+      vi.mocked(loadSettings).mockResolvedValueOnce({ lock: true, backgroundConnection: false, conversationAlerts: true })
+      pushNative.distributor.mockReturnValue('ntfy')
+      pushNative.registration.mockReturnValue({ endpoint: 'https://example.invalid/up', p256dh: 'a'.repeat(87), auth: 'b'.repeat(22) })
+      const live = { ...link().connection, ...rpc }
+      live.welcome.features.push('mobile-push')
+      transport.mockResolvedValueOnce(live)
+      await session.boot()
+      await vi.waitFor(() => expect(session.useSession.getState().tasks[id]?.status).toBe('review'))
+      expect(usePush.getState().state.kind).toBe('on')
+      // The native test covers this local display attempt being deduplicated after push.
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'tasks.reviewReady', params: delivery }))
+      expect(notices.showTaskReview).toHaveBeenCalledExactlyOnceWith({ ...target, pushed: false }, delivery.id)
+
+      const failed = { failed: 'ACTION_REQUIRED' }
+      if (change === 'unregistered before tap' || change === 'failed before tap') {
+        pushNative.registration.mockReturnValue(change === 'unregistered before tap' ? null : failed)
+        pushNative.changed({ instance: computer.key })
+        expect(usePush.getState().state.kind).not.toBe('on')
+      }
+      if (change === 'task unavailable') available = false
+      const taskLookups = () => lookups.filter((method) => method === 'tasks.list').length
+      const before = taskLookups()
+      reset({ name: 'conversations' })
+      notices.take.mockResolvedValueOnce(change === 'old pairing' ? { ...target, pairedAt: 0 } : target)
+      const stopRouting = session.startNotificationRouting()
+      try {
+        await Promise.resolve()
+        expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        expect(taskLookups()).toBe(before)
+        if (change === 'failed before unlock') {
+          pushNative.registration.mockReturnValue(failed)
+          pushNative.changed({ instance: computer.key })
+          expect(usePush.getState().state.kind).toBe('failed')
+        }
+        if (change === 'turned off before unlock') {
+          pushNative.stop.mockImplementationOnce(() => {
+            pushNative.distributor.mockReturnValue(null)
+            pushNative.registration.mockReturnValue(null)
+          })
+          await session.pushTurnedOff()
+        }
+        if (change === 'forgotten before unlock') await session.forget(computer.key)
+        session.unlock()
+        if (change === 'old pairing' || change === 'turned off before unlock' || change === 'forgotten before unlock') {
+          await Promise.resolve()
+          expect(taskLookups()).toBe(before)
+          expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        } else if (change === 'task unavailable') {
+          await vi.waitFor(() => expect(taskLookups()).toBe(before + 1))
+          expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        } else {
+          await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'task', id }))
+          expect(taskLookups()).toBe(before + 1)
+          expect(session.useSession.getState().welcome?.access).toBe('view')
+          reset({ name: 'conversations' })
+          notices.tap()
+          await Promise.resolve()
+          expect(taskLookups()).toBe(before + 1)
+          expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'conversations' })
+        }
+      } finally {
+        stopRouting()
+        await session.disconnect()
+      }
+    }
+  )
+
+  it('uses live failure events for the paired leader, including during initial sync or in the background', async () => {
+    const { reset, useNavigation } = await import('./navigation')
+    const leaderId = '21d98f36-e912-44ca-b990-bbac0f48895b'
+    const workId = '19e0a16e-0da5-493a-98fb-2ac779bf0a04'
+    const leader: Conversation = {
+      id: leaderId, title: 'Leader', titleLocked: false, agent: 'codex', workspacePath: '/work',
+      projectPaths: [], managedWorkspace: false, sessionId: 'session', createdAt: 0, updatedAt: 0,
+      chat: { turn: 'idle' }, lastTurn: { stageId: 'stage', id: 'old-turn', state: 'failed' }
+    }
+    const listing = deferred<void>()
+    const requested = vi.fn()
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      requested(method, params)
+      const reply = (result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      if (method === 'conversations.list') void listing.promise.then(() => reply([leader]))
+      else reply(method === 'conversations.get' ? leader : [])
+    })
+    const notifyFailure = (id: string, kind: 'member' | 'turn') => rpc.receive(JSON.stringify({
+      jsonrpc: '2.0', method: 'conversations.workFailed', params: { id, conversationId: leaderId, kind }
+    }))
+    const target = { computer: computer.key, pairedAt: computer.pairedAt, conversation: leaderId }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    vi.mocked(loadSettings).mockResolvedValueOnce({ lock: false, backgroundConnection: true, conversationAlerts: true })
+    transport.mockResolvedValueOnce({ ...link().connection, ...rpc })
+    const stopRouting = session.startNotificationRouting()
+    try {
+      reset({ name: 'conversations' })
+      void session.boot()
+      await vi.waitFor(() => expect(requested).toHaveBeenCalledWith('conversations.list', expect.anything()))
+      await vi.waitFor(() => expect(native.start).toHaveBeenCalled())
+      native.event({ type: 'started', owner: native.start.mock.calls.at(-1)![0] })
+      foreground('background')
+      notifyFailure(workId, 'member')
+      expect(notices.showFailure).toHaveBeenCalledExactlyOnceWith(target, { id: workId, conversationId: leaderId, kind: 'member' })
+      listing.resolve()
+      await vi.waitFor(() => expect(session.useSession.getState().conversations[leaderId]).toBeDefined())
+      expect(notices.showFailure).toHaveBeenCalledOnce()
+      expect(notices.show).not.toHaveBeenCalled()
+
+      foreground('active')
+      notices.take.mockResolvedValueOnce(target)
+      notices.tap()
+      await vi.waitFor(() => expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: leaderId }))
+      const { showingConversation } = await import('./push')
+      showingConversation(leaderId)
+      notifyFailure('a'.repeat(64), 'turn')
+      expect(notices.showFailure).toHaveBeenCalledOnce()
+
+      reset({ name: 'conversations' })
+      showingConversation(null)
+      await session.setConversationAlerts(false)
+      notifyFailure('b'.repeat(64), 'turn')
+      expect(notices.showFailure).toHaveBeenCalledOnce()
+    } finally {
+      listing.resolve()
       stopRouting()
       await session.disconnect()
     }
