@@ -4,7 +4,7 @@ import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
@@ -519,6 +519,18 @@ export class ConversationService {
     const found = this.store.get(id)
     if (!found) throw new Rejection('conversation-not-found', `no conversation ${id}`)
     return this.withChat(found)
+  }
+
+  previewRoot(id: string) {
+    return { path: path.join(this.sessionsRoot, `${id}.previews`), anchor: this.sessionsRoot }
+  }
+
+  async previewDirectory(id: string): Promise<string> {
+    if (!this.store.get(id)) throw new Rejection('conversation-not-found')
+    const directory = this.previewRoot(id).path
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    if (!(await lstat(directory)).isDirectory()) throw new Rejection('visualization-path-invalid')
+    return directory
   }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
 
@@ -1741,6 +1753,7 @@ export class ConversationService {
     let sessionId: string
     this.preparing.add(stage.id)
     try {
+      if (!locked && this.mcp) await this.previewDirectory(id)
       let env = command.env ?? {}
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
@@ -1883,7 +1896,10 @@ export class ConversationService {
         instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
-        extraDirs: stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1),
+        extraDirs: [
+          ...(stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1)),
+          ...(!conversation.channel && this.mcp ? [this.previewRoot(conversation.id).path] : [])
+        ],
         ...(conversation.referencePaths?.length ? { references: conversation.referencePaths } : {}),
         resume: stage.providerSessionId,
         fork: forkAt,
@@ -2929,6 +2945,7 @@ export class ConversationService {
       const mentioned = await this.sweeper?.mentionedBy(id).catch(() => null)
       const directory = path.join(this.sessionsRoot, id)
       await rm(path.join(directory, 'handoffs'), { recursive: true, force: true })
+      await rm(this.previewRoot(id).path, { recursive: true, force: true })
       await rm(path.join(directory, 'stages'), { recursive: true, force: true })
       await rm(WireLog.directory(this.sessionsRoot, id), { recursive: true, force: true })
       // A confirmed exit may already be removing its launch files. Wait before trying to remove

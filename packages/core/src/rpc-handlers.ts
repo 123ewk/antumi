@@ -21,7 +21,8 @@ import type { BrowserService } from './browser-service'
 import type { SessionHost } from './daemon-client'
 import { findFiles, searchFiles } from './file-search'
 import { ConversationFiles, fileScope } from './conversation-files'
-import { readCodexVisualization } from './agents/codex/codex-visualizations'
+import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
+import { ConversationPreviews } from './conversation-previews'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { localSkillFolders } from './local-skills'
@@ -233,6 +234,19 @@ export function createRpcHandlers(
   worktrees.setGitRemoval((dirs, run) => git.withRepositoryLock(dirs, run))
   profiles?.setGitLock((dirs, run) => git.withRepositoryLock(dirs, run))
   const files = new ConversationFiles((id) => conversations.get(id))
+  const previewProjects = (id: string) => {
+    const conversation = conversations.get(id)
+    return [...new Set([conversation.workspacePath, ...conversation.projectPaths, ...(conversation.referencePaths ?? [])])]
+  }
+  const codexScope = (stage: ReturnType<ConversationService['stages']>[number], roots: readonly string[]) => ({
+    roots, threadId: stage.providerSessionId, startedAt: stage.startedAt,
+    home: stage.account ? accounts?.home(stage.agent, stage.account) : undefined
+  })
+  const previews = new ConversationPreviews((id) => [
+    ...previewProjects(id).map((path) => ({ path })), conversations.previewRoot(id),
+    ...conversations.stages(id).flatMap((stage) => agentDescriptor(stage.agent).inlineVisualizations === 'codex'
+      ? codexPreviewRoot(codexScope(stage, [])) : [])
+  ])
   const quick = new QuickRequests({
     catalog: (agent) => conversations.chatCatalog(agent),
     accounting: smallModels,
@@ -600,15 +614,17 @@ export function createRpcHandlers(
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
-      const conversation = conversations.get(conversationId)
+      const roots = previewProjects(conversationId)
       const stage = conversations.stages(conversationId).find((each) => each.id === stageId)
       if (!stage || agentDescriptor(stage.agent).inlineVisualizations !== 'codex') throw new Rejection('visualization-unsupported')
-      return readCodexVisualization({
-        roots: [...new Set([conversation.workspacePath, ...conversation.projectPaths, ...conversation.referencePaths ?? []])],
-        threadId: stage.providerSessionId,
-        startedAt: stage.startedAt,
-        home: stage.account ? accounts?.home(stage.agent, stage.account) : undefined
-      }, path)
+      return readCodexVisualization(codexScope(stage, roots), path, [conversations.previewRoot(conversationId)], previews.granted(conversationId, path))
+    },
+    'previews.directory': async ({ conversationId }) => ({ path: await conversations.previewDirectory(conversationId) }),
+    'previews.check': ({ conversationId, path }) => previews.check(conversationId, path),
+    'previews.grant': async ({ conversationId, path }) => { await previews.grant(conversationId, path); return OK },
+    'previews.read': async ({ conversationId, path, resource }) => {
+      const bytes = await previews.read(conversationId, path, resource)
+      return bytes ? { data: bytes.toString('base64') } : null
     },
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
     'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
