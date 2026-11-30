@@ -8,6 +8,15 @@ export interface AcpTodos {
   update(params: unknown): ChatTodo[] | null
 }
 
+// A request that puts a message into the running turn. key: the params field the message's content
+// blocks go in. outcome: null once the agent took it, or why it did not.
+export interface AcpSteer {
+  readonly method: string
+  readonly key: string
+  readonly meta?: Record<string, unknown>
+  outcome(result: unknown): string | null
+}
+
 // What one agent adds to ACP, or names its own way. AcpDriver speaks the standard protocol and
 // asks its dialect for the rest, so an agent that speaks ACP is a dialect, not a driver.
 export interface AcpDialect {
@@ -74,6 +83,11 @@ export interface AcpDialect {
   // The longest line its ACP reads: a longer one is dropped unanswered and stalls the process, so a
   // prompt that long (its images, mostly) is refused before it goes.
   readonly maxLineBytes?: number
+  // Its own request for a message into the running turn, where it has one rather than the steering
+  // extension an agent offers in initialize (_meta.steering). since: the release that brought it,
+  // checked where initialize names the agent's version; a release without it answers the request
+  // as an unknown method, and the process takes none from then on.
+  readonly steer?: AcpSteer & { since?: string }
   // A transport error the agent wrote as the end of its reply: the reply without it, and what to say.
   providerError?(text: string): { rest: string; summary: string; detail: string } | null
 }

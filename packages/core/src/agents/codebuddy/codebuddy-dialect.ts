@@ -27,6 +27,17 @@ export const codebuddyDialect: AcpDialect = {
   },
   subagentOf: (update) => SubagentStep.safeParse(update).data?._meta['codebuddy.ai/parentToolCallId'] ?? null,
   planApprovalSetsMode: true,
+  // session/steer buffers the message and the turn takes it before its next model request.
+  steer: {
+    method: 'session/steer',
+    key: 'contentBlocks',
+    outcome: (answer) => {
+      const steered = z.looseObject({ steered: z.boolean(), reason: z.string().optional() }).safeParse(answer).data
+      if (steered?.steered) return null
+      // idle: no turn running; stale: a later one than the message was meant for.
+      return steered?.reason === 'idle' || steered?.reason === 'stale' ? '这一轮刚好结束了' : 'CodeBuddy 没有接收这条消息'
+    }
+  },
   // Its ACP transport (the SDK's 1.7.0) caps a line at 32 MiB and then reads nothing more.
   maxLineBytes: 32 * 1024 * 1024
 }

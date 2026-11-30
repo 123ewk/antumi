@@ -9,6 +9,7 @@
 - Android 手机端会话列表支持长按或左滑打开菜单，归档或删除会话。
 - 支持 TRAE CLI 2.0：可在聊天、任务和预约里使用，带命令审批、提问、计划审批和会话恢复；需先在终端运行 traecli login 登录（感谢 @lyx14 贡献）。
 - 鸿蒙版手机端的会话里可查看和勾选待办，也能看到 Agent 在后台跑的命令和子 Agent 并单独停止（感谢 @lyx14 贡献）。
+- OpenCode 2.3 及以上、CodeBuddy、CodeArts 和 DeepSeek Harness 工作时也能「立刻插入」补充说明，不用等这一轮结束。
 
 ### 改进
 
