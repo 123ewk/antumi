@@ -76,7 +76,8 @@ describe('the HarmonyOS app\'s link against the real gateway', () => {
   })
 
   it('is held to its access by core, and gets notifications', async () => {
-    const { connection } = await pair(keyPairFromPrivate(random(32)))
+    const phone = keyPairFromPrivate(random(32))
+    const { connection, computerKey } = await pair(phone)
     const rpc = new RpcClient(connection)
     await expect(rpc.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).rejects.toMatchObject({ reason: 'mobile-not-allowed' })
     await expect(rpc.call('files.read', { roots: ['/'], path: '/etc/hosts' })).rejects.toBeInstanceOf(RpcError)
@@ -87,7 +88,11 @@ describe('the HarmonyOS app\'s link against the real gateway', () => {
     await until(() => (seen.length > 0 ? true : undefined))
     expect(seen).toEqual(['{"id":"11111111-1111-4111-8111-111111111111"}'])
     mobile.setAccess(connection.welcome.deviceId, 'operate')
-    expect(await rpc.call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).toEqual({ ok: true })
+    expect(await connection.closed).toBe('replaced')
+    const again = await connectMobile({ urls: computerUrls(['127.0.0.1'], port, []), mode: 'connect', staticKey: phone, computerKey, hello: HELLO, random, socket: nodeSocket })
+    open.push(again)
+    expect(again.welcome.access).toBe('operate')
+    expect(await new RpcClient(again).call('conversations.interrupt', { id: '00000000-0000-4000-8000-000000000000' })).toEqual({ ok: true })
   })
 
   it('reconnects as the paired phone, and refuses an unknown phone or a computer with another key', async () => {

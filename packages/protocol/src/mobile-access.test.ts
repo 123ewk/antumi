@@ -26,7 +26,11 @@ describe('the phone allowlist', () => {
     expect(mobileMayCall('conversations.handoff', 'operate')).toBe(true)
     expect(mobileMayCall('conversations.translate', 'view')).toBe(false)
     expect(mobileMayCall('conversations.translate', 'operate')).toBe(true)
-    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'accounts.list', 'conversations.delete', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
+    for (const method of ['conversations.setArchived', 'conversations.delete'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
+    }
+    for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
   })
