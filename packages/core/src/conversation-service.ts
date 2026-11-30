@@ -238,6 +238,8 @@ export class ConversationService {
   private readonly titles: ConversationTitles
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
   private readonly stopping = new Set<string>()
+  // Sessions readied for a message their caller sends next (continue), until one goes.
+  private readonly readied = new Set<string>()
   private readonly exitWaiters = new Map<string, () => void>()
   // The stage folder each running agent's launch wrote to, by its daemon session (stage-launch.ts),
   // and the stages whose launch is under way, before the daemon names a session for them.
@@ -451,6 +453,12 @@ export class ConversationService {
 
   // Nothing would be lost if the agent went: no turn, request, queued message or background work.
   agentIdle(id: string): boolean { return this.chats.idle(id) }
+
+  // Readied for a message that has not come yet: idle, but not to be let go as idle (#44).
+  awaitingMessage(id: string): boolean {
+    const sessionId = this.store.get(id)?.sessionId
+    return Boolean(sessionId && this.readied.has(sessionId))
+  }
 
   // Count sessions, not turns: an agent awaiting approval still owns a process and a slot. A
   // launch in progress reserves its slot until it either attaches a session or fails.
@@ -1052,10 +1060,16 @@ export class ConversationService {
     const current = this.free(id)
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.launching.has(id)) throw new Rejection('conversation-running')
-    if (current.sessionId && this.chats.activity(id) !== null) return current
+    if (current.sessionId && this.chats.activity(id) !== null) return this.ready(current)
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (current.sessionId) await this.stop(id)
-    return this.start(id, current.agent, '', false, { readable, skipProjectSetup, byUser, beforeStart })
+    // Marked before anything reads the launch's end: those that react to it run on a later tick.
+    return this.ready(await this.start(id, current.agent, '', false, { readable, skipProjectSetup, byUser, beforeStart }))
+  }
+
+  private ready(conversation: Conversation): Conversation {
+    if (conversation.sessionId) this.readied.add(conversation.sessionId)
+    return conversation
   }
 
   async resumeDelegation(id: string): Promise<Conversation> {
@@ -2135,7 +2149,11 @@ export class ConversationService {
       const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
       const images = await this.chatImages(imageIds)
       const placed = chatReferencesFor(text, message, references)
+      // A message written to an agent being stopped would fail its turn when the process goes.
+      const sessionId = this.store.get(id)?.sessionId
+      if (sessionId && this.stopping.has(sessionId)) throw new Rejection('chat-busy', '智能体正在停止，请稍后再发送')
       how.beforeSend?.()
+      if (sessionId) this.readied.delete(sessionId)
       if (how.strict) await this.chats.steerInto(id, message, images, ref, placed)
       else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed)
       if (note) this.store.setSwitchedBranches(id, {})
@@ -2771,6 +2789,7 @@ export class ConversationService {
 
   handleExit(sessionId: string, exitCode: number | null): void {
     this.chats.handleExit(sessionId, exitCode)
+    this.readied.delete(sessionId)
     this.releaseLaunch(sessionId)
     const stopped = this.stopping.has(sessionId)
     const current = this.store.bySession(sessionId)
