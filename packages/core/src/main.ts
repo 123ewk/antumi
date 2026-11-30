@@ -969,6 +969,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     }
     await sources.retryInvestigation(run.id, true)
   },
+  importedKeys: (provider, instance) => service.importedKeys(provider, instance),
   createTask: (proposal, run) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '新建任务尚未就绪'); return sourceFixes.create(run, proposal) },
   takeoverFix: (id) => sourceFixes?.takeover(id),
   resumeImages: (run) => sources.resumeInvestigationImages(run.id),

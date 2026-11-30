@@ -110,6 +110,37 @@ describe('automatic source investigations', () => {
     expect(createTask).toHaveBeenCalledTimes(2)
   })
 
+  it('keeps the latest draft across restart and consumes it only when its task is created', async () => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    await begin(id)
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-2', url: issue('D-2').url }
+    edit(id, { source })
+    const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
+    await expect(service.proposeTask(id, proposal)).rejects.toThrow('不允许新建任务')
+    expect(service.taskDraft(id)).toBeNull()
+
+    service.takeover(id)
+    await expect(service.proposeTask(id, proposal)).resolves.toEqual({ kind: 'draft' })
+    const previous = service.taskDraft(id)!
+    await service.proposeTask(id, { ...proposal, details: 'Repair, test and document.' })
+    const current = service.taskDraft(id)!
+    expect(current.id).not.toBe(previous.id)
+    expect(createTask).not.toHaveBeenCalled()
+    expect(tasks.list()).toEqual([])
+
+    await service.stop()
+    store = new SourceInvestigationStore(path.join(dir, 'core.db'))
+    makeService()
+    expect(service.taskDraft(id)).toEqual(current)
+    expect(() => tasks.create(previous.task.title, { source }, service.draftLink(id, previous.id))).toThrow('任务草稿已更新')
+    expect(tasks.list()).toEqual([])
+    const saved = tasks.create(current.task.title, { source, details: current.task.details }, service.draftLink(id, current.id))
+    expect(saved).toMatchObject({ id: current.id, source, details: current.task.details, status: 'pending' })
+    expect(service.taskDraft(id)).toBeNull()
+  })
+
   it('opens no task where the source does not allow it', async () => {
     await service.save('demo', 'default', enabled)
     await discover('D-1', 'D-2')

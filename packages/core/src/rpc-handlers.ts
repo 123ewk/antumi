@@ -1097,6 +1097,25 @@ export function createRpcHandlers(
     'sources.createTask': ({ id, task }) => {
       if (!sources.automatic) throw new Rejection('invalid-configuration', '自动排查尚未就绪')
       return sources.automatic.createTask(id, task)
+    },
+    'sources.proposeTask': ({ id, task }) => {
+      if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
+      return sources.automatic.proposeTask(id, task)
+    },
+    'sources.taskDraft': ({ id }) => sources.automatic?.taskDraft(id) ?? null,
+    'sources.createTaskFromDraft': async ({ id, draftId, task }) => {
+      const automatic = sources.automatic
+      const run = automatic?.pending(id)
+      const draft = automatic?.taskDraft(id)
+      if (!automatic || !run || draft?.id !== draftId) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
+      const source = conversations.get(id).source
+      if (!source) throw new Rejection('not-found', '排查事项来源不存在')
+      const context = await sources.taskDraftContext(run, source)
+      const created = await service.createTask(task, { ...context, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
+      sources.fixLinked(created)
+      try { sourceUpdates?.watching({ kind: 'conversation', id }, false) } catch { /* The source conversation may no longer be watched. */ }
+      automatic.draftConsumed(id)
+      return created
     }
   }
 }

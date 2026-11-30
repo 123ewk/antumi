@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, agentDescriptor, type AgentKind, type ChatPermissionMode,
-  type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type SourceIssue
+  AutoInvestigationConfig, AutoInvestigationRun, agentDescriptor, isStartRef, type AgentKind, type ChatPermissionMode,
+  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type SourceIssue
 } from '@antumi/protocol'
+import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
+import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
 
 export type InvestigationSnapshot = {
@@ -21,6 +23,7 @@ type Deps = {
   launch(run: InvestigationRun): Promise<void>
   retry(run: InvestigationRun): Promise<void>
   resumeImages?(run: InvestigationRun): Promise<void>
+  importedKeys?(provider: string, instance: string): ReadonlySet<string>
   createTask?(proposal: SourceTaskProposal, run: InvestigationRun): Promise<Task>
   // The user going on with a conversation themselves: stops a task core advances there.
   takeoverFix?(id: string): void
@@ -225,7 +228,7 @@ export class SourceInvestigationService {
     const run = this.store.run(id)
     if (!run) return
     this.update(run, { status: ACTIVE.has(run.status) || run.status === 'waiting-user' || run.status === 'retry-wait' ? 'cancelled' : run.status,
-      conversationId: null, reason: 'conversation-deleted', retryAt: null, canRetry: false })
+      conversationId: null, taskDraft: undefined, reason: 'conversation-deleted', retryAt: null, canRetry: false })
     void this.tick()
   }
   failure(id: string, reason: string, message: string): void {
@@ -272,6 +275,39 @@ export class SourceInvestigationService {
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
     return this.deps.createTask(proposal, run)
   }
+  async proposeTask(id: string, proposal: SourceTaskProposal): Promise<{ kind: 'task'; task: Task } | { kind: 'draft' }> {
+    const run = this.require(id)
+    if (run.status !== 'handed-over') return { kind: 'task', task: await this.createTask(id, proposal) }
+    if (run.conversationId !== id || !this.deps.getConversation(id)?.source) throw new Rejection('not-found', '排查会话不存在')
+    if (this.draftAlreadyLinked(run)) throw new Rejection('source-already-imported', '这个事项已有任务')
+    if (proposal.repos[0]?.reference || proposal.repos.some((repo) => repo.startRef && !isStartRef(repo.startRef))) {
+      throw new Rejection('invalid-params', '请指定可写的第一个项目和有效的分支起点')
+    }
+    const repos = proposal.repos.map((repo) => ({ ...repo, path: normalizeRepoPath(repo.path) }))
+    if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
+    this.update(run, { taskDraft: { id: randomUUID(), task: { ...proposal, repos } } })
+    return { kind: 'draft' }
+  }
+
+  taskDraft(id: string): SourceTaskDraft | null {
+    const run = this.store.run(id)
+    return run?.status === 'handed-over' && run.conversationId === id && run.taskDraft && !this.draftAlreadyLinked(run) ? run.taskDraft : null
+  }
+
+  private draftAlreadyLinked(run: InvestigationRun): boolean {
+    const imported = this.deps.importedKeys?.(run.provider, run.instance)
+    return !!imported && [run.key, ...run.aliases].some((key) => imported.has(key))
+  }
+
+  draftLink(id: string, draftId: string): TaskCreationLink {
+    return this.store.draftLink(id, draftId)
+  }
+
+  draftConsumed(id: string): void {
+    const run = this.store.run(id)
+    if (run) this.announce(run.provider, run.instance, run)
+  }
+
   allowsTasks(provider: string, instance: string): boolean { return !!this.store.setting(provider, instance)?.config.autoFix?.enabled }
   fixCandidates(): InvestigationRun[] { return this.store.runs() }
   // A task once opened goes on whatever becomes of the investigation, while the source still allows it.

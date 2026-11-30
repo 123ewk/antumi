@@ -815,6 +815,41 @@ describe('SourceService', () => {
     return fixture
   }
 
+  it('creates a pending task from a reviewed draft with its source snapshot and checks for competing imports', async () => {
+    const fixture = await automaticSetup()
+    demo.issues.push(issue('D-4'), issue('D-5'))
+    clock += 15 * 60_000
+    await service.refresh('demo', 'default')
+    for (const [index, action] of ['create', 'import'].entries()) {
+      await automatic!.tick()
+      const { id } = await until(() => fixture.begun[index])
+      const source = fixture.rows.get(id)!.source!
+      automatic!.takeover(id)
+      await automatic!.proposeTask(id, {
+        title: 'Draft', details: 'Draft details', agent: 'claude',
+        repos: [{ path: '/code/app', startRef: 'HEAD' }, { path: '/code/reference', reference: true }]
+      })
+      const draft = automatic!.taskDraft(id)!
+      const context = await service.taskDraftContext(automatic!.pending(id)!, source)
+      const create = () => tasks.createTask({
+        title: 'Reviewed draft', details: 'Edited details', agent: 'codex',
+        repos: draft.task.repos.map(({ path }) => path)
+      }, { ...context, repos: draft.task.repos, link: automatic!.draftLink(id, draft.id) })
+      if (action === 'import') {
+        await service.import('demo', 'default', source.key, null)
+        await expect(create()).rejects.toMatchObject({ reason: 'source-already-imported' })
+        expect(store.list()).toHaveLength(2)
+      } else {
+        await expect(create()).resolves.toMatchObject({
+          source, sourceSnapshot: { markdown: expect.stringContaining(source.key) },
+          title: 'Reviewed draft', details: 'Edited details', agent: 'codex', status: 'pending',
+          repos: [{ startRef: 'HEAD' }, { reference: true }]
+        })
+        expect(automatic!.taskDraft(id)).toBeNull()
+      }
+    }
+  })
+
   it('runs an automatic investigation in its picked mode, told by its prompt and how to open a task', async () => {
     const fixture = await automaticSetup()
     await service.saveAutoInvestigation('demo', 'default', AutoInvestigationConfig.parse({ enabled: true, agent: 'cursor', projectPaths: ['/code/app'], permissionMode: 'bypass', autoFix: { enabled: true } }))
@@ -841,7 +876,7 @@ describe('SourceService', () => {
     const record = automatic!.store.runs()[0]!
     expect(fixture.opened).toHaveLength(1)
     expect(fixture.begun[0]).toMatchObject({ id: record.id, ref: `auto-investigate:${record.id}` })
-    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n## 和 Antumi 的配合\n\n这个来源不允许新建任务/)
+    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n## 和 Antumi 的配合\n\n这个来源不允许自动新建任务/)
     expect(service.inbox('demo', 'default').items.find((item) => item.key === 'D-4')).toMatchObject({ conversationId: record.id, autoInvestigation: { id: record.id } })
     expect(service.list()[0]?.instances[0]?.autoInvestigation?.config.enabled).toBe(true)
     clock += 15 * 60_000
@@ -879,7 +914,7 @@ describe('SourceService', () => {
     await until(() => fixture.begun.length > 0 ? true : undefined)
     expect(automatic!.pending(run.id)?.status).toBe('handed-over')
     expect(fixture.begun[0]).toMatchObject({ id: run.id })
-    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n.*不允许新建任务/s)
+    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n.*不允许自动新建任务/s)
   })
 
 })

@@ -24,10 +24,12 @@ export function investigationBrief(source: TaskSource, snapshot: SourceSnapshot,
 export function automaticInstructions(prompt: string, tasks: boolean): string {
   const rules = tasks
     ? `需要改代码时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 查已登记的项目、可用的执行 Agent 和服务商，用 ${SOURCE_TASK_READ_TOOLS[1]} 查模型和推理强度，再调用 ${SOURCE_TASK_CREATE_TOOL} 新建任务，由任务在独立工作区完成；不要在这个会话里改项目代码，也不要自己建 git worktree。一个事项只能新建一个任务，被退回时按错误修正后再试。PR 类事项不能新建任务，按上面的要求在这个会话里处理。`
-    : '这个来源不允许新建任务：需要改代码时，给出方案，由用户决定。'
+    : '这个来源不允许自动新建任务：需要改代码时，给出方案，由用户决定。'
   return [
     prompt.trim() || DEFAULT_INVESTIGATION_PROMPT['zh-CN'],
     '## 和 Antumi 的配合',
-    `${rules}事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论。`
+    rules,
+    `如果用户发消息接手后明确要求开展工作，使用 ${SOURCE_TASK_CREATE_TOOL} 提交关联任务草稿，由用户确认创建和启动。PR 类事项仍在排查会话里处理。`,
+    `事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论。`
   ].join('\n\n')
 }

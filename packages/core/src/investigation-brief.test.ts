@@ -25,13 +25,13 @@ describe('automaticInstructions', () => {
     expect(automaticInstructions('  只给结论  ', false).startsWith('只给结论\n\n')).toBe(true)
   })
 
-  it('tells how to open a task only where the source allows one', () => {
+  it('explains automatic creation and the draft available after takeover', () => {
     const allowed = automaticInstructions('', true)
     expect(allowed).toContain('source_task_create')
     expect(allowed).toContain('PR 类事项不能新建任务')
     const refused = automaticInstructions('', false)
-    expect(refused).not.toContain('source_task_create')
-    expect(refused).toContain('不允许新建任务')
+    expect(refused).toContain('不允许自动新建任务')
+    expect(refused).toContain('source_task_create 提交关联任务草稿')
     for (const text of [allowed, refused]) expect(text).toContain('source_report')
   })
 })

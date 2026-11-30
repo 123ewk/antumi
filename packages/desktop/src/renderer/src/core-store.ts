@@ -29,6 +29,8 @@ import {
   type SourceWriteback,
   type SourceUpdateTarget,
   type SourceProblem,
+  type SourceTaskDraft,
+  type TaskSource,
   type Task,
   type Terminal,
   type TerminalCommand,
@@ -1073,7 +1075,7 @@ export async function openChatWhileStarting(taskId: string, start: () => Promise
   return Boolean(started)
 }
 
-export type NewTaskDraft = { title: string; repos: readonly string[]; agent: AgentKind | null; squadId?: string | null }
+export type NewTaskDraft = { title: string; repos: readonly string[]; agent: AgentKind | null; squadId?: string | null; sourceDraft?: { conversationId: string; source: TaskSource; draft: SourceTaskDraft } }
 
 export function setNewTaskOpen(open: boolean, draft: NewTaskDraft | null = null): void {
   useCore.setState({ newTaskOpen: open, newTaskDraft: open ? draft : null })

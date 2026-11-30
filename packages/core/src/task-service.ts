@@ -35,6 +35,7 @@ import {
   type RepoStartOptions,
   type RpcParsedParams,
   type SourceSnapshot,
+  type SourceTaskProposal,
   type Task,
   type TaskChannelSource,
   type TaskLaunchOptions,
@@ -80,6 +81,14 @@ export type TaskSquads = {
   remove(id: string): Promise<void>
   busy(id: string): boolean
   awaiting(id: string): boolean
+}
+
+type TaskDraftSource = {
+  source: TaskSource
+  snapshot: SourceSnapshot
+  repos: SourceTaskProposal['repos']
+  check(): void
+  link: TaskCreationLink
 }
 
 export class TaskService {
@@ -175,26 +184,24 @@ export class TaskService {
     return this.named(this.changed(task))
   }
 
-  create({ title, details, repos, dependsOn, agent, squadId, launch }: RpcParsedParams<'tasks.create'>): Task {
+  create({ title, details, repos, dependsOn, agent, squadId, launch }: RpcParsedParams<'tasks.create'>, images?: TaskImage[], draft?: TaskDraftSource): Task {
     // Validate before the row exists, so a bad repo path or id leaves nothing behind.
     const repoPaths = repos && [...new Set(repos.map(normalizeRepoPath))]
     // Nothing depends on a task that does not exist yet, so no loop is possible.
     const dependencyIds = dependsOn && this.resolveIds(dependsOn)
     const squadAgent = squadId ? this.requireSquads().agent(squadId) : undefined
-    const task = this.store.create(title)
-    if (repoPaths) {
-      this.projects.remember(repoPaths)
-    }
-    const patch: TaskPatch = {
-      details,
-      squadId,
-      launch: squadId ? undefined : launch,
-      agent: squadAgent ?? agent,
-      repos: repoPaths && withKnownWorktrees([], repoPaths),
-      dependsOn: dependencyIds
-    }
-    const hasFields = Object.values(patch).some((value) => value !== undefined)
-    return this.named(this.changed(hasFields ? this.store.update(task.id, patch) : task))
+    const repoOptions = new Map(draft?.repos.map((repo) => [normalizeRepoPath(repo.path), repo]))
+    const projects = repoPaths && withKnownWorktrees([], repoPaths).map((repo, index) => {
+      const options = repoOptions.get(repo.path)
+      return options ? { ...repo, startRef: options.startRef ?? null, reference: index > 0 && !!options.reference } : repo
+    })
+    draft?.check()
+    const task = this.store.create(title, {
+      details, squadId, agent: squadAgent ?? agent, repos: projects, dependsOn: dependencyIds, images,
+      launch: squadId ? undefined : launch, source: draft?.source, sourceSnapshot: draft?.snapshot
+    }, draft?.link)
+    if (repoPaths) this.projects.remember(repoPaths)
+    return this.named(this.changed(task))
   }
 
   // Synchronous and atomic: retries of a platform message keep the first task, even after restart.
@@ -225,10 +232,9 @@ export class TaskService {
   }
 
   // Images are checked before the task exists, so a bad one leaves nothing behind.
-  async createTask({ images, ...fields }: RpcParsedParams<'tasks.create'>): Promise<Task> {
+  async createTask({ images, ...fields }: RpcParsedParams<'tasks.create'>, draft?: TaskDraftSource): Promise<Task> {
     const resolved = await this.resolveImages(images ?? [])
-    const task = this.create(fields)
-    return resolved.length ? this.changed(this.store.update(task.id, { images: resolved })) : task
+    return this.create(fields, resolved, draft)
   }
 
   // Appended here rather than sent as a whole list, so images uploaded together all land.

@@ -70,7 +70,7 @@ it('discovers registered projects and usable workers, then queries the selected 
 
 describe('source_task_create', () => {
   const calls: { method: string; params: unknown }[] = []
-  const rpc: Pick<RpcConnection, 'call'> = { call: async (method: string, params: unknown) => { calls.push({ method, params }); return { id: 'task-1', title: 'Repair redirect' } as never } }
+  const rpc: Pick<RpcConnection, 'call' | 'features'> = { features: [], call: async (method: string, params: unknown) => { calls.push({ method, params }); return { id: 'task-1', title: 'Repair redirect' } as never } }
   const tool = sourceToolsOverCore((action) => action(rpc as RpcConnection), 'hub').find((entry) => entry.spec.name === 'source_task_create')!
   const task = { title: 'Repair redirect', details: 'Preserve the URL and add coverage.', agent: 'claude', model: 'worker-model', effort: 'high', repos: [{ path: '/api', startRef: 'refs/heads/develop' }] }
 
@@ -81,6 +81,20 @@ describe('source_task_create', () => {
     expect(result.content[0]!.text).toContain('Repair redirect')
     expect(calls).toEqual([{ method: 'sources.createTask', params: { id: 'hub', task } }])
     expect(tool.spec).not.toHaveProperty('inputSchema.$schema')
+  })
+
+  it('tells the user where to review the draft when core has saved one', async () => {
+    const calls: string[] = []
+    const client = createRpcClient((raw) => {
+      const request = RpcFrame.parse(JSON.parse(raw))
+      if (!('method' in request) || !('id' in request)) throw new Error('Expected request')
+      calls.push(request.method)
+      client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: { kind: 'draft' } }))
+    })
+    const connection: RpcConnection = { ...client, features: ['source-task-drafts'], close: () => {}, closed: Promise.resolve() }
+    const tool = sourceToolsOverCore((action) => action(connection), 'hub').find((entry) => entry.spec.name === 'source_task_create')!
+    expect(await tool.run(task)).toMatchObject({ isError: false, content: [{ text: expect.stringContaining('查看任务草稿') }] })
+    expect(calls).toEqual(['sources.proposeTask'])
   })
 
   it('refuses a permission, an unknown agent or no project before asking core', async () => {

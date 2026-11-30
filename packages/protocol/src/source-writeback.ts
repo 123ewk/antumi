@@ -137,6 +137,9 @@ export const SourceTaskProposal = z.object({
 }).strict()
 export type SourceTaskProposal = z.infer<typeof SourceTaskProposal>
 
+export const SourceTaskDraft = z.object({ id: z.string().uuid(), task: SourceTaskProposal })
+export type SourceTaskDraft = z.infer<typeof SourceTaskDraft>
+
 export const SourceReport = z.object({
   text: z.string().max(MAX_SOURCE_REPORT), updatedAt: z.number(),
   outcome: SourceOutcome.optional(),

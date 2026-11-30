@@ -84,7 +84,7 @@ export function sourceToolsOverCore(withCore: WithCore, conversationId: string, 
     {
       spec: {
         name: SOURCE_TASK_CREATE_TOOL,
-        description: '为这个事项新建一个任务并立即开始：执行 Agent 在独立工作区完成，通过项目的交付检查后交给用户验收，GitHub 仓库会自动创建 PR。只在自动排查且用户允许新建任务时可用；一个事项只能建一个任务，PR 类事项不能建。' +
+        description: '为这个事项提交执行方案。自动排查进行中且用户允许新建任务时，Antumi 会创建并启动任务并推进交付。用户已接手后，只有在用户要求开展工作时调用，方案会存为关联任务草稿，由用户确认创建和启动。一个事项只能建一个任务，PR 类事项不能建。' +
           `先用 ${SOURCE_TASK_READ_TOOLS[0]} 选项目和执行 Agent，用 ${SOURCE_TASK_READ_TOOLS[1]} 选模型和推理强度；不填模型等表示用该 Agent 的默认值。权限按用户的无人值守设置，不能在这里指定。被退回时按错误修正后再调用。`,
         inputSchema: {
           ...Object.fromEntries(Object.entries(z.toJSONSchema(SourceTaskProposal)).filter(([key]) => key !== '$schema')),
@@ -96,8 +96,12 @@ export function sourceToolsOverCore(withCore: WithCore, conversationId: string, 
         const args = SourceTaskProposal.safeParse(raw)
         if (!args.success) return text(`参数不对：${args.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('；')}`, true)
         try {
-          const task = await withCore((rpc) => rpc.call('sources.createTask', { id: conversationId, task: args.data }))
-          return text(`已新建任务「${task.title}」（${task.id}），会在执行 Agent 有空位时开始。之后由 Antumi 推进：检查通过后交给用户验收。`)
+          const params = { id: conversationId, task: args.data }
+          const result = await withCore(async (rpc) => rpc.features.includes('source-task-drafts')
+            ? rpc.call('sources.proposeTask', params)
+            : { kind: 'task' as const, task: await rpc.call('sources.createTask', params) })
+          if (result.kind === 'draft') return text('已保存关联任务草稿。请告诉用户在会话顶部点「查看任务草稿」，确认后创建任务，再从任务页开始执行。')
+          return text(`已新建任务「${result.task.title}」（${result.task.id}），会在执行 Agent 有空位时开始。之后由 Antumi 推进：检查通过后交给用户验收。`)
         } catch (error) {
           return text(`没有新建：${error instanceof Error ? error.message : String(error)}`, true)
         }

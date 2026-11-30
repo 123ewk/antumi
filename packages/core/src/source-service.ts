@@ -1,4 +1,5 @@
 import type { SourceInvestigationService, InvestigationSnapshot } from './source-investigation-service'
+import type { InvestigationRun } from './source-investigation-store'
 import { investigationRef } from './source-investigation-service'
 import { createHash } from 'node:crypto'
 import type { SourceUpdateTarget, SourceCommentImage, SourceCommentOptions } from '@antumi/protocol'
@@ -485,6 +486,26 @@ export class SourceService {
     check()
     return { source: { ...source, key: detail.issue.key, url: detail.issue.url }, snapshot: detail.snapshot, facts, dryRun: this.writebackFor(source.provider, source.instance, facts ?? {}).options.dryRun }
   }
+  async taskDraftContext(run: InvestigationRun, source: TaskSource) {
+    const { provider, instance } = source
+    const unchanged = this.guard(provider, instance)
+    const checkBinding = () => {
+      unchanged()
+      if (this.sourceBinding(provider, instance, this.requireReady(provider, instance)) !== run.binding) {
+        throw new Rejection('source-changed', '排查事项的来源账号或站点已改变')
+      }
+    }
+    checkBinding()
+    const context = await this.fixContext(source)
+    if (context.facts?.type?.id === 'pull-request') throw new Rejection('source-pull-request', 'PR 类事项不新建任务')
+    const check = () => {
+      checkBinding()
+      for (const key of new Set([run.key, ...run.aliases, source.key, context.source.key])) this.assertNotImported(provider, instance, key)
+    }
+    check()
+    return { source: context.source, snapshot: context.snapshot, check }
+  }
+
   fixLinked(task: Task): void {
     if (task.source && task.sourceSnapshot) this.updateSink?.({ kind: 'task', id: task.id }, task.source, task.sourceSnapshot)
     if (task.source) this.emitInbox(task.source.provider, task.source.instance)
@@ -880,13 +901,17 @@ export class SourceService {
     this.emitInbox(id, instance)
   }
 
+  private sourceBinding(id: string, instance: string, ready: Ready): string {
+    const sites = ready.provider.settings.filter((field) => field.bindsCredential).map((field) => [field.key, ready.settings[field.key]])
+    const account = this.credential(ready.provider, instance)?.account
+    return createHash('sha256').update(JSON.stringify([id, instance, sites, account ?? ready.credential.payload])).digest('hex')
+  }
+
   automaticSnapshot(id: string, instance: string): InvestigationSnapshot | null {
     const ready = this.ready(id, instance)
     const state = this.state(id, instance)
     if (!ready || state.refreshedAt === null) return null
-    const sites = ready.provider.settings.filter((field) => field.bindsCredential).map((field) => [field.key, ready.settings[field.key]])
-    const account = this.credential(ready.provider, instance)?.account
-    const binding = createHash('sha256').update(JSON.stringify([id, instance, sites, account ?? ready.credential.payload])).digest('hex')
+    const binding = this.sourceBinding(id, instance, ready)
     const scope = createHash('sha256').update(JSON.stringify(Object.entries(ready.settings).sort(([a], [b]) => a.localeCompare(b)))).digest('hex')
     const handled = new Set([...this.tasks.importedKeys(id, instance), ...this.dismissals.dismissedIssues(id, instance), ...this.conversations?.investigations(id, instance).keys() ?? []])
     return { provider: id, instance, binding, scope, issues: state.found, handled, healthy: state.problem === null, refreshedAt: state.refreshedAt }

@@ -143,6 +143,7 @@ export const MESSAGES = {
   "ChatDelivery.requiresNewerCore": { zh: "当前后台版本不支持安全重试，请更新后台", en: "Update the backend to retry this message safely." },
   "SourceAutomation.flow": {"zh": "自动化流程", "en": "Automation workflow"},
   "SourceAutomation.analyze": {"zh": "分析事项", "en": "Analyze issue"},
+  "SourceTaskDraft.review": {"zh": "查看任务草稿", "en": "Review task draft"},
   "SourceAutomation.task": {"zh": "新建任务", "en": "Open a task"},
   "SourceAutomation.check": {"zh": "完成与检查", "en": "Work and check"},
   "SourceAutomation.pr": {"zh": "等待验收", "en": "Await acceptance"},
