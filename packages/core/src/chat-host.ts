@@ -33,6 +33,7 @@ export type ChatStage = { conversationId: string; stageId: string; agent: AgentK
 export type ChatSink = {
   // Changed items after their messages have been persisted, for background work on finished rounds.
   settled?(stage: ChatStage, items: ChatItem[]): void
+  turnFailed?(stage: ChatStage, turn: Extract<ChatItem, { kind: 'turn' }>): void
   items(conversationId: string, items: ChatItem[]): void
   delta(conversationId: string, stageId: string, itemId: string, append: string): void
   messages(stage: ChatStage, messages: StageMessage[]): void
@@ -916,11 +917,14 @@ export class ChatHost {
 
   private flush(live: Live): void {
     const changed = live.driver.items.drain()
+    const failedTurns: Extract<ChatItem, { kind: 'turn' }>[] = []
     const previousTurn = live.lastTurn
     for (const item of changed.items) {
       if (item.kind !== 'turn' || live.settledTurns.has(item.id)) continue
       live.settledTurns.add(item.id)
       live.lastTurn = { stageId: item.stageId, id: item.id, state: item.state }
+      // A usage limit has its own card, from which core goes on by itself: not a failure to tell of.
+      if (item.state === 'failed' && !live.driver.items.get(`limit:${item.id.replace(/^turn:/, '')}`)) failedTurns.push(item)
     }
     const ref = live.driver.activeTurnRef?.()
     const turnStartedAt = ref ? live.driver.items.get(`u:${ref}`)?.at ?? null : null
@@ -958,6 +962,7 @@ export class ChatHost {
       live.betweenTurns = between
       this.sink.activity(live.conversationId)
     }
+    for (const turn of failedTurns) this.sink.turnFailed?.(live, turn)
     if (live.driver.ready()) {
       live.started?.resolve()
       live.started = null
