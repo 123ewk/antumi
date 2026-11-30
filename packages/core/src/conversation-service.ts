@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatReference, AgentProfile, SkillRef } from '@antumi/protocol'
+import type { ChatReference, AgentProfile, FileRewind, SkillRef } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { randomUUID } from 'node:crypto'
@@ -1251,11 +1251,10 @@ export class ConversationService {
     return new Map([...latest].map(([key, conversation]) => [key, conversation.id]))
   }
 
-  async fork(sourceId: string, stageId: string, itemId: string): Promise<Conversation> {
-    const source = this.own(sourceId)
-    if (isHelper(source)) throw new Rejection('invalid-params', '小助手不能 fork')
-    if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
-    const stages = this.store.stages(sourceId)
+  // Where a chat is cut at one of its items: what of the cut stage stays, and the agent's session
+  // through the last turn kept (a fork point), for a fork of it or an edit of a message there.
+  private cutPoint(source: Conversation, stageId: string, itemId: string) {
+    const stages = this.store.stages(source.id)
     const index = stages.findIndex((stage) => stage.id === stageId)
     if (index < 0) throw new Rejection('stage-not-found', `no chat stage ${stageId}`)
     const cutStage = stages[index]!
@@ -1283,13 +1282,21 @@ export class ConversationService {
     const sessionStage = turn ? cutStage : stages.slice(0, index).reverse().find((stage) => this.chats.items(this.chatStage(source, stage)).some((item) => item.kind === 'turn'))
     // The agent whose session is forked goes on; one that has never spoken here is the source's.
     const agent = sessionStage?.agent ?? source.agent
-    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     const providerSessionId = sessionStage?.workspacePath && sessionStage.workspacePath !== source.workspacePath ? null : sessionStage?.providerSessionId ?? null
     // Nothing the user said after the point, here or in a later stage of the same session.
     const said = (each: readonly ChatItem[]) => each.some((item) => item.kind === 'user')
     const latest = !before && turn !== undefined && providerSessionId !== null && !said(items.slice(kept.length)) &&
       stages.slice(index + 1).every((stage) => stage.providerSessionId !== providerSessionId || !said(this.chats.items(this.chatStage(source, stage))))
     const fork: ForkPoint = { providerSessionId, at: earlier?.kind === 'turn' ? earlier.providerRef ?? null : null, latest, routeKey: sessionStage?.route?.key ?? null }
+    return { stages, index, cutStage, items, kept, before, fork, agent, earlier }
+  }
+
+  async fork(sourceId: string, stageId: string, itemId: string): Promise<Conversation> {
+    const source = this.own(sourceId)
+    if (isHelper(source)) throw new Rejection('invalid-params', '小助手不能 fork')
+    if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
+    const { stages, index, cutStage, kept, before, fork, agent } = this.cutPoint(source, stageId, itemId)
+    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
     const id = randomUUID()
@@ -1306,7 +1313,8 @@ export class ConversationService {
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
       const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
-      const copied = records.filter((record) => (before && stage.id === cutStage.id ? record.at < cutAt : record.at <= cutAt))
+      // What an edit took back stays behind.
+      const copied = records.filter((record) => (before && stage.id === cutStage.id ? record.at < cutAt : record.at <= cutAt) && (stage.rewoundAt == null || record.at < stage.rewoundAt))
       const endedAt = copied.at(-1)?.at ?? this.store.stage(copyId)!.startedAt
       ChatLog.of(this.sessionsRoot, id, copyId).append([...copied, { dir: 'exit', at: endedAt, code: null, stderr: '' }])
       const refs = new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage)))
@@ -1323,6 +1331,72 @@ export class ConversationService {
     this.changed(created)
     await this.start(id, agent, '', false, { fork })
     return this.withChat(this.store.get(id)!)
+  }
+
+  // Where an edit of one of the user's messages can go: in place only in the conversation's latest
+  // stage, on an agent that takes its session over at a turn (a fork point), where the turn before
+  // the message is its own; anything else forks instead.
+  private rewindPoint(id: string, stageId: string, itemId: string) {
+    const conversation = this.own(id)
+    if (isHelper(conversation) || conversation.channel) throw new Rejection('invalid-params', '这类会话不能编辑消息')
+    if (conversation.squadRunId || conversation.parentConversationId) throw new Rejection('squad-managed')
+    const point = this.cutPoint(conversation, stageId, itemId)
+    const { before, cutStage, stages, fork, agent, earlier } = point
+    if (!before) throw new Rejection('invalid-params', '只能编辑你发的消息')
+    const latest = stages.at(-1)
+    const reason = latest?.id !== cutStage.id ? '只能在原处编辑最近这段对话里的消息'
+      : adapterOf(cutStage.agent).session.nativeFork !== 'any' ? `${agentDescriptor(cutStage.agent).label} 不能从中间接着它的会话`
+        : earlier && (agent !== cutStage.agent || fork.providerSessionId === null) ? '它前面那一轮不在这个 Agent 的会话里'
+          : earlier && fork.at === null ? '它前面那一轮被中断了，没有可以接着的回复'
+            : null
+    const ref = before.id.startsWith('u:') ? before.id.slice(2) : null
+    const checkpoint = reason === null && ref ? this.chats.checkpoint(this.chatStage(conversation, cutStage), ref) : null
+    return { ...point, conversation, before, reason, checkpoint }
+  }
+
+  async rewindCheck(id: string, stageId: string, itemId: string): Promise<{ inPlace: boolean; reason: string | null; files: boolean; preview: FileRewind | null }> {
+    const { reason, checkpoint, cutStage } = this.rewindPoint(id, stageId, itemId)
+    const live = checkpoint !== null && this.get(id).sessionId !== null && this.store.activeStage(id)?.id === cutStage.id
+    const preview = live ? await this.chats.rewindFiles(id, checkpoint, true).catch(() => null) : null
+    return { inPlace: reason === null, reason, files: checkpoint !== null, preview }
+  }
+
+  // The chat taken back to just before one of the user's messages, and the edited text sent there:
+  // the stage hides what it showed from the message on (its log keeps it), the messages kept for
+  // handoffs and search lose those turns, and the agent goes on in a new stage from the turn before.
+  async rewind(id: string, stageId: string, itemId: string, text: string, imageIds: readonly string[] = [], references?: ChatReference[], restoreFiles = false): Promise<{ files: FileRewind | null }> {
+    const point = this.rewindPoint(id, stageId, itemId)
+    const { reason, checkpoint, cutStage, before, items, fork, agent } = point
+    if (reason !== null) throw new Rejection('rewind-unsupported', reason)
+    if (this.get(id).sessionId && this.store.activeStage(id)?.id === cutStage.id) {
+      if (this.chats.activity(id) !== 'idle') {
+        await this.interrupt(id)
+        await this.settled(id)
+      }
+      await this.stop(id)
+    }
+    if (this.get(id).sessionId) throw new Rejection('conversation-running')
+    const taken = items.slice(items.indexOf(before)).flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [`chat:${item.id.slice(2)}:user`, `chat:${item.id.slice(2)}:assistant`] : []))
+    this.store.deleteMessages(cutStage.id, taken)
+    this.store.rewindStage(cutStage.id, before.at)
+    const conversation = this.get(id)
+    this.emit({ type: 'importedItems', conversationId: id, items: this.chats.items(this.chatStage(conversation, this.store.stage(cutStage.id)!)), replaceStage: cutStage.id })
+    await this.start(id, agent, '', false, { fork, byUser: true })
+    let files: FileRewind | null = null
+    if (restoreFiles && checkpoint) {
+      files = await this.restoreFiles(id, checkpoint).catch((error: unknown) => ({ canRewind: false, files: [], insertions: 0, deletions: 0, error: error instanceof Error ? error.message : String(error) }))
+      this.chats.note(id, files.error || !files.canRewind ? 'warning' : 'info', files.error || !files.canRewind ? `文件没能撤回：${files.error ?? '没有这条消息时的检查点'}` : files.files.length ? `已撤回 ${files.files.length} 个文件的改动` : '之后没有改过文件，没有可撤回的')
+    }
+    await this.send(id, text, imageIds, false, false, undefined, references, true)
+    return { files }
+  }
+
+  // Claude's answer to putting the files back names none of them, so what changes is asked first.
+  private async restoreFiles(id: string, checkpoint: string): Promise<FileRewind> {
+    const preview = await this.chats.rewindFiles(id, checkpoint, true)
+    if (!preview.canRewind || preview.error) return preview
+    const done = await this.chats.rewindFiles(id, checkpoint, false)
+    return done.canRewind && !done.error ? preview : done
   }
 
   // A session the agent ran outside Antumi, taken in as a stage that has ended, on that session: the
@@ -1765,6 +1839,7 @@ export class ConversationService {
       stageId: stage.id,
       agent: stage.agent,
       ended: stage.endedAt != null,
+      cutAt: stage.rewoundAt ?? null,
       options: {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(conversation.channel ? { lockdown: true } : {}),

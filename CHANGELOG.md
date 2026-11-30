@@ -11,6 +11,7 @@
 - 鸿蒙版手机端的会话里可查看和勾选待办，也能看到 Agent 在后台跑的命令和子 Agent 并单独停止（感谢 @lyx14 贡献）。
 - OpenCode 2.3 及以上、CodeBuddy、CodeArts 和 DeepSeek Harness 工作时也能「立刻插入」补充说明，不用等这一轮结束。
 - 不能插话的 Agent 工作时，输入框可「打断并发送」：停下这一轮，马上把新消息作为下一轮发出。
+- 发过的消息可以「编辑」后重新发出，从那里接着聊，Claude Code 还能一并撤回之后的文件改动；仅 Claude Code 和 Codex。
 
 ### 改进
 

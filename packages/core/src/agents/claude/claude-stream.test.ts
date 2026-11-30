@@ -634,7 +634,9 @@ describe('ClaudeStream commands', () => {
   it('takes one message at a time and waits on approvals', () => {
     const driver = started()
     const frame = driver.send('clean up').wire
-    expect(frame).toEqual({ type: 'user', message: { role: 'user', content: 'clean up' } })
+    // Each with an id of its own, which names Claude's checkpoint of the files.
+    expect(frame).toEqual({ type: 'user', message: { role: 'user', content: 'clean up' }, uuid: expect.stringMatching(/^[0-9a-f-]{36}$/) })
+    expect(driver.send('clean up').wire).not.toMatchObject({ uuid: Reflect.get(Object(frame), 'uuid') })
     driver.apply({ dir: 'out', at, frame, ref: 'ref-1' })
     expect(driver.activity()).toBe('running')
     expect(() => driver.send('again').wire).toThrow(expect.objectContaining({ reason: 'chat-busy' }))
@@ -805,8 +807,8 @@ describe('ClaudeStream commands', () => {
     expect(wire).toEqual({ type: 'user', message: { role: 'user', content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AQID' } },
       { type: 'text', text: 'what is this' }
-    ] } })
-    expect(logged).toEqual({ type: 'user', message: { role: 'user', content: 'what is this' } })
+    ] }, uuid: expect.any(String) })
+    expect(logged).toEqual({ type: 'user', message: { role: 'user', content: 'what is this' }, uuid: Reflect.get(Object(wire), 'uuid') })
     expect(driver.send('', [image]).wire).toMatchObject({ message: { content: [{ type: 'image' }] } })
     const big = { ...image, read: () => new Uint8Array(5 * 1024 * 1024 + 1) }
     expect(() => driver.send('x', [big])).toThrow(expect.objectContaining({ reason: 'chat-image-too-large' }))

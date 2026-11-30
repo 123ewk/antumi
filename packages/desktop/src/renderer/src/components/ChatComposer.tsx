@@ -10,6 +10,7 @@ import { useComposerFiles } from '../composer-files'
 import { agentEntries, antumiEntries, expandPrompt, takesArguments } from '../chat-commands'
 import { composeMessage, parseQuotes, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
 import { takeDraft } from '../chat-drafts'
+import { endMessageEdit, setRestoreFiles, useMessageEdit, type MessageEdit } from '../message-edits'
 import { messageReferences, shiftMentions, readMentionedText, writeMentionedText } from '../chat-mentions'
 import { saidText, usePlans } from '../chat-state'
 import { QuoteCards } from './ChatQuoteCards'
@@ -226,6 +227,26 @@ function QueuedList({ queue, held, now, ...actions }: {
   )
 }
 
+// Over the input while one of the user's messages is edited where it is: what sending it does, the
+// files the agent could put back, and the way out.
+function EditingBanner({ conversationId, editing, onCancel }: { conversationId: string; editing: MessageEdit; onCancel: () => void }) {
+  const { preview } = editing
+  const detail = !preview?.canRewind ? '' : preview.files.length === 0 ? t('ChatComposer.restoreFilesNothing')
+    : t('ChatComposer.restoreFilesPreview', { count: preview.files.length, insertions: preview.insertions, deletions: preview.deletions })
+  return (
+    <div className="chat-queue chat-queue-one chat-editing">
+      <span className="chat-queue-label">{t('ChatComposer.editingMessage')}</span>
+      {editing.files && (
+        <label className="chat-editing-files" title={[...(preview?.files ?? []), t('ChatComposer.restoreFilesHint')].join('\n')}>
+          <input type="checkbox" checked={editing.restoreFiles} onChange={(event) => setRestoreFiles(conversationId, event.target.checked)} />
+          {t('ChatComposer.restoreFiles')}{detail}
+        </label>
+      )}
+      <button type="button" className="link-button" onClick={onCancel}>{t('ChatComposer.cancelEdit')}</button>
+    </div>
+  )
+}
+
 type SendRow = { way: SendWay; label: string; disabled: boolean; run: () => void }
 
 // Over send (or stop): every way the input can go now, each with its keys, as Claude's desktop app
@@ -310,7 +331,9 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
     attached.setImages((current) => mergeComposerImages(current, insertion.images))
   })
   useEffect(() => saveComposerDraft(id, { ...value, images: attached.images }), [id, value, attached.images])
-  // A message left here for the user, as a fork leaves the message it stopped before.
+  // A message being edited where it is (MessageEdit): it replaces what the input held.
+  const editing = useMessageEdit(id)
+  // A message left here for the user, as a fork leaves the message it stopped before, or one to edit.
   useEffect(() => {
     const draft = takeDraft(id)
     if (!draft) return
@@ -318,9 +341,9 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
     setValue(readMentionedText(body, chatReferencesIn(draft.text, body, draft.references)))
     if (quoted.length > 0) setQuotes(id, quoted)
     attached.setImages([...draft.images])
-    // Once, when the composer shows for this conversation.
+    // Once when the composer shows for this conversation, and as an edit begins.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id])
+  }, [id, editing?.itemId])
   const running = conversation.sessionId !== null
   const switchingPermission = usePermissionSwitching(id) !== null
   // An older core reports only the first waiting message, without a ref to act on it by.
@@ -406,6 +429,20 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
       saveComposerDraft(id, EMPTY_DRAFT)
     }
     try {
+      // An edit goes in the place of the message it changes, whatever the agent is doing.
+      if (editing) {
+        const sent = await perform((rpc) => rpc.call('conversations.rewind', {
+          id, stageId: editing.stageId, itemId: editing.itemId, text: composed,
+          ...(images.length ? { images: images.map((image) => image.id) } : {}),
+          references: messageReferences(writtenMessage, composed),
+          ...(editing.restoreFiles ? { restoreFiles: true } : {})
+        }))
+        if (sent) {
+          clear()
+          endMessageEdit(id)
+        }
+        return
+      }
       if (((queueable && !steer) || !deliveryRefsSupported) && !interrupting) {
         const ready = await surface.prepareSend(stopped)
         const sent = ready && await perform((rpc) => rpc.call('conversations.send', {
@@ -531,8 +568,15 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
     newConversation: { label: t('ChatComposer.sendToNewConversation'), disabled: !canSendNew, run: () => void sendNew() }
   }
   const sendRows = sendWays({ working: interruptible, queueable, steerable, reusable, interruptSendable }).map((way) => ({ way, ...sendRow[way] }))
+  const cancelEdit = () => {
+    endMessageEdit(id)
+    setText('')
+    attached.setImages([])
+    saveComposerDraft(id, EMPTY_DRAFT)
+  }
   return (
     <>
+    {editing && <EditingBanner conversationId={id} editing={editing} onCancel={cancelEdit} />}
     {queue.length > 0 && (
       <QueuedList
         queue={queue}

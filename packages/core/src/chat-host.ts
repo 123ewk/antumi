@@ -1,6 +1,6 @@
 import { stripAnsi } from './ansi-text'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest } from '@antumi/protocol'
+import { agentDescriptor, ANTUMI_REQUEST_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
 import type { ChatAnswer, ChatDriver, ChatImageFile, ChatOutgoing, ChatRecord, ChatStageOptions, StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
@@ -26,7 +26,8 @@ const SILENCE_NOTICE_MS = 5 * 60_000
 export const STEER_TIMING = { settleMs: 3000, answerMs: 30_000 }
 
 // ended: the stage is over in the store (its agent is gone), not merely not taken over yet.
-export type ChatStage = { conversationId: string; stageId: string; agent: AgentKind; options: ChatStageOptions; ended?: boolean }
+// cutAt: what it showed from then on was taken back by an edit (ConversationStage.rewoundAt).
+export type ChatStage = { conversationId: string; stageId: string; agent: AgentKind; options: ChatStageOptions; ended?: boolean; cutAt?: number | null }
 
 // Where a chat stage's news goes: to the clients watching it, and into the conversation's records.
 export type ChatSink = {
@@ -380,7 +381,9 @@ export class ChatHost {
   // A running stage's items, or an ended one's rebuilt from its log.
   items(stage: ChatStage): ChatItem[] {
     const driver = this.driverOf(stage)
-    return stage.ended ? settledRequests(driver.items.list()) : driver.items.list()
+    const items = stage.ended ? settledRequests(driver.items.list()) : driver.items.list()
+    const { cutAt } = stage
+    return cutAt == null ? items : items.filter((item) => item.kind === 'state' || item.at < cutAt)
   }
 
   submitted(stage: ChatStage, ref: string): boolean {
@@ -667,6 +670,37 @@ export class ChatHost {
     const sent = live.driver.stopBackground(itemId).map((frame) => this.write(live, frame))
     this.flush(live)
     await Promise.all(sent)
+  }
+
+  // A note of Antumi's own in the running chat.
+  note(conversationId: string, level: 'info' | 'warning' | 'error', text: string): void {
+    const live = this.running(conversationId)
+    this.record(live, { dir: 'note', at: this.now(), level, text })
+    this.flush(live)
+  }
+
+  // The checkpoint an agent took of the files as a message went out (ChatDriver.checkpointOf).
+  checkpoint(stage: ChatStage, ref: string): string | null {
+    return this.driverOf(stage).checkpointOf?.(ref) ?? null
+  }
+
+  // Has the running agent put its files back as they were at a checkpoint, or with dryRun only say
+  // what that would change, and waits for its answer.
+  async rewindFiles(conversationId: string, checkpoint: string, dryRun: boolean): Promise<FileRewind> {
+    const live = this.running(conversationId)
+    if (!live.driver.rewindFiles || !live.driver.fileRewind) throw new Rejection('rewind-no-files', 'this agent keeps no checkpoints of its files')
+    const frame = live.driver.rewindFiles(checkpoint, dryRun)
+    const sent = this.write(live, frame)
+    this.flush(live)
+    await sent
+    const until = Date.now() + 20_000
+    while (true) {
+      const answer = live.driver.fileRewind(frame)
+      if (answer !== 'pending') return answer
+      if (this.liveOf(conversationId) !== live) throw new Rejection('chat-not-running')
+      if (Date.now() >= until) throw new Rejection('rewind-timeout', 'Agent 没有回应撤回文件的请求')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
   }
 
   async setOption(conversationId: string, option: ChatOption, value: string): Promise<void> {

@@ -1,4 +1,4 @@
-import type { ChatReference, ChatQueued, ChatDecision, ChatImage, ChatItem, ChatModel, ChatOption, ChatPermissionMode, ChatTurnActivity, KnowledgeBase } from '@antumi/protocol'
+import type { ChatReference, ChatQueued, FileRewind, ChatDecision, ChatImage, ChatItem, ChatModel, ChatOption, ChatPermissionMode, ChatTurnActivity, KnowledgeBase } from '@antumi/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
@@ -185,6 +185,12 @@ export interface ChatDriver {
   suggestion?(): string | null
   // Frames that stop (or restart) the suggestions without restarting the agent.
   pauseSuggestions?(paused: boolean): unknown[]
+  // For an agent that keeps checkpoints of the files it edits (Claude Code): the one taken as the
+  // message with this ref went out, or null; rewindFiles asks to put the files back as they were
+  // then (dryRun: only say what would change), fileRewind reads its answer.
+  checkpointOf?(ref: string): string | null
+  rewindFiles?(checkpoint: string, dryRun: boolean): unknown
+  fileRewind?(frame: unknown): FileRewind | 'pending'
   // For an agent whose turns Antumi watches for a stall (AgentAdapter.turns.firstFrameTimeoutMs).
   turnSignal?(frame: unknown, dir: 'in' | 'out'): TurnSignal | null
 }

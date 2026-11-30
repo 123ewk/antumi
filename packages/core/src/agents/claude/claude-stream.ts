@@ -1,5 +1,6 @@
 import { ClaudeTokenUsage, claudeMetering, withoutCost } from '../../model-metering'
-import type { ModelMetering } from '@antumi/protocol'
+import type { FileRewind, ModelMetering } from '@antumi/protocol'
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { browserToolKind, ChatPermissionMode, CONTEXT_COMPACTED, RESERVED_MCP_SERVER_NAME, takeImageMarkers, toolImagePath, type ChatCommand, type ChatDiff, type ChatImage, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { offeredCommand } from '../../agent-commands'
@@ -28,6 +29,7 @@ const INTERRUPT_PREFIX = 'antumi-interrupt-'
 const SUGGESTIONS_PREFIX = 'antumi-suggestions-'
 const OPTION_PREFIX = 'antumi-option-'
 const STOP_PREFIX = 'antumi-stop-'
+const REWIND_PREFIX = 'antumi-rewind-'
 const MAX_PATCH = 50_000
 // The API's limit for one image; the store takes twice that.
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -221,7 +223,8 @@ const Answered = z.looseObject({
   updatedInput: Input.optional(),
   updatedPermissions: z.array(z.unknown()).optional()
 })
-const OutgoingUser = z.looseObject({ message: z.looseObject({ content: z.string() }) })
+const OutgoingUser = z.looseObject({ message: z.looseObject({ content: z.string() }), uuid: z.string().optional() })
+const FilesRewound = z.looseObject({ canRewind: z.boolean(), filesChanged: z.array(z.string()).optional(), insertions: z.number().optional(), deletions: z.number().optional(), error: z.string().optional() })
 const Questions = z.array(z.looseObject({
   question: z.string(),
   header: z.string().optional(),
@@ -405,6 +408,10 @@ export class ClaudeStream implements ChatDriver {
   // stopped was stopped by them.
   private readonly stopsAsked = new Map<string, string>()
   private stops = 0
+  // The checkpoint each message named as it went out, by its ref, and the answers to rewind_files.
+  private readonly checkpoints = new Map<string, string>()
+  private readonly fileRewinds = new Map<string, FileRewind>()
+  private rewinds = 0
   // What reported back, in order, each opening a turn of the CLI's own.
   private reported: BackgroundKind[] = []
   // Output tokens of the running turn's messages so far, for the working line.
@@ -577,8 +584,10 @@ export class ClaudeStream implements ChatDriver {
     return true
   }
 
+  // Each message goes with an id of its own, which names the checkpoint Claude takes of the files
+  // as it goes; never a ref, which a retry sends again and Claude would drop as a repeat.
   private userMessage(text: string, images: readonly ChatImageFile[]): ChatOutgoing {
-    const logged = { type: 'user', message: { role: 'user', content: text } }
+    const logged = { type: 'user', message: { role: 'user', content: text }, uuid: randomUUID() }
     if (images.length === 0) return { wire: logged, logged }
     const blocks = images.map((image) => {
       const bytes = image.read()
@@ -586,7 +595,18 @@ export class ClaudeStream implements ChatDriver {
       return { type: 'image', source: { type: 'base64', media_type: image.mime, data: Buffer.from(bytes).toString('base64') } }
     })
     const content = text ? [...blocks, { type: 'text', text }] : blocks
-    return { wire: { type: 'user', message: { role: 'user', content } }, logged }
+    return { wire: { type: 'user', message: { role: 'user', content }, uuid: logged.uuid }, logged }
+  }
+
+  checkpointOf(ref: string): string | null { return this.checkpoints.get(ref) ?? null }
+
+  rewindFiles(checkpoint: string, dryRun: boolean): unknown {
+    return { type: 'control_request', request_id: `${REWIND_PREFIX}${this.rewinds + 1}`, request: { subtype: 'rewind_files', user_message_id: checkpoint, ...(dryRun ? { dry_run: true } : {}) } }
+  }
+
+  fileRewind(frame: unknown): FileRewind | 'pending' {
+    const id = ControlRequest.safeParse(frame).data?.request_id
+    return (id === undefined ? undefined : this.fileRewinds.get(id)) ?? 'pending'
   }
 
   respond(requestId: string, answer: ChatAnswer): unknown[] {
@@ -715,7 +735,7 @@ export class ClaudeStream implements ChatDriver {
   }
 
   private ownRequest(requestId: string): boolean {
-    return requestId === INIT_ID || requestId === SETTINGS_ID || [INTERRUPT_PREFIX, OPTION_PREFIX, SUGGESTIONS_PREFIX, STOP_PREFIX].some((prefix) => requestId.startsWith(prefix))
+    return requestId === INIT_ID || requestId === SETTINGS_ID || [INTERRUPT_PREFIX, OPTION_PREFIX, SUGGESTIONS_PREFIX, STOP_PREFIX, REWIND_PREFIX].some((prefix) => requestId.startsWith(prefix))
   }
 
   suggestion(): string | null {
@@ -1337,6 +1357,13 @@ export class ClaudeStream implements ChatDriver {
       if (subtype !== 'success' && this.stopsAsked.delete(requestId)) this.items.notice('warning', `没能停止后台任务：${error ?? '未知原因'}`, at)
       return
     }
+    if (requestId.startsWith(REWIND_PREFIX)) {
+      const rewound = FilesRewound.safeParse(response).data
+      this.fileRewinds.set(requestId, subtype === 'success' && rewound
+        ? { canRewind: rewound.canRewind, files: rewound.filesChanged ?? [], insertions: rewound.insertions ?? 0, deletions: rewound.deletions ?? 0, error: rewound.error ?? null }
+        : { canRewind: false, files: [], insertions: 0, deletions: 0, error: error ?? rewound?.error ?? '未知原因' })
+      return
+    }
     if (requestId === SETTINGS_ID) {
       const settings = SettingsResponse.safeParse(response)
       // The settings leave out an --effort the stage was started with, which wins over them.
@@ -1364,6 +1391,7 @@ export class ClaudeStream implements ChatDriver {
       const user = OutgoingUser.safeParse(frame)
       if (!user.success || !ref) return
       const text = user.data.message.content
+      if (user.data.uuid) this.checkpoints.set(ref, user.data.uuid)
       this.queue.sent(ref)
       this.suggested = null
       this.messages.push({ role: 'user', text: messageText(text, images), eventKey: `chat:${ref}:user`, complete: false })
@@ -1404,6 +1432,7 @@ export class ClaudeStream implements ChatDriver {
         this.interrupts++
         if (this.turn) this.stopping = true
       }
+      if (request.data?.request_id.startsWith(REWIND_PREFIX)) this.rewinds++
       return
     }
     if (head.data.type !== 'control_response') return

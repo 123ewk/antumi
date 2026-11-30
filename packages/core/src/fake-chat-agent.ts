@@ -38,6 +38,8 @@ export function fakeChatDaemon() {
     models: FAKE_MODELS,
     // A stubborn process lets stop-sequence tests observe escalation before ending it explicitly.
     exitOnKill: true,
+    // What a session answers rewind_files with.
+    filesRewound: { canRewind: true, filesChanged: ['/work/a.txt'], insertions: 1, deletions: 1 } as Record<string, unknown>,
     // What a session prints for each user message; by default a reply and a finished turn.
     reply: (sessionId: string, text: string) => {
       fake.emit(sessionId, { type: 'assistant', uuid: `uuid-${text}`, message: { id: `msg-${text}`, content: [{ type: 'text', text: `echo: ${text}` }] }, parent_tool_use_id: null })
@@ -108,6 +110,14 @@ export function fakeChatDaemon() {
             fake.emit(sessionId, { type: 'control_response', response: { subtype: 'success', request_id: requestId, response: { mode } } })
             fake.emit(sessionId, { type: 'system', subtype: 'status', status: null, permissionMode: mode })
           })
+        }
+        // Its checkpoints of the files: put back, or what would be, as Claude answers rewind_files.
+        const rewound = /"request_id":"(antumi-rewind-\d+)","request":\{"subtype":"rewind_files"/.exec(text)
+        if (rewound) {
+          const requestId = rewound[1]
+          // Only a dry run names the files, as Claude Code 2.1.310 answers.
+          const response = text.includes('"dry_run":true') ? fake.filesRewound : { canRewind: true, skippedLinks: 0 }
+          queueMicrotask(() => fake.emit(sessionId, { type: 'control_response', response: { subtype: 'success', request_id: requestId, response } }))
         }
         const user = typeof frame === 'object' && frame !== null && Reflect.get(frame, 'type') === 'user'
         if (user) {
