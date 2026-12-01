@@ -13,7 +13,7 @@ const BUILT_IN: readonly ChatCommand[] = [
 
 export function codexCommands(skills: readonly CodexSkill[]): ChatCommand[] {
   const taken = new Set(BUILT_IN.map((command) => command.name))
-  return [...BUILT_IN, ...skills.filter((skill) => !taken.has(skill.name)).map((skill) => offeredCommand(skill.name, skill.description, null))]
+  return [...BUILT_IN, ...skills.filter((skill) => !taken.has(skill.name)).map((skill) => ({ ...offeredCommand(skill.name, skill.description, null), kind: 'skill' as const }))]
 }
 
 export type CodexCommand =

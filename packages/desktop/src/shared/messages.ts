@@ -2264,6 +2264,10 @@ export const MESSAGES = {
     "zh": "不执行，看过再按回车",
     "en": "Paste only; press Enter after reviewing"
   },
+  "ChatCommandMenu.loading": {
+    "zh": "正在加载命令和技能…",
+    "en": "Loading commands and skills…"
+  },
   "ChatCommandMenu.myCommands": {
     "zh": "我的命令",
     "en": "My commands"

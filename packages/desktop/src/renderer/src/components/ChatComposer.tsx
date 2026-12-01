@@ -7,7 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { chatReferencesIn, chatReferencesFor, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
-import { agentEntries, antumiEntries, expandPrompt, takesArguments } from '../chat-commands'
+import { agentEntries, antumiEntries, commandQuery, expandPrompt, takesArguments } from '../chat-commands'
+import { useAgentCommands } from '../agent-command-catalog'
 import { composeMessage, parseQuotes, setQuotes, useQuotes, type ChatQuote } from '../chat-quotes'
 import { takeDraft } from '../chat-drafts'
 import { endMessageEdit, setRestoreFiles, useMessageEdit, type MessageEdit } from '../message-edits'
@@ -392,15 +393,22 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact
   const canSendNew = reusable && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
+  const discoveredCommands = useAgentCommands(
+    surface.inspector === 'conversation' && !conversation.discussionId && !conversation.channel ? { id } : null,
+    stopped && !starting && !handingOff && commandQuery(text) !== null,
+    JSON.stringify([conversation.agent, conversation.projectPaths, conversation.workspacePath, conversation.profile, conversation.chatOptions?.account, conversation.modelProvider])
+  )
+  const commands = stopped ? discoveredCommands.commands : state?.commands ?? []
   const commandEntries = useMemo(
-    () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(state?.commands ?? [])],
-    [chatCommands, conversation.projectPaths, state?.commands, getLocale()]
+    () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(commands)],
+    [chatCommands, conversation.projectPaths, commands, getLocale()]
   )
   const commandMenu = useChatCommandMenu({
     text,
     entries: commandEntries,
     agentLabel: agentLabel(conversation.agent),
     input: mentionMenu.inputProps.input,
+    loading: discoveredCommands.loading,
     sendCommand: (command) => void send(false, command)
   })
   // The input as the agent reads it, each mention written out.
