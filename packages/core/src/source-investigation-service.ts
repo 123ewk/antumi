@@ -41,6 +41,8 @@ type Deps = {
   stopTurn?(id: string): Promise<void>
   send?(id: string, text: string, ref: string): Promise<void>
   sent?(id: string, ref: string): boolean
+  // Starts the agent again where core's stop ended its process.
+  resume?(id: string): Promise<void>
   continueFix?(id: string): Promise<void>
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
@@ -83,6 +85,8 @@ export class SourceInvestigationService {
   private readonly preparing = new Set<string>()
   private readonly imageDownloads = new Set<string>()
   private readonly continuing = new Set<string>()
+  // Core's stops still under way, by run: going on waits for them, and a pass does not stop twice.
+  private readonly stopping = new Map<string, Promise<void>>()
   private readonly repairReplies = new Map<string, { ref: string; delivered: boolean; completed: boolean; draftId?: string }>()
   private startConfirmedRepair: ((id: string, draftId: string) => Promise<Task>) | undefined
 
@@ -452,7 +456,10 @@ export class SourceInvestigationService {
     return this.ticking
   }
   private async pass(): Promise<void> {
-    for (const run of this.store.waiting()) this.resume(run)
+    for (const run of this.store.waiting()) {
+      if (run.reason === SOURCE_RUN_STOPPED) this.restop(run)
+      else this.resume(run)
+    }
     for (const run of this.store.active()) this.observe(run)
     this.advanceRepairReplies()
     if (this.store.active().length > 0) return
@@ -550,18 +557,19 @@ export class SourceInvestigationService {
       return
     }
     if (!run.imagesPending && this.deps.idle(run.id)) { this.update(run, { status: 'completed', reason: null }); return }
-    if (run.status === 'running') void this.check(run.id)
+    if (run.status === 'running') void this.check(run.id).catch((error: unknown) => console.error('[antumi-core] checking an investigation\'s issue failed:', error))
   }
   // The facts the run works from, read once it runs, then whether the issue is still what it was.
   private async check(id: string): Promise<void> {
     const run = this.store.run(id)
     const facts = run && await this.deps.checks?.due(`analysis:${id}`, run)
+    if (!facts || this.stopped) return
     const current = this.store.run(id)
-    if (!facts || this.stopped || current?.status !== 'running') return
+    if (current?.status !== 'running') return
     if (!current.startFacts) {
       const startFacts = runFacts(facts, this.now())
       this.update(current, { startFacts })
-      this.deps.events?.append(id, SOURCE_RUN_EVENT.startFacts, { stage: 'analysis', ...startFacts }, startFacts.at)
+      this.event(id, SOURCE_RUN_EVENT.startFacts, { stage: 'analysis', ...startFacts }, startFacts.at)
       return
     }
     const verdict = reconcile(current.startFacts, facts)
@@ -571,8 +579,29 @@ export class SourceInvestigationService {
     // Waiting before the turn ends, so its end is not read as the analysis being done.
     this.update(current, { status: 'waiting-user', reason: SOURCE_RUN_STOPPED, message: verdict.message, canRetry: false,
       stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at }, interrupted })
-    this.deps.events?.append(id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'analysis', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
-    if (interrupted) await this.deps.stopTurn?.(id).catch((error: unknown) => console.error('[antumi-core] stopping an investigation whose issue changed failed:', error))
+    this.event(id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'analysis', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
+    if (interrupted) await this.stopTurn(id)
+  }
+  // A stopped analysis whose turn runs all the same (core went down before stopping it, or something
+  // started one since) is stopped again, and told to go on once the user does.
+  private restop(run: InvestigationRun): void {
+    if (this.stopping.has(run.id)) return
+    const conversation = this.deps.getConversation(run.id)
+    if (!conversation || conversation.sessionId === null || (conversation.chat?.turn !== 'running' && !conversation.starting)) return
+    if (!run.interrupted) this.update(run, { interrupted: true })
+    void this.stopTurn(run.id)
+  }
+  private stopTurn(id: string): Promise<void> {
+    const stopping: Promise<void> = (this.deps.stopTurn?.(id) ?? Promise.resolve())
+      .catch((error: unknown) => console.error('[antumi-core] stopping an investigation whose issue changed failed:', error))
+      .finally(() => { if (this.stopping.get(id) === stopping) this.stopping.delete(id) })
+    this.stopping.set(id, stopping)
+    return stopping
+  }
+  // The history beside the record: failing to write it never holds up what it records.
+  private event(id: string, kind: string, detail: Record<string, unknown>, at?: number): void {
+    try { this.deps.events?.append(id, kind, detail, at) }
+    catch (error) { console.error('[antumi-core] recording a source run event failed:', error) }
   }
   private async sendContinue(run: InvestigationRun): Promise<void> {
     const ref = run.continueRef
@@ -595,8 +624,16 @@ export class SourceInvestigationService {
     if (!setting?.config.enabled || setting.binding !== run.binding || setting.scope !== run.scope) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
     const conversation = this.deps.getConversation(run.id)
     if (!conversation || conversation.archivedAt != null) throw new Rejection('not-found', '分析会话不存在')
-    if (run.interrupted && conversation.sessionId === null) throw new Rejection('agent-exited', 'Agent 已退出，请打开会话继续')
+    // Going on into a stop still under way would be cut short with it, or held in its queue.
+    await this.stopping.get(run.id)
+    if (this.deps.getConversation(run.id)?.sessionId == null) {
+      if (!this.deps.resume) throw new Rejection('agent-exited', 'Agent 已退出，请打开会话继续')
+      try { await this.deps.resume(run.id) }
+      catch (error) { throw new Rejection('agent-exited', `Agent 没能重新启动，请稍后再点继续：${error instanceof Error ? error.message : String(error)}`) }
+    }
+    if (this.stopped) throw new Rejection('core-stopping', 'Antumi 正在退出')
     const facts = await this.deps.checks?.facts(run, `analysis:${run.id}`) ?? null
+    if (this.stopped) return
     const current = this.require(run.id)
     if (current.status !== 'waiting-user' || current.reason !== SOURCE_RUN_STOPPED || !current.stop) return
     const at = this.now()
@@ -604,7 +641,7 @@ export class SourceInvestigationService {
     const startFacts = facts ? runFacts(facts, at) : undefined
     const ref = current.interrupted ? continueRefFor(run.id, current.stop.at) : current.continueRef
     const next = this.update(current, { status: 'running', reason: null, message: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
-    this.deps.events?.append(run.id, SOURCE_RUN_EVENT.userContinued, { stage: 'analysis', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    this.event(run.id, SOURCE_RUN_EVENT.userContinued, { stage: 'analysis', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
     if (ref && ref !== run.continueRef) await this.sendContinue(next)
     else void this.tick()
   }

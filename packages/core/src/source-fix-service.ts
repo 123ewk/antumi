@@ -3,7 +3,7 @@ import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
-import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks } from './source-run-reconcile'
+import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type Delivery = { urls: string[]; local: string[] }
@@ -36,6 +36,8 @@ type Deps = {
   checks?: SourceRunChecks
   stopTurn?(task: Task): Promise<void>
   sent?(task: Task, ref: string): boolean
+  // Starts the task's agent again where core's stop ended its process, so going on is not the user's to do.
+  resume?(task: Task): Promise<void>
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -53,6 +55,8 @@ export class SourceFixService {
   private timer: ReturnType<typeof setInterval> | undefined
   private closed = false
   private readonly creating = new Set<string>()
+  // Core's stops still under way, by record: going on waits for them, and a pass does not stop twice.
+  private readonly stopping = new Map<string, Promise<void>>()
   constructor(private readonly store: SourceFixStore, private readonly deps: Deps) {}
   start(): void { if (this.timer || this.closed) return; this.timer = setInterval(() => void this.tick(), 60_000); this.timer.unref(); void this.tick() }
   async close(): Promise<void> { this.closed = true; clearInterval(this.timer); await this.running; this.store.close() }
@@ -109,7 +113,7 @@ export class SourceFixService {
     await this.deps.validate(proposal, run)
     const startFacts = context.facts ? runFacts(context.facts, Date.now()) : undefined
     let record = this.update({ id: run.id, taskId: null, state: 'preparing', proposal, urls: [], message: null, attempts: 0, revision: null, startFacts }, {})
-    if (startFacts) this.deps.events?.append(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts })
+    if (startFacts) this.event(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts })
     let task: Task
     try {
       task = await this.deps.create(run, context, proposal, this.store.taskLink(record, context.source, [run.key, ...run.aliases], () => !this.closed && this.deps.allowed(run) && (this.deps.canClaim?.(run) ?? true), this.deps.reservedTask?.(run.id)?.id))
@@ -147,12 +151,15 @@ export class SourceFixService {
     for (const record of records) this.deps.changed(record.id, info(record))
     const work: Promise<void>[] = []
     for (const record of records) {
+      if (stopped(record)) this.restop(record)
       if (TERMINAL.has(record.state) || this.creating.has(record.id)) continue
       // Core stopped between the record and its task: the investigation may open it again.
       if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让分析会话重新新建' }); continue }
       const run = runs.find((each) => each.id === record.id)
       if (!run || !this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); continue }
-      if (RECONCILED.has(record.state) && record.startFacts) void this.check(record.id, run)
+      if (RECONCILED.has(record.state) && record.startFacts) {
+        void this.check(record.id, run).catch((error: unknown) => console.error('[antumi-core] checking a task\'s issue failed:', error))
+      }
       work.push(this.advance(record.id, run))
     }
     await Promise.allSettled(work)
@@ -250,22 +257,43 @@ export class SourceFixService {
   // Whether the issue is still what the task started from; stops it where it is not.
   private async check(id: string, run: InvestigationRun): Promise<void> {
     const facts = await this.deps.checks?.due(`execution:${id}`, run)
+    if (!facts || this.closed) return
     const record = this.store.get(id)
-    if (!facts || this.closed || !record?.startFacts || !RECONCILED.has(record.state)) return
+    if (!record?.startFacts || !RECONCILED.has(record.state)) return
     const verdict = reconcile(record.startFacts, facts)
-    if (!verdict.stop) return
+    if (verdict.stop) await this.halt(record, verdict, facts)
+  }
+  // Waiting before the turn ends, so its end is not read as the agent having delivered nothing; then
+  // core ends the turn itself, which is not the user taking over.
+  private halt(record: FixRecord, verdict: Extract<RunVerdict, { stop: true }>, facts: SourceTransitions): Promise<void> {
     const task = record.taskId ? this.deps.task(record.taskId) : null
     const chat = task ? this.deps.conversation(task) : null
     const interrupted = !!chat && chat.sessionId !== null && (chat.chat?.turn !== 'idle' || !!chat.starting)
     const at = Date.now()
-    // Waiting before the turn ends, so its end is not read as the agent having delivered nothing.
     this.update(record, { state: 'waiting-user', awaitsAnswer: false, message: verdict.message, interrupted,
       stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at } })
-    this.deps.events?.append(id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'execution', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
-    if (interrupted && task) await this.deps.stopTurn?.(task).catch((error: unknown) => console.error('[antumi-core] stopping a task whose issue changed failed:', error))
+    this.event(record.id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'execution', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
+    return interrupted && task ? this.stopTask(record.id, task) : Promise.resolve()
+  }
+  // A stopped task whose turn runs all the same (core went down before stopping it, or something
+  // started one since) is stopped again, and told to go on once the user does.
+  private restop(record: FixRecord): void {
+    if (this.stopping.has(record.id)) return
+    const task = record.taskId ? this.deps.task(record.taskId) : null
+    const chat = task ? this.deps.conversation(task) : null
+    if (!task || !chat || chat.sessionId === null || (chat.chat?.turn !== 'running' && !chat.starting)) return
+    if (!record.interrupted) this.update(record, { interrupted: true })
+    void this.stopTask(record.id, task)
+  }
+  private stopTask(id: string, task: Task): Promise<void> {
+    const stopping: Promise<void> = (this.deps.stopTurn?.(task) ?? Promise.resolve())
+      .catch((error: unknown) => console.error('[antumi-core] stopping a task whose issue changed failed:', error))
+      .finally(() => { if (this.stopping.get(id) === stopping) this.stopping.delete(id) })
+    this.stopping.set(id, stopping)
+    return stopping
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
-  // and the agent is told to go on where its turn was cut short.
+  // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.
   async proceed(id: string): Promise<void> {
     const record = this.store.get(id)
     if (!record || !stopped(record)) throw new Rejection('invalid-params', '这个任务没有因事项变化而停下')
@@ -273,17 +301,29 @@ export class SourceFixService {
     if (!run || !this.deps.allowed(run)) throw new Rejection('source-changed', '自动处理已关闭或来源已变更')
     const task = record.taskId ? this.deps.task(record.taskId) : null
     if (!task) throw new Rejection('not-found', '关联任务已被删除')
+    // Going on into a stop still under way would be cut short with it, or held in its queue.
+    await this.stopping.get(id)
     const chat = this.deps.conversation(task)
-    if (record.interrupted && (!chat || chat.sessionId === null)) throw new Rejection('agent-exited', '任务会话已退出，请打开任务继续')
+    if (!chat || chat.sessionId === null) {
+      if (!this.deps.resume) throw new Rejection('agent-exited', '任务会话已退出，请打开任务继续')
+      try { await this.deps.resume(task) }
+      catch (error) { throw new Rejection('agent-exited', `任务的 Agent 没能重新启动，请稍后再点继续：${error instanceof Error ? error.message : String(error)}`) }
+    }
+    if (this.closed) throw new Rejection('source-fix-taken-over', 'Antumi 正在退出')
     const facts = await this.deps.checks?.facts(run, `execution:${id}`) ?? null
     const current = this.store.get(id)
-    if (!current?.stop || !stopped(current)) return
+    if (this.closed || !current?.stop || !stopped(current)) return
     const at = Date.now()
     const startFacts = facts ? runFacts(facts, at) : undefined
     const ref = current.interrupted ? continueRefFor(id, current.stop.at) : current.continueRef
     this.update(current, { state: 'working', message: null, revision: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
-    this.deps.events?.append(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    this.event(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
     void this.tick()
+  }
+  // The history beside the record: failing to write it never holds up what it records.
+  private event(id: string, kind: string, detail: Record<string, unknown>, at?: number): void {
+    try { this.deps.events?.append(id, kind, detail, at) }
+    catch (error) { console.error('[antumi-core] recording a source run event failed:', error) }
   }
   private update(record: FixRecord, patch: Partial<FixRecord>): FixRecord {
     // A step begun before the stop must not undo it.

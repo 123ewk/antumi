@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SourceRunStop, type SourceTransitions } from '@antumi/protocol'
-import { RECONCILE_INTERVAL_MS, SourceRunChecks, assigneeNames, reconcile, runFacts, type SourceRunFacts } from './source-run-reconcile'
+import { RECONCILE_INTERVAL_MS, SourceRunChecks, assigneeNames, reconcile, runFacts, sendSourceRunMessage, sourceRunSent, type SourceRunFacts } from './source-run-reconcile'
+import { Rejection } from './rejection'
 
 const me = { id: 'me', name: 'Me' }
 const qa = { id: 'qa', name: 'QA Lead' }
@@ -86,3 +87,35 @@ describe('SourceRunChecks', () => {
   })
 })
 
+describe('a message core sends a run', () => {
+  it.each([
+    ['submitted', true], ['uncertain', true], ['queued', true],
+    ['held', false], ['cancelled', false], ['failed', false], ['prepared', false], [undefined, false]
+  ] as const)('counts %s as sent: %s', (state, sent) => {
+    expect(sourceRunSent(state)).toBe(sent)
+  })
+
+  const chats = (state: 'held' | 'cancelled' | null, queued = true) => {
+    const calls: string[] = []
+    return {
+      calls,
+      chats: {
+        sourceDeliveryReceipt: () => state ? { state } : null,
+        sendQueued: async (_id: string, ref?: string) => { if (!queued) throw new Rejection('chat-nothing-queued'); calls.push(`release ${ref}`) },
+        send: async (_id: string, _text: string, _images?: readonly string[], queue?: boolean, _steer?: boolean, ref?: string) => { calls.push(`send ${ref} ${queue}`) }
+      }
+    }
+  }
+
+  it('lets one a cut-short turn held go, rather than writing it again under the same ref', async () => {
+    const held = chats('held')
+    await sendSourceRunMessage(held.chats, 'c', 'go on', 'ref')
+    expect(held.calls).toEqual(['release ref'])
+    const gone = chats('held', false)
+    await sendSourceRunMessage(gone.chats, 'c', 'go on', 'ref')
+    expect(gone.calls).toEqual(['send ref true'])
+    const dropped = chats('cancelled')
+    await sendSourceRunMessage(dropped.chats, 'c', 'go on', 'ref')
+    expect(dropped.calls).toEqual(['send ref true'])
+  })
+})

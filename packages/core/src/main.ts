@@ -3,7 +3,7 @@ import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { SourceFixService } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
-import { SourceRunChecks } from './source-run-reconcile'
+import { SourceRunChecks, sendSourceRunMessage, sourceRunSent } from './source-run-reconcile'
 import { stopTurn } from './turn-stop'
 import { SourceRunEvents } from './source-run-events'
 import { git as readGit, gitOrNull } from './git-changes'
@@ -973,11 +973,8 @@ const sourceName = (provider: string) => sources.list().find((source) => source.
 const sourceRunChecks = new SourceRunChecks(async ({ provider, instance, key, url }) =>
   await sources.writer({ provider, instance, key, url, name: sourceName(provider) })?.transitions() ?? null)
 const sourceRunEvents = new SourceRunEvents(paths.database)
-// A go-ahead core sent under a ref, or one still queued: never sent twice.
-const sourceRunSent = (conversationId: string, ref: string) => {
-  const receipt = conversations.sourceDeliveryReceipt(conversationId, ref, 'uncertain')
-  return !!receipt && receipt.state !== 'failed'
-}
+// A go-ahead core sent under a ref, or one on its way: never sent twice.
+const sourceRunDelivered = (conversationId: string, ref: string) => sourceRunSent(conversations.sourceDeliveryReceipt(conversationId, ref, 'uncertain')?.state)
 // Core's own stop of a source run whose issue changed: the turn, what it delegated, and a usage
 // limit's resume from before, as the user's stop does, but no takeover. Done once the turn has
 // ended, so what is sent next starts a turn of its own.
@@ -991,8 +988,9 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   checks: sourceRunChecks,
   events: sourceRunEvents,
   stopTurn: stopSourceRunTurn,
-  send: (id, text, ref) => conversations.send(id, text, [], true, false, ref),
-  sent: sourceRunSent,
+  send: (id, text, ref) => sendSourceRunMessage(conversations, id, text, ref),
+  sent: sourceRunDelivered,
+  resume: async (id) => { await conversations.continue(id) },
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   validate: async (config) => {
@@ -1115,7 +1113,8 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   events: sourceRunEvents,
   checks: sourceRunChecks,
   stopTurn: async (task) => { if (task.conversationId) await stopSourceRunTurn(task.conversationId) },
-  sent: (task, ref) => !!task.conversationId && sourceRunSent(task.conversationId, ref),
+  sent: (task, ref) => !!task.conversationId && sourceRunDelivered(task.conversationId, ref),
+  resume: async (task) => { await service.resumeChat(task.id) },
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,
@@ -1140,7 +1139,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   },
   revision: sourceFixRevision,
   check: (task) => task.conversationId ? worktreeSetup.check(task.conversationId, task.repos.filter((repo) => !repo.reference).map((repo) => ({ path: repo.path, dir: repo.worktreePath ?? repo.path }))) : Promise.resolve(null),
-  repair: async (task, text, ref) => { if (task.conversationId) await conversations.send(task.conversationId, text, [], true, false, ref) },
+  repair: async (task, text, ref) => { if (task.conversationId) await sendSourceRunMessage(conversations, task.conversationId, text, ref) },
   deliver: async (task) => {
     const prs = pullRequests.current
     if (!prs) throw new Error('PR 服务尚未连接')

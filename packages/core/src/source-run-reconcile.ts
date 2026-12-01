@@ -1,5 +1,7 @@
 import { z } from 'zod'
-import { ISSUE_STATUS_CATEGORIES, SourceOwnership, sourceOwnership, type SourceTransitions } from '@antumi/protocol'
+import { ISSUE_STATUS_CATEGORIES, SourceOwnership, sourceOwnership, type SourceDelivery, type SourceTransitions } from '@antumi/protocol'
+import type { ConversationService } from './conversation-service'
+import { Rejection } from './rejection'
 
 // Whether a run still works on the issue it took up (docs/SOURCE-AUTO-INVESTIGATION.md, 运行中对账):
 // the facts it started from, the decision against the facts now, and how often they are read.
@@ -48,6 +50,21 @@ export function assigneeNames(names: readonly string[]): string {
 // What the agent is told once the user saw the change and went on; sent under continueRefFor(), once.
 export const CONTINUE_INSTRUCTION = '事项的变化用户已经看过，决定继续。请从刚才中断的地方接着做。'
 export const continueRefFor = (runId: string, stoppedAt: number) => `source-continue:${runId}:${stoppedAt}`
+
+// Whether a message core sent under its ref is in or on its way: one a cut-short turn held in the
+// queue, dropped from it, or that failed is not, and goes again.
+export const sourceRunSent = (state: SourceDelivery['state'] | undefined): boolean =>
+  state === 'submitted' || state === 'uncertain' || state === 'queued'
+
+// Sends core's own message to a source run's agent under its ref, letting one held in the queue go
+// rather than writing it twice (a resend under a ref still queued is a no-op).
+export async function sendSourceRunMessage(chats: Pick<ConversationService, 'sourceDeliveryReceipt' | 'sendQueued' | 'send'>, id: string, text: string, ref: string): Promise<void> {
+  if (chats.sourceDeliveryReceipt(id, ref, 'uncertain')?.state === 'held') {
+    try { await chats.sendQueued(id, ref); return }
+    catch (error) { if (!(error instanceof Rejection && error.reason === 'chat-nothing-queued')) throw error }
+  }
+  await chats.send(id, text, [], true, false, ref)
+}
 
 export const RECONCILE_INTERVAL_MS = 5 * 60_000
 const READS_PER_INSTANCE = 2

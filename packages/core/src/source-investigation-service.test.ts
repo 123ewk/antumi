@@ -34,6 +34,11 @@ describe('automatic source investigations', () => {
   let events: SourceRunEvents
   let stoppedTurns: string[]
   let sends: string[]
+  // How a stop ends the agent, where it does more than end the turn.
+  let onStop: ((id: string) => Promise<void>) | null
+  let resumed: string[]
+  let resumeFails: boolean
+  let runEvents: () => SourceRunEvents
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
@@ -57,10 +62,11 @@ describe('automatic source investigations', () => {
       createTask,
       changed: () => {},
       checks: new SourceRunChecks(async () => { if (issueFacts instanceof Error) throw issueFacts; return issueFacts }, () => clock),
-      events,
-      stopTurn: async (id) => { stoppedTurns.push(id); idle.add(id); edit(id, { chat: { turn: 'idle' } }) },
+      events: runEvents(),
+      stopTurn: async (id) => { stoppedTurns.push(id); if (onStop) await onStop(id); else { idle.add(id); edit(id, { chat: { turn: 'idle' } }) } },
       send: async (id, _text, ref) => { sends.push(ref); idle.delete(id); edit(id, { chat: { turn: 'running' } }) },
-      sent: (_id, ref) => sends.includes(ref)
+      sent: (_id, ref) => sends.includes(ref),
+      resume: async (id) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(id); idle.add(id); edit(id, { sessionId: `session-${id}`, chat: { turn: 'idle' } }) }
     }, () => clock)
   }
   function edit(id: string, patch: Partial<Conversation>) {
@@ -95,8 +101,9 @@ describe('automatic source investigations', () => {
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
-    issueFacts = null; stoppedTurns = []; sends = []
+    issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false
     events = new SourceRunEvents(path.join(dir, 'core.db'))
+    runEvents = () => events
     createTask.mockClear()
     makeService()
     service.reconciled()
@@ -807,6 +814,74 @@ describe('automatic source investigations', () => {
       await service.tick(); await settle()
       expect(sends).toEqual([ref])
       expect(store.run(id)?.status).toBe('running')
+    })
+
+    // An agent that obeys the cancel only by exiting, as one killed after its grace does.
+    const exits = async (id: string) => { idle.add(id); edit(id, { sessionId: null, chat: { turn: 'idle' } }) }
+
+    it('starts an agent its stop ended again, then sends the go-ahead', async () => {
+      onStop = exits
+      const id = await changed(mine({ statusCategory: 'done' }))
+      expect(conversations.get(id)?.sessionId).toBeNull()
+      const at = store.run(id)!.stop!.at
+      await service.tick()
+      expect(store.run(id)?.status).toBe('waiting-user')
+      await service.proceed(id)
+      expect(resumed).toEqual([id])
+      expect(sends).toEqual([`source-continue:${id}:${at}`])
+      expect(store.run(id)?.status).toBe('running')
+    })
+
+    it('waits for a stop still under way before going on, so the go-ahead is neither cut short nor held', async () => {
+      let ended!: () => void
+      onStop = (id) => new Promise<void>((resolve) => { ended = () => { void exits(id).then(resolve) } })
+      const id = await changed(mine({ statusCategory: 'done' }))
+      const going = service.proceed(id)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sends).toEqual([])
+      ended()
+      await going
+      expect(resumed).toEqual([id])
+      expect(sends).toHaveLength(1)
+      await service.tick()
+      expect(store.run(id)?.status).toBe('running')
+    })
+
+    it('stays stopped, with a reason to try again, where the agent cannot be started again', async () => {
+      onStop = exits
+      const id = await changed(mine({ statusCategory: 'done' }))
+      resumeFails = true
+      await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'agent-exited', message: expect.stringContaining('请稍后再点继续') })
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', stop: { cause: 'done' } })
+      expect(sends).toEqual([])
+    })
+    it('stops again a stopped analysis whose turn runs all the same', async () => {
+      const id = await changed(mine({ statusCategory: 'done' }))
+      expect(service.halted(id)).toBe(true)
+      // Started again behind core's back, or never stopped before a restart.
+      idle.delete(id); edit(id, { chat: { turn: 'running' } })
+      store.saveRun({ ...store.run(id)!, interrupted: false })
+      makeService(); service.reconciled()
+      await service.tick()
+      expect(stoppedTurns).toEqual([id, id])
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', interrupted: true })
+      await service.proceed(id)
+      expect(sends).toHaveLength(1)
+      expect(service.halted(id)).toBe(false)
+    })
+
+    it('stops all the same when its history cannot be written', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const broken = new SourceRunEvents(path.join(dir, 'core.db'))
+      broken.close()
+      runEvents = () => broken
+      service.suspend()
+      makeService(); service.reconciled()
+      await service.tick()
+      const id = await changed(mine({ statusCategory: 'done' }))
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed' })
+      expect(stoppedTurns).toEqual([id])
+      error.mockRestore()
     })
   })
 })

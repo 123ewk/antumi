@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, SourceSnapshot, type SourceReport, type SourceTaskProposal, type SourceTransitions, type Task } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
 import { SourceFixService, type FixContext } from './source-fix-service'
@@ -11,7 +11,7 @@ import { SourceFixStore } from './source-fix-store'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceRunEvents } from './source-run-events'
-import { RECONCILE_INTERVAL_MS, SourceRunChecks } from './source-run-reconcile'
+import { RECONCILE_INTERVAL_MS, SourceRunChecks, runFacts } from './source-run-reconcile'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -43,13 +43,18 @@ let events: SourceRunEvents
 let clock: number
 let unreadable: boolean
 let stoppedTurns: string[]
+// The task's agent: gone once session is null. onStop stands in for how a stop ends it.
+let session: string | null
+let onStop: (() => Promise<void>) | null
+let resumed: string[]
+let resumeFails: boolean
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
   allowed: () => allowed,
   taskReport: () => report,
   task: (taskId) => tasks.get(taskId),
-  conversation: (task) => task.conversationId ? Conversation.parse({ id: task.conversationId, title: task.title, titleLocked: true, agent: 'codex', workspacePath: '/wt', projectPaths: ['/wt'], managedWorkspace: false, sessionId: 'session', createdAt: 1, updatedAt: 1, chat: { turn } }) : null,
+  conversation: (task) => task.conversationId ? Conversation.parse({ id: task.conversationId, title: task.title, titleLocked: true, agent: 'codex', workspacePath: '/wt', projectPaths: ['/wt'], managedWorkspace: false, sessionId: session, createdAt: 1, updatedAt: 1, chat: { turn } }) : null,
   capacity: () => capacity,
   validate: async () => {},
   prepare: async () => { duringPrepare?.(); return { source, snapshot, facts } },
@@ -72,8 +77,9 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   changed: () => {},
   events,
   checks: new SourceRunChecks(async () => { if (unreadable) throw new Error('rate limited'); return facts }, () => clock),
-  stopTurn: async (task) => { stoppedTurns.push(task.id); turn = 'idle' },
-  sent: (_task, ref) => sent.includes(ref)
+  stopTurn: async (task) => { stoppedTurns.push(task.id); if (onStop) await onStop(); else turn = 'idle' },
+  sent: (_task, ref) => sent.includes(ref),
+  resume: async (task) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(task.id); session = 'session'; turn = 'idle' }
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -92,7 +98,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; stoppedTurns = []
+  clock = 0; unreadable = false; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -417,6 +423,77 @@ it('lets the user take over a stopped task', async () => {
   service.takeover(id)
   expect(store.get(id)?.state).toBe('handed-over')
   await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'invalid-params' })
+})
+
+it('stops what the issue changed under in an agent its stop ends, starts it again and tells it to go on', async () => {
+  // The agent obeys the cancel only by exiting, as one killed after its grace does.
+  onStop = async () => { turn = 'idle'; session = null }
+  const task = await changed({ assignees: [{ id: 'qa', name: 'QA' }] })
+  expect(session).toBeNull()
+  const at = store.get(id)!.stop!.at
+  await service.proceed(id)
+  expect(resumed).toEqual([task.id])
+  expect(store.get(id)?.state).toBe('working')
+  await service.tick()
+  expect(sent).toEqual([`source-continue:${id}:${at}`])
+})
+
+it('waits for a stop still under way before going on, rather than failing the task', async () => {
+  let ended!: () => void
+  onStop = () => new Promise<void>((resolve) => { ended = () => { turn = 'idle'; session = null; resolve() } })
+  await changed({ statusCategory: 'done' })
+  const going = service.proceed(id)
+  await settle()
+  expect(resumed).toEqual([])
+  ended()
+  await going
+  expect(resumed).toHaveLength(1)
+  await service.tick()
+  expect(store.get(id)?.state).toBe('working')
+  expect(sent).toHaveLength(1)
+})
+
+it('stays stopped, with a reason to try again, where the agent cannot be started again', async () => {
+  onStop = async () => { turn = 'idle'; session = null }
+  await changed({ statusCategory: 'done' })
+  resumeFails = true
+  await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'agent-exited', message: expect.stringContaining('请稍后再点继续') })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' } })
+  resumeFails = false
+  await service.proceed(id)
+  expect(store.get(id)?.state).toBe('working')
+})
+it('stops again a stopped task whose turn runs all the same, and tells it to go on later', async () => {
+  const task = await open()
+  await service.tick()
+  // As left by a core that went down between keeping the stop and ending the turn.
+  store.save({ ...store.get(id)!, state: 'waiting-user', message: '事项已被完成或关闭', stop: { cause: 'done', at: 7 } })
+  expect(service.halted(task.id)).toBe(true)
+  await service.tick(); await settle()
+  expect(stoppedTurns).toEqual([task.id])
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', interrupted: true })
+  await service.tick(); await settle()
+  expect(stoppedTurns).toHaveLength(1)
+  await service.proceed(id)
+  await service.tick()
+  expect(sent).toEqual([`source-continue:${id}:7`])
+  expect(service.halted(task.id)).toBe(false)
+})
+
+it('stops all the same when its history cannot be written', async () => {
+  const broken = new SourceRunEvents(path.join(dir, 'core.db'))
+  broken.close()
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  service = new SourceFixService(store, { ...testDependencies(), events: broken })
+  const task = await changed({ statusCategory: 'done' })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' } })
+  expect(stoppedTurns).toEqual([task.id])
+  error.mockRestore()
+})
+
+it('names many assignees without failing the stop', async () => {
+  await changed({ assignees: Array.from({ length: 50 }, (_, index) => ({ id: `u${index}`, name: 'N'.repeat(300) })) })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'reassigned', assignee: expect.stringMatching(/等 50 人$/) } })
 })
 
 it('reads a start a later core wrote in a shape it does not know as no start', async () => {
