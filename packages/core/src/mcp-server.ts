@@ -7,6 +7,7 @@ import { conversationMemory, memoryToolsOverCore } from './mcp-memory-tools'
 import { sourceToolsOverCore } from './mcp-source-tools'
 import { pullRequestToolsOverCore } from './mcp-pull-request-tools'
 import { managementToolsOverCore } from './mcp-management-tools'
+import { askOwnsProcess, processGate } from './mcp-process-gate'
 import readline from 'node:readline'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
@@ -104,6 +105,8 @@ export type McpTools = {
   pullRequests?: ReturnType<typeof pullRequestToolsOverCore>
   // The issue summary, there when the conversation came from an issue that can be written back to.
   source?: ReturnType<typeof sourceToolsOverCore>
+  // Before each call: why no tool may be called at all, or null (see processGate).
+  gate?: () => Promise<string | null>
 }
 
 export type McpResponse = {
@@ -263,6 +266,8 @@ export function createMcpHandler(tools: McpTools) {
         if (!call.success || !entry) {
           return { jsonrpc: '2.0', id, error: { code: -32602, message: `unknown tool` } }
         }
+        const refused = await tools.gate?.()
+        if (refused) return reply(textResult(refused, true))
         return reply(await entry.run(call.data.arguments ?? {}))
       }
       default:
@@ -355,6 +360,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     : null
   const handle = createMcpHandler({
     planOnly: planOnly || scope?.readOnly,
+    ...(conversationId ? { gate: processGate(() => withCore((rpc) => askOwnsProcess(rpc, conversationId, process.pid))) } : {}),
     ...(conversationId ? { management: await managementToolsOverCore(withCore, conversationId, planOnly) } : {}),
     ...(conversationId && scope?.run ? { squad: squadToolsOverCore(withCore, conversationId, scope.run) } : {}),
     ...(conversationId && scope?.delegate && scope.features.includes('squad-calls') ? { teams: teamToolsOverCore(withCore, conversationId) } : {}),

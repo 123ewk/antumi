@@ -21,6 +21,7 @@ function fakeDaemon(): SessionHost & { features: string[]; spawns: DaemonParams<
     spawnCliUpgrade: () => { throw new Error('upgrade not mocked') },
     portsList: () => [],
     portsStop: () => ({ ok: true }),
+    processUnder: () => { throw new Error('unused') },
     spawn: (params) => {
       spawns.push(params)
       return { sessionId: `session-${spawns.length}` }

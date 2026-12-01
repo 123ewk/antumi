@@ -54,6 +54,7 @@
 
 - **daemon** 持有每一个 Agent 进程和 PTY，跑在纯 Node 上；node-pty 这类原生模块只在这里加载，从不进 Electron。
 - **core** 持有任务、git 和持久化，不依赖 Electron，可以在没有界面的服务器上单独运行。core 的 MCP 服务（`mcp-main.ts`）是 Agent 启动的独立进程，和桌面端一样只是客户端。
+  它按命令行上的 `--conversation` 替那条会话行事，但第一次被调用工具时先问 core（`conversations.ownsProcess`）：自己是不是 daemon 为这条会话启动、仍在运行的 Agent 进程的后代（daemon 的 `processUnder`，按进程表里的父子关系，从不看会被子进程继承的 `ANTUMI_OWNER`）。不是就每次调用都报错，不替任何会话行事；工具照常列出，因为有的 Agent 在服务起来时就定下工具表。这挡住的是 Agent 自己脱离进程树的后台服务：比如在会话 B 的 shell 里启动的 `opencode serve --service` 带着 B 的配置，之后接手会话 A 的续跑，就会以 B 的身份调用 Antumi 工具（#65）。旧版 core 或 daemon 答不上来时照旧放行。频道会话的工具同样检查；用户自己的 MCP（`--run`）不代表任何会话，不检查。
 - **desktop** 只是客户端。Electron 主进程保持精简：不放任务逻辑、不碰 git、不开 PTY。唯一的例外是内置浏览器的标签页，它们放在主进程而不是窗口里，这样窗口关闭或崩溃都不会影响正在跑的 Agent 和它打开的页面。
 
 ### 通信与版本

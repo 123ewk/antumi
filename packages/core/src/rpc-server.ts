@@ -55,6 +55,9 @@ export function ownsChannelTools(connection: Connection, conversationId: string)
   return connection.channelTools?.conversationId === conversationId
 }
 
+// What a connection held to a conversation's channel tools may call, each for that conversation alone.
+const CHANNEL_TOOLS_METHODS: ReadonlySet<string> = new Set(['channelTools.call', 'channelTools.list', 'conversations.ownsProcess'])
+
 export type RpcHandlers = {
   [M in RpcMethod]: (
     params: RpcParsedParams<M>,
@@ -112,7 +115,7 @@ export function startRpcServer(options: {
     if (connection.mobile && method !== 'system.hello' && !mobileMayCall(method, connection.mobile.access)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available on this phone`, 'mobile-not-allowed')
     }
-    if (connection.channelTools && method !== 'channelTools.call' && method !== 'channelTools.list') {
+    if (connection.channelTools && !CHANNEL_TOOLS_METHODS.has(method)) {
       return errorFrame(id, RPC_ERROR.rejected, `${method} is not available to a channel's tools`, 'channel-tools-only')
     }
     try {
