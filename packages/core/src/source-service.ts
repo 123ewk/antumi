@@ -993,7 +993,8 @@ export class SourceService {
       ...previous, provider: id, instance, enabled: configured.enabled, settings: { ...configured.settings },
       writeback: { ...EMPTY_WRITEBACK, guidance: writeback.guidance },
       ...(lanes ? { writebackLanes: [...lanes] } : {}),
-      ...(options ? { writebackOptions: options } : {})
+      // A client from before asking on the issue sends options without its fields: they stay.
+      ...(options ? { writebackOptions: { ...previous?.writebackOptions, ...options } } : {})
     })
     this.events.listChanged(this.list())
     return this.descriptor(id)

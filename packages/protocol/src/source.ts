@@ -134,12 +134,36 @@ export type SourceRunStop = z.infer<typeof SourceRunStop>
 // The reason of an analysis stopped so.
 export const SOURCE_RUN_STOPPED = 'issue-changed'
 
+// The reason of an analysis waiting on a reply to what it asked on the issue: it holds no slot, and
+// nothing but such a reply (or the user) takes it on.
+export const SOURCE_RUN_AWAITING_REPLY = 'tracker-reply'
+
+// What a run asked on its issue (docs/SOURCE-AUTO-INVESTIGATION.md, 在事项上提问): whom it mentioned,
+// where the comment is and how long it waits. state is asked, answered, expired or cancelled this
+// far, a plain string so a later one parses. Older cores leave it out.
+export const SourceRunQuestion = z.object({
+  state: z.string().max(64),
+  askedAt: z.number(),
+  deadline: z.number(),
+  mentions: z.array(z.object({ id: z.string().max(500), name: z.string().max(200) })).max(20),
+  // The comment on the tracker, once known; null while whether it went is still being found out.
+  url: z.string().max(4000).nullable(),
+  // A reply came whose author the plugin does not say, so it cannot wake the agent: the user sends
+  // it on from the issue's updates.
+  unattributed: z.boolean().optional(),
+  // Who answered, by the name the tracker gives.
+  answeredBy: z.string().max(500).optional()
+})
+export type SourceRunQuestion = z.infer<typeof SourceRunQuestion>
+
 export const SourceFixInfo = z.object({
   taskId: z.string().uuid().nullable(),
   state: z.enum(['queued', 'preparing', 'working', 'checking', 'opening-pr', 'ready', 'waiting-user', 'failed', 'skipped', 'handed-over']),
   urls: z.array(z.string().max(4000)).max(10),
   message: z.string().nullable(),
-  stop: SourceRunStop.optional()
+  stop: SourceRunStop.optional(),
+  // The task's latest question on the issue; with waiting-user, it waits on the reply.
+  question: SourceRunQuestion.optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 
@@ -169,7 +193,9 @@ export const AutoInvestigationRun = z.object({
   createdAt: z.number(), updatedAt: z.number(), startedAt: z.number().nullable(),
   canRetry: z.boolean(),
   fix: SourceFixInfo.optional(),
-  stop: SourceRunStop.optional()
+  stop: SourceRunStop.optional(),
+  // The analysis's latest question on the issue; with reason SOURCE_RUN_AWAITING_REPLY, it waits on the reply.
+  question: SourceRunQuestion.optional()
 })
 export type AutoInvestigationRun = z.infer<typeof AutoInvestigationRun>
 // The stop a run waits on the user to go on from, in whichever stage it is in.

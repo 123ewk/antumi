@@ -213,6 +213,11 @@ describe('SourceService', () => {
     })
     expect(service.writebackFor('demo', 'default', { type: { id: 'pr', name: 'Pull Request' } }).off).toBe(true)
     expect(service.writebackFor('demo', 'default', {})).toMatchObject({ lane: '*', off: true, rules: { done: { status: '' } } })
+    // Asking on the issue, and who may answer, stay when a client from before them saves the options.
+    const responders = [{ id: 'lead', name: 'Lead' }]
+    await service.saveWriteback('demo', 'default', own, lanes, { dryRun: false, sharedCounts: false, askOnIssue: true, responders })
+    await service.saveWriteback('demo', 'default', own, lanes, { dryRun: true, sharedCounts: false })
+    expect(service.writebackFor('demo', 'default', {}).options).toEqual({ dryRun: true, sharedCounts: false, askOnIssue: true, responders })
     expect(service.writebackWanted('demo', 'default', 'start')).toBe(false)
     await expect(service.saveWriteback('demo', 'default', own, [...lanes, ...lanes])).rejects.toThrow()
   })
