@@ -2943,6 +2943,23 @@ describe('ConversationService', () => {
       expect(lastSpawn().env).toMatchObject({ ANTHROPIC_AUTH_TOKEN: KEY })
       expect(service.stages(fork.id).every((each) => each.route?.providerId === providerId)).toBe(true)
     })
+
+    it('says an edit that forks starts from a handoff once the session ran on another route', async () => {
+      const saved = await providers.save(gateway())
+      const source = await service.create('claude', [root], undefined, { modelProvider: saved.id })
+      await service.send(source.id, 'first')
+      await settle()
+      await service.send(source.id, 'second')
+      await settle()
+      await service.stop(source.id)
+      await providers.save(gateway({ id: saved.id, apiKey: 'sk-gateway-moved', anthropic: { baseUrl: 'http://127.0.0.1:4001', auth: 'auth_token', env: {} } }))
+      await service.continue(source.id)
+      const second = service.chatPage(source.id).items.find((item) => item.kind === 'user' && item.text === 'second')!
+      expect(await service.rewindCheck(source.id, second.stageId, second.id)).toMatchObject({ inPlace: false, forkHandoff: true })
+      const fork = await service.fork(source.id, second.stageId, second.id)
+      expect(lastSpawn().args).not.toContain('--resume')
+      expect(handoffFile(service.get(fork.id).sessionId!)).toContain('first')
+    })
   })
 
   describe('forking at a message', () => {
@@ -3047,6 +3064,20 @@ describe('ConversationService', () => {
       await expect(service.rewind(source.id, edited.stageId, edited.id, 'again')).rejects.toMatchObject({ reason: 'rewind-unsupported' })
       const reply = service.chatPage(source.id).items.find((item) => item.kind === 'assistant')!
       await expect(service.rewindCheck(source.id, reply.stageId, reply.id)).rejects.toMatchObject({ reason: 'invalid-params' })
+    })
+
+    it('says an edit that forks goes on from the session where the agent can, and not before the first message', async () => {
+      const source = await twoTurns()
+      await service.stop(source.id)
+      await service.continue(source.id)
+      const items = service.chatPage(source.id).items
+      const first = items.find((item) => item.kind === 'user' && item.text === 'first')!
+      const second = items.find((item) => item.kind === 'user' && item.text === 'second')!
+      expect(await service.rewindCheck(source.id, second.stageId, second.id)).toMatchObject({ inPlace: false, reason: '只能在原处编辑最近这段对话里的消息', forkHandoff: false })
+      expect(await service.rewindCheck(source.id, first.stageId, first.id)).toMatchObject({ inPlace: false, forkHandoff: false })
+      const fork = await service.fork(source.id, second.stageId, second.id)
+      expect(daemon.spawns.at(-1)!.args).toEqual(expect.arrayContaining(['--resume-session-at', 'uuid-first', '--fork-session']))
+      expect(JSON.stringify(daemon.written(service.get(fork.id).sessionId ?? ''))).not.toContain('移交文件')
     })
 
     it("keeps a saved agent's whole profile, read-only workspace and reference folders on every fork", async () => {

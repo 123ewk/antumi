@@ -124,6 +124,20 @@ type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, option
 // latest: the point is the last the agent's session holds, so the session forked whole is the same.
 // routeKey: the route that session was opened on (ProviderRoute.key), null on the agent's own account.
 type ForkPoint = { providerSessionId: string | null; at: string | null; latest: boolean; routeKey: string | null }
+// Where a chat is cut for a fork (cutPoint): the stages through the cut one, what of it is kept,
+// and the agent whose session the fork goes on from.
+type ForkCut = { stages: ConversationStage[]; index: number; cutStage: ConversationStage; kept: ChatItem[]; fork: ForkPoint; agent: AgentKind }
+
+// How a fork's first stage takes the source's session over on the route it runs on: whole (the
+// point is the session's latest turn, for an agent that forks only whole), at the point, or not at
+// all, when the copied chat reaches it as a handoff. What rewindCheck tells and startFork does.
+function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision): 'whole' | 'at' | null {
+  const { nativeFork } = adapterOf(agent).session
+  const routeKey = decision.kind === 'provider' ? decision.route.key : null
+  if (fork.providerSessionId === null || fork.routeKey !== routeKey) return null
+  if (nativeFork === 'latest' && fork.latest) return 'whole'
+  return nativeFork === 'any' && fork.at !== null ? 'at' : null
+}
 type OpeningChat = { sessionId: string; stop: Promise<void> | null }
 type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
 
@@ -409,12 +423,12 @@ export class ConversationService {
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
 
   // What the agent's next stage here runs on (see decideRoute). rerouted: the user has just picked
-  // the provider for it, which wins over the route it last ran on here.
-  private routeFor(conversation: Pick<Conversation, 'id' | 'modelProvider'>, agent: AgentKind, rerouted = false): RouteDecision {
+  // the provider for it, which wins over the route it last ran on here. previous: the agent's last
+  // stage, given where it is not the conversation's (a fork yet to be made keeps only some).
+  private routeFor(conversation: Pick<Conversation, 'id' | 'modelProvider'>, agent: AgentKind, rerouted = false, previous = this.store.latestStage(conversation.id, agent)): RouteDecision {
     const chosen = conversation.modelProvider ?? null
     const resolved = chosen === null ? null : this.providers?.resolve(chosen) ?? null
     const explicit = this.store.chatOptions(conversation.id).providerExplicit
-    const previous = this.store.latestStage(conversation.id, agent)
     const changed = explicit && (previous?.route?.providerId ?? null) !== chosen
     const decision = decideRoute(chosen, agent, rerouted || changed ? null : previous, resolved)
     return explicit && chosen && decision.kind === 'own' ? { kind: 'unavailable', message: '所选服务商不服务这个 Agent，请选择其他服务商' } : decision
@@ -1348,12 +1362,32 @@ export class ConversationService {
     return { stages, index, cutStage, items, kept, before, fork, agent, earlier }
   }
 
+  // The messages a fork at a cut point copies: those of the turns it keeps, for handoffs and search.
+  private forkMessages(source: Conversation, point: ForkCut): ConversationMessage[] {
+    const { stages, index, cutStage, kept } = point
+    const refs = new Map(stages.slice(0, index + 1).map((stage) => [stage.id, new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage)))
+      .flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [item.id.slice(2)] : [])))]))
+    return this.store.messages(source.id).filter((message) => {
+      const ref = /^chat:(.+):(user|assistant)$/.exec(message.eventKey)?.[1]
+      return ref !== undefined && Boolean(refs.get(message.stageId)?.has(ref))
+    })
+  }
+
+  // Whether a fork at the point starts its agent on the copied chat as a handoff, sent the moment
+  // it starts, rather than taking the source's session over: on the route the fork would run.
+  private forkHandoff(source: Conversation, point: ForkCut): boolean {
+    const previous = point.stages.slice(0, point.index + 1).findLast((stage) => stage.agent === point.agent) ?? null
+    return forkTakeover(point.agent, point.fork, this.routeFor(source, point.agent, false, previous)) === null && this.forkMessages(source, point).length > 0
+  }
+
   async fork(sourceId: string, stageId: string, itemId: string): Promise<Conversation> {
     const source = this.own(sourceId)
     if (isHelper(source)) throw new Rejection('invalid-params', '小助手不能 fork')
     if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
-    const { stages, index, cutStage, kept, before, fork, agent } = this.cutPoint(source, stageId, itemId)
+    const point = this.cutPoint(source, stageId, itemId)
+    const { stages, index, cutStage, kept, before, fork, agent } = point
     if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
+    const messages = this.forkMessages(source, point)
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
     const id = randomUUID()
@@ -1378,12 +1412,8 @@ export class ConversationService {
       const copied = records.filter((record) => (before && stage.id === cutStage.id ? record.at < cutAt : record.at <= cutAt) && (stage.rewoundAt == null || record.at < stage.rewoundAt))
       const endedAt = copied.at(-1)?.at ?? this.store.stage(copyId)!.startedAt
       ChatLog.of(this.sessionsRoot, id, copyId).append([...copied, { dir: 'exit', at: endedAt, code: null, stderr: '' }])
-      const refs = new Set((stage.id === cutStage.id ? kept : this.chats.items(this.chatStage(source, stage)))
-        .flatMap((item) => (item.kind === 'user' && item.id.startsWith('u:') ? [item.id.slice(2)] : [])))
-      for (const message of this.store.messages(sourceId)) {
+      for (const message of messages) {
         if (message.stageId !== stage.id) continue
-        const ref = /^chat:(.+):(user|assistant)$/.exec(message.eventKey)?.[1]
-        if (ref === undefined || !refs.has(ref)) continue
         this.store.addMessage({ conversationId: id, stageId: copyId, role: message.role, agent: message.agent, text: message.text, eventKey: message.eventKey, complete: true })
       }
       this.store.endStage(copyId, null)
@@ -1429,18 +1459,22 @@ export class ConversationService {
     return { ...point, conversation, before, reason, checkpoint, inPlace, outside }
   }
 
-  async rewindCheck(id: string, stageId: string, itemId: string): Promise<{ inPlace: boolean; reason: string | null; files: boolean; preview: FileRewind | null }> {
-    const { reason, checkpoint, cutStage, inPlace, outside } = this.rewindPoint(id, stageId, itemId)
+  // forkHandoff, where the edit forks instead: whether the fork's agent starts on the copied chat
+  // as a handoff, the moment it is made.
+  async rewindCheck(id: string, stageId: string, itemId: string): Promise<{ inPlace: boolean; reason: string | null; files: boolean; preview: FileRewind | null; forkHandoff?: boolean }> {
+    const point = this.rewindPoint(id, stageId, itemId)
+    const { reason, checkpoint, cutStage, inPlace, outside, conversation } = point
     if (outside && inPlace) {
       // Asked of the session where the agent keeps it, which a running process leaves readable.
       const found = await outside.rewind.find(outside.at, inPlace.target).then((messageId) => ({ messageId }), (error: unknown) => ({ refused: error instanceof Error ? error.message : String(error) }))
-      if ('refused' in found) return { inPlace: false, reason: found.refused, files: false, preview: null }
+      if ('refused' in found) return { inPlace: false, reason: found.refused, files: false, preview: null, forkHandoff: this.forkHandoff(conversation, point) }
       const preview = inPlace.files ? await outside.rewind.preview(outside.at, found.messageId).catch(() => null) : null
       return { inPlace: true, reason: null, files: inPlace.files, preview }
     }
     const live = checkpoint !== null && this.get(id).sessionId !== null && this.store.activeStage(id)?.id === cutStage.id
     const preview = live ? await this.chats.rewindFiles(id, checkpoint, true).catch(() => null) : null
-    return { inPlace: reason === null, reason, files: checkpoint !== null || Boolean(inPlace?.files), preview }
+    const files = checkpoint !== null || Boolean(inPlace?.files)
+    return reason === null ? { inPlace: true, reason, files, preview } : { inPlace: false, reason, files, preview, forkHandoff: this.forkHandoff(conversation, point) }
   }
 
   // The chat taken back to just before one of the user's messages, and the edited text sent there:
@@ -1706,8 +1740,9 @@ export class ConversationService {
     const decision = this.routeFor(current, agent)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
     const route = decision.kind === 'provider' ? decision.route : null
-    const whole = session.nativeFork === 'latest' && fork.latest
-    const native = fork.providerSessionId !== null && (whole || (session.nativeFork === 'any' && fork.at !== null)) && fork.routeKey === (route?.key ?? null)
+    const takeover = forkTakeover(agent, fork, decision)
+    const whole = takeover === 'whole'
+    const native = takeover !== null
     const providerSessionId = native ? fork.providerSessionId : session.preassignedId ? randomUUID() : null
     // Without a session to fork, the copied chat reaches the agent the way a handoff does.
     let handoffPath: string | null = null
