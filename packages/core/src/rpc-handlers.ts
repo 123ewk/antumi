@@ -461,7 +461,7 @@ export function createRpcHandlers(
     const draft = automatic?.taskDraft(id)
     if (!automatic || !run || draft?.id !== draftId) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
     const conversation = conversations.get(id)
-    if (!conversation.source || conversation.archivedAt != null) throw new Rejection('not-found', '排查事项来源不存在')
+    if (!conversation.source || conversation.archivedAt != null) throw new Rejection('not-found', '分析事项的来源不存在')
     const reserved = service.taskForInvestigation(id)
     const context = await sources.taskDraftContext(run, conversation.source, reserved?.sourceInvestigationOnly ? reserved.id : undefined)
     const created = await service.createTask(task, { ...context, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
@@ -488,7 +488,7 @@ export function createRpcHandlers(
       const registered = new Set(await Promise.all([...projects.recent(), ...configured, ...origin.projectPaths].map((dir) => realpath(dir).catch(() => null))))
       for (const { path } of proposal.repos) {
         const project = await realpath(path).catch(() => null)
-        if (!project || !registered.has(project)) throw new Rejection('source-project-unknown', '请在修复方案里选择已登记的项目')
+        if (!project || !registered.has(project)) throw new Rejection('source-project-unknown', '请在执行方案里选择已登记的项目')
       }
       await conversations.validateStartOptions(agent, { permissionMode, model: proposal.model, effort: proposal.effort }, proposal.modelProvider ?? undefined)
     }
@@ -1271,7 +1271,7 @@ export function createRpcHandlers(
       return writer().saveReport(conversation.taskId ? { kind: 'task', id: conversation.taskId } : { kind: 'conversation', id: conversation.id }, text, result)
     },
     'sources.createTask': ({ id, task }) => {
-      if (!sources.automatic) throw new Rejection('invalid-configuration', '自动排查尚未就绪')
+      if (!sources.automatic) throw new Rejection('invalid-configuration', '事项自动化尚未就绪')
       return sources.automatic.createTask(id, task)
     },
     'sources.proposeTask': ({ id, task }) => {

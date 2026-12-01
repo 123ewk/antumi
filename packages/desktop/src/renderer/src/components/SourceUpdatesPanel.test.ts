@@ -39,7 +39,7 @@ describe('issue update entry', () => {
     const html = render()
     expect(html).toContain('2 条新评论')
     expect(html).toContain('3 条尚未交给 Agent')
-    expect(html).toContain('带新评论继续排查')
+    expect(html).toContain('带新评论继续分析')
     expect(renderToStaticMarkup(createElement(SourceCommentBadge, { target }))).toContain('2 条新评论')
   })
   it('hides the feature on an older core', () => {

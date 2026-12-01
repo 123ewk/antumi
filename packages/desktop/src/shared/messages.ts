@@ -163,10 +163,10 @@ export const MESSAGES = {
   "ChatDelivery.taskRetrySyncUpgrade": { zh: "请在任务页查看回合输出，或更新后台后同步重试状态。", en: "Check the turn output on the task page, or update the backend to sync retry status." },
   "SourceAutomation.flow": {"zh": "自动化流程", "en": "Automation workflow"},
   "SourceAutomation.analyze": {"zh": "分析事项", "en": "Analyze issue"},
-  "SourceTaskDraft.start": { zh: "开始修复", en: "Start repair" },
-  "SourceTaskDraft.starting": { zh: "正在准备修复工作区…", en: "Preparing the repair workspace…" },
-  "SourceTaskDraft.running": { zh: "修复中", en: "Repair in progress" },
-  "SourceTaskDraft.plan": { zh: "查看修复方案", en: "View repair plan" },
+  "SourceTaskDraft.start": { zh: "开始执行", en: "Start work" },
+  "SourceTaskDraft.starting": { zh: "正在准备工作区…", en: "Preparing the workspace…" },
+  "SourceTaskDraft.running": { zh: "执行中", en: "Work in progress" },
+  "SourceTaskDraft.plan": { zh: "查看执行方案", en: "View plan" },
   "SourceTaskDraft.edit": { zh: "编辑任务草稿", en: "Edit task draft" },
   "SourceTaskDraft.review": {"zh": "查看任务草稿", "en": "Review task draft"},
   "SourceAutomation.task": {"zh": "新建任务", "en": "Open a task"},
@@ -182,8 +182,8 @@ export const MESSAGES = {
   "SourceAutomation.projectsHint": {"zh": "不选也可以，中枢会为每条事项从已登记的项目里挑。", "en": "Optional. The coordinator picks registered projects for each issue."},
   "SourceAutomation.unsaved": {"zh": "有未保存的更改", "en": "Unsaved changes"},
   "SourceSettingsSection.connection": {"zh": "连接与同步", "en": "Connection and sync"},
-  "SourceFix.autoStart": {"zh": "自动开始修复", "en": "Start repairs automatically"},
-  "SourceFix.autoStartHint": {"zh": "确认需要改代码的仓库后，按「预约运行的权限」在原任务中继续修复。", "en": "Once the repositories are identified, continue the repair in the same task with scheduled run permissions."},
+  "SourceFix.autoStart": {"zh": "自动开始执行", "en": "Start work automatically"},
+  "SourceFix.autoStartHint": {"zh": "确认需要改代码的仓库后，按「预约运行的权限」在原任务中继续执行。", "en": "Once the repositories are identified, continue the work in the same task with scheduled run permissions."},
   "SourceFix.enable": {"zh": "允许新建任务", "en": "Allow opening tasks"},
   "SourceFix.enableHint": {"zh": "中枢判断需要改代码时，可以新建任务，在独立工作区完成并通过检查后交给你验收；GitHub 仓库会自动创建 PR。任务按「预约运行的权限」运行。", "en": "When the coordinator decides code needs changing, it can open a task that works in its own workspace and comes to you for acceptance once checks pass; GitHub repositories get a pull request. Tasks run with the scheduled run permissions."},
   "SourceFix.coordinatorHint": {"zh": "分析事项，需要时新建任务，执行 Agent 和项目由它选择。", "en": "Analyzes issues and, where needed, opens tasks, choosing their agent and projects."},
@@ -204,9 +204,9 @@ export const MESSAGES = {
   "AutoInvestigation.hint": {"zh": "首次启用仅记录已有事项，后续新发现的事项才自动处理。", "en": "Existing issues are recorded when enabled. Only newly discovered issues are processed automatically."},
   "AutoInvestigation.projects": {"zh": "分析项目（必填）", "en": "Analysis projects (required)"},
   "AutoInvestigation.chooseAgent": {"zh": "选择 Agent", "en": "Choose an Agent"},
-  "AutoInvestigation.readOnlyHint": {"zh": "先只读排查，确认需要修改的项目后才创建 worktree。所有来源同时最多排查 1 条事项。", "en": "Investigation is read-only. Worktrees are created once the projects to change are confirmed. One issue is investigated at a time across all sources."},
-  "AutoInvestigation.configuredModeHint": {"zh": "中枢按所选权限在分析项目中运行，需要审批的操作会等你确认。独立 worktree 在修复启动时创建。", "en": "The coordinator uses the selected permissions in the analysis projects. Actions requiring approval wait for you. Worktrees are created when repair starts."},
-  "AutoInvestigation.modeHint": {"zh": "Agent 按所选权限模式自行排查，不会停下来问你；只读和规划模式下遇到需要授权的操作仍会等你。它可以做什么，由提示词决定。所有来源同时只主动排查 1 个问题。", "en": "The Agent investigates on its own in the chosen permission mode without asking you; read-only and planning modes still wait when an action needs approval. The prompt says what it may do. Only one automatic investigation runs actively across all sources."},
+  "AutoInvestigation.readOnlyHint": {"zh": "先只读分析，确认需要修改的项目后才创建 worktree。所有来源同时最多分析 1 条事项。", "en": "Analysis is read-only. Worktrees are created once the projects to change are confirmed. One issue is analyzed at a time across all sources."},
+  "AutoInvestigation.configuredModeHint": {"zh": "中枢按所选权限在分析项目中运行，需要审批的操作会等你确认。独立 worktree 在开始执行时创建。", "en": "The coordinator uses the selected permissions in the analysis projects. Actions requiring approval wait for you. Worktrees are created when work starts."},
+  "AutoInvestigation.modeHint": {"zh": "Agent 按所选权限模式自行分析，不会停下来问你；只读和规划模式下遇到需要授权的操作仍会等你。它可以做什么，由提示词决定。所有来源同时只主动分析 1 条事项。", "en": "The Agent analyzes on its own in the chosen permission mode without asking you; read-only and planning modes still wait when an action needs approval. The prompt says what it may do. Only one automatic analysis runs actively across all sources."},
   "AutoInvestigation.note": {"zh": "提示词", "en": "Prompt"},
   "AutoInvestigation.noteHint": {"zh": "告诉中枢每类事项怎么处理。怎么新建任务、怎么写结论，Antumi 会另外告诉它。", "en": "Tell the coordinator what to do with each kind of issue. Antumi tells it separately how to open tasks and report."},
   "AutoInvestigation.noteReset": {"zh": "恢复默认", "en": "Restore default"},
@@ -218,7 +218,7 @@ export const MESSAGES = {
   "AutoInvestigation.dailyLimitReached": {"zh": "今日已达上限，次日恢复", "en": "Daily limit reached; resumes tomorrow"},
   "AutoInvestigation.capacity": {"zh": "等待 Agent 会话名额", "en": "Waiting for an Agent session slot"},
   "AutoInvestigation.agentUnavailable": {"zh": "所选 Agent 暂不可用，请检查安装、登录或启用状态", "en": "The selected Agent is unavailable. Check installation, sign-in and enabled status."},
-  "AutoInvestigation.agentReadOnlyUnsupported": {"zh": "自动排查已暂停，请选择支持只读的 Agent 继续", "en": "Automatic investigation is paused. Choose an agent that supports read-only access to continue."},
+  "AutoInvestigation.agentReadOnlyUnsupported": {"zh": "事项自动化已暂停，请选择支持只读的 Agent 继续", "en": "Issue automation is paused. Choose an agent that supports read-only access to continue."},
   "AutoInvestigation.providerUnavailable": {"zh": "模型服务商不可用，请检查配置", "en": "Model provider unavailable. Check its configuration."},
   "AutoInvestigation.quota": {"zh": "Agent 额度不足，等待恢复或手动处理", "en": "Agent quota exhausted. Waiting for quota or manual action."},
   "AutoInvestigation.uncertain": {"zh": "首条指令的提交结果待确认，请打开会话检查", "en": "The initial instruction’s delivery is uncertain. Check the conversation."},
@@ -235,7 +235,7 @@ export const MESSAGES = {
   "AutoInvestigation.retry": {"zh": "重试", "en": "Retry"},
   "AutoInvestigation.empty": {"zh": "暂无自动化记录；启用时已有的事项不会自动处理。", "en": "No automation runs yet. Issues already present when enabled are excluded."},
   "AutoInvestigation.openConversation": {"zh": "查看会话", "en": "View conversation"},
-  "AutoInvestigation.cancel": {"zh": "取消排队", "en": "Cancel queued investigation"},
+  "AutoInvestigation.cancel": {"zh": "取消排队", "en": "Cancel queued analysis"},
   "AutoInvestigation.loading": {"zh": "正在加载…", "en": "Loading…"},
   "AutoInvestigation.more": {"zh": "加载更多", "en": "Load more"},
   "AutoInvestigation.saving": {"zh": "保存中…", "en": "Saving…"},
@@ -259,7 +259,7 @@ export const MESSAGES = {
   "SourceUpdates.newComments": {"zh": "{count} 条新评论", "en": "{count} new comments"},
   "SourceUpdates.pending": {"zh": "{count} 条尚未交给 Agent", "en": "{count} not yet sent to Agent"},
   "SourceUpdates.sendTask": {"zh": "发送到任务会话", "en": "Send to task conversation"},
-  "SourceUpdates.continue": {"zh": "带新评论继续排查", "en": "Continue with new comments"},
+  "SourceUpdates.continue": {"zh": "带新评论继续分析", "en": "Continue with new comments"},
   "SourceUpdates.paused": {"zh": "同步已暂停", "en": "Sync paused"},
   "SourceUpdates.watch": {"zh": "关注新评论", "en": "Watch new comments"},
   "SourceUpdates.refresh": {"zh": "立即同步", "en": "Sync now"},
@@ -4250,22 +4250,22 @@ export const MESSAGES = {
     "en": "New conversation"
   },
   "ConversationDraft.investigateIssue": {
-    "zh": "排查 issue",
-    "en": "Investigate issue"
+    "zh": "分析 issue",
+    "en": "Analyze issue"
   },
-  "ConversationDraft.investigationContext": {"zh": "排查问题", "en": "Investigating issue"},
-  "ConversationDraft.chooseInvestigationAgent": {"zh": "选择排查的 Agent", "en": "Choose an agent to investigate"},
+  "ConversationDraft.investigationContext": {"zh": "分析事项", "en": "Analyzing issue"},
+  "ConversationDraft.chooseInvestigationAgent": {"zh": "选择分析的 Agent", "en": "Choose an agent to analyze"},
   "ConversationDraft.investigate": {
-    "zh": "排查 {value1}",
-    "en": "Investigate {value1}"
+    "zh": "分析 {value1}",
+    "en": "Analyze {value1}"
   },
   "ConversationDraft.openIn": {
     "zh": "在 {value1} 中打开",
     "en": "Open in {value1}"
   },
   "ConversationDraft.stopInvestigatingThisIssue": {
-    "zh": "不排查这个 issue",
-    "en": "Stop investigating this issue"
+    "zh": "不分析这个 issue",
+    "en": "Stop analyzing this issue"
   },
   "ConversationDraft.switchToRegularConversation": {
     "zh": "改成普通会话",
@@ -4291,8 +4291,8 @@ export const MESSAGES = {
     "en": "Using agent"
   },
   "ConversationDraft.agentReadsTheOriginalIssueAndInvestigatesIn": {
-    "zh": "Agent 先读这个 issue 的原文，只读排查，给出原因和修复方案后停下；确认后可以切换模式，就在这个会话里修。",
-    "en": "Agent reads the original issue and investigates in read-only mode, then stops with findings and a fix plan. After approval, switch modes to fix it in this conversation."
+    "zh": "Agent 先读这个 issue 的原文，只读分析，给出结论和方案后停下；确认后可以切换模式，就在这个会话里动手。",
+    "en": "Agent reads the original issue and analyzes it in read-only mode, then stops with findings and a plan. After approval, switch modes to work on it in this conversation."
   },
   "ConversationDraft.usingTheConfigurationOfWithAFreshConversation": {
     "zh": "已沿用「{value1}」的配置，聊天上下文从空白开始。",
@@ -4332,7 +4332,7 @@ export const MESSAGES = {
     "zh": "正在建 worktree 并启动 {value1}…",
     "en": "Creating worktree and starting {value1}…"
   },
-  "ConversationDraft.investigateEnter": {"zh": "开始排查", "en": "Investigate"},
+  "ConversationDraft.investigateEnter": {"zh": "开始分析", "en": "Analyze"},
   "ConversationInspector.loadingChanges": {
     "zh": "正在读取改动…",
     "en": "Loading changes…"
@@ -4575,8 +4575,8 @@ export const MESSAGES = {
     "en": "{value1}\nClick to rename"
   },
   "ConversationView.investigate": {
-    "zh": "排查 {value1}{value2}",
-    "en": "Investigate {value1}{value2}"
+    "zh": "分析 {value1}{value2}",
+    "en": "Analyze {value1}{value2}"
   },
   "ConversationView.fromRoutine": {
     "zh": "来自定时任务{value1} ·{value2}",
@@ -4993,7 +4993,7 @@ export const MESSAGES = {
   "DraftModeSwitch.single": {"zh": "单人会话", "en": "One agent"},
   "DraftModeSwitch.group": {"zh": "群聊讨论", "en": "Group chat"},
   "DraftModeSwitch.groupHint": {"zh": "几个 Agent 一起讨论，成员只读", "en": "Several agents discuss it, read-only"},
-  "DraftModeSwitch.issueBlocks": {"zh": "排查问题由一个 Agent 进行，先去掉上面的问题再切换", "en": "An issue is looked into by one agent; remove it above to switch"},
+  "DraftModeSwitch.issueBlocks": {"zh": "分析事项由一个 Agent 进行，先去掉上面的事项再切换", "en": "An issue is analyzed by one agent; remove it above to switch"},
   "DraftModeSwitch.profileBlocks": {"zh": "群聊成员不能用智能体，先去掉上面的智能体再切换", "en": "Group chat members can't use an agent profile; remove it above to switch"},
   "DraftModeSwitch.invite": {"zh": "＋ 邀请其他 Agent 一起讨论", "en": "＋ Invite other agents to discuss"},
   "DiscussionDraft.settingsSummary": {"zh": "讨论设置：最多 {rounds} 轮{anonymous} · {requirements}", "en": "Settings: up to {rounds} rounds{anonymous} · {requirements}"},
@@ -8274,8 +8274,8 @@ export const MESSAGES = {
     "en": "Scheduled run permissions"
   },
   "SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis": {
-    "zh": "预约的任务、会话和例程到点后，以及自动排查新建的任务，都以此模式无人值守地运行。推荐「全部放行」：什么都不问、不受沙箱限制，能一口气做完；「稳妥」用各 Agent 自己较谨慎的模式{value1}，其他需要确认的操作会被自动拒绝。Agent 向你提问时会先提醒你，10 分钟没人回答就按合理的假设继续。",
-    "en": "Scheduled tasks, conversations and routines, and tasks opened by automatic investigation, run unattended in this mode. “Allow everything” is recommended: it asks nothing and bypasses the sandbox, so a run can finish on its own. “Careful” uses each agent’s own more cautious mode{value1}, and other actions that need approval are refused. When an agent asks you something, you are notified first; with no answer in 10 minutes it goes on with its best assumption."
+    "zh": "预约的任务、会话和例程到点后，以及事项自动化新建的任务，都以此模式无人值守地运行。推荐「全部放行」：什么都不问、不受沙箱限制，能一口气做完；「稳妥」用各 Agent 自己较谨慎的模式{value1}，其他需要确认的操作会被自动拒绝。Agent 向你提问时会先提醒你，10 分钟没人回答就按合理的假设继续。",
+    "en": "Scheduled tasks, conversations and routines, and tasks opened by issue automation, run unattended in this mode. “Allow everything” is recommended: it asks nothing and bypasses the sandbox, so a run can finish on its own. “Careful” uses each agent’s own more cautious mode{value1}, and other actions that need approval are refused. When an agent asks you something, you are notified first; with no answer in 10 minutes it goes on with its best assumption."
   },
   "SettingsPage.carefulModes": {
     "zh": "（{value1}）",
@@ -9022,8 +9022,8 @@ export const MESSAGES = {
     "en": "Updated {value1}"
   },
   "SourceInboxView.investigating": {
-    "zh": "排查中",
-    "en": "Investigating"
+    "zh": "分析中",
+    "en": "Analyzing"
   },
   "SourceInboxView.taskSources": {
     "zh": "任务来源",
@@ -9074,12 +9074,12 @@ export const MESSAGES = {
     "en": "Import task"
   },
   "SourceInboxView.investigateInChat": {
-    "zh": "会话排查",
-    "en": "Investigate in chat"
+    "zh": "会话分析",
+    "en": "Analyze in chat"
   },
   "SourceInboxView.openAReadOnlyConversationToInvestigateFix": {
-    "zh": "开一个只读会话查清原因，确认后可以就在会话里修",
-    "en": "Open a read-only conversation to investigate; fix in the same conversation after approval"
+    "zh": "开一个只读会话先分析，确认后可以就在会话里动手",
+    "en": "Open a read-only conversation to analyze first; work on it in the same conversation after approval"
   },
   "SourceInboxView.dismiss": {
     "zh": "忽略",
@@ -9106,8 +9106,8 @@ export const MESSAGES = {
     "en": "Restore"
   },
   "SourceInboxView.issuesSyncedFromTaskSourcesImportAsTasks": {
-    "zh": "从任务来源同步来的 issue：导入成任务，或先开会话排查。",
-    "en": "Issues synced from task sources: import as tasks or investigate in a conversation first."
+    "zh": "从任务来源同步来的 issue：导入成任务，或先开会话分析。",
+    "en": "Issues synced from task sources: import as tasks or analyze in a conversation first."
   },
   "SourceInboxView.noTaskSourceConnectedConfigureASiteAnd": {
     "zh": "还没有连接任务来源。在对应的集成页保存筛选条件、登录并开启「同步到收件箱」，符合条件的事项会出现在这里。",
@@ -10023,7 +10023,7 @@ export const MESSAGES = {
     "zh": "计划已保存",
     "en": "Plan saved"
   },
-  "TaskBoard.sourceInvestigation": {"zh": "事项排查", "en": "Issue investigation"},
+  "TaskBoard.sourceInvestigation": {"zh": "事项分析", "en": "Issue analysis"},
   "TaskBoard.planning": {
     "zh": "规划中",
     "en": "Planning"

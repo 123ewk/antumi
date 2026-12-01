@@ -995,7 +995,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   retry: async (run) => {
     const config = run.config
     const conversation = conversations.get(run.id)
-    if (!config?.agent || !conversation.source) throw new Error('排查配置或来源已丢失')
+    if (!config?.agent || !conversation.source) throw new Error('分析配置或来源已丢失')
     const permissionMode = investigationPermission(config.agent, config.permissionMode)
     await conversations.openInvestigation(config.agent, config.projectPaths, permissionMode === 'bypass', {
       permissionMode, readOnly: false,
@@ -1024,12 +1024,12 @@ sources.automatic = sourceInvestigations
 conversations.setAutomaticInvestigation(sourceInvestigations)
 
 const sourceFixRevision = async (task: Task): Promise<string> => JSON.stringify(await Promise.all(task.repos.filter((repo) => !repo.reference).map(async (repo) => {
-  if (!repo.worktreePath || !repo.branch) throw new Error('自动修复必须在任务的独立 worktree 中交付')
+  if (!repo.worktreePath || !repo.branch) throw new Error('自动执行的任务必须在独立 worktree 中交付')
   const branch = await gitOrNull(repo.worktreePath, ['branch', '--show-current'])
   if (branch !== repo.branch) throw new Error('任务分支已被切换，请人工确认')
   const head = await readGit(repo.worktreePath, ['rev-parse', 'HEAD'])
   const dirty = await readGit(repo.worktreePath, ['status', '--porcelain'])
-  if (dirty.trim()) throw new Error('修复仍有未提交的改动，请打开任务提交后再交付')
+  if (dirty.trim()) throw new Error('任务仍有未提交的改动，请打开任务提交后再交付')
   return { path: repo.path, branch, head }
 })))
 
@@ -1108,7 +1108,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     const body = redact(withoutMachinePaths([report?.text ?? task.title, report?.verification, task.source ? `来源：${task.source.url}` : ''].filter(Boolean).join('\n\n'), os.homedir(), roots)).text
     const verify = async () => {
       const expected = sourceFixes?.deliveryRevision(task.id)
-      if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '修复已被接手或检查后的代码发生变化')
+      if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '任务已被接手或检查后的代码发生变化')
     }
     await verify()
     const urls: string[] = []
@@ -1159,16 +1159,16 @@ service.setInvestigationTasks({
     if (!id) return
     const run = sourceInvestigations?.pending(id)
     if (unattended && sourceFixes?.taskRun(task.id) && !sourceFixes.canStart(task.id)) {
-      throw new Rejection('source-fix-taken-over', '自动修复已停止')
+      throw new Rejection('source-fix-taken-over', '自动执行已停止')
     }
     if (terminals.list().some((terminal) => terminal.conversationId === id && terminal.purpose === 'setup' && !terminal.exited)) {
       throw new Rejection('source-investigation-busy', '请等待工作区初始化结束')
     }
     if (task.conversationId) return
-    if (!run || run.conversationId !== id) throw new Rejection('source-chat-taken', '原排查会话不可用')
+    if (!run || run.conversationId !== id) throw new Rejection('source-chat-taken', '原分析会话不可用')
     if ((unattended && run.status !== 'completed') || sourceInvestigations?.downloadingImages(id)
       || sourceUpdates?.sending({ kind: 'conversation', id })) {
-      throw new Rejection('source-investigation-busy', '请等待排查会话完成当前工作')
+      throw new Rejection('source-investigation-busy', '请等待分析会话完成当前工作')
     }
   },
   transfer: (task, toTask) => {

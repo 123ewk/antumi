@@ -105,7 +105,7 @@ export type SourceFixConfig = z.infer<typeof SourceFixConfig>
 export const DEFAULT_INVESTIGATION_PROMPT = {
   'zh-CN': [
     '先判断事项是 bug、新功能还是 PR：',
-    '- bug：确定根因后提交修复方案，按来源设置自动开始或等待用户确认；根因不确定时，说明排查结论和缺少的信息。',
+    '- bug：确定根因后提交修复方案，按来源设置自动开始或等待用户确认；根因不确定时，说明分析结论和缺少的信息。',
     '- 新功能：调研是否合理、能否实现，只给结论，不新建任务。',
     '- PR：review 后给出结论，不新建任务。',
     '中途缺少关键信息时停下来问我。'

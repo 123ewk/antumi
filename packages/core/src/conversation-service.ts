@@ -997,13 +997,13 @@ export class ConversationService {
     const current = this.writable(id)
     if (this.configurationChanges.has(id) || this.launching.has(id) || this.gitSending.has(id) || this.serialActions.has(id)
       || this.preparingOf(current) || (current.sessionId && (!this.agentIdle(id) || this.awaitingMessage(id) || !this.turnSettled(id)))) {
-      throw new Rejection('source-investigation-busy', '请等待排查会话完成当前工作')
+      throw new Rejection('source-investigation-busy', '请等待分析会话完成当前工作')
     }
     if (!current.sessionId && !current.taskId) {
       const stage = this.store.stages(id).at(-1)
       const state = stage && this.stageChatItems(id, stage.id).findLast((item) => item.kind === 'state')
       if (state?.kind === 'state' && state.queue.length) {
-        throw new Rejection('source-investigation-busy', '请先处理原排查会话中未发送的消息')
+        throw new Rejection('source-investigation-busy', '请先处理原分析会话中未发送的消息')
       }
     }
     this.configurationChanges.add(id)
@@ -2733,7 +2733,7 @@ export class ConversationService {
     const backend = await adapterOf(agent).resolveBackend?.()
     const offered = startModes(agent, undefined, backend)
     const mode = offered.find((each) => each === 'ask') ?? offered.find((each) => each === 'acceptEdits')
-    if (!mode) throw new Rejection('chat-option-invalid', '当前 Agent 无法以确认权限启动修复，请调整任务方案')
+    if (!mode) throw new Rejection('chat-option-invalid', '当前 Agent 无法以确认权限开始执行，请调整任务方案')
     return mode
   }
 

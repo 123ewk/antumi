@@ -171,7 +171,7 @@ it('reserves one task when two proposals arrive together', async () => {
 it('waits for the original turn and recovers an attached task before its first instruction', async () => {
   candidates = [{ ...run(), status: 'running' }]
   const task = await open()
-  expect(store.get(id)).toMatchObject({ state: 'preparing', message: '等待排查结束' })
+  expect(store.get(id)).toMatchObject({ state: 'preparing', message: '等待分析结束' })
   expect(tasks.get(task.id)?.conversationId).toBeNull()
   expect(started).toEqual([])
 

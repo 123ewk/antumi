@@ -15,7 +15,7 @@ describe('investigationBrief', () => {
   it('hands over only the issue when automatic, leaving what to do to the prompt', () => {
     const brief = investigationBrief(source, snapshot, [], 0, true)
     expect(brief).toContain('It breaks')
-    expect(brief).not.toContain('请这样排查')
+    expect(brief).not.toContain('请这样分析')
   })
 })
 
@@ -30,8 +30,8 @@ describe('automaticInstructions', () => {
     expect(allowed).toContain('source_task_create')
     expect(allowed).toContain('PR 类事项只做审查')
     const refused = automaticInstructions('', false)
-    expect(refused).toContain('只有工具返回方案待确认时，才提示用户可在结论下点「开始修复」')
-    expect(refused).toContain('source_task_create 提交修复方案')
+    expect(refused).toContain('只有工具返回方案待确认时，才提示用户可在结论下点「开始执行」')
+    expect(refused).toContain('source_task_create 提交执行方案')
     for (const text of [allowed, refused]) expect(text).toContain('source_report')
   })
 })

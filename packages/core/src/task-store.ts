@@ -866,7 +866,7 @@ export class TaskStore {
         const origin = this.db.prepare(`SELECT id FROM conversations WHERE id=? AND auto_investigation_id=? AND task_id IS NULL AND archived_at IS NULL`)
           .get(link.investigationId, link.investigationId)
         const claimed = this.db.prepare('SELECT id FROM tasks WHERE source_investigation_conversation_id=?').get(link.investigationId)
-        if (!origin || claimed) throw new Rejection('source-chat-taken', '原排查会话不可用或已关联其他任务')
+        if (!origin || claimed) throw new Rejection('source-chat-taken', '原分析会话不可用或已关联其他任务')
         this.db.prepare('UPDATE tasks SET source_investigation_conversation_id=?, source_initial_pending=1, source_investigation_only=? WHERE id=?').run(link.investigationId, Number(!!link.investigationOnly), id)
       }
     })
@@ -886,7 +886,7 @@ export class TaskStore {
     return this.update(id, { ...fields, status: 'pending' }, { write: (db) => {
       const changed = db.prepare('UPDATE tasks SET source_investigation_only=0, source_repair_draft_id=? WHERE id=? AND source_investigation_only=1 AND source_investigation_conversation_id=?')
         .run(link.id, id, link.investigationId ?? null)
-      if (!changed.changes) throw new Rejection('source-draft-changed', '修复任务已开始或方案已变更')
+      if (!changed.changes) throw new Rejection('source-draft-changed', '任务已开始执行或方案已变更')
       link.write(db)
     } })
   }
@@ -915,7 +915,7 @@ export class TaskStore {
         AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND source_investigation_conversation_id=?)
         AND NOT EXISTS(SELECT 1 FROM conversations WHERE task_id=?)`)
         .run(taskId, conversationId, taskId, conversationId, taskId)
-      if (!changed.changes) throw new Rejection('source-chat-taken', '原排查会话无法移交')
+      if (!changed.changes) throw new Rejection('source-chat-taken', '原分析会话无法移交')
       link?.write(this.db)
     })
   }

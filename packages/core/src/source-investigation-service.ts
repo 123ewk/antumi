@@ -42,7 +42,7 @@ const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forb
 export function repairReply(text: string): 'as-proposed' | 'with-scope' | null {
   const value = text.trim()
   if (/[?？]|[吗么呢][。！!\s]*$/u.test(value)) return null
-  const start = /^(?:(?:请|麻烦)?(?:帮我)?(?:直接|现在|可以)?(?:开始修复|确认修复|修复这个(?:问题|缺陷|Bug)|修复它|修一下|(?:就)?按(?:这个|当前|以上)?方案修(?:复)?)|(?:please\s+)?(?:start (?:the )?repair|fix (?:this|it|the issue|the bug))(?=$|[\s,.:;!]))/iu.exec(value)
+  const start = /^(?:(?:请|麻烦)?(?:帮我)?(?:直接|现在|可以)?(?:开始(?:修复|执行)|确认(?:修复|执行)|修复这个(?:问题|缺陷|Bug)|修复它|修一下|(?:就)?按(?:这个|当前|以上)?方案(?:修(?:复)?|执行))|(?:please\s+)?(?:start (?:the )?(?:repair|work)|fix (?:this|it|the issue|the bug))(?=$|[\s,.:;!]))/iu.exec(value)
   const scoped = start ? null : /^(?:(?:请|麻烦|帮我|直接)\s*)*(?:[只仅](?:改|修改|修复)|(?:请|麻烦|帮我|直接)\s*修复)/u.exec(value)
   const prefix = start ?? scoped
   if (!prefix) return null
@@ -182,7 +182,7 @@ export class SourceInvestigationService {
     // Older clients cannot edit repair policy; saving their investigation fields must keep it.
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
     if (config.enabled) {
-      if (!config.agent) throw new Rejection('invalid-params', '请选择排查 Agent')
+      if (!config.agent) throw new Rejection('invalid-params', '请选择中枢 Agent')
       await this.deps.validate(config)
     }
     const cancelled = this.store.transaction(() => {
@@ -343,7 +343,7 @@ export class SourceInvestigationService {
     const run = this.require(id)
     if (this.draftAlreadyLinked(run) || !run.canRetry || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
     const setting = this.store.setting(run.provider, run.instance)
-    if (!setting?.config.enabled || !setting.baselineReady || run.binding !== setting.binding || run.scope !== setting.scope) throw new Rejection('source-changed', '请检查来源和自动排查设置')
+    if (!setting?.config.enabled || !setting.baselineReady || run.binding !== setting.binding || run.scope !== setting.scope) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
     this.store.saveSetting({ ...setting, reason: null, message: null })
     const next = this.update(run, { status: 'retry-wait', attempts: 0, retryAt: this.now(), canRetry: false, reason: null, message: null })
     void this.tick()
@@ -351,15 +351,15 @@ export class SourceInvestigationService {
   }
   cancel(id: string): AutoInvestigationRun {
     const run = this.require(id)
-    if (!QUEUED.has(run.status)) throw new Rejection('invalid-params', '只能取消尚未开始的排查')
+    if (!QUEUED.has(run.status)) throw new Rejection('invalid-params', '只能取消尚未开始的分析')
     return AutoInvestigationRun.parse(this.update(run, { status: 'cancelled', retryAt: null, canRetry: false }))
   }
   async createTask(id: string, proposal: SourceTaskProposal): Promise<Task> {
     // The agent calling proves it went on, even before its answer's items reached a pass.
     const run = this.resume(this.require(id))
     if (this.draftAlreadyLinked(run)) throw new Rejection('source-already-imported', '这个事项已有任务')
-    if (!ACTIVE.has(run.status)) throw new Rejection('invalid-configuration', '这个会话已不是进行中的自动排查，不能新建任务')
-    if (!this.store.setting(run.provider, run.instance)?.config.autoFix?.enabled) throw new Rejection('invalid-configuration', '这个来源的自动排查不允许新建任务')
+    if (!ACTIVE.has(run.status)) throw new Rejection('invalid-configuration', '这个会话已不是进行中的自动分析，不能新建任务')
+    if (!this.store.setting(run.provider, run.instance)?.config.autoFix?.enabled) throw new Rejection('invalid-configuration', '这个来源的事项自动化不允许新建任务')
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
     return this.deps.createTask(proposal, run)
   }
@@ -372,7 +372,7 @@ export class SourceInvestigationService {
         return { kind: 'task', task: await this.createTask(id, proposal) }
       }
     }
-    if (run.conversationId !== id || !conversation?.source || conversation.archivedAt != null) throw new Rejection('not-found', '排查会话不存在')
+    if (run.conversationId !== id || !conversation?.source || conversation.archivedAt != null) throw new Rejection('not-found', '分析会话不存在')
     if (this.draftAlreadyLinked(run)) throw new Rejection('source-already-imported', '这个事项已有任务')
     if (proposal.repos[0]?.reference || proposal.repos.some((repo) => repo.startRef && !isStartRef(repo.startRef))) {
       throw new Rejection('invalid-params', '请指定可写的第一个项目和有效的分支起点')
@@ -541,7 +541,7 @@ export class SourceInvestigationService {
   }
   private require(id: string): InvestigationRun {
     const run = this.store.run(id)
-    if (!run) throw new Rejection('not-found', '排查记录不存在')
+    if (!run) throw new Rejection('not-found', '分析记录不存在')
     return run
   }
   private cancelPending(provider: string, instance: string): InvestigationRun[] {

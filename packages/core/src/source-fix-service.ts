@@ -84,7 +84,7 @@ export class SourceFixService {
     const existing = this.store.get(run.id)
     const linked = existing?.taskId ? this.deps.task(existing.taskId) : null
     if (linked) throw new Rejection('source-already-imported', `这个事项已有任务「${linked.title}」，不重复创建`)
-    if (!this.deps.allowed(run)) throw new Rejection('invalid-configuration', '自动排查已关闭、不允许新建任务，或来源已变更')
+    if (!this.deps.allowed(run)) throw new Rejection('invalid-configuration', '事项自动化已关闭、不允许新建任务，或来源已变更')
     const context = await this.deps.prepare(run)
     if (context.dryRun) throw new Rejection('source-dry-run', '来源处于演练模式，不新建任务')
     if (context.facts?.statusCategory === 'done') throw new Rejection('source-done', '事项已完成，不新建任务')
@@ -130,7 +130,7 @@ export class SourceFixService {
     for (const record of records) {
       if (TERMINAL.has(record.state) || this.creating.has(record.id)) continue
       // Core stopped between the record and its task: the investigation may open it again.
-      if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让排查会话重新新建' }); continue }
+      if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让分析会话重新新建' }); continue }
       const run = runs.find((each) => each.id === record.id)
       if (!run || !this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); continue }
       work.push(this.advance(record.id, run))
@@ -158,9 +158,9 @@ export class SourceFixService {
         const receipt = this.deps.receipt(task)
         if (reused && !task.conversationId && run.status !== 'completed') {
           if (['queued', 'preparing', 'running', 'waiting-user'].includes(run.status)) {
-            if (record.message !== '等待排查结束') this.update(record, { message: '等待排查结束' })
+            if (record.message !== '等待分析结束') this.update(record, { message: '等待分析结束' })
           } else {
-            this.update(record, { state: 'waiting-user', message: '排查未完成，请打开原会话继续' })
+            this.update(record, { state: 'waiting-user', message: '分析未完成，请打开原会话继续' })
           }
           return
         }

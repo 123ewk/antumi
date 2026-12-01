@@ -1739,14 +1739,14 @@ describe('ConversationService', () => {
     service.setPreparing(opened.id, 'images')
     expect(service.get(opened.id).preparing).toEqual({ step: 'images', error: null })
 
-    const started = await service.beginInvestigation(opened.id, { title: 'Login fails on Safari', brief: '# 待排查的问题\nthe brief', readable: [] }, '排查 Demo D-1：Login fails')
+    const started = await service.beginInvestigation(opened.id, { title: 'Login fails on Safari', brief: '# 待分析的事项\nthe brief', readable: [] }, '分析 Demo D-1：Login fails')
     expect(started).toMatchObject({ title: 'Login fails on Safari', sessionId: expect.any(String) })
     expect(started.source).toEqual({ ...source, title: 'Login fails on Safari' })
     expect(service.rename(opened.id, 'My investigation').source?.title).toBe('Login fails on Safari')
     expect(started.preparing).toBeUndefined()
-    expect(handoffFile(started.sessionId!)).toBe('# 待排查的问题\nthe brief')
+    expect(handoffFile(started.sessionId!)).toBe('# 待分析的事项\nthe brief')
     await settle()
-    expect(service.messages(opened.id).filter((message) => message.role === 'user').map((message) => message.text)).toEqual(['排查 Demo D-1：Login fails'])
+    expect(service.messages(opened.id).filter((message) => message.role === 'user').map((message) => message.text)).toEqual(['分析 Demo D-1：Login fails'])
   })
 
   it('persists automatic investigation identity at creation and reuses its opening reference', async () => {

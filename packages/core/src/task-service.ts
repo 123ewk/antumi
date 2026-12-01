@@ -160,12 +160,12 @@ export class TaskService {
   }
 
   private checkSourceInitial(task: Task, initial: { id: string; ref: string }, unattended: boolean): void {
-    if (this.delegationBusy?.(initial.id)) throw new Rejection('source-investigation-busy', '请等待排查委派结束')
+    if (this.delegationBusy?.(initial.id)) throw new Rejection('source-investigation-busy', '请等待分析委派结束')
     if (unattended && this.store.sourceInitialSetup(task.id) === 'running') {
       throw new Rejection('source-setup-interrupted', '工作区初始化中断，请打开任务检查后继续')
     }
     if (this.chats?.sourceDeliveryReceipt?.(initial.id, initial.ref, 'uncertain')) {
-      throw new Rejection('delivery-uncertain', '修复指令可能已经送达，请打开原会话确认')
+      throw new Rejection('delivery-uncertain', '执行指令可能已经送达，请打开原会话确认')
     }
     this.investigationTasks?.check(task, unattended)
   }
@@ -650,7 +650,7 @@ export class TaskService {
     }
     const chats = this.requireChats()
     const task = this.get(id)
-    if (task.sourceInvestigationOnly) throw new Rejection('missing-repo', '请在原排查会话确认修复项目后启动')
+    if (task.sourceInvestigationOnly) throw new Rejection('missing-repo', '请在原分析会话确认要改的项目后启动')
     const initial = this.sourceInitial(task)
     const firstStart = initial && task.status === 'running' ? { ...task, status: 'pending' as const } : task
     const startable = initial ? { ...firstStart, conversationId: null } : firstStart
