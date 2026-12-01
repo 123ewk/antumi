@@ -5,7 +5,8 @@ import { agentSupportsPlan, ChatPermissionMode, checkSquadStart, squadModes, squ
 import { dismissError, openChatWhileStarting, perform, selectSquad, useCore } from '../core-store'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { reasonText } from '../labels'
-import { resolveSquadRoster, squadReadOnlyIssueText } from '../squads'
+import { resolveSquadRoster, squadModeLabel, squadReadOnlyIssueText } from '../squads'
+import { setPreference, usePreferences } from '../preferences'
 import { useAgentBackend } from './ChatOptionsBar'
 import { useEditsInPlace } from './TaskLaunch'
 import { ChatPicker } from './ChatPicker'
@@ -22,7 +23,10 @@ export function SquadLaunchDialog({ task, onSingle }: { task: Task; onSingle(): 
   const error = useCore((state) => state.error)
   const available = Object.values(squads).filter((squad) => squad.archivedAt === null)
   const [squadId, setSquadId] = useState(task.squadId ?? available[0]?.id ?? '')
-  const [requested, setRequested] = useState<ChatPermissionMode>('ask')
+  // Each team starts in the mode it last started or ran in, until another is picked here.
+  const remembered = usePreferences((state) => state.squadModes)
+  const [picked, setPicked] = useState<ChatPermissionMode | null>(null)
+  const requested = picked ?? remembered[squadId] ?? 'ask'
   const [busy, setBusy] = useState(false)
   // Without a plan to go by, the leader plans with the user first unless told to divide the work up
   // as it goes.
@@ -46,7 +50,7 @@ export function SquadLaunchDialog({ task, onSingle }: { task: Task; onSingle(): 
     if (busy || blocker || readOnlyIssue || !squad || squad.archivedAt !== null || !modes.length) return
     setBusy(true); dismissError()
     const result = await openChatWhileStarting(task.id, () => perform((rpc) => rpc.call('squads.start', { id: task.id, squadId, permissionMode: mode, allowBypass: true, ...(plan ? { plan } : {}), ...(planning ? { planFirst: true } : {}) })))
-    if (result) { close(); if (!planning) useCore.setState({ inspectorOpen: true, taskInspectorTab: 'squad' }) }
+    if (result) { setPreference('squadModes', { ...remembered, [squadId]: mode }); close(); if (!planning) useCore.setState({ inspectorOpen: true, taskInspectorTab: 'squad' }) }
     if (!result && useCore.getState().tasks[task.id]?.squadId === squadId && useCore.getState().tasks[task.id]?.status === 'running') useCore.setState({ taskLaunchId: null, squadPlan: null, squadLaunch: false, view: 'chat', inspectorOpen: true, taskInspectorTab: 'squad' })
     setBusy(false)
   }
@@ -57,13 +61,13 @@ export function SquadLaunchDialog({ task, onSingle }: { task: Task; onSingle(): 
       {!plan && <button type="button" className="link-button" disabled={busy} onClick={onSingle}>{t('SquadLaunchDialog.useASingleAgent')}</button>}
       <fieldset className="task-launch-fields" disabled={busy}>
         <div className="task-launch-field"><span>{t('NewTaskDialog.developmentSquad')}</span>
-          <ChatPicker label={t('NewTaskDialog.developmentSquad')} value={squadId} placeholder={t('SquadLaunchDialog.chooseSquad')} size="field" placement="below" onChange={setSquadId}
+          <ChatPicker label={t('NewTaskDialog.developmentSquad')} value={squadId} placeholder={t('SquadLaunchDialog.chooseSquad')} size="field" placement="below" onChange={(value) => { setSquadId(value); setPicked(null) }}
             options={available.map((each) => ({ value: each.id, label: each.name, description: each.description || t('SquadLaunchDialog.members', { value1: each.members.length - 1 }), icon: <SquadIcon /> }))} />
         </div>
         <div className="task-launch-field"><span>{t('SquadLaunchDialog.developmentPermissions')}</span>
           <ChatPicker label={t('SquadLaunchDialog.developmentPermissions')} value={mode} placeholder={t('ChatPlan.askEachTime')} size="field" placement="below"
-            options={modes.map((each) => ({ value: each, label: each === 'ask' ? t('ChatPlan.askEachTime') : each === 'acceptEdits' ? t('ChatPlan.acceptEditsAutomatically') : each === 'bypass' ? t('ChatPlan.allowEverything') : t('SquadLaunchDialog.automatic') }))}
-            onChange={(value) => { const parsed = ChatPermissionMode.safeParse(value); if (parsed.success) setRequested(parsed.data) }} />
+            options={modes.map((each) => ({ value: each, label: squadModeLabel(each) }))}
+            onChange={(value) => { const parsed = ChatPermissionMode.safeParse(value); if (parsed.success) setPicked(parsed.data) }} />
         </div>
       </fieldset>
       {leaderPlans && (

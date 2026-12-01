@@ -92,6 +92,8 @@ const Preferences = z.object({
   // The permission mode a plan is carried out in, as last picked; where the stage lacks it, auto,
   // then accepting edits.
   planRunMode: z.enum(['auto', 'acceptEdits', 'ask', 'bypass']).catch('auto'),
+  // The development permissions each team last started or ran in, by team.
+  squadModes: z.record(z.string(), ChatPermissionMode).catch({}),
   // The mode each agent looks into an issue in, as last picked; until then, the one it only reads in.
   investigationModes: z.partialRecord(AgentKind, ChatPermissionMode).catch({}),
   // What each agent last started with on the new conversation page, on its own account.

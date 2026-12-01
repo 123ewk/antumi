@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { agentSupportsReadOnly, type AgentKind, type AgentProfile, type Squad, type SquadFields, type SquadMember, type SquadReadOnlyIssue, type SquadRun } from '@antumi/protocol'
+import { agentSupportsReadOnly, type AgentKind, type ChatPermissionMode, type AgentProfile, type Squad, type SquadFields, type SquadMember, type SquadReadOnlyIssue, type SquadRun } from '@antumi/protocol'
 import { perform, selectSquad, useCore } from './core-store'
 import { replaySummaryChanges } from './attention-summaries'
 import { t } from './i18n'
@@ -34,6 +34,10 @@ export function defaultAddedMember(installed: readonly AgentKind[], providerFor:
   const reader = installed.find(agentSupportsReadOnly)
   const agent = reader ?? installed[0] ?? 'claude'
   return { id: createId(), name, agent, modelProvider: providerFor(agent), model: null, effort: null, role: '', capability: reader ? 'readOnly' : 'develop' }
+}
+
+export function squadModeLabel(mode: ChatPermissionMode): string {
+  return mode === 'ask' ? t('ChatPlan.askEachTime') : mode === 'acceptEdits' ? t('ChatPlan.acceptEditsAutomatically') : mode === 'bypass' ? t('ChatPlan.allowEverything') : t('SquadLaunchDialog.automatic')
 }
 
 export function squadReadOnlyIssueText(issue: SquadReadOnlyIssue): string {
