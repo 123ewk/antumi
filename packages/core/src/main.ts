@@ -266,6 +266,8 @@ const conversations = new ConversationService(
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
       if (ended) { profiles.tick(); squadCalls?.tick() }
+      // A calling conversation switched to another mode takes its team along.
+      else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
       if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && agentResultCallIds(item).length > 0)) delegationDelivery?.tick()
       notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)))
     } else if (event.type === 'importedItems') {

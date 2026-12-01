@@ -446,6 +446,47 @@ describe('squad execution', () => {
     expect(chats.get(leaderId()).workspaceReadOnly).toBe(true)
   })
 
+  it('switches the mode of develop work under way and to come, leaving the leader and readers read-only', async () => {
+    await start(); const first = await dispatch(id(2)); const review = await dispatch(id(4), 'readOnly'); await dispatch(id(3))
+    await releaseLeader()
+    await waitFor(() => current().works.filter((work) => work.state === 'running').length === 2)
+    const developer = current().works.find((work) => work.id === first.id)!
+    const reader = current().works.find((work) => work.id === review.id)!
+    const modeSwitches = (conversationId: string) => daemon.written(chats.get(conversationId).sessionId!).filter((frame) => JSON.stringify(frame).includes('set_permission_mode'))
+    // A member has no say of its own over its mode, only the run does.
+    await expect(chats.setOption(developer.conversationId!, 'permissionMode', 'acceptEdits')).rejects.toMatchObject({ reason: 'squad-managed' })
+
+    const run = await squads.setPermissionMode(current().id, 'acceptEdits')
+    expect(run.permissionMode).toBe('acceptEdits')
+    expect(changed.at(-1)?.permissionMode).toBe('acceptEdits')
+    expect(modeSwitches(developer.conversationId!)).toEqual([expect.objectContaining({ request: expect.objectContaining({ subtype: 'set_permission_mode', mode: 'acceptEdits' }) })])
+    expect(chats.get(developer.conversationId!).chatOptions?.permissionMode).toBe('acceptEdits')
+    expect(modeSwitches(reader.conversationId!)).toEqual([])
+    expect(modeSwitches(leaderId())).toEqual([])
+    expect(chats.get(leaderId()).workspaceReadOnly).toBe(true)
+
+    complete(workSession(developer)); complete(workSession(reader), 'reviewed')
+    await waitFor(() => current().works.filter((work) => work.delivered).length === 2)
+    const spawned = daemon.spawns.length
+    await releaseLeader()
+    await waitFor(() => daemon.spawns.length > spawned)
+    const args = daemon.spawns.at(-1)?.args ?? []
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('acceptEdits')
+  })
+
+  it('refuses a mode the developers do not share or a run that is over, and keeps the new mode across a pause', async () => {
+    const run = await start()
+    await expect(squads.setPermissionMode(run.id, 'bypass')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    await expect(squads.setPermissionMode(run.id, 'plan')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    expect(current().permissionMode).toBe('ask')
+    await squads.control(run.id, 'stop')
+    await squads.setPermissionMode(run.id, 'acceptEdits')
+    await squads.control(run.id, 'resume')
+    expect(current()).toMatchObject({ state: 'running', permissionMode: 'acceptEdits' })
+    await squads.cancel(taskId)
+    await expect(squads.setPermissionMode(run.id, 'ask')).rejects.toMatchObject({ reason: 'not-running' })
+  })
+
   it('rejects dispatch by members, developer work by readers and execution with unfinished dependencies', async () => {
     await start()
     await expect(dispatch(id(4))).rejects.toMatchObject({ reason: 'squad-member-invalid' })

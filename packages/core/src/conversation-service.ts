@@ -2061,6 +2061,16 @@ export class ConversationService {
     this.store.setChatOptions(id, { [agent]: { ...chosen[agent], [option]: value } })
   }
 
+  // A develop member follows its run's mode when the user switches it: at once if its agent runs,
+  // else from its next start. Not the user's to call on the member itself (see setOption).
+  async followSquadMode(id: string, mode: string): Promise<void> {
+    const conversation = this.get(id)
+    if (!conversation.squadRunId || conversation.workspaceReadOnly) throw new Rejection('squad-managed')
+    if (this.chats.activity(id) !== null) await this.chats.setOption(id, 'permissionMode', mode)
+    this.store.setChatOptions(id, { permissionMode: mode })
+    this.changed(this.get(id))
+  }
+
   private async chooseForNextStart(conversation: Conversation, option: ChatOption, value: string): Promise<void> {
     const { id, agent } = conversation
     const stage = this.store.stages(id).at(-1)
