@@ -38,6 +38,7 @@ describe('automatic source investigations', () => {
   let onStop: ((id: string) => Promise<void>) | null
   let resumed: string[]
   let resumeFails: boolean
+  let continuedWith: Array<[string, unknown]>
   let runEvents: () => SourceRunEvents
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
@@ -66,7 +67,8 @@ describe('automatic source investigations', () => {
       stopTurn: async (id) => { stoppedTurns.push(id); if (onStop) await onStop(id); else { idle.add(id); edit(id, { chat: { turn: 'idle' } }) } },
       send: async (id, _text, ref) => { sends.push(ref); idle.delete(id); edit(id, { chat: { turn: 'running' } }) },
       sent: (_id, ref) => sends.includes(ref),
-      resume: async (id) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(id); idle.add(id); edit(id, { sessionId: `session-${id}`, chat: { turn: 'idle' } }) }
+      resume: async (id) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(id); idle.add(id); edit(id, { sessionId: `session-${id}`, chat: { turn: 'idle' } }) },
+      analysisContinued: (id, startFacts) => { continuedWith.push([id, startFacts]) }
     }, () => clock)
   }
   function edit(id: string, patch: Partial<Conversation>) {
@@ -101,7 +103,7 @@ describe('automatic source investigations', () => {
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
-    issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false
+    issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false; continuedWith = []
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     runEvents = () => events
     createTask.mockClear()
@@ -830,6 +832,7 @@ describe('automatic source investigations', () => {
       expect(resumed).toEqual([id])
       expect(sends).toEqual([`source-continue:${id}:${at}`])
       expect(store.run(id)?.status).toBe('running')
+      expect(continuedWith).toEqual([[id, expect.objectContaining({ statusCategory: 'done' })]])
     })
 
     it('waits for a stop still under way before going on, so the go-ahead is neither cut short nor held', async () => {
@@ -855,6 +858,20 @@ describe('automatic source investigations', () => {
       expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', stop: { cause: 'done' } })
       expect(sends).toEqual([])
     })
+
+    it('does not tell an issue apart while its source is bound to another account', async () => {
+      issueFacts = mine()
+      const id = await running()
+      await settle()
+      snapshots.set('demo/default', { ...snapshot(), binding: 'other-account' })
+      // Read as the other account, the issue is no longer the user's.
+      issueFacts = mine({ viewer: { id: 'other', name: 'Other' } })
+      clock += RECONCILE_INTERVAL_MS
+      await service.tick(); await settle()
+      expect(store.run(id)?.status).toBe('running')
+      expect(stoppedTurns).toEqual([])
+    })
+
     it('stops again a stopped analysis whose turn runs all the same', async () => {
       const id = await changed(mine({ statusCategory: 'done' }))
       expect(service.halted(id)).toBe(true)

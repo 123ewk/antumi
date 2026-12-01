@@ -992,6 +992,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   sent: sourceRunDelivered,
   resume: async (id) => { await conversations.continue(id) },
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
+  analysisContinued: (id, startFacts) => sourceFixes?.analysisContinued(id, startFacts),
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   validate: async (config) => {
     if (!config.agent) throw new Error('请选择 Agent')

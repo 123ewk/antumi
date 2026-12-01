@@ -6,7 +6,7 @@ import { SourceFixInfo, SourceTaskProposal, type TaskSource } from '@antumi/prot
 import type { TaskCreationLink } from './task-store'
 import { SourceRunFacts } from './source-run-reconcile'
 
-const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), interrupted: z.boolean().optional(), continueRef: z.string().optional() })
+const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), startPending: z.boolean().optional(), interrupted: z.boolean().optional(), continueRef: z.string().optional() })
 export type FixRecord = z.infer<typeof Record>
 const Row = z.object({ data: z.string() })
 

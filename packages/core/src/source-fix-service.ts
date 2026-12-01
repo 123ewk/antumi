@@ -3,7 +3,7 @@ import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
-import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks } from './source-run-reconcile'
+import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type Delivery = { urls: string[]; local: string[] }
@@ -47,6 +47,10 @@ const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!reco
 const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}) })
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
 const PULL_REQUEST_TYPE = 'pull-request'
+// What a task starts from: the analysis's start where the issue has since left it (so the task stops
+// for that change too, and goes on with the analysis), else the issue as read now.
+const taskStart = (analysis: SourceRunFacts | undefined, now: SourceTransitions | null): SourceRunFacts | undefined =>
+  analysis && (!now || reconcile(analysis, now).stop) ? analysis : now ? runFacts(now, Date.now()) : undefined
 
 // The investigation opens the issue's task; core owns it and all external effects from there. Each
 // task advances on its own, without keeping the investigation's agent alive.
@@ -108,11 +112,12 @@ export class SourceFixService {
     if (!this.deps.allowed(run)) throw new Rejection('invalid-configuration', '事项自动化已关闭、不允许新建任务，或来源已变更')
     const context = await this.deps.prepare(run)
     if (context.dryRun) throw new Rejection('source-dry-run', '来源处于演练模式，不新建任务')
-    if (context.facts?.statusCategory === 'done') throw new Rejection('source-done', '事项已完成，不新建任务')
+    // An analysis the user went on with from a closed issue may still open its task.
+    if (context.facts?.statusCategory === 'done' && run.startFacts?.statusCategory !== 'done') throw new Rejection('source-done', '事项已完成，不新建任务')
     if (context.facts?.type?.id === PULL_REQUEST_TYPE) throw new Rejection('source-pull-request', 'PR 类事项不新建任务，请在这个会话里按要求处理')
     await this.deps.validate(proposal, run)
-    const startFacts = context.facts ? runFacts(context.facts, Date.now()) : undefined
-    let record = this.update({ id: run.id, taskId: null, state: 'preparing', proposal, urls: [], message: null, attempts: 0, revision: null, startFacts }, {})
+    const startFacts = taskStart(run.startFacts, context.facts)
+    let record = this.update({ id: run.id, taskId: null, state: 'preparing', proposal, urls: [], message: null, attempts: 0, revision: null, startFacts, ...(startFacts ? {} : { startPending: true }) }, {})
     if (startFacts) this.event(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts })
     let task: Task
     try {
@@ -157,7 +162,7 @@ export class SourceFixService {
       if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让分析会话重新新建' }); continue }
       const run = runs.find((each) => each.id === record.id)
       if (!run || !this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); continue }
-      if (RECONCILED.has(record.state) && record.startFacts) {
+      if (RECONCILED.has(record.state) && (record.startFacts || record.startPending)) {
         void this.check(record.id, run).catch((error: unknown) => console.error('[antumi-core] checking a task\'s issue failed:', error))
       }
       work.push(this.advance(record.id, run))
@@ -232,12 +237,15 @@ export class SourceFixService {
         if ((await this.deps.revision(task)) !== revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '检查期间代码或会话发生变化，请人工确认')
         record = this.update(this.live(id), { state: 'opening-pr', revision, message: null })
       }
-      // Recheck the source just before pushing. Stopping here never discards local work.
+      // Recheck the source just before pushing, the issue against where the task started included:
+      // a check may run long enough for it to change unread. Stopping here never discards local work.
       const context = await this.deps.prepare(run)
-      this.live(id)
-      if (context.dryRun || !this.deps.allowed(run) || context.facts?.statusCategory === 'done') {
+      record = this.live(id)
+      if (context.dryRun || !this.deps.allowed(run) || (!record.startFacts && context.facts?.statusCategory === 'done')) {
         this.update(record, { state: 'waiting-user', message: '事项已完成或配置已变化，未自动推送' }); return
       }
+      const verdict = record.startFacts ? reconcile(record.startFacts, context.facts) : null
+      if (verdict?.stop && context.facts) { await this.halt(record, verdict, context.facts); return }
       if ((await this.deps.revision(task)) !== record.revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '交付前代码或会话发生变化，请人工确认')
       const delivery = await this.deps.deliver(task)
       this.live(id)
@@ -254,12 +262,20 @@ export class SourceFixService {
       }
     }
   }
-  // Whether the issue is still what the task started from; stops it where it is not.
+  // Whether the issue is still what the task started from; stops it where it is not. A task with no
+  // start yet takes the first read as one.
   private async check(id: string, run: InvestigationRun): Promise<void> {
     const facts = await this.deps.checks?.due(`execution:${id}`, run)
     if (!facts || this.closed) return
     const record = this.store.get(id)
-    if (!record?.startFacts || !RECONCILED.has(record.state)) return
+    if (!record || !RECONCILED.has(record.state)) return
+    if (!record.startFacts) {
+      if (!record.startPending) return
+      const startFacts = runFacts(facts, Date.now())
+      this.update(record, { startFacts, startPending: undefined })
+      this.event(id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts }, startFacts.at)
+      return
+    }
     const verdict = reconcile(record.startFacts, facts)
     if (verdict.stop) await this.halt(record, verdict, facts)
   }
@@ -316,9 +332,17 @@ export class SourceFixService {
     const at = Date.now()
     const startFacts = facts ? runFacts(facts, at) : undefined
     const ref = current.interrupted ? continueRefFor(id, current.stop.at) : current.continueRef
-    this.update(current, { state: 'working', message: null, revision: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
+    this.update(current, { state: 'working', message: null, revision: null, stop: undefined, interrupted: undefined, startFacts, startPending: startFacts ? undefined : true, continueRef: ref })
     this.event(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
     void this.tick()
+  }
+  // The analysis going on from its issue's change: a task it already opened starts from the same
+  // facts, rather than stopping for that change once it works.
+  analysisContinued(id: string, startFacts: SourceRunFacts | undefined): void {
+    const record = this.store.get(id)
+    if (this.closed || !record || TERMINAL.has(record.state)) return
+    this.update(record, { startFacts, startPending: startFacts ? undefined : true })
+    if (startFacts) this.event(id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts }, startFacts.at)
   }
   // The history beside the record: failing to write it never holds up what it records.
   private event(id: string, kind: string, detail: Record<string, unknown>, at?: number): void {

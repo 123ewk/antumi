@@ -7,7 +7,7 @@ import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
 import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
-import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks } from './source-run-reconcile'
+import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type InvestigationSnapshot = {
@@ -44,6 +44,8 @@ type Deps = {
   // Starts the agent again where core's stop ended its process.
   resume?(id: string): Promise<void>
   continueFix?(id: string): Promise<void>
+  // The analysis went on from these facts: a task it opened starts from them too.
+  analysisContinued?(id: string, startFacts: SourceRunFacts | undefined): void
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
 const QUEUED = new Set(['queued', 'retry-wait'])
@@ -560,12 +562,14 @@ export class SourceInvestigationService {
     if (run.status === 'running') void this.check(run.id).catch((error: unknown) => console.error('[antumi-core] checking an investigation\'s issue failed:', error))
   }
   // The facts the run works from, read once it runs, then whether the issue is still what it was.
+  // Not while the source is bound to another account or scope: whose the issue is reads differently there.
   private async check(id: string): Promise<void> {
     const run = this.store.run(id)
-    const facts = run && await this.deps.checks?.due(`analysis:${id}`, run)
+    if (!run || !this.sameSource(run)) return
+    const facts = await this.deps.checks?.due(`analysis:${id}`, run)
     if (!facts || this.stopped) return
     const current = this.store.run(id)
-    if (current?.status !== 'running') return
+    if (current?.status !== 'running' || !this.sameSource(current)) return
     if (!current.startFacts) {
       const startFacts = runFacts(facts, this.now())
       this.update(current, { startFacts })
@@ -581,6 +585,10 @@ export class SourceInvestigationService {
       stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at }, interrupted })
     this.event(id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'analysis', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
     if (interrupted) await this.stopTurn(id)
+  }
+  private sameSource(run: InvestigationRun): boolean {
+    const snapshot = this.deps.snapshot(run.provider, run.instance)
+    return !!snapshot && snapshot.binding === run.binding && snapshot.scope === run.scope
   }
   // A stopped analysis whose turn runs all the same (core went down before stopping it, or something
   // started one since) is stopped again, and told to go on once the user does.
@@ -642,6 +650,7 @@ export class SourceInvestigationService {
     const ref = current.interrupted ? continueRefFor(run.id, current.stop.at) : current.continueRef
     const next = this.update(current, { status: 'running', reason: null, message: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
     this.event(run.id, SOURCE_RUN_EVENT.userContinued, { stage: 'analysis', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    this.deps.analysisContinued?.(run.id, startFacts)
     if (ref && ref !== run.continueRef) await this.sendContinue(next)
     else void this.tick()
   }

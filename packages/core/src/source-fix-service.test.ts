@@ -463,6 +463,72 @@ it('stays stopped, with a reason to try again, where the agent cannot be started
   await service.proceed(id)
   expect(store.get(id)?.state).toBe('working')
 })
+
+it('stops at the push for a reassignment the check outran, and delivers once the user goes on', async () => {
+  const task = await open()
+  turn = 'idle'
+  duringCheck = () => { facts = { ...facts!, assignees: [{ id: 'qa', name: 'QA' }] } }
+  await service.tick()
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项已改派给 QA', interrupted: false, stop: { cause: 'reassigned', assignee: 'QA' } })
+  expect(stoppedTurns).toEqual([])
+  expect(delivered).toBe(0)
+  duringCheck = null
+  await service.proceed(id)
+  await service.tick()
+  // Its turn was not cut short: nothing to tell it, the delivery checked and made again.
+  expect(sent).toEqual([])
+  expect(sequence).toEqual(['check', 'check', 'pr', 'review'])
+  expect(tasks.get(task.id)?.status).toBe('review')
+})
+
+it('delivers after the user went on from a closed issue', async () => {
+  const task = await changed({ status: 'Closed', statusCategory: 'done' })
+  await service.proceed(id)
+  await service.tick()
+  turn = 'idle'; report = { ...report!, updatedAt: report!.updatedAt + 1 }
+  await service.tick()
+  expect(store.get(id)?.state).toBe('ready')
+  expect(tasks.get(task.id)?.status).toBe('review')
+})
+
+it('opens the task of an analysis the user went on with from a closed issue, from the facts they saw', async () => {
+  facts = { ...facts!, statusCategory: 'done' }
+  const confirmed = { statusCategory: 'done' as const, ownership: 'sole' as const, assigneeIds: ['me'], at: 1 }
+  await service.create({ ...run(), startFacts: confirmed }, proposal)
+  expect(store.get(id)?.startFacts).toMatchObject({ statusCategory: 'done' })
+  await expect(make().create({ ...run('10000000-0000-4000-8000-000000000002') }, proposal)).rejects.toMatchObject({ reason: 'source-done' })
+})
+
+it('takes the analysis\'s start where the issue has left it since, so the task stops for that change too', async () => {
+  facts = { ...facts!, assignees: [{ id: 'qa', name: 'QA' }] }
+  const analysis = { statusCategory: 'todo' as const, ownership: 'sole' as const, assigneeIds: ['me'], at: 1 }
+  await service.create({ ...run(), startFacts: analysis }, proposal)
+  expect(store.get(id)?.startFacts).toEqual(analysis)
+  // The analysis going on from the reassignment brings the task along.
+  const now = runFacts(facts!, 2)
+  service.analysisContinued(id, now)
+  expect(store.get(id)?.startFacts).toEqual(now)
+  expect(events.list(id).at(-1)).toMatchObject({ kind: 'start-facts', detail: { stage: 'execution', ownership: 'other' } })
+})
+
+it('takes the next read as the start when going on could not read the issue', async () => {
+  await changed({ statusCategory: 'done' })
+  unreadable = true
+  await service.proceed(id)
+  expect(store.get(id)).toMatchObject({ state: 'working', startPending: true })
+  expect(store.get(id)?.startFacts).toBeUndefined()
+  await service.tick()
+  unreadable = false
+  clock += RECONCILE_INTERVAL_MS
+  await service.tick(); await settle()
+  expect(store.get(id)).toMatchObject({ state: 'working', startFacts: { statusCategory: 'done' } })
+  expect(store.get(id)?.startPending).toBeUndefined()
+  facts = { ...facts!, assignees: [{ id: 'qa', name: 'QA' }] }
+  clock += RECONCILE_INTERVAL_MS
+  await service.tick(); await settle()
+  expect(store.get(id)?.stop).toMatchObject({ cause: 'reassigned' })
+})
+
 it('stops again a stopped task whose turn runs all the same, and tells it to go on later', async () => {
   const task = await open()
   await service.tick()

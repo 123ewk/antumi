@@ -62,6 +62,7 @@
 - 停下先存记录再结束回合；执行服务里，停下之后任何早先开始的步骤写记录都会被拒（`update` 的守卫），检查和推送因此在半路停住。
 - 新增两个 RPC：`sources.autoInvestigation { id }` 取一条运行给来源区块显示，`sources.continueAutoInvestigation { id }` 继续，按停在哪个阶段分给 `SourceInvestigationService.proceed` 或 `SourceFixService.proceed`。
 - 续跑指令的引用是 `source-continue:<记录ID>:<停下时间>`，存在记录的 `continueRef` 上；只有被打断了回合（`interrupted`）的才发。分析服务在指令送达前不把空闲当作分析完成，重启后补发；执行服务在 `advance` 里补发。
+- core 自己停回合用 `turn-stop.ts` 的 `stopTurn`，和用户停止 Agent 共用（连同委派出去的子 Agent 调用和团队运行）；`main.ts` 的 `stopSourceRunTurn` 在它之外等回合结束（`conversations.settled`）、取消之前排好的用量上限续跑，不记接手。两个服务把进行中的停止留在内存里，`proceed` 先等它；进程已退出就经依赖 `resume` 恢复会话（分析 `conversations.continue`，执行 `TaskService.resumeChat`）。停着时 `sourceRunHalted`（两个服务的 `halted`）挡住委派结果投递和新的用量上限续跑。续跑指令经 `sendSourceRunMessage` 发，回执用 `sourceRunSent` 判断（`submitted`、`uncertain`、`queued` 算已发）。
 - 事件的 `kind` 取值在 `SOURCE_RUN_EVENT`（`source-run-events.ts`）：`start-facts`、`reconcile-stopped`、`user-continued`；`detail` 是 JSON，带 `stage: 'analysis' | 'execution'`。
 - 通知由桌面端发：收到停下的运行时发一条系统通知，同一次停下只发一次。手机推送没有做。
 
