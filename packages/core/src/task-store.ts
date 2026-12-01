@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { Rejection } from './rejection'
 import { SourceSnapshot, Task, TaskAttempt, TaskChannelSource, TaskImage, TaskLaunchOptions, TaskPlan, TaskSource, TaskStart, type TaskStatus } from '@antumi/protocol'
 
 const TASK_AUTO_RUN_MIGRATION = 'ALTER TABLE tasks ADD COLUMN auto_run INTEGER NOT NULL DEFAULT 0;'
@@ -558,13 +559,21 @@ export const MIGRATIONS = [
      profile_id TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (profile_id, text)
    );`,
   `ALTER TABLE conversation_stages ADD COLUMN workspace_path TEXT;`,
-  `ALTER TABLE conversation_stages ADD COLUMN rewound_at INTEGER;`
+  `ALTER TABLE conversation_stages ADD COLUMN rewound_at INTEGER;`,
+  `ALTER TABLE tasks ADD COLUMN source_investigation_conversation_id TEXT;
+   ALTER TABLE tasks ADD COLUMN source_initial_pending INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE tasks ADD COLUMN source_initial_setup TEXT;
+   CREATE UNIQUE INDEX tasks_source_investigation ON tasks(source_investigation_conversation_id);`,
+  `ALTER TABLE tasks ADD COLUMN source_investigation_only INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE tasks ADD COLUMN source_repair_draft_id TEXT;`
 ]
 
 
 const SELECT = `SELECT id, title, slug, details, status, agent, squad_id AS squadId,
   derived_from AS derivedFrom, abandon_reason AS abandonReason, source, source_snapshot AS sourceSnapshot, channel_source AS channelSource, images,
   awaiting_input AS awaitingInput, auto_run AS autoRun, plan, launch, attempts,
+  source_investigation_conversation_id AS sourceInvestigationConversationId,
+  source_investigation_only AS sourceInvestigationOnly,
   (SELECT id FROM conversations WHERE task_id = tasks.id ORDER BY created_at DESC LIMIT 1) AS conversationId,
   created_at AS createdAt, updated_at AS updatedAt FROM tasks`
 
@@ -578,6 +587,7 @@ const TaskRow = Task.omit({
   images: true,
   awaitingInput: true,
   autoRun: true,
+  sourceInvestigationOnly: true,
   plan: true,
   launch: true,
   attempts: true
@@ -588,6 +598,7 @@ const TaskRow = Task.omit({
   images: z.string().nullable(),
   awaitingInput: z.number(),
   autoRun: z.number(),
+  sourceInvestigationOnly: z.number(),
   plan: z.string().nullable(),
   launch: z.string().nullable(),
   attempts: z.string().nullable()
@@ -685,7 +696,7 @@ function groupBy<T extends { taskId: string }>(rows: T[]): Map<string, T[]> {
 // Another store writes its part in the task's transaction, using the same connection: the two
 // are saved together or not at all.
 export type TaskWriteLink = { write(db: DatabaseSync): void }
-export type TaskCreationLink = TaskWriteLink & { id: string }
+export type TaskCreationLink = TaskWriteLink & { id: string; investigationId?: string; investigationOnly?: boolean }
 
 // Several stores' parts of one transaction as one, or null when none has anything to write.
 export function joinLinks(...links: readonly (TaskWriteLink | null)[]): TaskWriteLink | null {
@@ -726,11 +737,12 @@ export class TaskStore {
     })
   }
 
-  private transaction(write: () => void): void {
+  private transaction<T>(write: () => T): T {
     this.db.exec('BEGIN')
     try {
-      write()
+      const result = write()
       this.db.exec('COMMIT')
+      return result
     } catch (error) {
       this.db.exec('ROLLBACK')
       throw error
@@ -772,6 +784,7 @@ export class TaskStore {
       images: parseColumn(TaskImages, row.images, `images of task ${row.id}`) ?? [],
       awaitingInput: row.awaitingInput !== 0,
       autoRun: row.autoRun !== 0,
+      sourceInvestigationOnly: row.sourceInvestigationOnly !== 0,
       plan: parseColumn(TaskPlan, row.plan, `plan of task ${row.id}`),
       launch: parseColumn(TaskLaunchOptions, row.launch, `launch of task ${row.id}`) ?? {},
       attempts: parseColumn(TaskAttempts, row.attempts, `attempts of task ${row.id}`) ?? [],
@@ -849,8 +862,62 @@ export class TaskStore {
       }
       for (const dependency of initial.dependsOn ?? []) this.db.prepare('INSERT INTO task_dependencies(task_id,depends_on) VALUES (?,?)').run(id, dependency)
       link?.write(this.db)
+      if (link?.investigationId) {
+        const origin = this.db.prepare(`SELECT id FROM conversations WHERE id=? AND auto_investigation_id=? AND task_id IS NULL AND archived_at IS NULL`)
+          .get(link.investigationId, link.investigationId)
+        const claimed = this.db.prepare('SELECT id FROM tasks WHERE source_investigation_conversation_id=?').get(link.investigationId)
+        if (!origin || claimed) throw new Rejection('source-chat-taken', '原排查会话不可用或已关联其他任务')
+        this.db.prepare('UPDATE tasks SET source_investigation_conversation_id=?, source_initial_pending=1, source_investigation_only=? WHERE id=?').run(link.investigationId, Number(!!link.investigationOnly), id)
+      }
     })
     return this.require(id)
+  }
+
+  taskForInvestigation(id: string): Task | null {
+    return this.many(`${SELECT} WHERE source_investigation_conversation_id=?`, id)[0] ?? null
+  }
+
+  sourceRepairDraftId(id: string): string | null {
+    const row = this.db.prepare('SELECT source_repair_draft_id AS draft FROM tasks WHERE id=?').get(id)
+    return typeof row?.draft === 'string' ? row.draft : null
+  }
+
+  configureInvestigation(id: string, fields: TaskPatch, link: TaskCreationLink): Task {
+    return this.update(id, { ...fields, status: 'pending' }, { write: (db) => {
+      const changed = db.prepare('UPDATE tasks SET source_investigation_only=0, source_repair_draft_id=? WHERE id=? AND source_investigation_only=1 AND source_investigation_conversation_id=?')
+        .run(link.id, id, link.investigationId ?? null)
+      if (!changed.changes) throw new Rejection('source-draft-changed', '修复任务已开始或方案已变更')
+      link.write(db)
+    } })
+  }
+
+  sourceInitialPending(id: string): boolean {
+    return this.db.prepare('SELECT id FROM tasks WHERE id=? AND source_initial_pending=1').get(id) !== undefined
+  }
+
+  settleSourceInitial(id: string): void {
+    this.db.prepare('UPDATE tasks SET source_initial_pending=0 WHERE id=? AND source_initial_pending=1').run(id)
+  }
+
+  sourceInitialSetup(id: string): 'running' | 'done' | null {
+    const value = this.db.prepare('SELECT source_initial_setup FROM tasks WHERE id=?').get(id)?.source_initial_setup
+    return value === 'running' || value === 'done' ? value : null
+  }
+
+  setSourceInitialSetup(id: string, state: 'running' | 'done'): void {
+    this.db.prepare('UPDATE tasks SET source_initial_setup=? WHERE id=?').run(state, id)
+  }
+
+  adoptInvestigation(taskId: string, conversationId: string, link: TaskWriteLink | null): void {
+    this.transaction(() => {
+      const changed = this.db.prepare(`UPDATE conversations SET task_id=?
+        WHERE id=? AND task_id IS NULL AND session_id IS NULL AND archived_at IS NULL
+        AND EXISTS(SELECT 1 FROM tasks WHERE id=? AND source_investigation_conversation_id=?)
+        AND NOT EXISTS(SELECT 1 FROM conversations WHERE task_id=?)`)
+        .run(taskId, conversationId, taskId, conversationId, taskId)
+      if (!changed.changes) throw new Rejection('source-chat-taken', '原排查会话无法移交')
+      link?.write(this.db)
+    })
   }
 
   update(id: string, patch: TaskPatch, link?: TaskWriteLink): Task {
@@ -922,8 +989,17 @@ export class TaskStore {
     return this.require(id)
   }
 
-  delete(id: string): boolean {
-    return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0
+  delete(id: string, link?: TaskWriteLink | null): boolean {
+    return this.transaction(() => {
+      const active = this.db.prepare(`SELECT id FROM conversations WHERE task_id=? AND session_id IS NOT NULL
+        AND id=(SELECT source_investigation_conversation_id FROM tasks WHERE id=?)`).get(id, id)
+      if (active) throw new Rejection('conversation-running', '请先停止关联会话')
+      this.db.prepare(`UPDATE conversations SET task_id=NULL, archived_at=?, updated_at=?
+        WHERE task_id=? AND id=(SELECT source_investigation_conversation_id FROM tasks WHERE id=?)`)
+        .run(this.now(), this.now(), id, id)
+      link?.write(this.db)
+      return this.db.prepare('DELETE FROM tasks WHERE id = ?').run(id).changes > 0
+    })
   }
 
   close(): void {

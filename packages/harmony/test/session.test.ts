@@ -517,6 +517,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(startMode(dependent, phone.tasks)).toBe('plan')
     expect(startBlocker({ ...dependent, conversationId: ID }, phone.tasks)).toBe('planning')
     expect(startBlocker({ ...first, repos: [] }, phone.tasks)).toBe('missing-repo')
+    expect(startBlocker({ ...first, sourceInvestigationOnly: true }, phone.tasks)).toBe('missing-repo')
     expect(canMarkDone(phone.tasks.get('task-2')!)).toBe(true)
     expect(canCancel({ ...first, status: 'done' })).toBe(false)
     expect(await phone.startTask('task-1', 'acceptEdits')).toMatchObject({ status: 'running', conversationId: ID })

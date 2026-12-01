@@ -28,10 +28,10 @@ describe('automaticInstructions', () => {
   it('explains automatic creation and the draft available after takeover', () => {
     const allowed = automaticInstructions('', true)
     expect(allowed).toContain('source_task_create')
-    expect(allowed).toContain('PR 类事项不能新建任务')
+    expect(allowed).toContain('PR 类事项只做审查')
     const refused = automaticInstructions('', false)
-    expect(refused).toContain('不允许自动新建任务')
-    expect(refused).toContain('source_task_create 提交关联任务草稿')
+    expect(refused).toContain('在结论下点「开始修复」')
+    expect(refused).toContain('source_task_create 提交修复方案')
     for (const text of [allowed, refused]) expect(text).toContain('source_report')
   })
 })

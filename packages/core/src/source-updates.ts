@@ -314,13 +314,29 @@ export class SourceUpdates {
     }
     await Promise.all(Array.from({ length: 4 }, worker))
   }
-  prepareInitial(target: SourceUpdateTarget, conversationId: string, text: string, includedIds: readonly string[]): SourceDelivery | null {
+  sending(target: SourceUpdateTarget): boolean { return this.sends.has(key(target)) }
+
+  pendingComments(target: SourceUpdateTarget, ref: string): StoredComment[] {
+    const { comments, deliveries } = this.records(this.owner(target))
+    const prepared = deliveries.find((delivery) => delivery.ref === ref)
+    if (prepared) return comments.filter((comment) => prepared.commentIds.includes(comment.id))
+    const reserved = new Set(deliveries.filter((delivery) => !['cancelled', 'failed'].includes(delivery.state)).flatMap((delivery) => delivery.commentIds))
+    return comments.filter((comment) => !reserved.has(comment.id))
+  }
+
+  prepareInitial(target: SourceUpdateTarget, conversationId: string, text: string, includedIds: readonly string[], ref?: string): SourceDelivery | null {
     const owner = this.owner(target)
-    const { comments, reserved } = this.records(owner)
+    const { comments, reserved, deliveries } = this.records(owner)
+    const existing = ref ? deliveries.find((delivery) => delivery.ref === ref) : undefined
+    if (existing) {
+      const updated = { ...existing, text }
+      this.store.saveDelivery(updated)
+      return updated
+    }
     const selected = comments.filter((comment) => includedIds.includes(comment.id) && !reserved.has(comment.id))
     if (!selected.length) return null
     const id = randomUUID()
-    const delivery: SourceDelivery = { id, requestId: randomUUID(), target, conversationId, generation: owner.generation ?? '', ref: `source-comments:${id}`,
+    const delivery: SourceDelivery = { id, requestId: randomUUID(), target, conversationId, generation: owner.generation ?? '', ref: ref ?? `source-comments:${id}`,
       text, commentIds: selected.map((comment) => comment.id), state: 'prepared', error: null, createdAt: this.now() }
     this.store.saveDelivery(delivery)
     this.emit()

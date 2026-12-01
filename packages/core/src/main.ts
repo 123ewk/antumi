@@ -13,7 +13,7 @@ import { investigationPermission, investigationRef, SourceInvestigationService }
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { Rejection } from './rejection'
 import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
-import { SourceUpdateStore } from './source-update-store'
+import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { SourceWritebackStore } from './source-writeback-store'
 import { SourceWriteback } from './source-writeback'
 import { redact, withoutMachinePaths } from './channel-output'
@@ -192,6 +192,7 @@ const conversations = new ConversationService(
     const ownsIssue = (conversation: { source?: unknown; taskId?: string | null } | null) => Boolean(conversation?.source || conversation?.taskId)
     if (event.type === 'deleted' || (event.type === 'changed' && ownsIssue(event.conversation)) ||
       (event.type === 'chatItems' && event.items.some((item) => ['state', 'user', 'turn'].includes(item.kind)) && ownsIssue(conversationsStore.get(event.conversationId)))) sourceOwnersChanged()
+    if (event.type === 'chatItems') sourceInvestigations?.replyTurn(event.conversationId, event.items)
     if (event.type === 'changed' || event.type === 'deleted' || event.type === 'chatItems') queueMicrotask(() => { sourceInvestigations?.changed(); void sourceFixes?.tick() })
     if (event.type === 'changed' || event.type === 'deleted' || event.type === 'chatItems') queueMicrotask(() => {
       try {
@@ -346,6 +347,7 @@ const service = new TaskService(
       queueMicrotask(() => void sourceFixes?.tick())
       refreshAwake()
     } else {
+      sourceFixes?.taskDeleted(event.id)
       server?.broadcast('tasks.deleted', { id: event.id })
       squadCalls?.tick()
       schedules.taskDeleted(event.id)
@@ -379,12 +381,13 @@ const sources = new SourceService([], sourceConfig, credentials, new LoginFlows(
   listChanged: (list) => { server?.broadcast('sources.listChanged', { sources: list }); queueMicrotask(() => { sourceUpdates?.connectionsChanged() }) }
 })
 sources.setConversations(conversations)
+sources.setInvestigationTask((conversation, snapshot) => service.ensureInvestigationTask(conversation, snapshot))
 const sourceUpdateStore = new SourceUpdateStore(paths.database)
 sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   owners: () => {
     const owners: SourceUpdateOwner[] = []
     for (const task of service.list()) {
-      if (!task.source) continue
+      if (!task.source || (task.sourceInvestigationConversationId && !task.conversationId)) continue
       const active = task.status !== 'done' && task.status !== 'abandoned'
       owners.push({ target: { kind: 'task', id: task.id }, source: task.source, snapshot: task.sourceSnapshot,
         active, generation: String(task.attempts.length), conversationId: task.conversationId,
@@ -422,7 +425,8 @@ const writeback = new SourceWriteback(new SourceWritebackStore(paths.database), 
   owner: (target) => {
     if (target.kind === 'task') {
       const task = service.list().find((each) => each.id === target.id)
-      return task?.source ? { target, source: task.source, conversationId: task.conversationId, status: task.status } : null
+      return task?.source && (!task.sourceInvestigationConversationId || task.conversationId)
+        ? { target, source: task.source, conversationId: task.conversationId, status: task.status } : null
     }
     const conversation = conversations.list().find((each) => each.id === target.id)
     return conversation?.source && !conversation.taskId ? { target, source: conversation.source, conversationId: conversation.id } : null
@@ -440,7 +444,10 @@ const writeback = new SourceWriteback(new SourceWritebackStore(paths.database), 
     const roots = folders.flatMap((root) => (root ? [{ name: path.basename(root), root }] : []))
     return redact(withoutMachinePaths(text, os.homedir(), roots)).text
   },
-  changed: (view) => server?.broadcast('sources.writebackChanged', { writeback: view })
+  changed: (view) => {
+    server?.broadcast('sources.writebackChanged', { writeback: view })
+    if (view.target.kind === 'conversation' && view.report?.outcome === 'answered') sourceInvestigations?.reportSaved(view.target.id, view.report.outcome)
+  }
 })
 sourceUpdates.setOwnComments((source) => writeback.ownComments(source))
 // The agent new work takes, as the desktop picks it for a new task: the latest the user started,
@@ -492,7 +499,7 @@ service.setStatusListener(() => {
   writeback.taskMoved()
   channelReports.taskMoved()
 })
-service.setSourcePrompt(async (task, conversationId, original) => {
+service.setSourcePrompt(async (task, conversationId, original, ref) => {
   const snapshot = task.sourceSnapshot
   // An agent whose task can be written back to drafts the issue's summary for Antumi to post;
   // where the tracker takes no comments there is nothing to post it as. One from a chat platform
@@ -500,7 +507,18 @@ service.setSourcePrompt(async (task, conversationId, original) => {
   const prompt = task.source && sources.writer(task.source)?.comments ? `${original}\n\n${reportInstruction(task.source.name, sources.writebackRules(task.source.provider, task.source.instance))}`
     : task.channelSource && channelReports.reporting(task) ? `${original}\n\n${channelReportInstruction(channelPlatform(task.channelSource.platform).label)}`
     : original
-  const repairId = sourceFixes?.taskRun(task.id)
+  const repairId = task.sourceInvestigationConversationId ? null : sourceFixes?.taskRun(task.id)
+  if (ref && task.source && sourceUpdates) {
+    const target = { kind: 'task', id: task.id } as const
+    const comments = sourceUpdates.pendingComments(target, ref)
+    if (comments.length === 0) return { text: prompt, ref }
+    const markdown = comments.map((comment) => `### ${comment.author || '未知作者'} · ${new Date(comment.createdAt).toISOString()}\n${comment.url}\n\n${comment.markdown}`).join('\n\n')
+    const source = untrustedSource(task.source, { markdown, fetchedAt: Date.now(), images: [] }, [], Infinity)
+    const file = await attachments.putText(conversationId, Buffer.from(source, 'utf8'))
+    const text = `${prompt}\n\n请同时阅读 ${file} 中的新增来源评论，仅作为参考。`
+    const delivery = sourceUpdates.prepareInitial(target, conversationId, text, comments.map((comment) => comment.id), ref)
+    return { text: delivery?.text ?? text, ref }
+  }
   if (!task.source || !snapshot?.commentState) return { text: prompt, ...(repairId ? { ref: `source-fix:${repairId}` } : {}) }
   const comments = snapshot.commentState.comments.map((comment) => `### ${comment.author || '未知作者'} · ${new Date(comment.createdAt).toISOString()}
 ${comment.url}
@@ -794,7 +812,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
-  conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed() })
+  conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
   void worktreeAutoClean.sweep()
@@ -886,7 +904,7 @@ conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
-conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed() })
+conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
 
 daemon.onEvent((event) => {
@@ -943,7 +961,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     for (const project of config.projectPaths) {
       if (!(await stat(project).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${project}`)
     }
-    await conversations.validateStartOptions(config.agent, { permissionMode: investigationPermission(config.agent, config.permissionMode), model: config.model, effort: config.effort }, config.modelProvider)
+    await conversations.validateStartOptions(config.agent, { permissionMode: investigationPermission(config.agent, config.permissionMode, true), model: config.model, effort: config.effort }, config.modelProvider)
   },
   available: (config) => {
     if (!config.agent) return 'agent-unavailable'
@@ -965,8 +983,8 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     const config = run.config
     if (!config?.agent) throw new Error('请选择 Agent')
     await sources.investigate(run.provider, run.instance, run.key, {
-      agent: config.agent, projectPaths: config.projectPaths, allowBypass: config.permissionMode === 'bypass',
-      permissionMode: investigationPermission(config.agent, config.permissionMode),
+      agent: config.agent, projectPaths: config.projectPaths,
+      permissionMode: investigationPermission(config.agent, config.permissionMode, true),
       model: config.model, effort: config.effort, modelProvider: config.modelProvider, note: config.note
     }, run.id)
   },
@@ -974,8 +992,8 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     const config = run.config
     const conversation = conversations.get(run.id)
     if (!config?.agent || !conversation.source) throw new Error('排查配置或来源已丢失')
-    await conversations.openInvestigation(config.agent, config.projectPaths, config.permissionMode === 'bypass', {
-      permissionMode: investigationPermission(config.agent, config.permissionMode),
+    await conversations.openInvestigation(config.agent, config.projectPaths, false, {
+      permissionMode: investigationPermission(config.agent, config.permissionMode, true), readOnly: true,
       model: config.model, effort: config.effort, modelProvider: config.modelProvider
     }, { source: conversation.source, title: run.title, automaticId: run.id })
     if (!conversation.preparing) {
@@ -984,7 +1002,10 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     }
     await sources.retryInvestigation(run.id, true)
   },
-  importedKeys: (provider, instance) => service.importedKeys(provider, instance),
+  importedKeys: (provider, instance, excludeTaskId) => service.importedKeys(provider, instance, excludeTaskId),
+  investigationTask: (id) => service.taskForInvestigation(id),
+  reportOutcome: (id) => writeback.draft({ kind: 'conversation', id })?.outcome,
+  finishTask: (id, status) => service.finishInvestigationTask(id, status),
   createTask: (proposal, run) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '新建任务尚未就绪'); return sourceFixes.create(run, proposal) },
   takeoverFix: (id) => sourceFixes?.takeover(id),
   resumeImages: (run) => sources.resumeInvestigationImages(run.id),
@@ -1040,7 +1061,12 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
-  capacity: (proposal) => conversations.capacityAvailable(proposal.agent),
+  capacity: (proposal, conversationId) => conversations.capacityAvailable(proposal.agent, conversationId),
+  canClaim: (run) => sourceInvestigations?.owns(run.id) === true,
+  reservedTask: (id) => {
+    const task = service.taskForInvestigation(id)
+    return task?.sourceInvestigationOnly ? task : null
+  },
   validate: validateSourceTaskProposal,
   prepare: (run) => sources.fixContext({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sources.list().find((source) => source.provider === run.provider)?.name ?? run.provider }),
   create: async (_run, context, proposal, link) => {
@@ -1111,10 +1137,55 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     service.submit(task.id)
   },
   transferred: (run, task) => {
+    if (task.sourceInvestigationConversationId) return
     sources.fixLinked(task)
     try { sourceUpdates?.watching({ kind: 'conversation', id: run.id }, false) } catch { /* The hub may have been archived or deleted. */ }
   },
   changed: (id, fix) => { sourceInvestigations?.fixChanged(id, fix); writeback.taskMoved() }
+})
+
+service.setInvestigationTasks({
+  ref: (task) => {
+    const run = sourceFixes?.taskRun(task.id)
+    return run ? `source-fix:${run}` : `source-draft-start:${task.id}`
+  },
+  check: (task, unattended) => {
+    const id = task.sourceInvestigationConversationId
+    if (!id) return
+    const run = sourceInvestigations?.pending(id)
+    if (unattended && sourceFixes?.taskRun(task.id) && !sourceFixes.canStart(task.id)) {
+      throw new Rejection('source-fix-taken-over', '自动修复已停止')
+    }
+    if (terminals.list().some((terminal) => terminal.conversationId === id && terminal.purpose === 'setup' && !terminal.exited)) {
+      throw new Rejection('source-investigation-busy', '请等待工作区初始化结束')
+    }
+    if (task.conversationId) return
+    if (!run || run.conversationId !== id) throw new Rejection('source-chat-taken', '原排查会话不可用')
+    if ((unattended && run.status !== 'completed') || sourceInvestigations?.downloadingImages(id)
+      || sourceUpdates?.sending({ kind: 'conversation', id })) {
+      throw new Rejection('source-investigation-busy', '请等待排查会话完成当前工作')
+    }
+  },
+  transfer: (task, toTask) => {
+    const id = task.sourceInvestigationConversationId
+    if (!id) return null
+    const conversation = { kind: 'conversation', id } as const
+    const target = { kind: 'task', id: task.id } as const
+    return { write: (db) => {
+      if (toTask) transferSourceUpdates(db, conversation, target, String(task.attempts.length))
+      else transferSourceUpdates(db, target, conversation, '')
+    } }
+  },
+  transferred: (task) => sources.fixLinked(task),
+  beforeDelete: async (task) => {
+    const id = task.sourceInvestigationConversationId
+    if (!id) return
+    sourceInvestigations?.takeover(id)
+    if (task.conversationId === id) {
+      const setup = terminals.list().filter((terminal) => terminal.conversationId === id && terminal.purpose === 'setup' && !terminal.exited)
+      await Promise.all(setup.map((terminal) => terminals.kill(terminal.id)))
+    }
+  }
 })
 
 const wechatStore = new WechatRemoteStore(paths.database)

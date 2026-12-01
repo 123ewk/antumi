@@ -95,9 +95,11 @@ describe('TaskService', () => {
       for (const key of ['D-1', 'D-2']) {
         const source = { provider: 'demo', instance: 'default', key, name: 'Demo', url: `https://demo.test/${key}` }
         const record = fixes.save({ id: randomUUID(), taskId: null, state: 'queued', urls: [], message: null, attempts: 0, revision: null })
+        // A repair created before conversations were reused follows the old start path.
+        const link = fixes.taskLink(record, source)
         const task = await service.createLinkedTask({ title: `Repair ${key}`, details: 'Repair the defect and commit.', agent: 'claude', squadId: null,
           source, sourceSnapshot: { markdown: 'External issue data', images: [], fetchedAt: 1 },
-          repos: [{ path: repo, branch: null, worktreePath: null, startRef: null, start: null }] }, fixes.taskLink(record, source))
+          repos: [{ path: repo, branch: null, worktreePath: null, startRef: null, start: null }] }, { id: link.id, write: link.write })
         expect(fixes.get(record.id)?.taskId).toBe(task.id)
         const running = await service.start(task.id, true, 'bypass')
         expect(running.source).toEqual(source)
@@ -282,6 +284,63 @@ describe('TaskService', () => {
     const messages = conversations.messages(started.conversationId!).filter((message) => message.role === 'user')
     expect(messages.at(-1)?.text).toContain('SOURCE_CONTEXT_INCLUDED')
     expect(conversations.sourceDeliveryReceipt(started.conversationId!, ref, 'prepared')).toEqual({ state: 'submitted' })
+  })
+
+  it('starts a repair in the original timeline and archives that timeline on deletion', async () => {
+    const repo = initRepo('investigation-repair')
+    const reference = initRepo('investigation-reference')
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', key: 'D-3', name: 'Demo', url: 'https://demo.test/D-3' }
+    const investigation = await conversations.openInvestigation('claude', [], false, { readOnly: true, permissionMode: 'ask' }, { source, title: 'Find the cause', automaticId: id })
+    expect(investigation.id).toBe(id)
+    service.ensureInvestigationTask(investigation)
+    service.ensureInvestigationTask(investigation)
+    const reserved = service.taskForInvestigation(id)!
+    expect(reserved).toMatchObject({ status: 'pending', sourceInvestigationOnly: true, repos: [], sourceInvestigationConversationId: id })
+    await expect(service.start(reserved.id)).rejects.toMatchObject({ reason: 'missing-repo' })
+    expect(conversations.get(id)).toMatchObject({ workspaceReadOnly: true, sessionId: null })
+    await conversations.beginInvestigation(id, { title: 'Find the cause', brief: 'Bug details', readable: [] }, 'Investigate the broken redirect')
+    await settle()
+    const originalStage = conversations.stages(id)[0]!.id
+    const credentials = new CredentialStore(path.join(dir, 'credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(dir, 'model-providers.json'), credentials)
+    await providers.load()
+    conversations.setModelProviders(providers)
+    const { id: providerId } = await providers.save({
+      id: null, name: 'Repair gateway', preset: 'custom', agents: ['claude'], apiKey: 'sk-repair-key',
+      anthropic: { baseUrl: 'http://127.0.0.1:4000', auth: 'auth_token', env: {} }, openai: null,
+      models: [{ id: 'repair', label: null, contextWindow: null, maxOutput: null, efforts: [] }], defaultModel: 'repair', smallModel: 'repair'
+    })
+    service.setInvestigationTasks({ ref: () => 'source-fix:first', check() {}, transfer: () => null, beforeDelete() {} })
+    const task = await service.createLinkedTask({
+      title: 'Repair redirect', details: 'Keep the return URL.', agent: 'claude', squadId: null, source,
+      launch: { modelProvider: providerId, model: 'repair' },
+      repos: [
+        { path: repo, branch: null, worktreePath: null, startRef: null, start: null },
+        { path: reference, branch: null, worktreePath: null, startRef: null, start: null, reference: true }
+      ]
+    }, { id: randomUUID(), investigationId: id, write() {} })
+    expect(task).toMatchObject({ id: reserved.id, conversationId: null, sourceInvestigationConversationId: id })
+    expect(task.sourceInvestigationOnly).toBeFalsy()
+
+    const started = await service.start(task.id, true, 'bypass')
+    await settle()
+    expect(started).toMatchObject({ conversationId: id, launch: { modelProvider: providerId, model: 'repair' } })
+    expect(conversations.get(id).modelProvider).toBe(providerId)
+    expect(conversations.list(true).map((conversation) => conversation.id)).toEqual([id])
+    expect(conversations.stages(id).map((stage) => stage.id)).toEqual([originalStage, expect.any(String)])
+    expect(told(task.id)).toContain('Keep the return URL.')
+    expect(told(task.id)).toContain('移交文件')
+    expect(conversations.sourceDeliveryReceipt(id, 'source-fix:first', 'uncertain')).toEqual({ state: 'submitted' })
+    expect(daemon.spawns.at(-1)?.cwd).toBe(realpathSync(started.repos[0]!.worktreePath!))
+    expect(started.repos[1]).toMatchObject({ path: reference, reference: true, worktreePath: null })
+
+    await service.delete(task.id)
+    expect(conversations.get(id)).toMatchObject({ taskId: null, archivedAt: expect.any(Number), sessionId: null })
+    expect(conversations.stages(id)).toHaveLength(2)
+    expect(conversations.messages(id).some((message) => message.text.includes('Investigate the broken redirect'))).toBe(true)
+    expect(existsSync(started.repos[0]!.worktreePath!)).toBe(true)
   })
 
   async function handIn(taskId: string): Promise<Task> {

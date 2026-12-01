@@ -963,6 +963,35 @@ export class ConversationService {
     return started
   }
 
+  async prepareInvestigationHandoff(id: string, agent: AgentKind, bind: () => void): Promise<{ path: string; note: string }> {
+    const current = this.writable(id)
+    if (this.configurationChanges.has(id) || this.launching.has(id) || this.gitSending.has(id) || this.serialActions.has(id)
+      || this.preparingOf(current) || (current.sessionId && (!this.agentIdle(id) || this.awaitingMessage(id) || !this.turnSettled(id)))) {
+      throw new Rejection('source-investigation-busy', '请等待排查会话完成当前工作')
+    }
+    if (!current.sessionId && !current.taskId) {
+      const stage = this.store.stages(id).at(-1)
+      const state = stage && this.stageChatItems(id, stage.id).findLast((item) => item.kind === 'state')
+      if (state?.kind === 'state' && state.queue.length) {
+        throw new Rejection('source-investigation-busy', '请先处理原排查会话中未发送的消息')
+      }
+    }
+    this.configurationChanges.add(id)
+    try {
+      if (current.sessionId) await this.stop(id, true)
+      const directory = path.join(this.sessionsRoot, id, 'handoffs')
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      const file = path.join(directory, `${randomUUID()}.md`)
+      const messages = withoutUnanswered(this.store.messages(id), this.store.stages(id), null)
+      await writeFile(file, buildHandoff(current, messages, '', current.agent, agent), { mode: 0o600 })
+      bind()
+      this.publishTaskConversation(id)
+      return { path: file, note: handoffMessage(file, '以下任务要求适用于当前工作区。') }
+    } finally { this.configurationChanges.delete(id) }
+  }
+
+  publishTaskConversation(id: string): void { this.changed(this.get(id)) }
+
   planForTransfer(id: string, stageId: string, requestId: string): { markdown: string; agent: AgentKind } {
     const item = this.chatPage(id).items.find((entry) => entry.stageId === stageId && entry.kind === 'approval' && entry.requestId === requestId)
     const conversation = this.get(id)
@@ -1255,7 +1284,7 @@ export class ConversationService {
 
   // The issue's images, come after its agent started: the next message once the turn is over.
   async sendInvestigationImages(id: string, text: string, imageIds: readonly string[]): Promise<void> {
-    await this.send(id, text, imageIds, true, false, `investigation-images:${id}`)
+    if (!this.get(id).taskId) await this.send(id, text, imageIds, true, false, `investigation-images:${id}`)
   }
 
   // An issue's conversation that never got its agent: still fetching, stopped on a failure, or cut
@@ -2643,6 +2672,14 @@ export class ConversationService {
     return permission
   }
 
+  async interactiveRepairMode(agent: AgentKind): Promise<ChatPermissionMode> {
+    const backend = await adapterOf(agent).resolveBackend?.()
+    const offered = startModes(agent, undefined, backend)
+    const mode = offered.find((each) => each === 'ask') ?? offered.find((each) => each === 'acceptEdits')
+    if (!mode) throw new Rejection('chat-option-invalid', '当前 Agent 无法以确认权限启动修复，请调整任务方案')
+    return mode
+  }
+
   // The same for a conversation's chat: of the modes its stage offers, else as it would start.
   private async unattendedChatMode(conversation: Conversation, mode: UnattendedMode): Promise<ChatPermissionMode> {
     if (mode === 'bypass') return 'bypass'
@@ -3020,10 +3057,10 @@ export class ConversationService {
   }
 
   // Lets a task's agent go, as a task given up or closed no longer needs it.
-  async stopForTask(taskId: string): Promise<void> {
+  async stopForTask(taskId: string, requireExit = false): Promise<void> {
     const conversation = this.store.byTask(taskId)
     if (conversation) await this.callCleanup?.(conversation.id)
-    if (conversation?.sessionId) await this.stop(conversation.id)
+    if (conversation?.sessionId) await this.stop(conversation.id, requireExit)
   }
 
   private async remove(id: string): Promise<void> {

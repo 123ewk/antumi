@@ -18,6 +18,7 @@ import { SourceService } from './source-service'
 import { ProjectRegistry } from './project-registry'
 import { TaskService } from './task-service'
 import { TaskStore } from './task-store'
+import { ConversationStore } from './conversation-store'
 
 const issue = (key: string, overrides: Partial<SourceIssue> = {}): SourceIssue => ({
   key,
@@ -824,6 +825,9 @@ describe('SourceService', () => {
       await automatic!.tick()
       const { id } = await until(() => fixture.begun[index])
       const source = fixture.rows.get(id)!.source!
+      const chats = new ConversationStore(path.join(dir, 'antumi.db'))
+      chats.create('cursor', '/code/app', ['/code/app'], id, {}, null, null, null, null, { source, title: source.key, automaticId: id })
+      chats.close()
       automatic!.takeover(id)
       await automatic!.proposeTask(id, {
         title: 'Draft', details: 'Draft details', agent: 'claude',
@@ -876,7 +880,7 @@ describe('SourceService', () => {
     const record = automatic!.store.runs()[0]!
     expect(fixture.opened).toHaveLength(1)
     expect(fixture.begun[0]).toMatchObject({ id: record.id, ref: `auto-investigate:${record.id}` })
-    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n## 和 Antumi 的配合\n\n这个来源不允许自动新建任务/)
+    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n## 和 Antumi 的配合\n\n这个来源由用户在会话里确认修复/)
     expect(service.inbox('demo', 'default').items.find((item) => item.key === 'D-4')).toMatchObject({ conversationId: record.id, autoInvestigation: { id: record.id } })
     expect(service.list()[0]?.instances[0]?.autoInvestigation?.config.enabled).toBe(true)
     clock += 15 * 60_000
@@ -914,7 +918,7 @@ describe('SourceService', () => {
     await until(() => fixture.begun.length > 0 ? true : undefined)
     expect(automatic!.pending(run.id)?.status).toBe('handed-over')
     expect(fixture.begun[0]).toMatchObject({ id: run.id })
-    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n.*不允许自动新建任务/s)
+    expect(fixture.begun[0]?.note).toMatch(/^先找相关测试\n\n.*由用户在会话里确认修复/s)
   })
 
 })

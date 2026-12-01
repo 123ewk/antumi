@@ -2,10 +2,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, type SourceIssue, type SourceTaskProposal } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, type SourceIssue, type SourceOutcome, type SourceTaskProposal } from '@antumi/protocol'
 import { TaskStore } from './task-store'
+import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
-import { SourceInvestigationService, investigationPermission, type InvestigationSnapshot } from './source-investigation-service'
+import { SourceInvestigationService, investigationPermission, repairReply, type InvestigationSnapshot } from './source-investigation-service'
 
 const issue = (key: string): SourceIssue => ({ key, title: `Bug ${key}`, url: `https://example.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null })
 const enabled = AutoInvestigationConfig.parse({ enabled: true, agent: 'cursor', projectPaths: ['/project'], note: 'Check related tests', model: 'model', effort: 'high' })
@@ -26,6 +27,7 @@ describe('automatic source investigations', () => {
   let launched: InvestigationRun[]
   let retried: InvestigationRun[]
   let recoveredImages: string[]
+  let reports: Map<string, SourceOutcome>
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
@@ -43,6 +45,9 @@ describe('automatic source investigations', () => {
       },
       retry: async (run) => { retried.push(run); edit(run.id, { preparing: { step: 'issue', error: null } }) },
       resumeImages: async (run) => { recoveredImages.push(run.id) },
+      investigationTask: (id) => tasks.taskForInvestigation(id),
+      reportOutcome: (id) => reports.get(id),
+      finishTask: (id, status) => tasks.update(tasks.taskForInvestigation(id)!.id, { status }),
       createTask,
       changed: () => {}
     }, () => clock)
@@ -63,6 +68,14 @@ describe('automatic source investigations', () => {
     service.submitted(id)
     await service.tick()
   }
+  function reserveTask(id: string) {
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-2', url: issue('D-2').url }
+    const chats = new ConversationStore(path.join(dir, 'core.db'))
+    chats.create('cursor', '/project', ['/project'], id, {}, null, null, null, null, { source, title: 'Bug D-2', automaticId: id })
+    chats.close()
+    edit(id, { source })
+    return tasks.create('Bug D-2', { source }, { id: 'reserved-task', investigationId: id, investigationOnly: true, write() {} })
+  }
   beforeEach(() => {
     dir = mkdtempSync(path.join(os.tmpdir(), 'antumi-auto-investigation-'))
     tasks = new TaskStore(path.join(dir, 'core.db'))
@@ -70,6 +83,7 @@ describe('automatic source investigations', () => {
     clock = new Date(2026, 10, 11, 12).getTime()
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
+    reports = new Map()
     createTask.mockClear()
     makeService()
     service.reconciled()
@@ -86,11 +100,122 @@ describe('automatic source investigations', () => {
   })
 
   it('allows the coordinator to choose projects without a required project or type list', async () => {
-    await expect(service.save('demo', 'default', { ...enabled, projectPaths: [] })).rejects.toThrow()
-    const autoFix = { enabled: true }
-    await service.save('demo', 'default', { ...enabled, projectPaths: [], autoFix })
+    await service.save('demo', 'default', { ...enabled, projectPaths: [] })
     await discover('D-1', 'D-2')
-    expect(launched[0]?.config).toMatchObject({ projectPaths: [], autoFix })
+    expect(launched[0]?.config).toMatchObject({ projectPaths: [] })
+  })
+
+  it('pauses old unsupported settings before claiming issues and preserves the queue on correction', async () => {
+    await service.save('demo', 'default', enabled)
+    const config = { ...enabled, agent: 'gemini' as const }
+    await expect(service.save('demo', 'default', config)).rejects.toMatchObject({ reason: 'agent-read-only-unsupported' })
+    store.saveSetting({ ...store.setting('demo', 'default')!, config })
+    await discover('D-1', 'D-2')
+    expect(launched).toEqual([])
+    expect(service.info('demo', 'default').summary).toMatchObject({ reason: 'agent-read-only-unsupported', queued: 1 })
+    await service.save('demo', 'default', enabled)
+    await service.tick()
+    expect(launched).toHaveLength(1)
+    expect(launched[0]?.key).toBe('D-2')
+  })
+
+  it.each([
+    ['开始修复。', 'as-proposed'],
+    ['开始修复吧！', 'as-proposed'],
+    ['就按这个方案修', 'as-proposed'],
+    ['请帮我修复这个问题', 'as-proposed'],
+    ['开始修复，只改 API，Web 作为参考', 'with-scope'],
+    ['只改 API，Web 仅作参考', 'with-scope'],
+    ['请修复 API，Web 只读', 'with-scope'],
+    ['Start the repair, change the API only', 'with-scope'],
+    ['可以开始修复吗', null],
+    ['开始修复，如果不影响其他项目', null],
+    ['开始修复，但是先别改代码', null],
+    ['先别开始修复', null],
+    ['只改 API 的话，会不会影响 Web', null],
+    ['只改 API 的方案是什么', null],
+    ['怎么修复这个问题？', null],
+    ['修复这个问题之前，先解释一下', null]
+  ])('recognizes only an explicit repair reply: %s', (text, intent) => {
+    expect(repairReply(text)).toBe(intent)
+  })
+
+  it.each(['use-draft', 'revise-scope', 'no-new-draft', 'failed-send', 'failed-turn', 'queued-correction'] as const)(
+    'starts a repair from the original investigation chat only with a delivered reply and matching draft (%s)',
+    async (variant) => {
+      await service.save('demo', 'default', enabled)
+      await discover('D-1', 'D-2')
+      const id = launched[0]!.id
+      const task = reserveTask(id)
+      const start = vi.fn(async (_id: string, _draftId: string) => task)
+      service.setRepairStarter(start)
+      await begin(id)
+      const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
+      await service.proposeTask(id, proposal)
+      idle.add(id)
+      edit(id, { chat: { turn: 'idle' } })
+      await service.tick()
+      const previous = service.taskDraft(id)!
+      expect(service.beforeUserReply(id, '怎么修复这个问题？', 'question')).toBeUndefined()
+      const scoped = variant === 'revise-scope' || variant === 'no-new-draft'
+      const ref = 'repair-reply'
+      const sent = service.beforeUserReply(id, scoped ? '只改 API，Web 作为参考' : '开始修复', ref)
+      expect(sent).toBeTypeOf('function')
+      service.takeover(id)
+      sent?.(variant !== 'failed-send')
+      const turn = { kind: 'turn', id: 'turn:another-message', stageId: 'stage', revision: 1, at: clock, state: 'completed', durationMs: 1, error: null } as const
+      service.replyTurn(id, [turn])
+      // A write receipt or an earlier turn ending can arrive before the driver turns busy.
+      await service.tick()
+      expect(start).not.toHaveBeenCalled()
+      idle.delete(id)
+      if (variant === 'revise-scope') {
+        await service.proposeTask(id, { ...proposal, repos: [...proposal.repos, { path: '/web', reference: true }] })
+        expect(service.taskDraft(id)?.id).not.toBe(previous.id)
+      }
+      if (variant === 'queued-correction') service.beforeUserReply(id, '先别修', 'queued-correction', false)
+      idle.add(id)
+      service.replyTurn(id, [{ ...turn, id: `turn:${ref}`, state: variant === 'failed-turn' ? 'failed' : 'completed' }])
+      await service.tick()
+      await service.tick()
+      if (variant === 'use-draft' || variant === 'revise-scope') {
+        expect(start).toHaveBeenCalledExactlyOnceWith(id, service.taskDraft(id)?.id)
+      } else {
+        expect(start).not.toHaveBeenCalled()
+      }
+    }
+  )
+
+  it('keeps tasks pending for incomplete conclusions and finishes when an answer arrives later', async () => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    const task = reserveTask(id)
+    await begin(id)
+    reports.set(id, 'needs_input')
+    idle.add(id)
+    await service.tick()
+    expect(service.pending(id)?.status).toBe('completed')
+    expect(tasks.get(task.id)?.status).toBe('pending')
+    service.reportSaved(id, 'answered')
+    expect(tasks.get(task.id)?.status).toBe('done')
+  })
+
+  it.each(['cancelled', 'retryable', 'exited', 'uncertain'])('settles a precreated task according to the run result (%s)', async (variant) => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    const task = reserveTask(id)
+    if (variant === 'cancelled' || variant === 'retryable') {
+      service.failure(id, 'request-failed', 'network unavailable')
+      if (variant === 'cancelled') service.cancel(id)
+    } else {
+      await begin(id)
+      if (variant === 'exited') edit(id, { sessionId: null })
+      else receipts.set(id, 'uncertain')
+    }
+    await service.tick()
+    expect(tasks.get(task.id)?.status).toBe(variant === 'cancelled' || variant === 'exited' ? 'abandoned' : 'pending')
   })
 
   it('returns task creation errors to the active investigation so it can correct them', async () => {
@@ -118,7 +243,7 @@ describe('automatic source investigations', () => {
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-2', url: issue('D-2').url }
     edit(id, { source })
     const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
-    await expect(service.proposeTask(id, proposal)).rejects.toThrow('不允许新建任务')
+    await expect(service.proposeTask(id, proposal)).resolves.toEqual({ kind: 'draft' })
     expect(service.taskDraft(id)).toBeNull()
 
     service.takeover(id)
@@ -136,8 +261,38 @@ describe('automatic source investigations', () => {
     expect(service.taskDraft(id)).toEqual(current)
     expect(() => tasks.create(previous.task.title, { source }, service.draftLink(id, previous.id))).toThrow('任务草稿已更新')
     expect(tasks.list()).toEqual([])
+    const chats = new ConversationStore(path.join(dir, 'core.db'))
+    chats.create('cursor', '/project', ['/project'], id, {}, null, null, null, null, { source, title: 'Bug D-2', automaticId: id })
+    chats.close()
     const saved = tasks.create(current.task.title, { source, details: current.task.details }, service.draftLink(id, current.id))
-    expect(saved).toMatchObject({ id: current.id, source, details: current.task.details, status: 'pending' })
+    expect(saved).toMatchObject({ id: current.id, source, details: current.task.details, status: 'pending', sourceInvestigationConversationId: id, conversationId: null })
+    expect(service.taskDraft(id)).toBeNull()
+  })
+
+  it('offers the repair draft when the investigation finishes and keeps it through completion', async () => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-2', url: issue('D-2').url }
+    await begin(id)
+    edit(id, { source })
+    const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
+    await expect(service.proposeTask(id, proposal)).resolves.toEqual({ kind: 'draft' })
+    expect(service.taskDraft(id)).toBeNull()
+
+    idle.add(id)
+    edit(id, { chat: { turn: 'idle' } })
+    await service.tick()
+    const draft = service.taskDraft(id)!
+    expect(draft.task).toEqual(proposal)
+    expect(tasks.list()).toEqual([])
+    expect(createTask).not.toHaveBeenCalled()
+
+    const chats = new ConversationStore(path.join(dir, 'core.db'))
+    chats.create('cursor', '/project', ['/project'], id, {}, null, null, null, null, { source, title: 'Bug D-2', automaticId: id })
+    chats.close()
+    const task = tasks.create(proposal.title, { source }, service.draftLink(id, draft.id))
+    expect(task).toMatchObject({ id: draft.id, sourceInvestigationConversationId: id, conversationId: null })
     expect(service.taskDraft(id)).toBeNull()
   })
 

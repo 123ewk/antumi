@@ -12,7 +12,9 @@ type Deps = {
   allowed(run: InvestigationRun): boolean
   task(id: string): Task | null
   conversation(task: Task): Conversation | null
-  capacity(proposal: SourceTaskProposal): boolean
+  capacity(proposal: SourceTaskProposal, conversationId?: string | null): boolean
+  canClaim?(run: InvestigationRun): boolean
+  reservedTask?(id: string): Task | null
   validate(proposal: SourceTaskProposal, run: InvestigationRun): Promise<void>
   prepare(run: InvestigationRun): Promise<FixContext>
   create(run: InvestigationRun, context: FixContext, proposal: SourceTaskProposal, link: TaskCreationLink): Promise<Task>
@@ -52,17 +54,33 @@ export class SourceFixService {
     return record?.state === 'opening-pr' && run && this.deps.allowed(run) ? record.revision : null
   }
   taskRun(taskId: string): string | null { return this.store.forTask(taskId)?.id ?? null }
-  // The user going on with the task themselves; the investigation that opened it is theirs anyway.
+  canStart(taskId: string): boolean {
+    const record = this.store.forTask(taskId)
+    const run = record ? this.deps.candidates().find((each) => each.id === record.id) : undefined
+    return !this.closed && record?.state === 'preparing' && !!run && this.deps.allowed(run)
+  }
+  taskDeleted(taskId: string): void {
+    const record = this.store.forTask(taskId)
+    if (record) this.update(record, { taskId: null, state: 'handed-over', message: '关联任务已删除' })
+  }
+  // User actions stop automation even while the original chat is still waiting to be handed over.
   takeover(conversationId: string): void {
     for (const record of this.store.list()) {
       const task = record.taskId ? this.deps.task(record.taskId) : null
-      if ((record.taskId === conversationId || task?.conversationId === conversationId) && record.state !== 'handed-over') this.update(record, { state: 'handed-over', message: '用户已接手，自动处理停止推进' })
+      if ((record.taskId === conversationId || task?.conversationId === conversationId || task?.sourceInvestigationConversationId === conversationId) && record.state !== 'handed-over') this.update(record, { state: 'handed-over', message: '用户已接手，自动处理停止推进' })
     }
   }
   // Checked and created while the investigation waits on it, so whatever stops it comes back to the
   // agent to correct or report. One task per investigation, as one per issue.
   async create(run: InvestigationRun, proposal: SourceTaskProposal): Promise<Task> {
     if (this.closed) throw new Rejection('source-fix-taken-over', 'Antumi 正在退出')
+    if (this.creating.has(run.id)) throw new Rejection('source-already-imported', '正在为这个事项创建任务')
+    this.creating.add(run.id)
+    try { return await this.createClaimed(run, proposal) }
+    finally { this.creating.delete(run.id); void this.tick() }
+  }
+
+  private async createClaimed(run: InvestigationRun, proposal: SourceTaskProposal): Promise<Task> {
     const existing = this.store.get(run.id)
     const linked = existing?.taskId ? this.deps.task(existing.taskId) : null
     if (linked) throw new Rejection('source-already-imported', `这个事项已有任务「${linked.title}」，不重复创建`)
@@ -72,19 +90,20 @@ export class SourceFixService {
     if (context.facts?.statusCategory === 'done') throw new Rejection('source-done', '事项已完成，不新建任务')
     if (context.facts?.type?.id === PULL_REQUEST_TYPE) throw new Rejection('source-pull-request', 'PR 类事项不新建任务，请在这个会话里按要求处理')
     await this.deps.validate(proposal, run)
-    this.creating.add(run.id)
     let record = this.update({ id: run.id, taskId: null, state: 'preparing', proposal, urls: [], message: null, attempts: 0, revision: null }, {})
     let task: Task
     try {
-      task = await this.deps.create(run, context, proposal, this.store.taskLink(record, context.source, () => !this.closed && this.deps.allowed(run)))
+      task = await this.deps.create(run, context, proposal, this.store.taskLink(record, context.source, [run.key, ...run.aliases], () => !this.closed && this.deps.allowed(run) && (this.deps.canClaim?.(run) ?? true), this.deps.reservedTask?.(run.id)?.id))
     } catch (error) {
-      this.update(this.store.get(run.id) ?? record, { state: 'failed', message: error instanceof Error ? error.message : String(error) })
+      const current = this.store.get(run.id) ?? record
+      if (current.state !== 'handed-over') this.update(current, { state: 'failed', message: error instanceof Error ? error.message : String(error) })
       throw error
-    } finally { this.creating.delete(run.id) }
-    record = this.store.get(run.id) ?? record
-    this.deps.transferred(run, task)
-    this.update(record, { transferred: true })
-    void this.tick()
+    }
+    if (!task.sourceInvestigationConversationId) {
+      record = this.store.get(run.id) ?? record
+      this.deps.transferred(run, task)
+      this.update(record, { transferred: true })
+    }
     return task
   }
   tick(): Promise<void> {
@@ -128,20 +147,37 @@ export class SourceFixService {
       let record = this.live(id)
       let task = record.taskId ? this.deps.task(record.taskId) : null
       if (!task) { this.update(record, { state: 'failed', message: '关联任务已被删除，不自动重建' }); return }
-      if (!record.transferred) { this.deps.transferred(run, task); record = this.update(record, { transferred: true }) }
+      const reused = task.sourceInvestigationConversationId
+      if (!record.transferred && (!reused || task.conversationId)) {
+        this.deps.transferred(run, task)
+        record = this.update(record, { transferred: true })
+      }
       if (task.status === 'done' || task.status === 'abandoned') { this.update(record, { state: 'handed-over', message: '任务已由用户结束' }); return }
       if (!this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); return }
       if (record.state === 'preparing') {
-        // A prior start with a conversation may have delivered its first message. Never start it twice.
-        if (!task.conversationId && task.status === 'pending') {
+        const receipt = this.deps.receipt(task)
+        if (reused && !task.conversationId && run.status !== 'completed') {
+          if (['queued', 'preparing', 'running', 'waiting-user'].includes(run.status)) {
+            if (record.message !== '等待排查结束') this.update(record, { message: '等待排查结束' })
+          } else {
+            this.update(record, { state: 'waiting-user', message: '排查未完成，请打开原会话继续' })
+          }
+          return
+        }
+        // Old tasks already having a chat may have attempted delivery before this version.
+        if (receipt === null && (reused ? task.status === 'pending' || task.status === 'running' : !task.conversationId && task.status === 'pending')) {
           if (!record.proposal) { this.update(record, { state: 'waiting-user', message: '缺少任务参数，等待人工处理' }); return }
-          if (!this.deps.capacity(record.proposal)) { if (record.message !== '等待执行 Agent 空出位置') this.update(record, { message: '等待执行 Agent 空出位置' }); return }
+          if (!this.deps.capacity(record.proposal, reused)) { if (record.message !== '等待执行 Agent 空出位置') this.update(record, { message: '等待执行 Agent 空出位置' }); return }
           await this.deps.validate(record.proposal, run)
           this.live(id)
           await this.deps.start(task, run)
           task = this.deps.task(task.id) ?? task
         }
         record = this.live(id)
+        if (!record.transferred && reused && task.conversationId) {
+          this.deps.transferred(run, task)
+          record = this.update(record, { transferred: true })
+        }
         if (this.deps.receipt(task) !== 'submitted') { this.update(record, { state: 'waiting-user', message: '首条指令未确认送达，请打开任务检查后继续' }); return }
         record = this.update(record, { state: 'working' })
       }
@@ -184,7 +220,8 @@ export class SourceFixService {
       if (record && record.state !== 'handed-over' && !this.closed) {
         const state = error instanceof Rejection && error.reason === 'source-fix-taken-over' ? 'handed-over'
           : error instanceof Rejection && error.reason === 'source-already-imported' ? 'skipped'
-          : error instanceof Rejection && ['agent-capacity', 'dependencies-unfinished'].includes(error.reason) ? 'preparing' : 'failed'
+          : error instanceof Rejection && ['agent-capacity', 'dependencies-unfinished', 'source-investigation-busy', 'run-in-progress'].includes(error.reason) ? 'preparing'
+            : error instanceof Rejection && ['delivery-uncertain', 'chat-stop-timeout', 'source-setup-interrupted'].includes(error.reason) ? 'waiting-user' : 'failed'
         this.update(record, { state, message: error instanceof Error ? error.message : String(error) })
       }
     }

@@ -9,6 +9,7 @@ import { InvestigationRun } from './source-investigation-store'
 import { SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
 import { TaskStore } from './task-store'
+import { ConversationStore } from './conversation-store'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -35,6 +36,7 @@ let sequence: string[]
 let duringCheck: (() => void) | null
 let duringPrepare: (() => void) | null
 let capacity: boolean
+let legacy: boolean
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -45,13 +47,16 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   capacity: () => capacity,
   validate: async () => {},
   prepare: async () => { duringPrepare?.(); return { source, snapshot, facts } },
-  create: async (_run, context: FixContext, task, link) => tasks.create(task.title, { agent: task.agent, details: task.details, launch: { model: task.model ?? null, effort: task.effort ?? null, modelProvider: task.modelProvider ?? null }, dependsOn: task.dependsOn, source: context.source, sourceSnapshot: context.snapshot, repos: task.repos.map((repo) => ({ path: repo.path, worktreePath: null, branch: null, startRef: repo.startRef ?? null, start: null, reference: repo.reference ?? false })) }, link),
+  create: async (_run, context: FixContext, task, link) => tasks.create(task.title, { agent: task.agent, details: task.details, launch: { model: task.model ?? null, effort: task.effort ?? null, modelProvider: task.modelProvider ?? null }, dependsOn: task.dependsOn, source: context.source, sourceSnapshot: context.snapshot, repos: task.repos.map((repo) => ({ path: repo.path, worktreePath: null, branch: null, startRef: repo.startRef ?? null, start: null, reference: repo.reference ?? false })) }, legacy ? { id: link.id, write: link.write } : link),
   start: async (task) => {
     started.push(task.id)
-    db.prepare("INSERT INTO conversations (id,title,title_locked,agent,workspace_path,project_paths,managed_workspace,task_id,created_at,updated_at) VALUES (?, 'Fix redirect', 1, 'codex', '/wt', '[\"/wt\"]', 0, ?, 1, 1)").run(randomUUID(), task.id)
+    if (task.sourceInvestigationConversationId) {
+      if (!task.conversationId) tasks.adoptInvestigation(task.id, task.sourceInvestigationConversationId, null)
+      receipt = 'submitted'
+    } else db.prepare("INSERT INTO conversations (id,title,title_locked,agent,workspace_path,project_paths,managed_workspace,task_id,created_at,updated_at) VALUES (?, 'Fix redirect', 1, 'codex', '/wt', '[\"/wt\"]', 0, ?, 1, 1)").run(randomUUID(), task.id)
     tasks.update(task.id, { status: 'running' })
   },
-  receipt: () => receipt,
+  receipt: (task) => task.conversationId ? receipt : null,
   revision: async () => revision,
   check: async () => { sequence.push('check'); duringCheck?.(); return checks },
   repair: async (_task, _text, ref) => { sent.push(ref); turn = 'running'; if (report) report = { ...report, updatedAt: report.updatedAt + 1 } },
@@ -69,11 +74,14 @@ beforeEach(() => {
   tasks = new TaskStore(path.join(dir, 'core.db'))
   store = new SourceFixStore(path.join(dir, 'core.db'))
   db = new DatabaseSync(path.join(dir, 'core.db'))
-  candidates = [run()]; allowed = true
+  const chats = new ConversationStore(path.join(dir, 'core.db'))
+  chats.create('codex', '/repo', ['/repo'], id, {}, null, null, null, null, { source, title: 'Fix redirect', automaticId: id })
+  chats.close()
+  candidates = [run()]; allowed = true; legacy = false
   facts = { status: 'Open', statusCategory: 'todo', options: [], viewer: { id: 'me', name: 'Me' }, assignees: [{ id: 'me', name: 'Me' }], type: { id: 'bug', name: 'Bug' } }
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
-  capacity = true; turn = 'running'; receipt = 'submitted'; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
+  capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
 afterEach(async () => { await service.close(); db.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -81,7 +89,7 @@ afterEach(async () => { await service.close(); db.close(); tasks.close(); rmSync
 it('creates one source-linked task atomically, refuses a second, and resumes after a restart', async () => {
   const task = await open()
   expect(store.get(id)?.taskId).toBe(task.id)
-  expect(tasks.get(task.id)?.source).toEqual(source)
+  expect(tasks.get(task.id)).toMatchObject({ source, conversationId: id, sourceInvestigationConversationId: id })
   await expect(service.create(run(), proposal)).rejects.toMatchObject({ reason: 'source-already-imported' })
   await service.tick()
   expect(tasks.list()).toHaveLength(1)
@@ -152,6 +160,50 @@ it('creates the task at once and starts it when its agent has room', async () =>
   expect(started).toEqual([task.id])
 })
 
+it('reserves one task when two proposals arrive together', async () => {
+  candidates = [{ ...run(), status: 'running' }]
+  const [first, duplicate] = await Promise.allSettled([service.create(run(), proposal), service.create(run(), proposal)])
+  expect(first.status).toBe('fulfilled')
+  expect(duplicate).toMatchObject({ status: 'rejected', reason: { reason: 'source-already-imported' } })
+  expect(tasks.list()).toHaveLength(1)
+})
+
+it('waits for the original turn and recovers an attached task before its first instruction', async () => {
+  candidates = [{ ...run(), status: 'running' }]
+  const task = await open()
+  expect(store.get(id)).toMatchObject({ state: 'preparing', message: '等待排查结束' })
+  expect(tasks.get(task.id)?.conversationId).toBeNull()
+  expect(started).toEqual([])
+
+  candidates = [run()]
+  tasks.adoptInvestigation(task.id, id, null)
+  tasks.update(task.id, { status: 'running' })
+  await service.tick()
+  expect(started).toEqual([task.id])
+  expect(tasks.get(task.id)?.conversationId).toBe(id)
+})
+
+it('pauses an attached task when the first instruction has an uncertain receipt', async () => {
+  candidates = [{ ...run(), status: 'running' }]
+  const task = await open()
+  candidates = [run()]
+  tasks.adoptInvestigation(task.id, id, null)
+  receipt = 'uncertain'
+  await service.tick()
+  expect(started).toEqual([])
+  expect(store.get(id)?.state).toBe('waiting-user')
+})
+
+it('stops automation when the user takes over the reserved investigation', async () => {
+  candidates = [{ ...run(), status: 'running' }]
+  await open()
+  service.takeover(id)
+  candidates = [run()]
+  await service.tick()
+  expect(started).toEqual([])
+  expect(store.get(id)?.state).toBe('handed-over')
+})
+
 it('checks before opening a PR and enters review only after delivery', async () => {
   await open(); turn = 'idle'; await service.tick()
   expect(sequence).toEqual(['check', 'pr', 'review'])
@@ -200,7 +252,9 @@ it('rechecks the issue before external delivery and keeps the local task', async
   expect(delivered).toBe(0); expect(tasks.list()).toHaveLength(1); expect(store.get(id)?.state).toBe('waiting-user')
 })
 
-it('stops when the user takes the task over, not when they take over the investigation', async () => {
+it('still supports takeover for older tasks with separate conversations', async () => {
+  legacy = true
+  receipt = 'submitted'
   const task = await open()
   service.takeover(id)
   expect(store.get(id)?.state).toBe('working')

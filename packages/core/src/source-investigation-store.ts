@@ -87,10 +87,10 @@ export class SourceInvestigationStore {
   }
   // Claim the reviewed version in the same transaction that inserts its task.
   draftLink(id: string, draftId: string): TaskCreationLink {
-    return { id: draftId, write: (db) => {
+    return { id: draftId, investigationId: id, write: (db) => {
       const result = db.prepare(`UPDATE source_investigation_runs SET data = json_remove(data, '$.taskDraft')
         WHERE id = ? AND json_extract(data, '$.taskDraft.id') = ?
-        AND json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.status') = 'handed-over'`).run(id, draftId, id)
+        AND json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.status') IN ('handed-over','completed')`).run(id, draftId, id)
       if (!result.changes) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
     } }
   }

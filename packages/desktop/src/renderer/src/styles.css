@@ -6843,6 +6843,19 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-radius: var(--radius);
   transition: box-shadow 0.3s;
 }
+.source-repair-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.source-repair-plan {
+  flex: 1 0 100%;
+  min-width: 0;
+  border-inline-start: 2px solid var(--border-2);
+  padding-inline-start: 12px;
+  overflow-wrap: anywhere;
+}
 /* What arrives while the chat is open rises into place; what was already there is simply there.
    The user's own message has its relay from the composer instead, which measures where the
    bubble lands and so must find it still. */
