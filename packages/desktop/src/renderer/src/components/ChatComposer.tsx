@@ -393,12 +393,14 @@ export function ChatComposer({ conversation, state, onSendNow, compact = false }
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact
   const canSendNew = reusable && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
+  const commandDiscoverySupported = useCore((s) => s.rpc?.features.includes('chat-command-discovery') ?? false)
+  const discoverable = commandDiscoverySupported && surface.inspector === 'conversation' && !conversation.taskId && !conversation.discussionId && !conversation.channel
   const discoveredCommands = useAgentCommands(
-    surface.inspector === 'conversation' && !conversation.discussionId && !conversation.channel ? { id } : null,
+    discoverable ? { id } : null,
     stopped && !starting && !handingOff && commandQuery(text) !== null,
     JSON.stringify([conversation.agent, conversation.projectPaths, conversation.workspacePath, conversation.profile, conversation.chatOptions?.account, conversation.modelProvider])
   )
-  const commands = stopped ? discoveredCommands.commands : state?.commands ?? []
+  const commands = stopped && discoverable ? discoveredCommands.commands : state?.commands ?? []
   const commandEntries = useMemo(
     () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(commands)],
     [chatCommands, conversation.projectPaths, commands, getLocale()]
