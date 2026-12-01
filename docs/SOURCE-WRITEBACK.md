@@ -7,7 +7,7 @@
 ## 用户看到的
 
 - **任务详情的「回写到 X」区块**（在来源原文下面）：「改状态」现取一次事项的当前状态和此刻能流转到的状态，选一个后点「写入」；「写评论」打开编辑框，默认填 Agent 写好的总结草稿，看过、改过再发。下面是回写记录：每一次写了什么、谁触发的（手动或哪条规则）、成功、失败还是跳过及原因。
-- **排查会话**的检查器「来源」页同样可以手动改状态、写评论；它没有任务状态，不走自动规则。
+- **分析会话**的检查器「来源」页同样可以手动改状态、写评论；它没有任务状态，不走自动规则。
 - **设置 → 集成 → 某个来源 → 回写**：按类型列出规则摘要，默认折叠。展开某类事项后，可选「未配置」「按下面的规则」「不回写」。未配置、未知类型的事项都不自动写入；没有通用规则或隐式继承。
   - 开始执行时，状态改为 ___
   - 提交验收时，状态改为 ___，同时发总结评论
@@ -53,7 +53,7 @@ Agent 写，Antumi 发。参考 orca 和 multica，但 Agent 只写草稿，不�
 
 ## 自己发的评论
 
-插件发评论后返回平台上的评论 ID。core 记下它，评论同步拉回这条时直接当作已读、已送达，不算「新评论」，也不会被「带新评论继续排查」发给 Agent。
+插件发评论后返回平台上的评论 ID。core 记下它，评论同步拉回这条时直接当作已读、已送达，不算「新评论」，也不会被「带新评论继续分析」发给 Agent。
 
 ## 只写归我的事项，按类型定规则
 
@@ -104,5 +104,5 @@ SDK 0.6.0 起，来源还可以声明 `writebackRules`，告诉设置页每个�
 - `TaskService.save` 是任务状态变化的唯一入口：`pending → running`、`running → review`、`→ done` 时，`SourceWriteback.journal` 给出的意图随状态变化一起写入，随后 `drain()` 在后台投递；启动时也 drain 一次。失败不影响任务本身的状态变化。
 - 由规则发出、内容来自 Agent 的评论，发出前过 `channel-output.ts` 的 `redact` 和 `withoutMachinePaths`。总结带 `verification` 时作为单独一段附在后面。
 - RPC：`sources.writeback`（记录和草稿）、`sources.writebackTransitions`、`sources.writebackTransition`、`sources.writebackComment`、`sources.writebackRetry`、`sources.saveWriteback`（可带 `lanes`、`options`，不带表示不变）、`sources.writebackPlan`（预览一步）、`sources.saveReport`（MCP 工具用）；通知 `sources.writebackChanged`。功能标记 `source-writeback`，泳道、演练和预览另有 `source-writeback-lanes`，独立类型规则另有 `source-writeback-per-type`；这些方法都不开放给手机。
-- MCP 工具 `source_report` 只在会话属于带回写来源的任务或排查会话时出现，不需要用户批准（它只写 Antumi 自己的草稿）。
+- MCP 工具 `source_report` 只在会话属于带回写来源的任务或分析会话时出现，不需要用户批准（它只写 Antumi 自己的草稿）。
 - 各插件的写法（用到的接口、状态怎么列、需要的 Token 权限、还没用真实账号确认的地方）写在 antumi-plugins 各插件的 README 和 DESIGN。
