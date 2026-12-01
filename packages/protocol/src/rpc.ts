@@ -631,9 +631,11 @@ export const rpcMethods = {
   // Whether one of the user's messages can be edited where it is (conversations.rewind), and if not
   // why, so the client forks instead. files: its agent keeps a checkpoint of the files from when it
   // went; preview: what putting them back would change, where the agent is running to say.
+  // forkHandoff, where it forks instead: the fork's agent cannot go on from this session, so it
+  // starts on the chat so far as a handoff, sent as soon as the fork is made. Absent from older core.
   'conversations.rewindCheck': {
     params: ConversationRef.extend({ stageId: z.string().uuid(), itemId: z.string().min(1) }),
-    result: z.object({ inPlace: z.boolean(), reason: z.string().nullable(), files: z.boolean(), preview: FileRewind.nullable() })
+    result: z.object({ inPlace: z.boolean(), reason: z.string().nullable(), files: z.boolean(), preview: FileRewind.nullable(), forkHandoff: z.boolean().optional() })
   },
   // Edits one of the user's messages where it is: the chat from it on is taken back (the stage's
   // rewoundAt hides it, the logs keep it), the agent goes on from the turn before it, and the new

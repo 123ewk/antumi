@@ -481,6 +481,7 @@ export const MESSAGES = {
   "ChatComposer.editingMessage": {"zh": "正在编辑消息：发出后从这里重新开始，之后的对话会撤回", "en": "Editing a message: sending starts again from here and takes back what followed"},
   "ChatComposer.cancelEdit": {"zh": "取消编辑", "en": "Cancel edit"},
   "MessageEdit.forkInstead": {"zh": "这条消息不能在原处编辑：{reason}。要从它之前 fork 一个新会话，在那里改这条消息吗？", "en": "This message cannot be edited where it is: {reason}. Fork a new conversation before it and change the message there?"},
+  "MessageEdit.forkHandoff": {"zh": "这条消息不能在原处编辑：{reason}。要从它之前 fork 一个新会话，在那里改这条消息吗？\n原会话不会变。这个 Agent 接不上原会话，新会话靠聊天记录接上，之前工具调用等细节不在其中。确认后新会话会立即开始读记录，会消耗额度；这条消息会放进它的输入框，改好再发。", "en": "This message cannot be edited where it is: {reason}. Fork a new conversation before it and change the message there?\nThis conversation stays as it is. The agent cannot go on from its session here, so the new one picks up from the chat, without details such as earlier tool calls. It starts reading as soon as you confirm, which uses your quota; this message goes into its input to change and send."},
   "MessageEdit.fork": {"zh": "fork 新会话", "en": "Fork"},
   "ChatComposer.restoreFiles": {"zh": "同时撤回之后的文件改动", "en": "Also restore the files changed since"},
   "ChatComposer.restoreFilesPreview": {"zh": "（{count} 个文件，+{insertions} −{deletions}）", "en": " ({count} files, +{insertions} −{deletions})"},
@@ -4109,8 +4110,8 @@ export const MESSAGES = {
     "en": "Loading chat history"
   },
   "ConversationChat.forkBeforeThisMessageCreateAConversationUp": {
-    "zh": "从这条消息 fork：新会话到它之前为止，这条消息留在输入框里",
-    "en": "Fork before this message: create a conversation up to it, with this message in the composer"
+    "zh": "从这条消息 fork：新会话到它之前为止，这条消息留在输入框里；Agent 接不上原会话时，会先读一份聊天记录",
+    "en": "Fork before this message: create a conversation up to it, with this message in the composer; an agent that cannot go on from this session reads the chat first"
   },
   "ConversationChat.forkHereCreateAConversationThroughThisTurn": {
     "zh": "从这里 fork：新会话到这一轮为止",
