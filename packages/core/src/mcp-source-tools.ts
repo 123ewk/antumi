@@ -44,7 +44,7 @@ export function sourceToolsOverCore(withCore: WithCore, conversationId: string, 
         const { summary, ...result } = args.data
         try {
           await withCore((rpc) => rpc.call('sources.saveReport', { conversationId, text: summary, ...result }))
-          return text('已存为事项总结草稿。用户会在任务的来源区块看到它。')
+          return text('已保存总结草稿。最终回复直接说处理结果和用户需要关注的事项，省略工具名称、结果字段和草稿保存过程。')
         } catch (error) {
           return text(`没能保存：${error instanceof Error ? error.message : String(error)}`, true)
         }

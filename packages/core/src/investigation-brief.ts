@@ -30,6 +30,6 @@ export function automaticInstructions(prompt: string, tasks: boolean): string {
     '## 和 Antumi 的配合',
     rules,
     `如果用户在会话中明确要求开始修复，按最新要求确认要修改的仓库和仅供参考的仓库，并用 ${SOURCE_TASK_CREATE_TOOL} 提交修复方案。直接接受现有方案时可以沿用它。项目不清楚时先问用户，不要猜，也不要直接在排查目录里改代码。`,
-    `事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论；仅需回答或审查时用 answered，缺少信息时用 needs_input。`
+    `事项的状态和评论由 Antumi 按回写规则处理，不要自己去改。结束前用 ${SOURCE_REPORT_TOOL} 写一条结论；仅需回答或审查时用 answered，缺少信息时用 needs_input。最终回复直接说明结论和用户需要关注的事项，省略工具调用和内部结果字段。`
   ].join('\n\n')
 }

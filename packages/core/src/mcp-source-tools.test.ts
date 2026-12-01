@@ -11,7 +11,7 @@ describe('source_report', () => {
   it('still takes a summary alone, as before it could say how the work ended', async () => {
     calls.length = 0
     const result = await tool!.run({ summary: ' Fixed the redirect. ' })
-    expect(result.isError).toBe(false)
+    expect(result).toMatchObject({ isError: false, content: [{ text: expect.stringContaining('省略工具名称、结果字段和草稿保存过程') }] })
     expect(calls).toEqual([{ conversationId: 'chat-1', text: 'Fixed the redirect.' }])
   })
 
