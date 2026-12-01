@@ -3049,6 +3049,33 @@ describe('ConversationService', () => {
       await expect(service.rewindCheck(source.id, reply.stageId, reply.id)).rejects.toMatchObject({ reason: 'invalid-params' })
     })
 
+    it("keeps a saved agent's whole profile, read-only workspace and reference folders on every fork", async () => {
+      const profile = AgentProfile.parse({
+        id: randomUUID(), name: 'Reviewer', agent: 'claude', capability: 'readOnly', instructions: 'Review only, never edit.',
+        callableProfiles: [randomUUID()], callableSquads: [randomUUID()], archivedAt: null, createdAt: 1, updatedAt: 1
+      })
+      const referencePaths = [path.join(root, 'docs')]
+      const source = await service.create('claude', [], undefined, { profile, readOnly: true, referencePaths })
+      await service.send(source.id, 'first')
+      await settle()
+      await service.send(source.id, 'second')
+      await settle()
+      const kept = (id: string) => expect(service.get(id)).toMatchObject({ profile, workspaceReadOnly: true, referencePaths, parentConversationId: null })
+      const replyIn = (id: string) => service.chatPage(id).items.find((item) => item.kind === 'assistant' && item.text === 'echo: first')!
+      // Forked at a reply, and that fork forked again.
+      const fork = await service.fork(source.id, stageOf(source.id).id, replyIn(source.id).id)
+      kept(fork.id)
+      const again = await service.fork(fork.id, replyIn(fork.id).stageId, replyIn(fork.id).id)
+      kept(again.id)
+      // An edit that cannot be made in place forks before the message instead.
+      await service.stop(source.id)
+      await service.continue(source.id)
+      const second = service.chatPage(source.id).items.find((item) => item.kind === 'user' && item.text === 'second')!
+      expect(await service.rewindCheck(source.id, second.stageId, second.id)).toMatchObject({ inPlace: false })
+      const edited = await service.fork(source.id, second.stageId, second.id)
+      kept(edited.id)
+    })
+
     it('says which conversation a fork was made from before the fork\'s agent starts', async () => {
       const told: { id: string; sourceId: string; spawns: number }[] = []
       service = serve((event) => { if (event.type === 'forked') told.push({ id: event.id, sourceId: event.sourceId, spawns: daemon.spawns.length }) })
