@@ -87,6 +87,7 @@ import { parsePullRequestDraft, pullRequestPrompt } from './pull-request-draft'
 import { PullRequestService } from './pull-request-service'
 import type { PullRequestStore } from './pull-request-store'
 import { SWEEP_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
+import { stopTurn } from './turn-stop'
 
 const OK = { ok: true } as const
 
@@ -376,14 +377,9 @@ export function createRpcHandlers(
   const interruptUserTurn = async (id: string, check?: () => void, settle = false) => {
     check?.()
     sources.automatic?.cancelRepairReply(id)
-    const child = conversations.get(id)
-    if (child.agentCallId && child.parentConversationId) { await profiles?.cancel(child.parentConversationId, child.agentCallId); return OK }
-    await profiles?.cancelForParent(id)
-    check?.()
-    const run = squads?.roster(id)
-    if (run?.leaderConversationId === id && run.state === 'running') await squads?.control(run.id, 'stop')
-    else await conversations.interrupt(id)
-    if (settle) await conversations.settled(id)
+    const { agentCallId, parentConversationId } = conversations.get(id)
+    await stopTurn({ conversations, profiles, squads }, id, check)
+    if (settle && !(agentCallId && parentConversationId)) await conversations.settled(id)
     return OK
   }
   const respondAsUser = async (id: string, requestId: string, answer: ChatAnswer) => {
