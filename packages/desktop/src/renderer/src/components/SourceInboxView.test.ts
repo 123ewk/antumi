@@ -109,6 +109,25 @@ describe('source inbox', () => {
     expect(row(html, '3')).not.toContain('source-run-stop')
   })
 
+  it('tells a run waiting on a reply on its issue from one that needs the user, in either stage', () => {
+    connect(['source-issue-preview', 'source-run-reconcile', 'source-tracker-questions'])
+    const run = {
+      id: conversationId, provider: 'github', instance: 'default', key: '1', title: 'Bug 1', url: 'https://github.com/acme/app/issues/1',
+      conversationId, attempts: 1, retryAt: null, createdAt: 0, updatedAt: 0, startedAt: 0, canRetry: false
+    }
+    const question = { state: 'asked', askedAt: 1, deadline: 2, mentions: [{ id: 'pm', name: 'PM' }], url: 'https://github.com/acme/app/issues/1#issuecomment-9' }
+    const analysis = issue('1', { autoInvestigation: { ...run, status: 'waiting-user', reason: 'tracker-reply', message: '已在事项上提问，等 PM 回复', question } })
+    const execution = issue('2', { autoInvestigation: { ...run, key: '2', status: 'completed', reason: null, message: null,
+      fix: { taskId: null, state: 'waiting-user', urls: [], message: '已在事项上提问，等 PM 回复', question: { ...question, mentions: [], unattributed: true } } } })
+    useCore.setState({ inboxes: { 'github/default': inbox([analysis, execution]) } })
+
+    const html = render()
+    expect(row(html, '1')).toMatch(/>等回复<.*class="source-question".*已在事项上提问，等 PM 回复.*href="https:\/\/github.com\/acme\/app\/issues\/1#issuecomment-9".*查看提问/)
+    expect(row(html, '1')).not.toContain('等你处理')
+    expect(row(html, '2')).toMatch(/class="source-question".*已在事项上提问，等回复.*有新回复，但看不出是谁写的/)
+    expect(row(html, '2')).not.toContain('任务需要你处理')
+  })
+
   it('treats an issue whose conversation is gone as not looked into, and offers nothing new to an older core', () => {
     connect(['source-investigate'])
     expect(row(render(), '2')).toContain('>会话分析</button>')

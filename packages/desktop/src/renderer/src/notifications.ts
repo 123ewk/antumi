@@ -11,7 +11,7 @@ import { newlyWaiting } from './request-popup'
 import { routineNoticesBetween } from './routines'
 import { scheduleNoticesBetween } from './schedules'
 import { activeInboxes } from './source-inboxes'
-import { runStopNotice } from './source-run-stop'
+import { runNotice } from './source-run-stop'
 
 // Tells the user what happened while they were away: a system notification when the window is
 // not in front, and the count of what waits on them on the dock icon; an agent held up on them,
@@ -47,7 +47,7 @@ export function startNotifications(): void {
       }
     }
     // Core tells of a stopped run again with each change to it while it waits: once is enough.
-    const stopped = next.sourceRunStopped && next.sourceRunStopped !== prev.sourceRunStopped ? runStopNotice(next.sourceRunStopped) : null
+    const stopped = next.sourceRunStopped && next.sourceRunStopped !== prev.sourceRunStopped ? runNotice(next.sourceRunStopped) : null
     if (stopped && !toldStops.has(stopped.key)) {
       toldStops.add(stopped.key)
       if (toldStops.size > 500) toldStops.delete(toldStops.values().next().value!)

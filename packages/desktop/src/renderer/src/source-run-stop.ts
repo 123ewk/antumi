@@ -1,4 +1,4 @@
-import { sourceRunStop, type AutoInvestigationRun, type SourceRunStop } from '@antumi/protocol'
+import { sourceRunStop, type AutoInvestigationRun, type SourceRunQuestion, type SourceRunStop } from '@antumi/protocol'
 import type { Notice } from './attention'
 import { t } from './i18n'
 import { inboxKey } from './source-inboxes'
@@ -11,13 +11,29 @@ export function sourceRunStopText(stop: SourceRunStop, message: string | null): 
   return message || t('SourceRunStop.other')
 }
 
+// A question on the issue nobody answered in time, which hands the run to the user.
+export function expiredQuestion(run: AutoInvestigationRun): SourceRunQuestion | null {
+  if (run.fix?.state === 'waiting-user' && run.fix.question?.state === 'expired') return run.fix.question
+  return run.status === 'completed' && run.question?.state === 'expired' ? run.question : null
+}
+
+// What to tell of a run that came to need the user on its own: a stop, or a question left unanswered.
+export function runNotice(run: AutoInvestigationRun): { key: string; notice: Notice } | null {
+  const stopped = runStopNotice(run)
+  if (stopped) return stopped
+  const question = expiredQuestion(run)
+  if (!question) return null
+  return { key: `${run.id}:question:${question.askedAt}`, notice: { title: t('SourceQuestion.notice'), body: `${run.key} ${run.title} · ${t('SourceQuestion.expired')}`, target: noticeTarget(run) } }
+}
+
+const noticeTarget = (run: AutoInvestigationRun): Notice['target'] => run.fix?.taskId ? { kind: 'task' as const, id: run.fix.taskId }
+  : run.conversationId ? { kind: 'conversation' as const, id: run.conversationId } : { kind: 'inbox' as const, key: inboxKey(run) }
+
 // The notification for a run waiting on the user after such a stop, with a key that is the same
 // however often core tells of the run while it waits, so it is told once.
 export function runStopNotice(run: AutoInvestigationRun): { key: string; notice: Notice } | null {
   const stop = sourceRunStop(run)
   if (!stop) return null
   const message = run.fix?.state === 'waiting-user' && run.fix.stop ? run.fix.message : run.message
-  const target = run.fix?.taskId ? { kind: 'task' as const, id: run.fix.taskId }
-    : run.conversationId ? { kind: 'conversation' as const, id: run.conversationId } : { kind: 'inbox' as const, key: inboxKey(run) }
-  return { key: `${run.id}:${stop.at}`, notice: { title: t('SourceRunStop.notice'), body: `${run.key} ${run.title} · ${sourceRunStopText(stop, message)}`, target } }
+  return { key: `${run.id}:${stop.at}`, notice: { title: t('SourceRunStop.notice'), body: `${run.key} ${run.title} · ${sourceRunStopText(stop, message)}`, target: noticeTarget(run) } }
 }

@@ -59,3 +59,11 @@ describe('going on from a stop', () => {
     }
   })
 })
+
+describe('asking on the issue', () => {
+  it('is a feature of its own, kept off phones', () => {
+    expect(CORE_FEATURES).toContain('source-tracker-questions')
+    expect(Object.hasOwn(rpcSchemas, 'sources.allowReplies')).toBe(true)
+    expect(Object.hasOwn(MOBILE_METHODS, 'sources.allowReplies')).toBe(false)
+  })
+})

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AutoInvestigationRun } from '@antumi/protocol'
-import { runStopNotice, sourceRunStopText } from './source-run-stop'
+import { runNotice, runStopNotice, sourceRunStopText } from './source-run-stop'
 
 const run: AutoInvestigationRun = {
   id: '10000000-0000-4000-8000-000000000001', provider: 'github', instance: 'default', key: 'acme/app#7', title: 'Broken redirect',
@@ -24,5 +24,16 @@ describe('a run stopped for its issue\'s change', () => {
     const execution = runStopNotice({ ...run, fix: { taskId, state: 'waiting-user', urls: [], message: null, stop: { cause: 'reassigned', assignee: 'QA', at: 6 } } })
     expect(execution).toMatchObject({ key: `${run.id}:6`, notice: { target: { kind: 'task', id: taskId } } })
     expect(runStopNotice({ ...run, fix: { taskId, state: 'working', urls: [], message: null, stop: { cause: 'done', at: 6 } } })).toBeNull()
+  })
+})
+
+describe('a run whose question on the issue went unanswered', () => {
+  const question = { state: 'expired', askedAt: 7, deadline: 9, mentions: [], url: null }
+  it('is told once, in either stage, and not while it still waits', () => {
+    expect(runNotice({ ...run, status: 'waiting-user', reason: 'tracker-reply', question: { ...question, state: 'asked' } })).toBeNull()
+    expect(runNotice({ ...run, question })).toEqual({ key: `${run.id}:question:7`, notice: { title: '事项上的提问没有回复', body: 'acme/app#7 Broken redirect · 72 小时没有能接着做的回复，需要你处理', target: { kind: 'conversation', id: run.conversationId } } })
+    const taskId = '20000000-0000-4000-8000-000000000002'
+    expect(runNotice({ ...run, fix: { taskId, state: 'waiting-user', urls: [], message: null, question } })).toMatchObject({ notice: { target: { kind: 'task', id: taskId } } })
+    expect(runNotice({ ...run, fix: { taskId, state: 'working', urls: [], message: null, question } })).toBeNull()
   })
 })

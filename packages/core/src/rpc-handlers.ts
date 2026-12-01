@@ -1266,6 +1266,7 @@ export function createRpcHandlers(
     'sources.writebackComment': ({ target, markdown }) => writer().comment(target, markdown),
     'sources.writebackRetry': ({ id }) => writer().retry(id),
     'sources.saveWriteback': ({ provider, instance, config, lanes, options }) => sources.saveWriteback(provider, instance, config, lanes, options),
+    'sources.allowReplies': ({ provider, instance, person }) => sources.allowReplies(provider, instance, person),
     'sources.writebackPlan': ({ target, trigger }) => writer().plan(target, trigger),
     // A task's chat writes for the task, an investigation for itself.
     'sources.saveReport': ({ conversationId, text, ...result }) => {

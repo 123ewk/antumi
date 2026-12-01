@@ -1,6 +1,6 @@
 import { ConversationSourceFix } from './SourceFixStatus'
 import { useEffect, useId, useState } from 'react'
-import { MAX_WRITEBACK_COMMENT, type SourceTransitions, type SourceUpdateTarget, type SourceWrite, type SourceWritePlan, type TaskStatus } from '@antumi/protocol'
+import { MAX_WRITEBACK_COMMENT, SOURCE_WRITE_QUESTION, type SourceTransitions, type SourceUpdateTarget, type SourceWrite, type SourceWritePlan, type TaskStatus } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
 import { t } from '../i18n'
 import { dayAndTime } from '../labels'
@@ -25,7 +25,8 @@ function writeLabel(write: SourceWrite): string {
   const what = write.kind === 'status'
     ? t('SourceWriteback.statusTo', { status: write.result ?? write.detail })
     : excerpt ? t('SourceWriteback.commentedText', { text: excerpt.length > 24 ? `${excerpt.slice(0, 24)}…` : excerpt }) : t('SourceWriteback.commented')
-  return `${t(`SourceWriteback.trigger.${write.trigger}`)} · ${what}`
+  const by = write.purpose === SOURCE_WRITE_QUESTION ? t('SourceWriteback.purpose.question') : t(`SourceWriteback.trigger.${write.trigger}`)
+  return `${by} · ${what}`
 }
 
 // The stage a task's next move by the user brings it to, which the rules can be asked about.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { SourceUpdateTarget, SourceUpdates } from '@antumi/protocol'
+import type { SourceComment, SourceUpdateTarget, SourceUpdates, TaskSource } from '@antumi/protocol'
 import { perform, showSourceUpdates, useCore } from '../core-store'
 import { t } from '../i18n'
 import { dayAndTime } from '../labels'
@@ -15,6 +15,23 @@ const ignore = () => {}
 export function SourceCommentBadge({ target }: { target: SourceUpdateTarget }) {
   const summary = useCore((state) => state.sourceUpdates[`${target.kind}:${target.id}`])
   return summary && summary.unread > 0 ? <span className="source-comment-badge" title={t('SourceUpdates.newComments', { count: summary.unread })}>{t('SourceUpdates.newComments', { count: summary.unread })}</span> : null
+}
+
+// Lets the author of a comment wake a run waiting on a question on the issue, as its reporter's
+// reply does. Only where the source asks on issues and the plugin says who wrote the comment.
+export function AllowReplies({ source, comment }: { source: Pick<TaskSource, 'provider' | 'instance'>; comment: Pick<SourceComment, 'author' | 'authorId' | 'bot'> }) {
+  const supported = useCore((state) => state.rpc?.features.includes('source-tracker-questions') ?? false)
+  const options = useCore((state) => state.sources?.find((each) => each.provider === source.provider)?.instances.find((each) => each.instance === source.instance)?.writebackOptions)
+  const [busy, setBusy] = useState(false)
+  const authorId = comment.authorId
+  if (!supported || !options?.askOnIssue || !authorId || comment.bot) return null
+  if (options.responders?.some((person) => person.id === authorId)) return <span className="muted">{t('SourceUpdates.repliesAllowed')}</span>
+  const allow = async () => {
+    setBusy(true)
+    try { await perform((rpc) => rpc.call('sources.allowReplies', { provider: source.provider, instance: source.instance, person: { id: authorId, name: comment.author } })) }
+    finally { setBusy(false) }
+  }
+  return <button type="button" className="link-button" disabled={busy} onClick={() => void allow()}>{t('SourceUpdates.allowReplies')}</button>
 }
 
 export function SourceUpdatesButton({ target }: { target: SourceUpdateTarget }) {
@@ -122,7 +139,7 @@ export function SourceUpdatesPanel({ target, inspector = false }: { target: Sour
       {page?.next !== null && page?.next !== undefined && <button type="button" className="button ghost" disabled={busy} onClick={() => void older()}>{t('SourceUpdates.older')}</button>}
       {page?.comments.length === 0 && <p className="muted">{t('SourceUpdates.empty')}</p>}
       {page?.comments.map((comment) => <article className="source-update-comment" key={comment.id}>
-        <div className="source-updates-toolbar"><strong>{comment.author || t('SourceUpdates.unknownAuthor')}</strong><span className="muted">{dayAndTime(comment.createdAt)}</span><a href={comment.url} target="_blank" rel="noreferrer">{t('SourceUpdates.original')}</a></div>
+        <div className="source-updates-toolbar"><strong>{comment.author || t('SourceUpdates.unknownAuthor')}</strong><span className="muted">{dayAndTime(comment.createdAt)}</span><a href={comment.url} target="_blank" rel="noreferrer">{t('SourceUpdates.original')}</a>{source && <AllowReplies source={source} comment={comment} />}</div>
         {inspector && comment.pending && <span className="source-update-pending">{t('SourceUpdates.pendingComment')}</span>}
         <MarkdownEditor key={comment.updatedAt ?? comment.createdAt} value={comment.markdown} onSave={ignore} label={t('SourceUpdates.comment')} hint="" readOnly />
         {comment.truncated && <p className="muted">{t('SourceUpdates.truncated')}</p>}

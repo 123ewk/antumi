@@ -4,7 +4,7 @@ import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, Task, type Conversation, type RpcConnection, type SourceUpdateSummary } from '@antumi/protocol'
 import { showSourceUpdates, useCore } from '../core-store'
-import { SourceCommentBadge, SourceUpdatesButton, SourceUpdatesPanel } from './SourceUpdatesPanel'
+import { AllowReplies, SourceCommentBadge, SourceUpdatesButton, SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { ConversationInspector } from './ConversationInspector'
 import { TaskInspector } from './TaskInspector'
 import { useConversationPanel } from './ConversationView'
@@ -117,5 +117,29 @@ describe('source inspector availability', () => {
       expect(html).toContain('YAAS-1')
       expect(html).toContain('关注新评论')
     }
+  })
+})
+
+describe('letting a comment\'s author wake the agent', () => {
+  const source = { provider: 'github', instance: 'default' }
+  const comment = { author: 'Lead', authorId: 'u-42' }
+  const allow = (patch: Partial<{ author: string; authorId: string; bot: boolean }> = {}) => renderToStaticMarkup(createElement(AllowReplies, { source, comment: { ...comment, ...patch } }))
+  function sources(askOnIssue: boolean, responders: { id: string; name: string }[] = []) {
+    useCore.setState({ sources: [{ provider: 'github', name: 'GitHub', settings: [], instances: [{ instance: 'default', enabled: true, settings: {}, credential: { configured: true, source: 'store', account: null },
+      writebackOptions: { dryRun: false, sharedCounts: false, askOnIssue, responders } }] }] })
+  }
+  it('is offered where the source asks on issues and the plugin names the author', () => {
+    connect(['source-comments-v1', 'source-tracker-questions'])
+    sources(true)
+    expect(allow()).toContain('>允许此人的回复唤醒 Agent</button>')
+    expect(allow({ authorId: undefined })).toBe('')
+    expect(allow({ bot: true })).toBe('')
+    sources(true, [{ id: 'u-42', name: 'Lead' }])
+    expect(allow()).toContain('此人的回复能唤醒 Agent')
+    sources(false)
+    expect(allow()).toBe('')
+    connect(['source-comments-v1'])
+    sources(true)
+    expect(allow()).toBe('')
   })
 })

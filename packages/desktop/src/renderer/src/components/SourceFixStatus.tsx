@@ -3,13 +3,17 @@ import { SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixInfo } fro
 import { selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { SourceRunStopNotice } from './SourceRunStop'
+import { AnalysisQuestion, SourceQuestionNotice } from './SourceQuestion'
 
 // runId: the run the task belongs to, so a stop for the issue's change can be gone on from here.
 export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued }: { info: SourceFixInfo; showTaskLink?: boolean; runId?: string; onContinued?: (run: AutoInvestigationRun) => void }) {
   const stop = runId && info.state === 'waiting-user' ? info.stop : undefined
+  // Waiting on a reply to what it asked on the issue: told as such, not as needing the user.
+  const asked = info.state === 'waiting-user' && !stop && info.question?.state === 'asked' ? info.question : undefined
   return <div className="auto-investigation-summary source-fix-status" role="status">
-    <span>{t(`SourceFix.state.${info.state}`)}</span>
+    {!asked && <span>{t(`SourceFix.state.${info.state}`)}</span>}
     {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued} />
+      : asked ? <SourceQuestionNotice question={asked} />
       : info.message && <span className="source-fix-message">{info.message}</span>}
     {showTaskLink && info.taskId && <button type="button" className="link-button" onClick={() => selectTask(info.taskId)}>{t('SourceFix.openTask')}</button>}
     {info.urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">{url}</a>)}
@@ -45,6 +49,7 @@ export function ConversationSourceFix({ id, showTaskLink }: { id: string; showTa
   const continued = (next: AutoInvestigationRun) => { setRun(next); if (next.fix) setInfo(next.fix) }
   return <>
     {run && <AnalysisStop run={run} onContinued={continued} />}
+    {run && <AnalysisQuestion run={run} />}
     {info && <SourceFixStatus info={info} showTaskLink={showTaskLink} runId={run ? id : undefined} onContinued={continued} />}
   </>
 }

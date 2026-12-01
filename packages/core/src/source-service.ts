@@ -35,6 +35,7 @@ import {
   type SourceTransitions as Transitions,
   type WritebackLane,
   type WritebackOptions,
+  type WritebackPerson,
   type WritebackStage,
   type Task,
   type TaskImage,
@@ -997,6 +998,24 @@ export class SourceService {
       ...(options ? { writebackOptions: { ...previous?.writebackOptions, ...options } } : {})
     })
     this.events.listChanged(this.list())
+    return this.descriptor(id)
+  }
+
+  // Someone whose replies may take a run on, added as one of their comments shows them.
+  async allowReplies(id: string, instance: string, person: WritebackPerson): Promise<SourceDescriptor> {
+    const provider = this.provider(id)
+    if (!this.writes(provider)) throw new Rejection('source-writeback-unsupported')
+    const configured = this.configured(provider, instance)
+    if (!configured) throw new Rejection('source-not-configured', `${id} is not set up`)
+    const previous = this.config.get(id, instance)
+    const options = previous?.writebackOptions ?? NO_WRITEBACK_OPTIONS
+    const responders = options.responders ?? []
+    if (!responders.some((each) => each.id === person.id)) {
+      if (responders.length >= 50) throw new Rejection('invalid-params', '能唤醒 Agent 的人最多 50 个')
+      await this.config.save({ ...previous, provider: id, instance, enabled: configured.enabled, settings: { ...configured.settings },
+        writebackOptions: { ...options, responders: [...responders, person] } })
+      this.events.listChanged(this.list())
+    }
     return this.descriptor(id)
   }
 

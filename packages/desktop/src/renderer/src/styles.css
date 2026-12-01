@@ -6293,6 +6293,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A run stopped because its issue changed: the reason reads as text, the one way on beside it. */
 .source-run-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
 .inbox-row-automation .source-run-stop { flex-basis: 100%; }
+.source-question { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+.inbox-row-automation .source-question { flex-basis: 100%; }
 .settings-card:has(> .source-settings) { padding-top: 0; }
 .source-settings { display: flex; flex-direction: column; gap: 24px; min-width: 0; container-type: inline-size; }
 .source-settings .input { min-height: 36px; font-size: 14px; }
@@ -11769,6 +11771,11 @@ button.squad-member-main { cursor: pointer; }
 .source-writeback-extra > summary { color: var(--text-muted); cursor: pointer; }
 .source-writeback-settings .settings-field-hint[data-warning] { color: var(--warning); }
 .source-writeback-comment-toggle { display: flex; align-items: center; gap: 6px; margin-top: -4px; }
+.source-writeback-responders ul { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.source-writeback-responders li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.source-writeback-responders li > span { overflow-wrap: anywhere; }
+.source-writeback-responder-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.source-writeback-responder-add .input { flex: 1 1 160px; min-width: 0; }
 
 .source-updates-button { display: inline-flex; align-items: center; flex-shrink: 0; gap: 5px; height: 24px; padding: 0 6px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .source-updates-button:hover, .source-updates-button[aria-expanded='true'] { background: var(--fill); color: var(--text); }

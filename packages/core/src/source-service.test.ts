@@ -218,6 +218,10 @@ describe('SourceService', () => {
     await service.saveWriteback('demo', 'default', own, lanes, { dryRun: false, sharedCounts: false, askOnIssue: true, responders })
     await service.saveWriteback('demo', 'default', own, lanes, { dryRun: true, sharedCounts: false })
     expect(service.writebackFor('demo', 'default', {}).options).toEqual({ dryRun: true, sharedCounts: false, askOnIssue: true, responders })
+    // Adding someone from one of their comments, once however often.
+    await service.allowReplies('demo', 'default', { id: 'qa', name: 'QA' })
+    await service.allowReplies('demo', 'default', { id: 'qa', name: 'QA' })
+    expect(service.writebackFor('demo', 'default', {}).options.responders).toEqual([...responders, { id: 'qa', name: 'QA' }])
     expect(service.writebackWanted('demo', 'default', 'start')).toBe(false)
     await expect(service.saveWriteback('demo', 'default', own, [...lanes, ...lanes])).rejects.toThrow()
   })
