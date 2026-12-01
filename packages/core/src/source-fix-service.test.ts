@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, SourceSnapshot, type SourceReport, type SourceTaskProposal, type SourceTransitions, type Task } from '@antumi/protocol'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
 import { SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
@@ -12,6 +12,10 @@ import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceRunEvents } from './source-run-events'
 import { RECONCILE_INTERVAL_MS, SourceRunChecks, runFacts } from './source-run-reconcile'
+import { SourceQuestionLoop } from './source-question-loop'
+import { SourceQuestionStore } from './source-question-store'
+import { REPLY_WINDOW_MS } from './source-question'
+import type { StoredComment } from './source-update-store'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -570,4 +574,154 @@ it('reads a start a later core wrote in a shape it does not know as no start', a
   expect(store.get(id)?.startFacts).toBeUndefined()
   const run = InvestigationRun.parse({ ...candidates[0], startFacts: { statusCategory: 'blocked', ownership: 'sole', assigneeIds: [], at: 1 } })
   expect(run.startFacts).toBeUndefined()
+})
+
+describe('asking on the issue', () => {
+  let questionStore: SourceQuestionStore
+  let askOptions: WritebackOptions
+  let posted: string[]
+  let writes: Map<string, SourceWrite>
+  let issueComments: StoredComment[]
+  let delivered: string[]
+  let now: number
+  const loop = () => new SourceQuestionLoop(questionStore, {
+    options: () => askOptions,
+    ask: async (target, request) => {
+      await Promise.resolve()
+      const existing = writes.get(request.writeId)
+      if (existing) return existing
+      posted.push(request.text)
+      request.posting({ mentions: [{ id: 'pm', name: 'PM' }], reporter: { id: 'pm', name: 'PM' }, viewer: { id: 'me', name: 'Me' } })
+      const write: SourceWrite = { id: request.writeId, target, provider: 'demo', instance: 'default', key: 'D-1', kind: 'comment', trigger: 'manual', detail: request.text, origin: 'report',
+        state: 'sent', result: `c-q${posted.length}`, url: `https://demo.test/D-1#q${posted.length}`, reason: null, createdAt: now, updatedAt: now, purpose: 'question' }
+      writes.set(write.id, write)
+      return write
+    },
+    write: (writeId) => writes.get(writeId),
+    comments: () => issueComments,
+    own: () => new Set([...writes.values()].flatMap((write) => (write.result ? [write.result] : []))),
+    send: async (_target, requestId) => { delivered.push(requestId); turn = 'running'; return 'submitted' },
+    events,
+    changed: () => {}
+  }, () => now)
+  const asking = () => new SourceFixService(store, { ...testDependencies(), questions: loop() })
+  const reply = (commentId: string, patch: Partial<StoredComment> = {}): StoredComment =>
+    ({ id: commentId, author: 'PM', authorId: 'pm', createdAt: now + 1000, updatedAt: null, url: `https://demo.test/D-1#${commentId}`, markdown: 'Chrome 120', truncated: false, sequence: issueComments.length + 1, ...patch })
+  // Lets a post finish and the passes it asks for run.
+  const settle = async () => { for (let i = 0; i < 3; i++) { await new Promise((resolve) => setTimeout(resolve, 0)); await service.tick() } }
+  // The task's turn ends with a report asking something.
+  async function asks(question = 'Which browser shows it?', updatedAt = 10) {
+    report = { text: 'Need the browser.', updatedAt, outcome: 'needs_input', question }
+    turn = 'idle'
+    await settle()
+  }
+  beforeEach(async () => {
+    questionStore = new SourceQuestionStore(path.join(dir, 'core.db'))
+    askOptions = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }
+    posted = []; writes = new Map(); issueComments = []; delivered = []; now = 1_000_000
+    await service.close()
+    store = new SourceFixStore(path.join(dir, 'core.db'))
+    service = asking()
+    await open()
+  })
+  afterEach(() => { questionStore.close() })
+
+  it('asks on the issue and keeps waiting, a restart included', async () => {
+    await asks()
+    expect(posted).toEqual(['Which browser shows it?'])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true, message: '已在事项上提问，等 PM 回复', question: { state: 'asked', url: 'https://demo.test/D-1#q1' } })
+    expect(service.deferred(tasks.list()[0]!.id)).toBe(true)
+    await settle()
+    service = asking()
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true })
+    expect(posted).toHaveLength(1)
+    expect(delivered).toEqual([])
+  })
+
+  it('goes on once the reporter replies, delivering once, and not for anyone else', async () => {
+    await asks()
+    issueComments.push(reply('c-1', { authorId: 'passer' }), reply('c-2', { bot: true }), reply('c-3', { authorId: undefined }))
+    await settle()
+    expect(delivered).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', question: { unattributed: true } })
+    issueComments.push(reply('c-4', { sequence: 4 }))
+    await settle()
+    expect(delivered).toHaveLength(1)
+    expect(store.get(id)).toMatchObject({ state: 'working', message: null, question: { state: 'answered', answeredBy: 'PM' } })
+    service = asking()
+    await settle()
+    expect(delivered).toHaveLength(1)
+    // The turn the reply started ends with the agent's delivery: it is checked and handed in as ever.
+    report = { text: 'Fixed for Chrome.', updatedAt: 11, outcome: 'delivered' }
+    turn = 'idle'
+    await settle()
+    expect(store.get(id)?.state).toBe('ready')
+  })
+
+  it('waits on the user as before where the source does not ask', async () => {
+    askOptions = NO_WRITEBACK_OPTIONS
+    await asks()
+    expect(posted).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 没有交付可验证的改动，请查看任务总结' })
+    expect(store.get(id)?.awaitsReply).toBeUndefined()
+  })
+
+  it('hands a fourth question to the user', async () => {
+    for (let round = 1; round <= 4; round++) {
+      await asks(`Question ${round}?`, 10 + round)
+      if (round === 4) break
+      issueComments.push(reply(`c-${round}`, { createdAt: now + round * 10_000, sequence: round }))
+      await settle()
+      expect(store.get(id)?.state).toBe('working')
+    }
+    expect(posted).toEqual(['Question 1?', 'Question 2?', 'Question 3?'])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 需要你补充信息：这一轮已经在事项上问过 3 次，不再提问' })
+    expect(store.get(id)?.awaitsReply).toBeUndefined()
+  })
+
+  it('gives up after three days with no reply that takes it on', async () => {
+    await asks()
+    now += REPLY_WINDOW_MS
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项上的提问 72 小时没有能接着做的回复，需要你处理', question: { state: 'expired' } })
+  })
+
+  it('drops the question once the user takes over', async () => {
+    await asks()
+    service.takeover(id)
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(delivered).toEqual([])
+    expect(store.get(id)?.state).toBe('handed-over')
+    expect(events.list(id).at(-1)).toMatchObject({ kind: 'question-cancelled', detail: { stage: 'execution', reason: 'user-took-over' } })
+  })
+
+  it('stops rather than wakes where the issue was closed while it waited', async () => {
+    await asks()
+    facts = { ...facts!, status: 'Closed', statusCategory: 'done' }
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(delivered).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' }, interrupted: false })
+    expect(store.get(id)?.awaitsReply).toBeUndefined()
+  })
+
+  it('starts the agent again where it exited while waiting, then delivers', async () => {
+    await asks()
+    session = null
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(resumed).toHaveLength(1)
+    expect(delivered).toHaveLength(1)
+    expect(store.get(id)?.state).toBe('working')
+  })
+
+  it('waits on the user with what blocked the agent', async () => {
+    report = { text: 'Cannot reach staging.', updatedAt: 10, outcome: 'blocked', blocker: 'No access to staging' }
+    turn = 'idle'
+    await settle()
+    expect(posted).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 遇到阻碍：No access to staging' })
+  })
 })

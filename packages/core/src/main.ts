@@ -6,6 +6,8 @@ import { SourceFixStore } from './source-fix-store'
 import { SourceRunChecks, sendSourceRunMessage, sourceRunSent } from './source-run-reconcile'
 import { stopTurn } from './turn-stop'
 import { SourceRunEvents } from './source-run-events'
+import { SourceQuestionLoop } from './source-question-loop'
+import { SourceQuestionStore } from './source-question-store'
 import { git as readGit, gitOrNull } from './git-changes'
 import { githubRemote } from './github-remote'
 import type { WorkFailureNotice } from '@antumi/protocol'
@@ -984,6 +986,21 @@ const stopSourceRunTurn = async (conversationId: string) => {
   await conversations.settled(conversationId)
   limits.cancelFor(conversationId, since)
 }
+// What an automatic run asks on its issue, in either stage, and the reply that takes it on.
+const sourceQuestions = new SourceQuestionLoop(new SourceQuestionStore(paths.database), {
+  options: (provider, instance) => sources.writebackFor(provider, instance, {}).options,
+  ask: (target, request) => writeback.ask(target, request),
+  write: (id) => writeback.write(id),
+  comments: (target) => sourceUpdates?.comments(target) ?? [],
+  own: (source) => writeback.ownComments(source),
+  send: async (target, requestId, through, intro) => {
+    if (!sourceUpdates) throw new Rejection('source-comments-unavailable')
+    return (await sourceUpdates.send(target, requestId, through, intro)).state
+  },
+  events: sourceRunEvents,
+  changed: () => { sourceInvestigations?.changed(); void sourceFixes?.tick() }
+})
+sourceUpdates.setQuestions(sourceQuestions)
 sourceInvestigations = new SourceInvestigationService(new SourceInvestigationStore(paths.database), {
   checks: sourceRunChecks,
   events: sourceRunEvents,
@@ -993,6 +1010,8 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   resume: async (id) => { await conversations.continue(id) },
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
   analysisContinued: (id, startFacts) => sourceFixes?.analysisContinued(id, startFacts),
+  questions: sourceQuestions,
+  report: (id) => writeback.draft({ kind: 'conversation', id }),
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   validate: async (config) => {
     if (!config.agent) throw new Error('请选择 Agent')
@@ -1116,6 +1135,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   stopTurn: async (task) => { if (task.conversationId) await stopSourceRunTurn(task.conversationId) },
   sent: (task, ref) => !!task.conversationId && sourceRunDelivered(task.conversationId, ref),
   resume: async (task) => { await service.resumeChat(task.id) },
+  questions: sourceQuestions,
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,

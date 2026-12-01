@@ -2,13 +2,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, type SourceIssue, type SourceOutcome, type SourceTaskProposal, type SourceTransitions } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { SourceInvestigationService, investigationPermission, repairReply, type InvestigationSnapshot } from './source-investigation-service'
 import { RECONCILE_INTERVAL_MS, SourceRunChecks } from './source-run-reconcile'
 import { SourceRunEvents } from './source-run-events'
+import { SourceQuestionLoop } from './source-question-loop'
+import { SourceQuestionStore } from './source-question-store'
+import { REPLY_WINDOW_MS } from './source-question'
+import type { StoredComment } from './source-update-store'
 
 const issue = (key: string): SourceIssue => ({ key, title: `Bug ${key}`, url: `https://example.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null })
 const enabled = AutoInvestigationConfig.parse({ enabled: true, agent: 'cursor', projectPaths: ['/project'], note: 'Check related tests', model: 'model', effort: 'high' })
@@ -41,6 +45,16 @@ describe('automatic source investigations', () => {
   let continuedWith: Array<[string, unknown]>
   let runEvents: () => SourceRunEvents
   let onSnapshot: (() => void) | null
+  // The tracker as questions see it: the report saved, what the source allows, what was posted,
+  // the comments synced and what was delivered.
+  let saved: Map<string, SourceReport>
+  let questionStore: SourceQuestionStore
+  let askOptions: WritebackOptions
+  let posted: string[]
+  let postState: SourceWrite['state']
+  let writes: Map<string, SourceWrite>
+  let issueComments: StoredComment[]
+  let delivered: string[]
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
@@ -69,7 +83,32 @@ describe('automatic source investigations', () => {
       send: async (id, _text, ref) => { sends.push(ref); idle.delete(id); edit(id, { chat: { turn: 'running' } }) },
       sent: (_id, ref) => sends.includes(ref),
       resume: async (id) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(id); idle.add(id); edit(id, { sessionId: `session-${id}`, chat: { turn: 'idle' } }) },
-      analysisContinued: (id, startFacts) => { continuedWith.push([id, startFacts]) }
+      analysisContinued: (id, startFacts) => { continuedWith.push([id, startFacts]) },
+      questions: new SourceQuestionLoop(questionStore, {
+        options: () => askOptions,
+        ask: async (target, request) => {
+          await Promise.resolve()
+          const existing = writes.get(request.writeId)
+          if (existing) return existing
+          posted.push(request.text)
+          request.posting({ mentions: [{ id: 'pm', name: 'PM' }], reporter: { id: 'pm', name: 'PM' }, viewer: { id: 'me', name: 'Me' } })
+          const write: SourceWrite = { id: request.writeId, target, provider: 'demo', instance: 'default', key: 'D-1', kind: 'comment', trigger: 'manual', detail: request.text, origin: 'report',
+            state: postState, result: postState === 'sent' ? `c-q${posted.length}` : null, url: null, reason: postState === 'skipped' ? '演练模式，没有在事项上提问' : null, createdAt: clock, updatedAt: clock, purpose: 'question' }
+          writes.set(write.id, write)
+          return write
+        },
+        write: (id) => writes.get(id),
+        comments: () => issueComments,
+        own: () => new Set([...writes.values()].flatMap((write) => (write.result ? [write.result] : []))),
+        send: async (target, requestId) => {
+          delivered.push(requestId)
+          idle.delete(target.id); edit(target.id, { chat: { turn: 'running' } })
+          return 'submitted'
+        },
+        events: runEvents(),
+        changed: () => service.changed()
+      }, () => clock),
+      report: (id) => saved.get(id) ?? null
     }, () => clock)
   }
   function edit(id: string, patch: Partial<Conversation>) {
@@ -105,6 +144,8 @@ describe('automatic source investigations', () => {
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
     onSnapshot = null
+    saved = new Map(); askOptions = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }; posted = []; postState = 'sent'; writes = new Map(); issueComments = []; delivered = []
+    questionStore = new SourceQuestionStore(path.join(dir, 'core.db'))
     issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false; continuedWith = []
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     runEvents = () => events
@@ -112,7 +153,7 @@ describe('automatic source investigations', () => {
     makeService()
     service.reconciled()
   })
-  afterEach(async () => { await service.stop(); events.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await service.stop(); questionStore.close(); events.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
 
   it('keeps repair policy when an older client edits investigation settings and can disable the source', async () => {
     const autoFix = { enabled: true }
@@ -920,6 +961,154 @@ describe('automatic source investigations', () => {
       expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed' })
       expect(stoppedTurns).toEqual([id])
       error.mockRestore()
+    })
+  })
+
+  describe('asking on the issue', () => {
+    const mine = (patch: Partial<SourceTransitions> = {}): SourceTransitions => ({ status: 'Open', statusCategory: 'todo', options: [], viewer: { id: 'me', name: 'Me' }, assignees: [{ id: 'me', name: 'Me' }], ...patch })
+    const reply = (id: string, patch: Partial<StoredComment> = {}): StoredComment =>
+      ({ id, author: 'PM', authorId: 'pm', createdAt: clock + 1000, updatedAt: null, url: `https://example.test/D-1#${id}`, markdown: 'Chrome 120', truncated: false, sequence: issueComments.length + 1, ...patch })
+    // Lets what a pass started (posting, reading the issue) finish, and the passes it asks for run.
+    async function settle() { for (let i = 0; i < 4; i++) { await new Promise((resolve) => setTimeout(resolve, 0)); await service.tick() } }
+    async function running() {
+      issueFacts = mine()
+      await service.save('demo', 'default', enabled)
+      await discover('D-1', 'D-2')
+      const run = launched[0]!
+      await begin(run.id)
+      edit(run.id, { source: { provider: 'demo', instance: 'default', name: 'Demo', key: run.key, url: run.url } })
+      await settle()
+      return run.id
+    }
+    // The agent's turn ends with a report asking something.
+    async function asks(id: string, question = 'Which browser shows it?', at = clock) {
+      saved.set(id, { text: 'Need the browser to go on.', updatedAt: at, outcome: 'needs_input', question })
+      reports.set(id, 'needs_input')
+      idle.add(id); edit(id, { chat: { turn: 'idle' } })
+      await service.tick(); await settle()
+    }
+
+    it('asks on the issue, waits without holding a slot, and keeps waiting across a restart', async () => {
+      const id = await running()
+      const task = reserveTask(id)
+      await asks(id)
+      expect(posted).toEqual(['Which browser shows it?'])
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'tracker-reply', message: '已在事项上提问，等 PM 回复', question: { state: 'asked', mentions: [{ id: 'pm', name: 'PM' }] } })
+      // The next issue gets the slot; nothing marks this one done or its task ended.
+      await discover('D-1', 'D-2', 'D-3')
+      expect(launched.map((run) => run.key)).toEqual(['D-2', 'D-3'])
+      expect(tasks.get(task.id)?.status).toBe('pending')
+      expect(service.unattended(id)).not.toBeNull()
+      service.answered(id)
+      await service.tick()
+      expect(store.run(id)?.status).toBe('waiting-user')
+      makeService(); service.reconciled()
+      await settle()
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'tracker-reply' })
+      expect(posted).toHaveLength(1)
+    })
+
+    it('goes on once the reporter replies, delivering once, and ends as before when the agent asks nothing new', async () => {
+      const id = await running()
+      await asks(id)
+      issueComments.push(reply('c-1', { authorId: 'passer', author: 'Passer-by' }), reply('c-2', { bot: true }), reply('c-3', { authorId: undefined }))
+      await settle()
+      expect(delivered).toEqual([])
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', question: { unattributed: true } })
+      expect(store.run(id)?.message).toContain('看不出是谁写的')
+      issueComments.push(reply('c-4', { sequence: 4 }))
+      await settle()
+      expect(delivered).toHaveLength(1)
+      expect(store.run(id)).toMatchObject({ status: 'running', reason: null, question: { state: 'answered', answeredBy: 'PM' } })
+      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'question-asked', 'question-answered'])
+      makeService(); service.reconciled()
+      await settle()
+      expect(delivered).toHaveLength(1)
+      // The turn the reply started ends with no new question: the analysis is done.
+      idle.add(id); edit(id, { chat: { turn: 'idle' } })
+      await settle()
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: null })
+      expect(posted).toHaveLength(1)
+    })
+
+    it('ends as it always did where the source does not ask', async () => {
+      askOptions = NO_WRITEBACK_OPTIONS
+      const id = await running()
+      await asks(id)
+      expect(posted).toEqual([])
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: null, message: null })
+    })
+
+    it('waits on the user where it could not ask, saying why', async () => {
+      postState = 'skipped'
+      const id = await running()
+      await asks(id)
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: 'question-not-asked', message: 'Agent 需要你补充信息：演练模式，没有在事项上提问' })
+    })
+
+    it('stops asking after three questions a cycle', async () => {
+      const id = await running()
+      for (let round = 1; round <= 4; round++) {
+        await asks(id, `Question ${round}?`, clock + round)
+        if (round === 4) break
+        issueComments.push(reply(`c-${round}`, { createdAt: clock + round * 10_000, sequence: round }))
+        clock += 1
+        await settle()
+        expect(store.run(id)?.status).toBe('running')
+      }
+      expect(posted).toEqual(['Question 1?', 'Question 2?', 'Question 3?'])
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: 'question-not-asked', message: 'Agent 需要你补充信息：这一轮已经在事项上问过 3 次，不再提问' })
+    })
+
+    it('gives up after three days with no reply that takes it on', async () => {
+      const id = await running()
+      await asks(id)
+      clock += REPLY_WINDOW_MS
+      await settle()
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: 'reply-expired', question: { state: 'expired' } })
+      expect(events.list(id).at(-1)?.kind).toBe('question-expired')
+    })
+
+    it('drops the question once the user takes over, and delivers no reply after', async () => {
+      const id = await running()
+      await asks(id)
+      service.takeover(id)
+      issueComments.push(reply('c-1'))
+      await settle()
+      expect(delivered).toEqual([])
+      expect(store.run(id)?.status).toBe('handed-over')
+      expect(events.list(id).at(-1)).toMatchObject({ kind: 'question-cancelled', detail: { reason: 'user-took-over' } })
+    })
+
+    it('stops rather than wakes where the issue was closed while it waited', async () => {
+      const id = await running()
+      await asks(id)
+      issueFacts = mine({ status: 'Closed', statusCategory: 'done' })
+      issueComments.push(reply('c-1'))
+      await settle()
+      expect(delivered).toEqual([])
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', stop: { cause: 'done' }, interrupted: false })
+      expect(stoppedTurns).toEqual([])
+    })
+
+    it('starts the agent again where it exited while waiting, then delivers', async () => {
+      const id = await running()
+      await asks(id)
+      edit(id, { sessionId: null })
+      issueComments.push(reply('c-1'))
+      await settle()
+      expect(resumed).toEqual([id])
+      expect(delivered).toHaveLength(1)
+      expect(store.run(id)?.status).toBe('running')
+    })
+
+    it('waits on the user with what blocked the agent', async () => {
+      const id = await running()
+      saved.set(id, { text: 'Cannot reach the staging database.', updatedAt: clock, outcome: 'blocked', blocker: 'No access to staging' })
+      idle.add(id); edit(id, { chat: { turn: 'idle' } })
+      await settle()
+      expect(posted).toEqual([])
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: 'blocked', message: 'Agent 遇到阻碍：No access to staging' })
     })
   })
 })

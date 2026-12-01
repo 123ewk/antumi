@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_STOPPED, agentDescriptor, isStartRef, sourceRunStop, type AgentKind, type ChatItem,
-  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, isStartRef, sourceRunStop, type AgentKind, type ChatItem,
+  type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -9,6 +9,8 @@ import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
+import { EXPIRED_MESSAGE, blockedMessage, unaskedMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import type { SourceQuestion } from './source-question-store'
 
 export type InvestigationSnapshot = {
   provider: string; instance: string; binding: string; scope: string
@@ -46,6 +48,9 @@ type Deps = {
   continueFix?(id: string): Promise<void>
   // The analysis went on from these facts: a task it opened starts from them too.
   analysisContinued?(id: string, startFacts: SourceRunFacts | undefined): void
+  // Asking on the issue when the analysis needs input, by the report it saved.
+  questions?: QuestionDesk
+  report?(id: string): SourceReport | null
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
 const QUEUED = new Set(['queued', 'retry-wait'])
@@ -89,6 +94,8 @@ export class SourceInvestigationService {
   private readonly continuing = new Set<string>()
   // Core's stops still under way, by run: going on waits for them, and a pass does not stop twice.
   private readonly stopping = new Map<string, Promise<void>>()
+  // Runs whose question is being looked at, so a pass does not deliver a reply twice.
+  private readonly replying = new Set<string>()
   private readonly repairReplies = new Map<string, { ref: string; delivered: boolean; completed: boolean; draftId?: string }>()
   private startConfirmedRepair: ((id: string, draftId: string) => Promise<Task>) | undefined
 
@@ -296,7 +303,8 @@ export class SourceInvestigationService {
   unattended(id: string): { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only' } | null {
     const run = this.store.run(id)
     const config = run?.config
-    if (!run || !config?.agent || !(ACTIVE.has(run.status) || (run.status === 'waiting-user' && run.reason === 'user-input'))) return null
+    // Waiting on a reply on the issue is still unattended: the reply starts its turn before the run runs again.
+    if (!run || !config?.agent || !(ACTIVE.has(run.status) || (run.status === 'waiting-user' && (run.reason === 'user-input' || run.reason === SOURCE_RUN_AWAITING_REPLY)))) return null
     const conversation = this.deps.getConversation(id)
     const selected = ChatPermissionMode.safeParse(conversation?.chatOptions?.permissionMode).data
     if (conversation?.workspaceReadOnly) return { mode: 'acceptEdits', permission: selected ?? agentDescriptor(config.agent).readOnlyMode, reads: 'only' }
@@ -327,6 +335,7 @@ export class SourceInvestigationService {
     if (reason === 'user-stopped') this.cancelRepairReply(id)
     this.deps.takeoverFix?.(id)
     const run = this.store.run(id)
+    if (run) this.deps.questions?.cancel(run.id, reason ?? 'user-took-over')
     if (run?.conversationId && run.status !== 'handed-over') {
       this.update(run, { status: 'handed-over', reason, message: null, canRetry: false, retryAt: null, stop: undefined })
       void this.tick()
@@ -341,6 +350,7 @@ export class SourceInvestigationService {
     this.cancelRepairReply(id)
     const run = this.store.run(id)
     if (!run) return
+    this.deps.questions?.cancel(run.id, 'conversation-deleted')
     this.update(run, { status: ACTIVE.has(run.status) || run.status === 'waiting-user' || run.status === 'retry-wait' ? 'cancelled' : run.status,
       conversationId: null, taskDraft: undefined, reason: 'conversation-deleted', retryAt: null, canRetry: false })
     void this.tick()
@@ -464,6 +474,7 @@ export class SourceInvestigationService {
   private async pass(): Promise<void> {
     for (const run of this.store.waiting()) {
       if (run.reason === SOURCE_RUN_STOPPED) this.restop(run)
+      else if (run.reason === SOURCE_RUN_AWAITING_REPLY) void this.awaitReply(run.id).catch((error: unknown) => console.error('[antumi-core] waiting on a reply on the issue failed:', error))
       else this.resume(run)
     }
     for (const run of this.store.active()) this.observe(run)
@@ -562,8 +573,82 @@ export class SourceInvestigationService {
       void this.sendContinue(run).catch((error: unknown) => console.error('[antumi-core] going on with an investigation failed:', error))
       return
     }
-    if (!run.imagesPending && this.deps.idle(run.id)) { this.update(run, { status: 'completed', reason: null }); return }
+    if (!run.imagesPending && this.deps.idle(run.id)) { this.finish(run); return }
     if (run.status === 'running') void this.check(run.id).catch((error: unknown) => console.error('[antumi-core] checking an investigation\'s issue failed:', error))
+  }
+  // The turn ended with the analysis's answer. One that needs input asks on the issue where the
+  // source has that on; off, it ends as it always did, waiting on the user with its task.
+  private finish(run: InvestigationRun): void {
+    const questions = this.deps.questions
+    const report = questions?.wanted(run.provider, run.instance) ? this.deps.report?.(run.id) : null
+    if (questions && report?.outcome === 'needs_input' && report.question && !questions.handled(run.id, 'analysis', report.updatedAt)) {
+      this.update(run, { status: 'waiting-user', reason: SOURCE_RUN_AWAITING_REPLY, message: '正在事项上提问', canRetry: false })
+      void this.awaitReply(run.id).catch((error: unknown) => console.error('[antumi-core] asking on the issue failed:', error))
+      return
+    }
+    if (report?.outcome === 'blocked') { this.update(run, { status: 'completed', reason: 'blocked', message: blockedMessage(report.blocker ?? report.text) }); return }
+    this.update(run, { status: 'completed', reason: null })
+  }
+  // A run waiting on a reply to its question: posted, still waiting, given up, or woken.
+  private async awaitReply(id: string): Promise<void> {
+    const questions = this.deps.questions
+    if (!questions || this.replying.has(id) || this.stopped) return
+    this.replying.add(id)
+    try { await this.reply(id, questions) }
+    finally { this.replying.delete(id) }
+  }
+  private async reply(id: string, questions: QuestionDesk): Promise<void> {
+    const run = this.store.run(id)
+    if (run?.status !== 'waiting-user' || run.reason !== SOURCE_RUN_AWAITING_REPLY) return
+    const setting = this.store.setting(run.provider, run.instance)
+    const conversation = this.deps.getConversation(id)
+    const report = this.deps.report?.(id)
+    const ended = (reason: string, message: string) => this.update(run, { status: 'completed', reason, message, question: questions.view(id, 'analysis') })
+    if (!setting?.config.enabled || setting.binding !== run.binding || setting.scope !== run.scope || !conversation?.source || conversation.archivedAt != null) {
+      questions.cancel(id, 'automation-off')
+      ended('question-cancelled', '事项自动化已关闭、来源已变更或会话已归档，不再等事项上的回复')
+      return
+    }
+    if (report?.outcome !== 'needs_input' || !report.question) { ended('question-not-asked', unaskedMessage('没有找到要问的问题')); return }
+    const state = questions.state({ runId: id, stage: 'analysis', target: { kind: 'conversation', id }, source: conversation.source, report: { ...report, question: report.question } })
+    const question = questions.view(id, 'analysis')
+    if (state.kind === 'asking' || state.kind === 'waiting') {
+      const message = state.kind === 'waiting' ? waitingMessage(state.question) : '正在事项上提问'
+      if (run.message !== message || JSON.stringify(run.question) !== JSON.stringify(question)) this.update(run, { message, question })
+    } else if (state.kind === 'unasked') ended('question-not-asked', unaskedMessage(state.reason))
+    else if (state.kind === 'expired') ended('reply-expired', EXPIRED_MESSAGE)
+    else if (state.kind === 'cancelled') ended('question-cancelled', '事项上的提问已取消')
+    else if (state.kind === 'answered') this.update(run, { status: 'running', reason: null, message: null, question })
+    else await this.wake(run, state.question, questions)
+  }
+  // Someone answered: the issue is checked against where the run started, the agent is started
+  // again if it exited while it waited, and the reply goes to it. Not the user taking over.
+  private async wake(run: InvestigationRun, question: SourceQuestion, questions: QuestionDesk): Promise<void> {
+    const facts = run.startFacts ? await this.deps.checks?.facts(run, `analysis:${run.id}`) ?? null : null
+    if (this.stopped) return
+    let current = this.store.run(run.id)
+    if (current?.status !== 'waiting-user' || current.reason !== SOURCE_RUN_AWAITING_REPLY) return
+    const verdict = current.startFacts && facts ? reconcile(current.startFacts, facts) : null
+    if (verdict?.stop && facts) {
+      questions.cancel(run.id, SOURCE_RUN_STOPPED)
+      const at = this.now()
+      this.update(current, { status: 'waiting-user', reason: SOURCE_RUN_STOPPED, message: verdict.message, canRetry: false, question: questions.view(run.id, 'analysis'),
+        stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at }, interrupted: false })
+      this.event(run.id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'analysis', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted: false, facts: runFacts(facts, at) }, at)
+      return
+    }
+    if (this.deps.getConversation(run.id)?.sessionId == null) {
+      if (!this.deps.resume) return
+      try { await this.deps.resume(run.id) }
+      catch (error) {
+        const latest = this.store.run(run.id)
+        if (latest) this.update(latest, { message: `有人回复了，但 Agent 没能重新启动，稍后再试：${error instanceof Error ? error.message : String(error)}` })
+        return
+      }
+    }
+    if (!(await questions.deliver(question)) || this.stopped) return
+    current = this.store.run(run.id)
+    if (current?.status === 'waiting-user' && current.reason === SOURCE_RUN_AWAITING_REPLY) this.update(current, { status: 'running', reason: null, message: null, question: questions.view(run.id, 'analysis') })
   }
   // The facts the run works from, read once it runs, then whether the issue is still what it was.
   // Not while the source is bound to another account or scope: whose the issue is reads differently there.

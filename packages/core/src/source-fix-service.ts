@@ -5,6 +5,8 @@ import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
+import { EXPIRED_MESSAGE, blockedMessage, unaskedMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import type { SourceQuestion } from './source-question-store'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -38,13 +40,15 @@ type Deps = {
   sent?(task: Task, ref: string): boolean
   // Starts the task's agent again where core's stop ended its process, so going on is not the user's to do.
   resume?(task: Task): Promise<void>
+  // Asking on the issue when the task's agent needs input, by the report it saved.
+  questions?: QuestionDesk
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
 const RECONCILED = new Set(['working', 'checking', 'opening-pr'])
 // Stopped for the issue's change: only the user going on (proceed) lifts it.
 const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!record.stop
-const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}) })
+const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}), ...(record.question ? { question: record.question } : {}) })
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
 const PULL_REQUEST_TYPE = 'pull-request'
 // What a task starts from: the analysis's start where the issue has since left it (so the task stops
@@ -61,6 +65,8 @@ export class SourceFixService {
   private readonly creating = new Set<string>()
   // Core's stops still under way, by record: going on waits for them, and a pass does not stop twice.
   private readonly stopping = new Map<string, Promise<void>>()
+  // Records whose question is being looked at, so a reply is not delivered twice.
+  private readonly replying = new Set<string>()
   constructor(private readonly store: SourceFixStore, private readonly deps: Deps) {}
   start(): void { if (this.timer || this.closed) return; this.timer = setInterval(() => void this.tick(), 60_000); this.timer.unref(); void this.tick() }
   async close(): Promise<void> { this.closed = true; clearInterval(this.timer); await this.running; this.store.close() }
@@ -86,13 +92,18 @@ export class SourceFixService {
   }
   taskDeleted(taskId: string): void {
     const record = this.store.forTask(taskId)
-    if (record) this.update(record, { taskId: null, state: 'handed-over', message: '关联任务已删除', stop: undefined })
+    if (!record) return
+    this.deps.questions?.cancel(record.id, 'task-deleted')
+    this.update(record, { taskId: null, state: 'handed-over', awaitsReply: undefined, message: '关联任务已删除', stop: undefined })
   }
   // User actions stop automation even while the original chat is still waiting to be handed over.
   takeover(conversationId: string): void {
     for (const record of this.store.list()) {
       const task = record.taskId ? this.deps.task(record.taskId) : null
-      if ((record.taskId === conversationId || task?.conversationId === conversationId || task?.sourceInvestigationConversationId === conversationId) && record.state !== 'handed-over') this.update(record, { state: 'handed-over', message: '用户已接手，自动处理停止推进', stop: undefined })
+      if ((record.taskId === conversationId || task?.conversationId === conversationId || task?.sourceInvestigationConversationId === conversationId) && record.state !== 'handed-over') {
+        this.deps.questions?.cancel(record.id, 'user-took-over')
+        this.update(record, { state: 'handed-over', awaitsReply: undefined, message: '用户已接手，自动处理停止推进', stop: undefined })
+      }
     }
   }
   // Checked and created while the investigation waits on it, so whatever stops it comes back to the
@@ -156,6 +167,7 @@ export class SourceFixService {
     for (const record of records) this.deps.changed(record.id, info(record))
     const work: Promise<void>[] = []
     for (const record of records) {
+      if (record.state === 'waiting-user' && record.awaitsReply) work.push(this.awaitReply(record.id))
       if (stopped(record)) this.restop(record)
       if (TERMINAL.has(record.state) || this.creating.has(record.id)) continue
       // Core stopped between the record and its task: the investigation may open it again.
@@ -220,6 +232,15 @@ export class SourceFixService {
       if (chat.chat?.turn !== 'idle') { this.update(record, { state: 'waiting-user', awaitsAnswer: true, message: '任务需要你回答或批准' }); return }
       if (task.status !== 'running') { this.update(record, { state: 'handed-over', message: '用户已改变任务阶段' }); return }
       const report = this.deps.taskReport(task)
+      const fresh = !!report && (record.reportAt === undefined || report.updatedAt > record.reportAt)
+      // Missing something: asked on the issue where the source has that on, else the user as before.
+      const questions = this.deps.questions?.wanted(run.provider, run.instance) ? this.deps.questions : undefined
+      if (fresh && questions && report.outcome === 'needs_input' && report.question && !questions.handled(id, 'execution', report.updatedAt)) {
+        this.update(record, { state: 'waiting-user', awaitsReply: true, reportAt: report.updatedAt, message: '正在事项上提问' })
+        await this.awaitReply(id)
+        return
+      }
+      if (fresh && questions && report.outcome === 'blocked') { this.update(record, { state: 'waiting-user', reportAt: report.updatedAt, message: blockedMessage(report.blocker ?? report.text) }); return }
       if (report?.outcome !== 'delivered' || (record.reportAt !== undefined && report.updatedAt <= record.reportAt)) { this.update(record, { state: 'waiting-user', message: 'Agent 没有交付可验证的改动，请查看任务总结' }); return }
       const revision = await this.deps.revision(task)
       record = this.live(id)
@@ -286,7 +307,7 @@ export class SourceFixService {
     const chat = task ? this.deps.conversation(task) : null
     const interrupted = !!chat && chat.sessionId !== null && (chat.chat?.turn !== 'idle' || !!chat.starting)
     const at = Date.now()
-    this.update(record, { state: 'waiting-user', awaitsAnswer: false, message: verdict.message, interrupted,
+    this.update(record, { state: 'waiting-user', awaitsAnswer: false, awaitsReply: undefined, message: verdict.message, interrupted,
       stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at } })
     this.event(record.id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'execution', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
     return interrupted && task ? this.stopTask(record.id, task) : Promise.resolve()
@@ -307,6 +328,71 @@ export class SourceFixService {
       .finally(() => { if (this.stopping.get(id) === stopping) this.stopping.delete(id) })
     this.stopping.set(id, stopping)
     return stopping
+  }
+  // A task waiting on a reply to its question: posted, still waiting, given up, or woken.
+  private async awaitReply(id: string): Promise<void> {
+    const questions = this.deps.questions
+    if (!questions || this.replying.has(id) || this.closed) return
+    this.replying.add(id)
+    try { await this.reply(id, questions) }
+    catch (error) { console.error('[antumi-core] waiting on a reply on the issue failed:', error) }
+    finally { this.replying.delete(id) }
+  }
+  private async reply(id: string, questions: QuestionDesk): Promise<void> {
+    const record = this.store.get(id)
+    if (record?.state !== 'waiting-user' || !record.awaitsReply) return
+    const run = this.deps.candidates().find((each) => each.id === id)
+    const task = record.taskId ? this.deps.task(record.taskId) : null
+    const settle = (patch: Partial<FixRecord>) => this.update(record, { awaitsReply: undefined, question: questions.view(id, 'execution'), ...patch })
+    if (!run || !this.deps.allowed(run) || !task?.source) {
+      questions.cancel(id, 'automation-off')
+      settle({ state: 'handed-over', message: '自动处理已关闭或来源已变更' })
+      return
+    }
+    if (task.status === 'done' || task.status === 'abandoned') {
+      questions.cancel(id, 'task-ended')
+      settle({ state: 'handed-over', message: '任务已由用户结束' })
+      return
+    }
+    const report = this.deps.taskReport(task)
+    if (report?.outcome !== 'needs_input' || !report.question || report.updatedAt !== record.reportAt) { settle({ message: unaskedMessage('没有找到要问的问题') }); return }
+    const state = questions.state({ runId: id, stage: 'execution', target: { kind: 'task', id: task.id }, source: task.source, report: { ...report, question: report.question } })
+    const question = questions.view(id, 'execution')
+    if (state.kind === 'asking' || state.kind === 'waiting') {
+      const message = state.kind === 'waiting' ? waitingMessage(state.question) : '正在事项上提问'
+      if (record.message !== message || JSON.stringify(record.question) !== JSON.stringify(question)) this.update(record, { message, question })
+    } else if (state.kind === 'unasked') settle({ message: unaskedMessage(state.reason) })
+    else if (state.kind === 'expired') settle({ message: EXPIRED_MESSAGE })
+    else if (state.kind === 'cancelled') settle({ message: '事项上的提问已取消' })
+    else if (state.kind === 'answered') settle({ state: 'working', message: null })
+    else await this.wake(record, run, task, state.question, questions)
+  }
+  // Someone answered: the issue is checked against where the task started, its agent is started
+  // again if it exited while it waited, and the reply goes to it. Not the user taking over.
+  private async wake(record: FixRecord, run: InvestigationRun, task: Task, question: SourceQuestion, questions: QuestionDesk): Promise<void> {
+    const facts = record.startFacts ? await this.deps.checks?.facts(run, `execution:${record.id}`) ?? null : null
+    if (this.closed) return
+    let current = this.store.get(record.id)
+    if (current?.state !== 'waiting-user' || !current.awaitsReply) return
+    const verdict = current.startFacts && facts ? reconcile(current.startFacts, facts) : null
+    if (verdict?.stop && facts) {
+      questions.cancel(record.id, 'issue-changed')
+      await this.halt({ ...current, question: questions.view(record.id, 'execution') }, verdict, facts)
+      return
+    }
+    const chat = this.deps.conversation(task)
+    if (!chat || chat.sessionId === null) {
+      if (!this.deps.resume) return
+      try { await this.deps.resume(task) }
+      catch (error) {
+        const latest = this.store.get(record.id)
+        if (latest) this.update(latest, { message: `有人回复了，但任务的 Agent 没能重新启动，稍后再试：${error instanceof Error ? error.message : String(error)}` })
+        return
+      }
+    }
+    if (!(await questions.deliver(question)) || this.closed) return
+    current = this.store.get(record.id)
+    if (current?.state === 'waiting-user' && current.awaitsReply) this.update(current, { state: 'working', awaitsReply: undefined, message: null, question: questions.view(record.id, 'execution') })
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
   // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.
