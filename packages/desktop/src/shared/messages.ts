@@ -1265,7 +1265,6 @@ export const MESSAGES = {
   "agentCli.interrupted": {"zh": "未找到升级进程，无法确认结果；请重新检查版本。", "en": "The upgrade process could not be found. Check the version again."},
   "agentCli.failedHint": {"zh": "命令未成功完成，请查看终端输出检查网络、权限或文件占用后重试。", "en": "The command did not complete successfully. Review terminal output for connection, permission, or file-lock errors before retrying."},
 
-  "sidebar.toggleSection": { "zh": "{action}{label}", "en": "{action} {label}" },
   "sidebar.tasks": { "zh": "任务", "en": "Tasks" },
   "sidebar.conversations": { "zh": "会话", "en": "Chats" },
   "sidebar.conversationsUnread": { "zh": "会话 · {count} 个会话有未读回复", "en": "Chats · {count} unread {count, plural, one {chat} other {chats}}" },
