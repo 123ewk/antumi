@@ -104,17 +104,19 @@ export type SourceFixConfig = z.infer<typeof SourceFixConfig>
 // open a task and report, so this says only what to do with each kind of issue.
 export const DEFAULT_INVESTIGATION_PROMPT = {
   'zh-CN': [
-    '先判断事项是 bug、新功能还是 PR：',
-    '- bug：确定根因后提交修复方案，按来源设置自动开始或等待用户确认；根因不确定时，说明分析结论和缺少的信息。',
-    '- 新功能：调研是否合理、能否实现，只给结论，不新建任务。',
+    '先判断事项是缺陷、需求（含新功能、平台上的任务）还是 PR：',
+    '- 缺陷：确定根因后提交修复方案，按来源设置自动开始或等待用户确认；根因不确定时，说明分析结论和缺少的信息。',
+    '- 需求：看是否合理、能否实现、要动哪些地方，给出结论和实现思路，不新建任务。',
     '- PR：review 后给出结论，不新建任务。',
+    '- 分不清类型的：只给结论，不新建任务。',
     '中途缺少关键信息时停下来问我。'
   ].join('\n'),
   en: [
-    'First decide whether the issue is a bug, a feature request or a pull request:',
+    'First decide whether the issue is a bug, a request (a feature, or a task on the tracker) or a pull request:',
     '- Bug: once the root cause is certain, submit a repair plan. Follow the source settings to start automatically or wait for approval. If the cause is uncertain, describe your findings and what is missing.',
-    '- Feature request: research whether it is sensible and feasible, and give a conclusion only; do not open a task.',
+    '- Request: look at whether it is sensible and feasible and what it would touch, and give a conclusion and an approach; do not open a task.',
     '- Pull request: review it and give a conclusion; do not open a task.',
+    '- Anything you cannot place: give a conclusion only; do not open a task.',
     'Stop and ask me when key information is missing.'
   ].join('\n')
 } satisfies Record<UiLocale, string>
