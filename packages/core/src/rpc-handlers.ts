@@ -756,6 +756,19 @@ export function createRpcHandlers(
     },
     'conversations.chatCatalog': ({ agent, modelProvider, refresh }, connection) => conversations.chatCatalog(agent, modelProvider, !connection.mobile && refresh),
     'conversations.chatCatalogProblem': ({ agent }) => conversations.chatCatalogProblem(agent),
+    'conversations.chatCommands': (params) => {
+      if ('id' in params) {
+        const conversation = conversations.get(params.id)
+        if (conversation.taskId || conversation.discussionId || conversation.channel || conversation.archivedAt != null) return null
+        return conversations.chatCommands(conversation.agent, conversation.projectPaths, {
+          cwd: conversation.workspacePath, profile: conversation.profile ?? undefined,
+          account: conversation.chatOptions?.account ?? undefined, modelProvider: conversation.modelProvider ?? undefined
+        })
+      }
+      const profile = params.profileId ? profileService().get(params.profileId) : undefined
+      if (profile && profile.agent !== params.agent) throw new Rejection('invalid-params', '智能体配置与会话不匹配')
+      return conversations.chatCommands(params.agent, params.projectPaths, { ...params, profile })
+    },
     'conversations.translate': ({ id, text, to, model }) => translations.translate(conversations.get(id).agent, text, to, model, { kind: 'translation', conversationId: id, baseline: () => conversations.costBaseline(id) }, conversations.quickProvider(id)),
     'conversations.setAdditionalProjects': ({ id, projectPaths }) => conversations.setAdditionalProjects(id, projectPaths),
     'conversations.addProject': ({ id, projectPath }) => conversations.addProject(id, projectPath),

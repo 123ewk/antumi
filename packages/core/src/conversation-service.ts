@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatReference, AgentProfile, FileRewind, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { ChatCommand, ChatReference, AgentProfile, FileRewind, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -13,7 +13,7 @@ import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
 import { isLiteralSlashPrompt, WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
-import { catalogOf, probeChatCatalog } from './chat-catalog'
+import { catalogOf, probeChatCatalog, probeChatCommands } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { chatDeliveryStatus, chatSendAttempt } from './chat-delivery-status'
@@ -137,6 +137,8 @@ const SETTLE_TIMEOUT_MS = 20_000
 const LAUNCH_SWEEP_GRACE_MS = 30_000
 // A chat agent left this long with nothing to do is let go (see releaseIdle).
 const CHAT_IDLE_MS = 30 * 60_000
+// Long enough for one draft's slashes; a skill installed since shows within a couple of minutes.
+const COMMAND_READ_TTL_MS = 2 * 60_000
 
 // Whether `promise` settles within `ms`.
 function settles(promise: Promise<void>, ms: number): Promise<boolean> {
@@ -238,6 +240,8 @@ export class ConversationService {
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
   private readonly catalogs = new Map<AgentKind, Promise<ChatCatalog | null>>()
+  // Command reads by environment, each kept a while so typing / again starts no agent.
+  private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
   private readonly chats: ChatHost
   private readonly titles: ConversationTitles
@@ -2175,6 +2179,60 @@ export class ConversationService {
       else this.catalogs.delete(agent)
     })
     return catalog
+  }
+
+  chatCommands(agent: AgentKind, projectPaths: readonly string[], choice: { profile?: AgentProfile; account?: string; modelProvider?: string; cwd?: string } = {}): Promise<ChatCommand[] | null> {
+    if (!adapterOf(agent).discoversCommands) return Promise.resolve(null)
+    const now = Date.now()
+    for (const [key, entry] of this.commandReads) if (now - entry.at > COMMAND_READ_TTL_MS) this.commandReads.delete(key)
+    const key = JSON.stringify([agent, projectPaths, choice.cwd, choice.profile?.id, choice.profile?.updatedAt, choice.account, choice.modelProvider])
+    const known = this.commandReads.get(key)
+    if (known) return known.read
+    const read = this.readChatCommands(agent, projectPaths, choice)
+    this.commandReads.set(key, { at: now, read })
+    // A read that failed or found nothing is tried again next time rather than remembered.
+    void read.then((commands) => { if (!commands?.length) this.commandReads.delete(key) }, () => this.commandReads.delete(key))
+    return read
+  }
+
+  private async readChatCommands(agent: AgentKind, projectPaths: readonly string[], choice: { profile?: AgentProfile; account?: string; modelProvider?: string; cwd?: string }): Promise<ChatCommand[] | null> {
+    const adapter = adapterOf(agent)
+    const { projects } = await resolveProjects(projectPaths)
+    // A deferred worktree is not made just to read commands.
+    const cwd = choice.cwd && (await stat(choice.cwd).catch(() => null))?.isDirectory() ? choice.cwd : projects[0] ?? this.sessionsRoot
+    if (cwd === this.sessionsRoot) await mkdir(cwd, { recursive: true, mode: 0o700 })
+    const providerId = choice.profile?.modelProvider ?? choice.modelProvider ?? null
+    const decision = decideRoute(providerId, agent, null, providerId ? this.providers?.resolve(providerId) ?? null : null)
+    if (decision.kind === 'unavailable' || (providerId && decision.kind === 'own')) return null
+    const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
+    const account = provider ? null : await this.accounts?.launch(agent, choice.account)
+    const backend = (await adapter.resolveBackend?.()) ?? null
+    const skills = await this.skillsFor?.(agent, choice.profile?.skills).catch(() => null)
+    const userMcp = this.userMcpFor?.(agent, choice.profile?.capability === 'readOnly', choice.profile?.mcpServers) ?? []
+    const launch: AgentLaunch = {
+      providerSessionId: null, resume: false, handoffPath: null, extraProjects: projects.slice(1),
+      ...(backend ? { backend } : {}), ...(provider ? { provider } : {}), ...(skills ? { skills } : {}),
+      ...(userMcp.length ? { userMcp } : {}), ...(account?.env ? { account: { id: account.id, env: account.env } } : {}),
+      ...(choice.profile ? { nativeMemory: 'off' as const } : {})
+    }
+    const stage = { sessionsRoot: this.sessionsRoot, conversationId: 'command-discovery', stageId: randomUUID(), planOnly: false }
+    return agentCliAccess.use(agent, async () => {
+      try {
+        const command = adapter.command(launch)
+        const prepared = await adapter.launch?.prepare(stage, undefined, launch)
+        if (prepared?.command) command.command = prepared.command
+        if (prepared?.args) command.args = [...command.args, ...prepared.args]
+        command.env = { ...command.env, ...prepared?.env }
+        command.unsetEnv = [...new Set([...(command.unsetEnv ?? []), ...(prepared?.unsetEnv ?? [])])]
+        return await probeChatCommands(adapter.createDriver(stage.stageId, {
+          cwd, extraDirs: launch.extraProjects, resume: null, ...(backend ? { backend } : {}),
+          ...(userMcp.length ? { userMcp } : {}),
+          ...(provider && adapter.providerModels ? { providerModels: adapter.providerModels(provider) } : {})
+        }), command, cwd, undefined, agent)
+      } finally {
+        await removeLaunch(stage)
+      }
+    })
   }
 
   // What the last probe that failed said, so a picker with no models can say why.
