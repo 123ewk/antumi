@@ -1,3 +1,5 @@
+import { realpath } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import type { AgentProxyService } from './agent-proxy'
 import { CcSwitchImport } from './cc-switch-import'
 import type { SquadCallService } from './squad-call-service'
@@ -300,7 +302,8 @@ export function createRpcHandlers(
   // The user going on with a conversation themselves: core no longer continues it after a limit.
   const userTask = <T>(id: string, act: () => T): T => {
     sources.automatic?.takeover(id)
-    const conversationId = service.get(id).conversationId
+    const task = service.get(id)
+    const conversationId = task.conversationId ?? task.sourceInvestigationConversationId
     if (conversationId) sources.automatic?.takeover(conversationId)
     return act()
   }
@@ -342,6 +345,7 @@ export function createRpcHandlers(
   }
   const sendUserMessage = ({ id, text, images, queue, steer, ref, references, deliveryAttempt }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
     notChannel(id)
+    let repair: ReturnType<NonNullable<typeof sources.automatic>['beforeUserReply']>
     return userSent(id, async () => {
       // A delegation's or a squad's member only takes a message into the turn it is running.
       const { parentConversationId, squadRunId } = conversations.get(id)
@@ -352,14 +356,25 @@ export function createRpcHandlers(
       } else {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
-        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend, deliveryAttempt)
+        const messageRef = ref ?? randomUUID()
+        repair = sources.automatic?.beforeUserReply(id, text, messageRef, !queue && !steer)
+        try {
+          await conversations.send(id, text, images, queue, steer, messageRef, references, true, beforeSend, deliveryAttempt)
+        } catch (error) {
+          repair?.(false)
+          throw error
+        }
       }
       reviews?.userSaid(id, text)
       return OK
+    }).then((result) => {
+      repair?.(true)
+      return result
     })
   }
   const interruptUserTurn = async (id: string, check?: () => void, settle = false) => {
     check?.()
+    sources.automatic?.cancelRepairReply(id)
     const child = conversations.get(id)
     if (child.agentCallId && child.parentConversationId) { await profiles?.cancel(child.parentConversationId, child.agentCallId); return OK }
     await profiles?.cancelForParent(id)
@@ -439,6 +454,56 @@ export function createRpcHandlers(
     conversations.get(id)
     return todos
   }
+  const createFromSourceDraft = async (id: string, draftId: string, task: RpcParsedParams<'tasks.create'>) => {
+    const automatic = sources.automatic
+    const run = automatic?.pending(id)
+    const draft = automatic?.taskDraft(id)
+    if (!automatic || !run || draft?.id !== draftId) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
+    const conversation = conversations.get(id)
+    if (!conversation.source || conversation.archivedAt != null) throw new Rejection('not-found', '排查事项来源不存在')
+    const reserved = service.taskForInvestigation(id)
+    const context = await sources.taskDraftContext(run, conversation.source, reserved?.sourceInvestigationOnly ? reserved.id : undefined)
+    const created = await service.createTask(task, { ...context, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
+    sources.fixLinked(created)
+    automatic.draftConsumed(id)
+    return created
+  }
+
+  const startRepair = async (id: string, draftId: string) => {
+    const reserved = service.taskForInvestigation(id)
+    const existing = reserved?.sourceInvestigationOnly ? null : reserved
+    const isSameRepair = (task: NonNullable<typeof existing>) => task.id === draftId || service.sourceRepairDraftId(task.id) === draftId
+    if (existing && !isSameRepair(existing)) throw new Rejection('source-draft-changed', '这个事项已有其他任务')
+    const draft = sources.automatic?.taskDraft(id)
+    const proposal = draft?.id === draftId ? draft.task : null
+    const agent = existing?.agent ?? proposal?.agent
+    if (!agent) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
+    if (existing && existing.status !== 'pending' && existing.status !== 'running') return existing
+    if (existing?.conversationId && conversations.sourceDeliveryReceipt(id, `source-draft-start:${existing.id}`, 'uncertain')?.state === 'submitted') return existing
+    const permissionMode = await conversations.interactiveRepairMode(agent)
+    if (!existing && proposal) {
+      const origin = conversations.get(id)
+      const configured = sources.automatic?.pending(id)?.config?.projectPaths ?? []
+      const registered = new Set(await Promise.all([...projects.recent(), ...configured, ...origin.projectPaths].map((dir) => realpath(dir).catch(() => null))))
+      for (const { path } of proposal.repos) {
+        const project = await realpath(path).catch(() => null)
+        if (!project || !registered.has(project)) throw new Rejection('source-project-unknown', '请在修复方案里选择已登记的项目')
+      }
+      await conversations.validateStartOptions(agent, { permissionMode, model: proposal.model, effort: proposal.effort }, proposal.modelProvider ?? undefined)
+    }
+    const current = service.taskForInvestigation(id)
+    const linked = current?.sourceInvestigationOnly ? null : current
+    if (linked && !isSameRepair(linked)) throw new Rejection('source-draft-changed', '这个事项已有其他任务')
+    const task = linked ?? (proposal && await createFromSourceDraft(id, draftId, {
+      title: proposal.title, details: proposal.details, repos: proposal.repos.map(({ path }) => path), agent,
+      dependsOn: proposal.dependsOn, launch: { modelProvider: proposal.modelProvider, model: proposal.model, effort: proposal.effort, permissionMode }
+    }))
+    if (!task) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
+    sources.automatic?.takeover(id)
+    return service.start(task.id, false, undefined, { permissionMode })
+  }
+  sources.automatic?.setRepairStarter(startRepair)
+
   return {
     'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
     'support.star': ({ identity }) => projectStar?.star(identity) ?? { ok: false, problem: 'unavailable' },
@@ -803,8 +868,14 @@ export function createRpcHandlers(
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
     'conversations.setOption': async ({ id, option, value }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); if (option === 'permissionMode') conversations.attend(id); await conversations.setOption(id, option, value); return OK },
     'conversations.send': (params, connection) => {
-      const check = connection.mobile ? () => taskChatReadyForPhone(params.id) : undefined
-      check?.()
+      const check = () => {
+        const { taskId } = conversations.get(params.id)
+        if (taskId && service.isLaunching(taskId) && service.get(taskId).sourceInvestigationConversationId === params.id) {
+          throw new Rejection('run-in-progress')
+        }
+        if (connection.mobile) taskChatReadyForPhone(params.id)
+      }
+      check()
       return sendUserMessage(params, check)
     },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
@@ -868,7 +939,7 @@ export function createRpcHandlers(
       sources.automatic?.takeover(id, 'user-stopped')
       return stopped
     },
-    'conversations.delete': async ({ id }) => { profiles?.guardUser(id, true); await profiles?.cancelForParent(id); squads?.guardUser(id, true); await conversations.delete(id); return OK },
+    'conversations.delete': async ({ id }) => { if (service.taskForInvestigation(id)) throw new Rejection('task-conversation', '请从关联任务管理这条会话'); profiles?.guardUser(id, true); await profiles?.cancelForParent(id); squads?.guardUser(id, true); await conversations.delete(id); return OK },
     'conversations.messages': ({ id }) => conversations.messages(id),
     'conversations.stages': ({ id }) => conversations.stages(id),
     'conversations.branches': ({ id }) => conversations.branches(id),
@@ -1194,19 +1265,7 @@ export function createRpcHandlers(
       return sources.automatic.proposeTask(id, task)
     },
     'sources.taskDraft': ({ id }) => sources.automatic?.taskDraft(id) ?? null,
-    'sources.createTaskFromDraft': async ({ id, draftId, task }) => {
-      const automatic = sources.automatic
-      const run = automatic?.pending(id)
-      const draft = automatic?.taskDraft(id)
-      if (!automatic || !run || draft?.id !== draftId) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
-      const source = conversations.get(id).source
-      if (!source) throw new Rejection('not-found', '排查事项来源不存在')
-      const context = await sources.taskDraftContext(run, source)
-      const created = await service.createTask(task, { ...context, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
-      sources.fixLinked(created)
-      try { sourceUpdates?.watching({ kind: 'conversation', id }, false) } catch { /* The source conversation may no longer be watched. */ }
-      automatic.draftConsumed(id)
-      return created
-    }
+    'sources.createTaskFromDraft': ({ id, draftId, task }) => createFromSourceDraft(id, draftId, task),
+    'sources.startRepair': ({ id, draftId }) => startRepair(id, draftId)
   }
 }

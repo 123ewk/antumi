@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, agentDescriptor, isStartRef, type AgentKind, type ChatPermissionMode,
-  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type SourceIssue
+  AutoInvestigationConfig, AutoInvestigationRun, agentDescriptor, agentSupportsReadOnly, isStartRef, type AgentKind, type ChatItem, type ChatPermissionMode,
+  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -23,7 +23,10 @@ type Deps = {
   launch(run: InvestigationRun): Promise<void>
   retry(run: InvestigationRun): Promise<void>
   resumeImages?(run: InvestigationRun): Promise<void>
-  importedKeys?(provider: string, instance: string): ReadonlySet<string>
+  importedKeys?(provider: string, instance: string, excludeTaskId?: string): ReadonlySet<string>
+  investigationTask?(id: string): Task | null
+  reportOutcome?(id: string): SourceOutcome | undefined
+  finishTask?(id: string, status: 'done' | 'abandoned'): void
   createTask?(proposal: SourceTaskProposal, run: InvestigationRun): Promise<Task>
   // The user going on with a conversation themselves: stops a task core advances there.
   takeoverFix?(id: string): void
@@ -33,13 +36,31 @@ const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
 const QUEUED = new Set(['queued', 'retry-wait'])
 const ACTIVE = new Set(['preparing', 'running'])
 const CONNECTION_BLOCKED = new Set(['source-auth-failed', 'source-not-configured', 'source-bad-query', 'source-invalid-settings'])
-const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', 'chat-option-invalid', 'model-provider-unavailable'])
+const READ_ONLY_UNSUPPORTED = 'agent-read-only-unsupported'
+const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', READ_ONLY_UNSUPPORTED, 'chat-option-invalid', 'model-provider-unavailable'])
+// Only an instruction from the user's own chat turn can authorize a repair.
+export function repairReply(text: string): 'as-proposed' | 'with-scope' | null {
+  const value = text.trim()
+  if (/[?？]|[吗么呢][。！!\s]*$/u.test(value)) return null
+  const start = /^(?:(?:请|麻烦)?(?:帮我)?(?:直接|现在|可以)?(?:开始修复|确认修复|修复这个(?:问题|缺陷|Bug)|修复它|修一下|(?:就)?按(?:这个|当前|以上)?方案修(?:复)?)|(?:please\s+)?(?:start (?:the )?repair|fix (?:this|it|the issue|the bug))(?=$|[\s,.:;!]))/iu.exec(value)
+  const scoped = start ? null : /^(?:(?:请|麻烦|帮我|直接)\s*)*(?:[只仅](?:改|修改|修复)|(?:请|麻烦|帮我|直接)\s*修复)/u.exec(value)
+  const prefix = start ?? scoped
+  if (!prefix) return null
+  const rest = value.slice(prefix[0].length).replace(/^(?:吧|了)?[\s,，.。!！:：;；]*/u, '')
+  if (/^(?:如果|的话|吗|是否|会不会|能不能|值不值得|之前|(?:但(?:是)?[，,\s]*)?先(?:等等|别|不)|if\b|whether\b|only if\b|later\b)/iu.test(rest)
+    || /(?:的话|是否|会不会|能不能|怎么做|什么影响|的方案是什么)/u.test(rest)) return null
+  return rest ? 'with-scope' : start ? 'as-proposed' : null
+}
+
 const beginAt = (at: number) => { const d = new Date(at); d.setHours(0, 0, 0, 0); return d.getTime() }
 const resetAt = (at: number) => { const d = new Date(at); d.setHours(24, 0, 0, 0); return d.getTime() }
 export const investigationRef = (id: string) => `auto-investigate:${id}`
 // The mode an automatic investigation runs in: the one picked, else where the agent only reads.
-export const investigationPermission = (agent: AgentKind, mode: ChatPermissionMode | undefined): ChatPermissionMode =>
-  mode ?? agentDescriptor(agent).discussionMode
+export const investigationPermission = (agent: AgentKind, mode: ChatPermissionMode | undefined, readOnly = false): ChatPermissionMode => {
+  const descriptor = agentDescriptor(agent)
+  if (readOnly && mode !== descriptor.discussionMode && mode !== descriptor.readOnlyMode) return descriptor.readOnlyMode
+  return mode ?? descriptor.discussionMode
+}
 
 // A durable discovery ledger and one foreground investigation slot, separate from unattended runs.
 export class SourceInvestigationService {
@@ -53,6 +74,62 @@ export class SourceInvestigationService {
   private readonly failures = new Map<string, string>()
   private readonly preparing = new Set<string>()
   private readonly imageDownloads = new Set<string>()
+  private readonly repairReplies = new Map<string, { ref: string; delivered: boolean; completed: boolean; draftId?: string }>()
+  private startConfirmedRepair: ((id: string, draftId: string) => Promise<Task>) | undefined
+
+  setRepairStarter(start: (id: string, draftId: string) => Promise<Task>): void { this.startConfirmedRepair = start }
+
+  beforeUserReply(id: string, text: string, ref: string, startsTurn = true): ((sent: boolean) => void) | undefined {
+    if (this.repairReplies.get(id)?.ref === ref) return
+    this.cancelRepairReply(id)
+    if (!startsTurn) return
+    const intent = repairReply(text)
+    if (!intent) return
+    const task = this.deps.investigationTask?.(id)
+    const conversation = this.deps.getConversation(id)
+    const run = this.store.run(id)
+    if (!task?.sourceInvestigationOnly || run?.conversationId !== id || !conversation || conversation.archivedAt != null || !this.deps.idle(id)) return
+    const draft = intent === 'as-proposed' ? this.taskDraft(id) : null
+    const request = { ref, delivered: false, completed: false, draftId: draft?.id }
+    this.repairReplies.set(id, request)
+    return (sent) => {
+      if (this.repairReplies.get(id) !== request) return
+      if (!sent) this.repairReplies.delete(id)
+      else { request.delivered = true; this.changed() }
+    }
+  }
+
+  cancelRepairReply(id: string): void { this.repairReplies.delete(id) }
+
+  replyTurn(id: string, items: readonly ChatItem[]): void {
+    const request = this.repairReplies.get(id)
+    if (!request) return
+    const turn = items.find((item) => item.kind === 'turn' && item.id === `turn:${request.ref}`)
+    if (turn?.kind !== 'turn') return
+    if (turn.state === 'completed') request.completed = true
+    else this.repairReplies.delete(id)
+  }
+
+  private advanceRepairReplies(): void {
+    if (!this.startConfirmedRepair) return
+    for (const [id, request] of this.repairReplies) {
+      if (!request.delivered) continue
+      const chat = this.deps.getConversation(id)
+      if (!chat || chat.archivedAt != null || !chat.sessionId) {
+        this.repairReplies.delete(id)
+        continue
+      }
+      if (!request.completed || !this.deps.idle(id) || this.downloadingImages(id) || this.store.run(id)?.imagesPending) continue
+      this.repairReplies.delete(id)
+      const draft = this.taskDraft(id)
+      if (!draft || draft.id !== request.draftId) continue
+      void this.startConfirmedRepair(id, draft.id).catch((error: unknown) => {
+        if (this.stopped) return
+        const run = this.store.run(id)
+        if (run) this.update(run, { reason: 'repair-start-failed', message: error instanceof Error ? error.message : String(error) })
+      })
+    }
+  }
   constructor(readonly store: SourceInvestigationStore, private readonly deps: Deps, private readonly now: () => number = Date.now) {}
 
   start(): void {
@@ -70,7 +147,11 @@ export class SourceInvestigationService {
     this.stopped = true
     clearInterval(this.timer)
   }
-  reconciled(): void { this.ready = true; void this.tick() }
+  reconciled(): void {
+    this.ready = true
+    for (const run of this.store.runs()) this.settleTask(run)
+    void this.tick()
+  }
   info(provider: string, instance: string): AutoInvestigationInfo {
     const setting = this.store.setting(provider, instance)
     const config = setting?.config ?? AutoInvestigationConfig.parse({})
@@ -79,6 +160,7 @@ export class SourceInvestigationService {
     let message = setting?.message ?? null
     const failure = this.failures.get(investigationInstance(provider, instance))
     if (failure) { reason = 'storage-failed'; message = failure }
+    if (!reason && config.enabled && config.agent && !agentSupportsReadOnly(config.agent)) reason = READ_ONLY_UNSUPPORTED
     if (!reason && config.enabled && today >= config.dailyLimit) reason = 'daily-limit'
     const summary: AutoInvestigationSummary = {
       baselineReady: setting?.baselineReady ?? false, today,
@@ -104,15 +186,17 @@ export class SourceInvestigationService {
     // Older clients cannot edit repair policy; saving their investigation fields must keep it.
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
     if (config.enabled) {
-      if (!config.agent || (!config.projectPaths.length && !config.autoFix?.enabled)) throw new Rejection('invalid-params', '请选择排查项目和 Agent')
+      if (!config.agent) throw new Rejection('invalid-params', '请选择排查 Agent')
+      if (!agentSupportsReadOnly(config.agent)) throw new Rejection(READ_ONLY_UNSUPPORTED, '请选择支持只读排查的 Agent')
       await this.deps.validate(config)
     }
-    this.store.transaction(() => {
+    const cancelled = this.store.transaction(() => {
       this.store.saveSetting({ provider, instance, config, binding: previous?.binding ?? null, scope: previous?.scope ?? null,
         baselineReady: config.enabled && previous?.config.enabled ? previous.baselineReady : false,
         reason: null, message: null, possiblyTruncated: previous?.possiblyTruncated ?? false })
-      if (!config.enabled) this.cancelPending(provider, instance)
+      return config.enabled ? [] : this.cancelPending(provider, instance)
     })
+    for (const run of cancelled) this.settleTask(run)
     this.failures.delete(investigationInstance(provider, instance))
     const snapshot = this.deps.snapshot(provider, instance)
     if (config.enabled && snapshot?.healthy) this.accept(snapshot)
@@ -122,19 +206,20 @@ export class SourceInvestigationService {
   reset(provider: string, instance: string): void {
     const setting = this.store.setting(provider, instance)
     if (!setting) return
-    this.store.transaction(() => {
+    const cancelled = this.store.transaction(() => {
       this.store.saveSetting({ ...setting, baselineReady: false, reason: null, message: null })
-      this.cancelPending(provider, instance)
+      return this.cancelPending(provider, instance)
     })
+    for (const run of cancelled) this.settleTask(run)
     this.announce(provider, instance)
   }
   accept(snapshot: InvestigationSnapshot): void {
     const setting = this.store.setting(snapshot.provider, snapshot.instance)
     if (!setting?.config.enabled || !snapshot.healthy) return
     try {
-      this.store.transaction(() => {
+      const cancelled = this.store.transaction(() => {
         const baseline = !setting.baselineReady || setting.binding !== snapshot.binding || setting.scope !== snapshot.scope
-        if (baseline) this.cancelPending(snapshot.provider, snapshot.instance)
+        const cancelled = baseline ? this.cancelPending(snapshot.provider, snapshot.instance) : []
         for (const issue of snapshot.issues) {
           if (this.store.seen(snapshot.binding, issue.key)) continue
           const runId = baseline ? undefined : randomUUID()
@@ -150,7 +235,9 @@ export class SourceInvestigationService {
         }
         this.store.saveSetting({ ...setting, binding: snapshot.binding, scope: snapshot.scope, baselineReady: true,
           reason: null, message: null, possiblyTruncated: snapshot.issues.length >= 200 })
+        return cancelled
       })
+      for (const run of cancelled) this.settleTask(run)
       this.failures.delete(investigationInstance(snapshot.provider, snapshot.instance))
       this.announce(snapshot.provider, snapshot.instance)
       void this.tick()
@@ -193,12 +280,15 @@ export class SourceInvestigationService {
     return !!run && ACTIVE.has(run.status)
   }
   // Nobody watches an automatic run, so what its agent asks is answered for the user until they
-  // take it over: what only reads goes through, the rest is refused unless the run may do anything.
+  // take it over. Investigations reserved as tasks can only read.
   // A question it waits on still counts, so an ask right after it is answered too.
   unattended(id: string): { mode: UnattendedMode; permission: ChatPermissionMode; reads: 'allow' | 'only' } | null {
     const run = this.store.run(id)
     const config = run?.config
     if (!run || !config?.agent || !(ACTIVE.has(run.status) || (run.status === 'waiting-user' && run.reason === 'user-input'))) return null
+    if (this.deps.getConversation(id)?.workspaceReadOnly) {
+      return { mode: 'acceptEdits', permission: investigationPermission(config.agent, config.permissionMode, true), reads: 'only' }
+    }
     return { mode: config.permissionMode === 'bypass' ? 'bypass' : 'acceptEdits', permission: investigationPermission(config.agent, config.permissionMode), reads: 'allow' }
   }
   managed(id: string): boolean {
@@ -210,8 +300,10 @@ export class SourceInvestigationService {
     if (run && ACTIVE.has(run.status)) this.update(run, { status: 'waiting-user', reason, canRetry: false })
   }
   pending(id: string): InvestigationRun | null { return this.store.run(id) }
+  downloadingImages(id: string): boolean { return this.imageDownloads.has(id) }
   // Only the user going on themselves (their own message, or stopping the agent) ends the run.
   takeover(id: string, reason: 'user-stopped' | null = null): void {
+    if (reason === 'user-stopped') this.cancelRepairReply(id)
     this.deps.takeoverFix?.(id)
     const run = this.store.run(id)
     if (run?.conversationId && run.status !== 'handed-over') {
@@ -225,6 +317,7 @@ export class SourceInvestigationService {
     if (run) this.resume(run, true)
   }
   deleted(id: string): void {
+    this.cancelRepairReply(id)
     const run = this.store.run(id)
     if (!run) return
     this.update(run, { status: ACTIVE.has(run.status) || run.status === 'waiting-user' || run.status === 'retry-wait' ? 'cancelled' : run.status,
@@ -254,7 +347,7 @@ export class SourceInvestigationService {
   }
   retry(id: string): AutoInvestigationRun {
     const run = this.require(id)
-    if (!run.canRetry || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
+    if (this.draftAlreadyLinked(run) || !run.canRetry || run.submitted) throw new Rejection('invalid-params', '请打开会话继续处理')
     const setting = this.store.setting(run.provider, run.instance)
     if (!setting?.config.enabled || !setting.baselineReady || run.binding !== setting.binding || run.scope !== setting.scope) throw new Rejection('source-changed', '请检查来源和自动排查设置')
     this.store.saveSetting({ ...setting, reason: null, message: null })
@@ -270,6 +363,7 @@ export class SourceInvestigationService {
   async createTask(id: string, proposal: SourceTaskProposal): Promise<Task> {
     // The agent calling proves it went on, even before its answer's items reached a pass.
     const run = this.resume(this.require(id))
+    if (this.draftAlreadyLinked(run)) throw new Rejection('source-already-imported', '这个事项已有任务')
     if (!ACTIVE.has(run.status)) throw new Rejection('invalid-configuration', '这个会话已不是进行中的自动排查，不能新建任务')
     if (!this.store.setting(run.provider, run.instance)?.config.autoFix?.enabled) throw new Rejection('invalid-configuration', '这个来源的自动排查不允许新建任务')
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
@@ -277,25 +371,35 @@ export class SourceInvestigationService {
   }
   async proposeTask(id: string, proposal: SourceTaskProposal): Promise<{ kind: 'task'; task: Task } | { kind: 'draft' }> {
     const run = this.require(id)
-    if (run.status !== 'handed-over') return { kind: 'task', task: await this.createTask(id, proposal) }
-    if (run.conversationId !== id || !this.deps.getConversation(id)?.source) throw new Rejection('not-found', '排查会话不存在')
+    const conversation = this.deps.getConversation(id)
+    if (conversation?.taskId) throw new Rejection('source-already-imported', '这个会话已成为任务会话')
+    if (run.status !== 'handed-over' && run.status !== 'completed' && !this.repairReplies.has(id)) {
+      if (!ACTIVE.has(this.resume(run).status) || this.allowsTasks(run.provider, run.instance)) {
+        return { kind: 'task', task: await this.createTask(id, proposal) }
+      }
+    }
+    if (run.conversationId !== id || !conversation?.source || conversation.archivedAt != null) throw new Rejection('not-found', '排查会话不存在')
     if (this.draftAlreadyLinked(run)) throw new Rejection('source-already-imported', '这个事项已有任务')
     if (proposal.repos[0]?.reference || proposal.repos.some((repo) => repo.startRef && !isStartRef(repo.startRef))) {
       throw new Rejection('invalid-params', '请指定可写的第一个项目和有效的分支起点')
     }
     const repos = proposal.repos.map((repo) => ({ ...repo, path: normalizeRepoPath(repo.path) }))
     if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
-    this.update(run, { taskDraft: { id: randomUUID(), task: { ...proposal, repos } } })
+    const taskDraft = { id: randomUUID(), task: { ...proposal, repos } }
+    const reply = this.repairReplies.get(id)
+    if (reply && !reply.completed) reply.draftId = taskDraft.id
+    this.update(run, { taskDraft })
     return { kind: 'draft' }
   }
 
   taskDraft(id: string): SourceTaskDraft | null {
     const run = this.store.run(id)
-    return run?.status === 'handed-over' && run.conversationId === id && run.taskDraft && !this.draftAlreadyLinked(run) ? run.taskDraft : null
+    return run && (run.status === 'handed-over' || run.status === 'completed') && run.conversationId === id && run.taskDraft && !this.draftAlreadyLinked(run) ? run.taskDraft : null
   }
 
   private draftAlreadyLinked(run: InvestigationRun): boolean {
-    const imported = this.deps.importedKeys?.(run.provider, run.instance)
+    const task = this.deps.investigationTask?.(run.id)
+    const imported = this.deps.importedKeys?.(run.provider, run.instance, task?.sourceInvestigationOnly ? task.id : undefined)
     return !!imported && [run.key, ...run.aliases].some((key) => imported.has(key))
   }
 
@@ -334,6 +438,7 @@ export class SourceInvestigationService {
   private async pass(): Promise<void> {
     for (const run of this.store.waiting()) this.resume(run)
     for (const run of this.store.active()) this.observe(run)
+    this.advanceRepairReplies()
     if (this.store.active().length > 0) return
     if (this.store.uncertain().some((run) => this.deps.getConversation(run.id)?.chat?.turn === 'running')) return
     const settings = this.store.settings().filter((entry) => entry.config.enabled && entry.baselineReady)
@@ -350,7 +455,8 @@ export class SourceInvestigationService {
         (!run.conversationId && snapshot.handled.has(run.key))) {
         this.update(run, { status: 'skipped', reason: 'already-handled', retryAt: null }); continue
       }
-      const config = run.config ?? setting.config
+      const config = run.config?.agent && agentSupportsReadOnly(run.config.agent) ? run.config : setting.config
+      if (config.agent && !agentSupportsReadOnly(config.agent)) { this.block(setting, READ_ONLY_UNSUPPORTED); continue }
       const blocked = this.deps.available(config)
       if (blocked) { this.block(setting, blocked); continue }
       if (!this.deps.capacity(config)) { this.block(setting, 'agent-capacity'); continue }
@@ -368,7 +474,7 @@ export class SourceInvestigationService {
       const connection = this.deps.snapshot(run.provider, run.instance)
       if (this.stopped || !current || !QUEUED.has(current.status) || !latest?.config.enabled || !connection?.healthy ||
         connection.binding !== run.binding || connection.scope !== run.scope) continue
-      if (!run.config && JSON.stringify(latest.config) !== JSON.stringify(config)) { this.rerun = true; continue }
+      if (config === setting.config && JSON.stringify(latest.config) !== JSON.stringify(config)) { this.rerun = true; continue }
       this.block(setting, null)
       const next = this.update(run, { status: 'preparing', config, conversationId: run.id, attempts: run.attempts + 1,
         retryAt: null, reason: null, message: null, canRetry: false })
@@ -444,14 +550,32 @@ export class SourceInvestigationService {
     if (!run) throw new Rejection('not-found', '排查记录不存在')
     return run
   }
-  private cancelPending(provider: string, instance: string): void {
-    for (const run of this.store.runs(provider, instance)) {
-      if (QUEUED.has(run.status)) this.store.saveRun({ ...run, status: 'cancelled', retryAt: null, canRetry: false, updatedAt: this.now() })
+  private cancelPending(provider: string, instance: string): InvestigationRun[] {
+    const cancelled = this.store.runs(provider, instance).filter((run) => QUEUED.has(run.status))
+      .map((run) => ({ ...run, status: 'cancelled' as const, retryAt: null, canRetry: false, updatedAt: this.now() }))
+    for (const run of cancelled) this.store.saveRun(run)
+    return cancelled
+  }
+
+  reportSaved(id: string, outcome: SourceOutcome): void {
+    const run = this.store.run(id)
+    if (run) this.settleTask(run, outcome)
+  }
+
+  private settleTask(run: InvestigationRun, outcome?: SourceOutcome): void {
+    if (!['completed', 'failed', 'cancelled', 'skipped'].includes(run.status) || run.taskDraft) return
+    const task = this.deps.investigationTask?.(run.id)
+    if (!task?.sourceInvestigationOnly || task.status !== 'pending') return
+    if (run.status === 'completed') {
+      if ((outcome ?? this.deps.reportOutcome?.(run.id)) === 'answered') this.deps.finishTask?.(run.id, 'done')
+    } else if (!run.canRetry && run.reason !== 'delivery-uncertain') {
+      this.deps.finishTask?.(run.id, 'abandoned')
     }
   }
   private update(run: InvestigationRun, patch: Partial<InvestigationRun>): InvestigationRun {
     const next = { ...run, ...patch, updatedAt: this.now() }
     this.store.saveRun(next)
+    if (next.status !== run.status) this.settleTask(next)
     this.announce(run.provider, run.instance, next)
     return next
   }

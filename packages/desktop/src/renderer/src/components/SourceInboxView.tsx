@@ -181,8 +181,8 @@ function InboxSection({
                       {conversationId && (
                         <button type="button" className={previewSupported ? 'button' : 'button primary'} onClick={() => selectConversation(conversationId)}>{t('SourceInboxView.viewConversation')}</button>
                       )}
-                      <button type="button" className={conversationId || previewSupported ? 'button' : 'button primary'} disabled={busyKey !== null} onClick={() => void importIssue(issue.key)}>{t('SourceInboxView.importTask')}</button>
-                      {investigateSupported && !conversationId && (
+                      {!issue.investigationTaskId && <button type="button" className={conversationId || previewSupported ? 'button' : 'button primary'} disabled={busyKey !== null} onClick={() => void importIssue(issue.key)}>{t('SourceInboxView.importTask')}</button>}
+                      {investigateSupported && !issue.investigationTaskId && !conversationId && (
                         <button type="button" className="button" disabled={busyKey !== null} data-tooltip={t('SourceInboxView.openAReadOnlyConversationToInvestigateFix')} onClick={() => investigate(issue)}>{t('SourceInboxView.investigateInChat')}</button>
                       )}
                       <button type="button" className="button ghost" disabled={busyKey !== null} onClick={() => void dismiss(issue.key)}>{t('SourceInboxView.dismiss')}</button>
@@ -223,11 +223,13 @@ function InboxSection({
           {inbox.dismissed.some((issue) => issue.key === selectedIssue.key)
             ? <button type="button" className="button" disabled={busyKey !== null} onClick={() => void restore(selectedIssue.key)}>{t('SourceInboxView.restore')}</button>
             : <>
-              <span className="inbox-issue-footer-hint">{t('InboxIssueDetail.footerHint')}</span>
-              <button type="button" className="button" disabled={busyKey !== null} onClick={() => void importIssue(selectedIssue.key)}>{t('SourceInboxView.importTask')}</button>
+              {!selectedIssue.investigationTaskId && <>
+                <span className="inbox-issue-footer-hint">{t('InboxIssueDetail.footerHint')}</span>
+                <button type="button" className="button" disabled={busyKey !== null} onClick={() => void importIssue(selectedIssue.key)}>{t('SourceInboxView.importTask')}</button>
+              </>}
               {selectedConversationId
                 ? <button type="button" className="button primary" onClick={() => selectConversation(selectedConversationId)}>{t('SourceInboxView.viewConversation')}</button>
-                : investigateSupported && <button type="button" className="button primary" disabled={busyKey !== null} onClick={() => investigate(selectedIssue)}>{t('SourceInboxView.investigateInChat')}</button>}
+                : investigateSupported && !selectedIssue.investigationTaskId && <button type="button" className="button primary" disabled={busyKey !== null} onClick={() => investigate(selectedIssue)}>{t('SourceInboxView.investigateInChat')}</button>}
             </>}
         </InboxIssueDetail>}
       </div>

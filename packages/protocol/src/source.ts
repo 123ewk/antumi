@@ -105,14 +105,14 @@ export type SourceFixConfig = z.infer<typeof SourceFixConfig>
 export const DEFAULT_INVESTIGATION_PROMPT = {
   'zh-CN': [
     '先判断事项是 bug、新功能还是 PR：',
-    '- bug：确定根因后新建任务修复；不能新建任务或根因不确定时，给出排查结论、修复方案或缺少的信息。',
+    '- bug：确定根因后提交修复方案，按来源设置自动开始或等待用户确认；根因不确定时，说明排查结论和缺少的信息。',
     '- 新功能：调研是否合理、能否实现，只给结论，不新建任务。',
     '- PR：review 后给出结论，不新建任务。',
     '中途缺少关键信息时停下来问我。'
   ].join('\n'),
   en: [
     'First decide whether the issue is a bug, a feature request or a pull request:',
-    '- Bug: once the root cause is certain, open a task to fix it; where you cannot open one or the cause is uncertain, give your findings, a fix plan or what is missing.',
+    '- Bug: once the root cause is certain, submit a repair plan. Follow the source settings to start automatically or wait for approval. If the cause is uncertain, describe your findings and what is missing.',
     '- Feature request: research whether it is sensible and feasible, and give a conclusion only; do not open a task.',
     '- Pull request: review it and give a conclusion; do not open a task.',
     'Stop and ask me when key information is missing.'
@@ -212,6 +212,7 @@ export const SourceIssue = z.object({
   // The latest conversation opened to look into it, while that conversation is kept. Older cores
   // leave it out.
   conversationId: z.string().uuid().nullable().optional(),
+  investigationTaskId: z.string().uuid().optional(),
   autoInvestigation: AutoInvestigationRun.optional()
 })
 export type SourceIssue = z.infer<typeof SourceIssue>

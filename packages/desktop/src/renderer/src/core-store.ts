@@ -408,6 +408,13 @@ useCore.subscribe((next, previous) => {
 // A started task opens on its chat until it is closed: that is where the work happens. One under
 // review opens with the inspector showing what the agent changed.
 export function selectTask(id: string | null, view?: TaskView): void {
+  const s = useCore.getState()
+  const task = id ? s.tasks[id] : undefined
+  const origin = task?.sourceInvestigationConversationId
+  if (view !== 'detail' && task?.sourceInvestigationOnly && origin && !s.conversations[origin]?.taskId) {
+    selectConversation(origin)
+    return
+  }
   useCore.setState((s) => {
     const task = id ? s.tasks[id] : undefined
     const review = task?.status === 'review'
@@ -794,6 +801,11 @@ export function showFilesPanel(scope?: FileScope | null): void {
 
 export function selectConversation(id: string | null): void {
   const s = useCore.getState()
+  const conversation = id ? s.conversations[id] : undefined
+  if (conversation?.taskId && s.tasks[conversation.taskId]?.sourceInvestigationConversationId === id) {
+    selectTask(conversation.taskId, 'chat')
+    return
+  }
   const current = s.section === 'conversations' ? s.selectedConversationId : null
   setSplitPanes(panesAfterSelect(savedPanes(), current, id))
   useCore.setState((s) => {
@@ -1729,6 +1741,11 @@ export function startCoreConnection(scope: 'app' | 'requests' = 'app'): void {
             conversations: { ...s.conversations, [conversation.id]: conversation },
             ...(finishedUnseen(s, s.conversations[conversation.id], conversation) ? { unseen: { ...s.unseen, [conversation.id]: true } } : {})
           }))
+          const state = useCore.getState()
+          if (initialized && conversation.taskId && state.tasks[conversation.taskId]?.sourceInvestigationConversationId === conversation.id) {
+            if (savedPanes()?.includes(conversation.id)) setSplitPanes(null)
+            if (state.section === 'conversations' && state.selectedConversationId === conversation.id) selectTask(conversation.taskId, 'chat')
+          }
         })
         rpc.on('conversations.deleted', ({ id }) => {
           forgetFileTabs(fileScopeKey({ conversationId: id, roots: [] }))

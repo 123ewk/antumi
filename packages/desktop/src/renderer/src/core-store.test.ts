@@ -20,6 +20,21 @@ const chat: Conversation = {
 
 beforeEach(() => useCore.setState(useCore.getInitialState(), true))
 
+it('opens an investigation link in its repair task once ownership changes', () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const repair = { ...task, sourceInvestigationConversationId: id, conversationId: null }
+  const investigation = { ...chat, id, taskId: null, autoInvestigationId: id }
+  useCore.setState({ tasks: { [task.id]: repair }, conversations: { [id]: investigation } })
+  selectConversation(id)
+  expect(useCore.getState()).toMatchObject({ section: 'conversations', selectedConversationId: id })
+  useCore.setState({
+    tasks: { [task.id]: { ...repair, conversationId: id } },
+    conversations: { [id]: { ...investigation, taskId: task.id } }
+  })
+  selectConversation(id)
+  expect(useCore.getState()).toMatchObject({ section: 'tasks', selectedId: task.id, view: 'chat' })
+})
+
 describe('Git panel', () => {
   afterEach(() => vi.unstubAllGlobals())
 

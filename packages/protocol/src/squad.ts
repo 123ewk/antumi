@@ -107,9 +107,9 @@ export function squadModes(squad: Pick<Squad, 'members'>, allowBypass = false): 
     && squad.members.filter((member) => member.capability === 'develop').every((member) => agentDescriptor(member.agent).startModes.includes(mode) || (mode === 'bypass' && agentDescriptor(member.agent).capabilities.bypass)))
 }
 
-export function checkSquadStart(task: { status: string; repos: readonly unknown[] }, dependencies: readonly { status: string }[], plan = false): string | null {
+export function checkSquadStart(task: { status: string; repos: readonly unknown[]; sourceInvestigationOnly?: boolean }, dependencies: readonly { status: string }[], plan = false): string | null {
   if (task.status !== 'pending' && !(plan && task.status === 'running')) return 'not-pending'
-  if (!task.repos.length) return 'missing-repo'
+  if (task.sourceInvestigationOnly || !task.repos.length) return 'missing-repo'
   return dependencies.some((dependency) => dependency.status !== 'done') ? 'dependencies-unfinished' : null
 }
 

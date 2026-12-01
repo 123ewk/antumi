@@ -61,9 +61,10 @@ const IMAGE_GRACE_MS = 8_000
 const MAX_ISSUES = 200
 
 export type SourceTasks = {
-  importedKeys(provider: string, instance: string): Set<string>
+  importedKeys(provider: string, instance: string, excludeTaskId?: string): Set<string>
   importTask(input: { title: string; agent: AgentKind | null; source: TaskSource; snapshot: SourceSnapshot }): Task
   get(id: string): Task
+  taskForInvestigation?(id: string): Task | null
   setSnapshot(id: string, snapshot: SourceSnapshot): Task
 }
 
@@ -386,8 +387,13 @@ export class SourceService {
     const imported = this.tasks.importedKeys(id, instance)
     const dismissed = this.dismissals.dismissedIssues(id, instance)
     const looked = this.conversations?.investigations(id, instance) ?? new Map<string, string>()
-    const waiting = state.found.filter((issue) => !imported.has(issue.key))
-      .map((issue) => ({ ...issue, conversationId: looked.get(issue.key) ?? null, ...(this.automatic ? { autoInvestigation: this.automatic.issue(id, instance, issue.key) } : {}) }))
+    const waiting = state.found.flatMap((issue) => {
+      const autoInvestigation = this.automatic?.issue(id, instance, issue.key)
+      const conversationId = looked.get(issue.key) ?? autoInvestigation?.conversationId ?? null
+      const task = conversationId ? this.tasks.taskForInvestigation?.(conversationId) : null
+      if (imported.has(issue.key) && !task) return []
+      return [{ ...issue, conversationId, investigationTaskId: task?.id, ...(autoInvestigation ? { autoInvestigation } : {}) }]
+    })
     return {
       provider: id,
       instance,
@@ -486,7 +492,7 @@ export class SourceService {
     check()
     return { source: { ...source, key: detail.issue.key, url: detail.issue.url }, snapshot: detail.snapshot, facts, dryRun: this.writebackFor(source.provider, source.instance, facts ?? {}).options.dryRun }
   }
-  async taskDraftContext(run: InvestigationRun, source: TaskSource) {
+  async taskDraftContext(run: InvestigationRun, source: TaskSource, taskId?: string) {
     const { provider, instance } = source
     const unchanged = this.guard(provider, instance)
     const checkBinding = () => {
@@ -500,7 +506,7 @@ export class SourceService {
     if (context.facts?.type?.id === 'pull-request') throw new Rejection('source-pull-request', 'PR 类事项不新建任务')
     const check = () => {
       checkBinding()
-      for (const key of new Set([run.key, ...run.aliases, source.key, context.source.key])) this.assertNotImported(provider, instance, key)
+      for (const key of new Set([run.key, ...run.aliases, source.key, context.source.key])) this.assertNotImported(provider, instance, key, taskId)
     }
     check()
     return { source: context.source, snapshot: context.snapshot, check }
@@ -536,6 +542,9 @@ export class SourceService {
     this.emitInbox(id, instance)
     return task
   }
+
+  private investigationTask: ((conversation: Conversation, snapshot?: SourceSnapshot) => void) | undefined
+  setInvestigationTask(ensure: (conversation: Conversation, snapshot?: SourceSnapshot) => void): void { this.investigationTask = ensure }
 
   investigate(id: string, instance: string, rawKey: string, options: InvestigateOptions, automaticId?: string): Promise<Conversation> {
     return this.track(id, async () => {
@@ -582,7 +591,8 @@ export class SourceService {
     // Unless asked otherwise, it only reads: a finding first, then the user decides on a fix.
     const permissionMode = start.permissionMode ?? agentDescriptor(agent).discussionMode
     if (automaticId) this.checkAutomatic(id, instance, automaticId)
-    const conversation = await conversations.openInvestigation(agent, projectPaths, allowBypass, { ...start, permissionMode }, { source, title: known.title.trim() || known.key, ...(automaticId ? { automaticId } : {}) })
+    const conversation = await conversations.openInvestigation(agent, projectPaths, allowBypass, { ...start, ...(automaticId && this.investigationTask ? { readOnly: true, worktree: false } : {}), permissionMode }, { source, title: known.title.trim() || known.key, ...(automaticId ? { automaticId } : {}) })
+    if (automaticId) this.investigationTask?.(conversation, first?.snapshot)
     this.investigating.set(conversation.id, { note: note?.trim() || null, ...(references ? { references } : {}), images: imageIds, running: true })
     this.emitInbox(id, instance)
     void this.track(id, () => this.prepare(conversation.id, source, first)).catch(() => {})
@@ -591,6 +601,8 @@ export class SourceService {
 
   // Fetches an issue conversation's issue again, after a failure or a restart cut it off.
   async retryInvestigation(conversationId: string, automatic = false): Promise<Conversation> {
+    const task = this.tasks.taskForInvestigation?.(conversationId)
+    if (task && !task.sourceInvestigationOnly) throw new Rejection('source-chat-taken', '这条排查会话已进入修复')
     if (!automatic && this.automatic?.pending(conversationId) && this.automatic.pending(conversationId)?.status !== 'handed-over') {
       const run = this.automatic.pending(conversationId)
       if (run && (run.status === 'cancelled' || run.status === 'skipped' || !this.automatic.info(run.provider, run.instance).config.enabled)) this.automatic.takeover(conversationId)
@@ -646,6 +658,10 @@ export class SourceService {
       const images = await Promise.all(snapshot.images.map(async (image) => ({ name: image.name, path: await this.attachments.pathOf(image.id) })))
       check()
       if (!manual && auto) this.checkAutomatic(source.provider, source.instance, conversationId)
+      if (auto) {
+        const current = conversations.get(conversationId)
+        this.investigationTask?.({ ...current, title, source: { ...source, key: issue.key, url: issue.url } }, snapshot)
+      }
       this.updateSink?.({ kind: 'conversation', id: conversationId }, source, snapshot)
       await conversations.beginInvestigation(conversationId, {
         title,
@@ -807,8 +823,8 @@ export class SourceService {
     return key
   }
 
-  private assertNotImported(id: string, instance: string, key: string): void {
-    if (this.tasks.importedKeys(id, instance).has(key)) {
+  private assertNotImported(id: string, instance: string, key: string, excludeTaskId?: string): void {
+    if (this.tasks.importedKeys(id, instance, excludeTaskId).has(key)) {
       throw new Rejection('source-already-imported', `${key} is already a task`)
     }
   }

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SourceComment, SourceCommentOptions, SourceCommentPage, SourceDelivery, SourceSnapshot, SourceUpdateTarget } from '@antumi/protocol'
 import { SourceUpdates, type SourceUpdateOwner, type SourceDeliveryReceipt } from './source-updates'
-import { SourceUpdateStore } from './source-update-store'
+import { SourceUpdateStore, transferSourceUpdates } from './source-update-store'
 import { TaskStore } from './task-store'
 
 const comment = (id: string, createdAt = 1000): SourceComment => ({ id, createdAt, updatedAt: null, author: 'Ann', url: 'https://example.test/D-1', markdown: `comment ${id}`, truncated: false })
@@ -84,6 +85,29 @@ describe('watched issue updates', () => {
     await updates.send(target, requestId, 999)
     expect(send).toHaveBeenCalledTimes(1)
     expect(updates.summary(target).pending).toBe(0)
+  })
+  it('moves read and delivery state to the repair and back to the archived source chat', async () => {
+    comments.push(comment('sent', 2000), comment('pending', 3000))
+    await updates.poll()
+    updates.seen(target, updates.summary(target).through)
+    send.mockResolvedValueOnce({ state: 'submitted' })
+    const batch = await updates.send(target, randomUUID(), updates.page(target).comments[0]!.sequence)
+    expect(batch.commentIds).toEqual(['sent'])
+    const repair = { kind: 'task', id: 'repair' } as const
+    const db = new DatabaseSync(path.join(root, 'test.db'))
+    try {
+      transferSourceUpdates(db, target, repair, '0')
+      owners = [{ ...owners[0]!, target: repair, generation: '0' }]
+      expect(updates.summary(repair)).toMatchObject({ unread: 0, pending: 1 })
+      const ref = 'source-fix:first'
+      expect(updates.pendingComments(repair, ref).map((item) => item.id)).toEqual(['pending'])
+      expect(updates.prepareInitial(repair, 'chat', 'First start', ['pending'], ref)?.ref).toBe(ref)
+      expect(updates.prepareInitial(repair, 'chat', 'Recovered start', ['pending'], ref)?.text).toBe('Recovered start')
+      expect(updates.page(repair).deliveries).toHaveLength(2)
+      transferSourceUpdates(db, repair, target, '')
+      owners = [{ ...owners[0]!, target, active: false, generation: '' }]
+      expect(updates.summary(target)).toMatchObject({ active: false, unread: 0, pending: 0 })
+    } finally { db.close() }
   })
   it('takes a comment Antumi posted itself as neither new nor to send', async () => {
     updates.setOwnComments(() => new Set(['ours']))
