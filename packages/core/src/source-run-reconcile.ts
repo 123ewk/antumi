@@ -1,0 +1,79 @@
+import { z } from 'zod'
+import { ISSUE_STATUS_CATEGORIES, SourceOwnership, sourceOwnership, type SourceTransitions } from '@antumi/protocol'
+
+// Whether a run still works on the issue it took up (docs/SOURCE-AUTO-INVESTIGATION.md, 运行中对账):
+// the facts it started from, the decision against the facts now, and how often they are read.
+
+export const SourceRunFacts = z.object({
+  statusCategory: z.enum(ISSUE_STATUS_CATEGORIES),
+  ownership: SourceOwnership,
+  assigneeIds: z.array(z.string().max(500)).max(50),
+  at: z.number()
+})
+export type SourceRunFacts = z.infer<typeof SourceRunFacts>
+
+export const runFacts = (facts: SourceTransitions, at: number): SourceRunFacts => ({
+  statusCategory: facts.statusCategory,
+  ownership: sourceOwnership(facts),
+  assigneeIds: (facts.assignees ?? []).map((assignee) => assignee.id),
+  at
+})
+
+export type RunVerdict =
+  | { stop: false }
+  | { stop: true; cause: 'done' | 'reassigned'; assignee?: string; message: string }
+
+// now is null when the facts could not be read: that is never a reason to stop. Whose the issue is
+// stops a run only when it was the user's to begin with; whether to take up someone else's is the
+// user's prompt's to say.
+export function reconcile(start: SourceRunFacts, now: SourceTransitions | null): RunVerdict {
+  if (!now) return { stop: false }
+  if (now.statusCategory === 'done' && start.statusCategory !== 'done') return { stop: true, cause: 'done', message: '事项已被完成或关闭' }
+  if ((start.ownership === 'sole' || start.ownership === 'shared') && sourceOwnership(now) === 'other') {
+    const assignee = (now.assignees ?? []).map((each) => each.name.trim() || each.id).join('、')
+    return { stop: true, cause: 'reassigned', assignee, message: `事项已改派给 ${assignee}` }
+  }
+  return { stop: false }
+}
+
+export const RECONCILE_INTERVAL_MS = 5 * 60_000
+const READS_PER_INSTANCE = 2
+
+export type RunIssue = { provider: string; instance: string; key: string; url: string }
+
+// Reads an issue's facts for the runs on it, at most once every five minutes a run and two at a
+// time an instance, shared by both stages. Kept in memory: a restart only reads a little sooner.
+export class SourceRunChecks {
+  private readonly last = new Map<string, number>()
+  private readonly reading = new Map<string, number>()
+  constructor(private readonly read: (issue: RunIssue) => Promise<SourceTransitions | null>, private readonly now: () => number = Date.now) {}
+
+  // undefined: not due, or the instance has its reads out. null: the source cannot say, or failed.
+  async due(key: string, issue: RunIssue): Promise<SourceTransitions | null | undefined> {
+    const last = this.last.get(key)
+    if (last !== undefined && this.now() - last < RECONCILE_INTERVAL_MS) return undefined
+    const instance = `${issue.provider}/${issue.instance}`
+    const reading = this.reading.get(instance) ?? 0
+    if (reading >= READS_PER_INSTANCE) return undefined
+    this.last.set(key, this.now())
+    this.reading.set(instance, reading + 1)
+    try { return await this.facts(issue) }
+    finally {
+      const left = (this.reading.get(instance) ?? 1) - 1
+      if (left) this.reading.set(instance, left)
+      else this.reading.delete(instance)
+    }
+  }
+
+  // Read now, as when the user goes on: the read counts as the run's latest.
+  async facts(issue: RunIssue, key?: string): Promise<SourceTransitions | null> {
+    if (key) this.last.set(key, this.now())
+    try { return await this.read(issue) }
+    catch (error) {
+      console.error('[antumi-core] reading an issue for a running source run failed:', error instanceof Error ? error.message : error)
+      return null
+    }
+  }
+
+  forget(key: string): void { this.last.delete(key) }
+}
