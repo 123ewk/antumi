@@ -33,9 +33,9 @@ export const UNATTENDED_QUESTION = '这是无人值守运行，等了 10 分钟�
 // and a question asked in passing, which does not hold the agent up.
 // reads: 'allow' lets what only reads through whatever the mode; 'only' also refuses a plan, as
 // carrying it out would leave a run that only reads. command: an approved command's full text.
-export function unattendedAnswer(item: ChatItem, mode: UnattendedMode, reads?: 'allow' | 'only', command: string | null = null): ChatAnswer | null {
+export function unattendedAnswer(item: ChatItem, mode: UnattendedMode | undefined, reads?: 'allow' | 'only', command: string | null = null): ChatAnswer | null {
   if (item.kind === 'question') return item.resolution === null && !item.async ? { decision: 'deny', message: UNATTENDED_QUESTION } : null
-  if (item.kind !== 'approval' || item.resolution !== null) return null
+  if (item.kind !== 'approval' || item.resolution !== null || mode === undefined) return null
   if (isPlanApproval(item)) return reads === 'only' ? refusal(item, READ_ONLY_PLAN_DENIAL) : { decision: 'allowForSession' }
   // Yes this once: a yes for the session can outlast the run (OpenCode keeps "always" for the
   // project), and every later ask is answered here anyway.

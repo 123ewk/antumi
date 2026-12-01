@@ -964,7 +964,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     for (const project of config.projectPaths) {
       if (!(await stat(project).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${project}`)
     }
-    await conversations.validateStartOptions(config.agent, { permissionMode: investigationPermission(config.agent, config.permissionMode, true), model: config.model, effort: config.effort }, config.modelProvider)
+    await conversations.validateStartOptions(config.agent, { permissionMode: investigationPermission(config.agent, config.permissionMode), model: config.model, effort: config.effort }, config.modelProvider)
   },
   available: (config) => {
     if (!config.agent) return 'agent-unavailable'
@@ -985,9 +985,10 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   launch: async (run) => {
     const config = run.config
     if (!config?.agent) throw new Error('请选择 Agent')
+    const permissionMode = investigationPermission(config.agent, config.permissionMode)
     await sources.investigate(run.provider, run.instance, run.key, {
       agent: config.agent, projectPaths: config.projectPaths,
-      permissionMode: investigationPermission(config.agent, config.permissionMode, true),
+      permissionMode, allowBypass: permissionMode === 'bypass',
       model: config.model, effort: config.effort, modelProvider: config.modelProvider, note: config.note
     }, run.id)
   },
@@ -995,8 +996,9 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     const config = run.config
     const conversation = conversations.get(run.id)
     if (!config?.agent || !conversation.source) throw new Error('排查配置或来源已丢失')
-    await conversations.openInvestigation(config.agent, config.projectPaths, false, {
-      permissionMode: investigationPermission(config.agent, config.permissionMode, true), readOnly: true,
+    const permissionMode = investigationPermission(config.agent, config.permissionMode)
+    await conversations.openInvestigation(config.agent, config.projectPaths, permissionMode === 'bypass', {
+      permissionMode, readOnly: false,
       model: config.model, effort: config.effort, modelProvider: config.modelProvider
     }, { source: conversation.source, title: run.title, automaticId: run.id })
     if (!conversation.preparing) {

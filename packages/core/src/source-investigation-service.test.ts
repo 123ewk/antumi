@@ -105,18 +105,14 @@ describe('automatic source investigations', () => {
     expect(launched[0]?.config).toMatchObject({ projectPaths: [] })
   })
 
-  it('pauses old unsupported settings before claiming issues and preserves the queue on correction', async () => {
+  it('clears a legacy read-only eligibility block and uses the saved agent', async () => {
     await service.save('demo', 'default', enabled)
-    const config = { ...enabled, agent: 'gemini' as const }
-    await expect(service.save('demo', 'default', config)).rejects.toMatchObject({ reason: 'agent-read-only-unsupported' })
-    store.saveSetting({ ...store.setting('demo', 'default')!, config })
+    const config = { ...enabled, agent: 'gemini' as const, permissionMode: 'ask' as const }
+    store.saveSetting({ ...store.setting('demo', 'default')!, config, reason: 'agent-read-only-unsupported' })
     await discover('D-1', 'D-2')
-    expect(launched).toEqual([])
-    expect(service.info('demo', 'default').summary).toMatchObject({ reason: 'agent-read-only-unsupported', queued: 1 })
-    await service.save('demo', 'default', enabled)
-    await service.tick()
     expect(launched).toHaveLength(1)
-    expect(launched[0]?.key).toBe('D-2')
+    expect(launched[0]).toMatchObject({ key: 'D-2', config })
+    expect(service.info('demo', 'default').summary.reason).toBeNull()
   })
 
   it.each([
@@ -430,23 +426,26 @@ describe('automatic source investigations', () => {
     expect(store.run(id)?.status).toBe('waiting-user')
   })
 
-  it('answers for the user in the picked mode while it owns the run, whether or not it may open tasks', async () => {
+  it('uses the configured approval mode and preserves legacy read-only sessions', async () => {
     const autoFix = { enabled: true }
     await service.save('demo', 'default', { ...enabled, autoFix })
     await discover('D-1', 'D-2')
     const id = launched[0]!.id
-    expect(service.unattended(id)).toMatchObject({ mode: 'acceptEdits', reads: 'allow' })
+    expect(service.unattended(id)).toEqual({ permission: 'readOnly' })
+    edit(id, { workspaceReadOnly: true })
+    expect(service.unattended(id)).toMatchObject({ mode: 'acceptEdits', reads: 'only' })
+    edit(id, { workspaceReadOnly: false })
     await begin(id)
     edit(id, { chat: { turn: 'awaiting' } })
     await service.tick()
     expect(store.run(id)?.status).toBe('waiting-user')
-    expect(service.unattended(id)).toMatchObject({ reads: 'allow' })
+    expect(service.unattended(id)).toEqual({ permission: 'readOnly' })
     service.takeover(id)
     expect(service.unattended(id)).toBeNull()
     await service.save('demo', 'default', { ...enabled, permissionMode: 'bypass', autoFix: { ...autoFix, enabled: false } })
     await discover('D-1', 'D-2', 'D-3')
     await service.tick()
-    expect(service.unattended(launched[1]!.id)).toEqual({ mode: 'bypass', permission: 'bypass', reads: 'allow' })
+    expect(service.unattended(launched[1]!.id)).toEqual({ mode: 'bypass', permission: 'bypass' })
   })
 
   it('goes on after a retried usage limit, and hands over once the user stops the agent', async () => {

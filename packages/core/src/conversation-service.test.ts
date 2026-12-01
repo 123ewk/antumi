@@ -1765,6 +1765,19 @@ describe('ConversationService', () => {
     expect(daemon.spawns[0]?.args).not.toContain('--allow-dangerously-skip-permissions')
   })
 
+  it('starts in the selected bypass mode when retrying an unstarted legacy investigation', async () => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    const issue = { source, title: 'Crash', automaticId: id }
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan', readOnly: true }, issue)
+    const retried = await service.openInvestigation('claude', [], true, { permissionMode: 'bypass', readOnly: false }, issue)
+    expect(retried.id).toBe(id)
+    expect(retried.workspaceReadOnly).toBeFalsy()
+    await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause')
+    expect(daemon.spawns[0]?.args).toContain('--allow-dangerously-skip-permissions')
+    expect(daemon.spawns[0]?.args).toContain('bypassPermissions')
+  })
+
   it('answers what an automatic coordinator asks while it owns the run, reads only, and asks the user once handed over', async () => {
     const id = randomUUID()
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }

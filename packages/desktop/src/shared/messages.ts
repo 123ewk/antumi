@@ -205,6 +205,7 @@ export const MESSAGES = {
   "AutoInvestigation.projects": {"zh": "分析项目（必填）", "en": "Analysis projects (required)"},
   "AutoInvestigation.chooseAgent": {"zh": "选择 Agent", "en": "Choose an Agent"},
   "AutoInvestigation.readOnlyHint": {"zh": "先只读排查，确认需要修改的项目后才创建 worktree。所有来源同时最多排查 1 条事项。", "en": "Investigation is read-only. Worktrees are created once the projects to change are confirmed. One issue is investigated at a time across all sources."},
+  "AutoInvestigation.configuredModeHint": {"zh": "中枢按所选权限在分析项目中运行，需要审批的操作会等你确认。独立 worktree 在修复启动时创建。", "en": "The coordinator uses the selected permissions in the analysis projects. Actions requiring approval wait for you. Worktrees are created when repair starts."},
   "AutoInvestigation.modeHint": {"zh": "Agent 按所选权限模式自行排查，不会停下来问你；只读和规划模式下遇到需要授权的操作仍会等你。它可以做什么，由提示词决定。所有来源同时只主动排查 1 个问题。", "en": "The Agent investigates on its own in the chosen permission mode without asking you; read-only and planning modes still wait when an action needs approval. The prompt says what it may do. Only one automatic investigation runs actively across all sources."},
   "AutoInvestigation.note": {"zh": "提示词", "en": "Prompt"},
   "AutoInvestigation.noteHint": {"zh": "告诉中枢每类事项怎么处理。怎么新建任务、怎么写结论，Antumi 会另外告诉它。", "en": "Tell the coordinator what to do with each kind of issue. Antumi tells it separately how to open tasks and report."},
