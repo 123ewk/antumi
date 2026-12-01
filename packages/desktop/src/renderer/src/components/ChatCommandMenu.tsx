@@ -58,6 +58,7 @@ export function useChatCommandMenu({ text, entries, agentLabel, input, sendComma
   menu: ReactNode
   inputProps: InputProps
   onKeyDown: (event: KeyboardEvent<HTMLElement>) => boolean
+  onPaste: (text: string) => void
   expand: (text: string) => string | null
 } {
   const listId = useId()
@@ -105,6 +106,15 @@ export function useChatCommandMenu({ text, entries, agentLabel, input, sendComma
     }
     event.preventDefault()
     return true
+  }
+
+  const onPaste = (pasted: string) => {
+    const name = commandQuery(pasted)?.toLowerCase()
+    const view = input.current
+    if (!name || !view) return
+    const { from, to } = view.state.selection.main
+    // A pasted path can look like a partial command. Keep it literal until the user types again.
+    if (from === 0 && to === view.state.doc.length && !entries.some((entry) => entry.name.toLowerCase() === name)) setClosedAt(pasted)
   }
 
   // Before a message goes, the user's own command it names expands into the input instead.
@@ -156,5 +166,5 @@ export function useChatCommandMenu({ text, entries, agentLabel, input, sendComma
     'aria-controls': open ? listId : undefined,
     'aria-activedescendant': open && active >= 0 ? optionId(active) : undefined
   }
-  return { menu, inputProps, onKeyDown, expand }
+  return { menu, inputProps, onKeyDown, onPaste, expand }
 }

@@ -127,7 +127,7 @@ export function ConversationDraft() {
     ...(providerId ? { modelProvider: providerId } : {}),
     ...(!providerId && accountPicks[agent] ? { account: accountPicks[agent] } : {})
   } : null, commandQuery(text) !== null)
-  const commandEntries = useMemo(() => [...antumiEntries(chatCommands, projectPaths), ...agentEntries(discoveredCommands.commands)], [chatCommands, projectPaths, discoveredCommands.commands, getLocale()])
+  const commandEntries = useMemo(() => [...antumiEntries(chatCommands, projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], [chatCommands, projectPaths, discoveredCommands.commands, getLocale()])
 
   const provider = providerOf(agent)
   const key = agent ? providerId ? `${agent}|${providerId}|${provider?.revision ?? 'missing'}` : agent : null

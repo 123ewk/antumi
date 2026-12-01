@@ -54,10 +54,10 @@ describe('commands on stopped and running chat surfaces', () => {
     expect(render({ ...conversation, taskId: 'task' })).toContain('/cached-review')
   })
 
-  it('reads fresh commands for a stopped ordinary conversation', () => {
+  it('reads fresh commands for a stopped ordinary conversation, offering the last run’s meanwhile', () => {
     const html = render(conversation)
     expect(html).toContain('正在加载命令和技能')
-    expect(html).not.toContain('/cached-review')
+    expect(html).toContain('/cached-review')
   })
 
   it('keeps the running agent’s commands as its source', () => {

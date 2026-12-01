@@ -14,7 +14,6 @@ const SKIPPED_METHODS: ReadonlySet<string> = new Set(['thread/start', 'thread/re
 
 const Request = z.union([
   z.looseObject({ type: z.literal('control_request'), request_id: z.string() }).transform((frame) => frame.request_id),
-  z.looseObject({ type: z.string(), id: z.string() }).transform((frame) => frame.id),
   z.looseObject({ id: z.union([z.string(), z.number()]), method: z.string() }).transform((frame) => String(frame.id))
 ])
 const Answer = z.union([
