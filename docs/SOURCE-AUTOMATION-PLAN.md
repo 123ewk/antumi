@@ -1,6 +1,6 @@
 # 事项自动化：下一步的实施计划
 
-> 状态：计划，尚未开工（2026-12-01）。设计和取舍见 [SOURCE-AUTOMATION.md](SOURCE-AUTOMATION.md)，已实现的流程见 [SOURCE-AUTO-INVESTIGATION.md](SOURCE-AUTO-INVESTIGATION.md)。
+> 状态：叫法和运行中对账已完成（2026-12-02），问答回路和下游回流尚未开工。设计和取舍见 [SOURCE-AUTOMATION.md](SOURCE-AUTOMATION.md)，已实现的流程见 [SOURCE-AUTO-INVESTIGATION.md](SOURCE-AUTO-INVESTIGATION.md)。
 
 先统一叫法，再补三个断点，按这个顺序做：**运行中对账 → 问答回路 → 下游回流**。对账最小，而且后两期在唤醒和返工之前都要先对账；回流要用到问答回路给评论加的作者 ID。
 
@@ -53,6 +53,17 @@
 - desktop：会话和任务的来源区块显示停止原因和「继续」。
 
 **提交。** ① 纯函数和测试 ② 起点事实和事件表 ③ 接进两个服务 ④ 桌面显示和「继续」。
+
+状态：已完成（2026-12-02），行为见 SOURCE-AUTO-INVESTIGATION.md 的「运行中对账」。和上面的计划不同处，以实现为准：
+
+- 取事实不走 `prepare(run)`：它还会拉一遍事项原文。两个阶段都只调插件的 `transitions`，入口是 `SourceRunChecks`（`source-run-reconcile.ts`），在 `main.ts` 里建一个两阶段共用，节流和每实例 2 个并发都在里面。
+- 分析的起点不是领取那一刻，而是开始运行后第一次读到的事实（读不到五分钟后再读）。执行的起点是提交方案时 `prepare(run)` 已经读到的事实。
+- 停下的原因：分析记录是 `reason: 'issue-changed'`（`SOURCE_RUN_STOPPED`）加 `message`；执行记录是 `waiting-user` 加 `message`。两者都加可选的 `stop { cause, assignee?, at }`，`cause` 是字符串（现在只有 `done`、`reassigned`），不是枚举，后两期加新原因时这一版客户端也能解析。`sourceRunStop(run)` 找出一条运行在哪个阶段停着。
+- 停下先存记录再结束回合；执行服务里，停下之后任何早先开始的步骤写记录都会被拒（`update` 的守卫），检查和推送因此在半路停住。
+- 新增两个 RPC：`sources.autoInvestigation { id }` 取一条运行给来源区块显示，`sources.continueAutoInvestigation { id }` 继续，按停在哪个阶段分给 `SourceInvestigationService.proceed` 或 `SourceFixService.proceed`。
+- 续跑指令的引用是 `source-continue:<记录ID>:<停下时间>`，存在记录的 `continueRef` 上；只有被打断了回合（`interrupted`）的才发。分析服务在指令送达前不把空闲当作分析完成，重启后补发；执行服务在 `advance` 里补发。
+- 事件的 `kind` 取值在 `SOURCE_RUN_EVENT`（`source-run-events.ts`）：`start-facts`、`reconcile-stopped`、`user-continued`；`detail` 是 JSON，带 `stage: 'analysis' | 'execution'`。
+- 通知由桌面端发：收到停下的运行时发一条系统通知，同一次停下只发一次。手机推送没有做。
 
 ## 二、问答回路
 

@@ -91,6 +91,24 @@ describe('source inbox', () => {
     expect(row(html, '2')).not.toContain('inbox-row-automation')
   })
 
+  it('says why a run stopped for its issue\'s change and offers to continue, in either stage', () => {
+    connect(['source-issue-preview', 'source-run-reconcile'])
+    const run = {
+      id: conversationId, provider: 'github', instance: 'default', key: '1', title: 'Bug 1', url: 'https://github.com/acme/app/issues/1',
+      conversationId, attempts: 1, retryAt: null, createdAt: 0, updatedAt: 0, startedAt: 0, canRetry: false
+    }
+    const analysis = issue('1', { autoInvestigation: { ...run, status: 'waiting-user', reason: 'issue-changed', message: '事项已被完成或关闭', stop: { cause: 'done', at: 1 } } })
+    const execution = issue('2', { autoInvestigation: { ...run, key: '2', status: 'completed', reason: null, message: null,
+      fix: { taskId: null, state: 'waiting-user', urls: [], message: '事项已改派给 QA', stop: { cause: 'reassigned', assignee: 'QA', at: 1 } } } })
+    const asked = issue('3', { autoInvestigation: { ...run, key: '3', status: 'waiting-user', reason: 'user-input', message: null } })
+    useCore.setState({ inboxes: { 'github/default': inbox([analysis, execution, asked]) } })
+
+    const html = render()
+    expect(row(html, '1')).toMatch(/class="source-run-stop".*事项已被完成或关闭，自动处理已停下.*>继续<\/button>/)
+    expect(row(html, '2')).toMatch(/任务需要你处理.*class="source-run-stop".*事项已改派给 QA，自动处理已停下.*>继续<\/button>/)
+    expect(row(html, '3')).not.toContain('source-run-stop')
+  })
+
   it('treats an issue whose conversation is gone as not looked into, and offers nothing new to an older core', () => {
     connect(['source-investigate'])
     expect(row(render(), '2')).toContain('>会话分析</button>')

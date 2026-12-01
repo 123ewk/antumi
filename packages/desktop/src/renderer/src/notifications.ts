@@ -11,6 +11,7 @@ import { newlyWaiting } from './request-popup'
 import { routineNoticesBetween } from './routines'
 import { scheduleNoticesBetween } from './schedules'
 import { activeInboxes } from './source-inboxes'
+import { runStopNotice } from './source-run-stop'
 
 // Tells the user what happened while they were away: a system notification when the window is
 // not in front, and the count of what waits on them on the dock icon; an agent held up on them,
@@ -21,6 +22,7 @@ export function startNotifications(): void {
   if (!canNotify()) return
   const toldTurns = new Set<string>()
   const toldFailures = new Set<string>()
+  const toldStops = new Set<string>()
   let prev = useCore.getState()
   let badge = -1
   useCore.subscribe((next) => {
@@ -43,6 +45,13 @@ export function startNotifications(): void {
         notify({ title: 'Antumi', body: reason ? `${label} · ${reason}` : label,
           target: { kind: 'conversation', id: failure.conversationId } })
       }
+    }
+    // Core tells of a stopped run again with each change to it while it waits: once is enough.
+    const stopped = next.sourceRunStopped && next.sourceRunStopped !== prev.sourceRunStopped ? runStopNotice(next.sourceRunStopped) : null
+    if (stopped && !toldStops.has(stopped.key)) {
+      toldStops.add(stopped.key)
+      if (toldStops.size > 500) toldStops.delete(toldStops.values().next().value!)
+      if (away) notify(stopped.notice)
     }
     if ((next.conversations !== prev.conversations || next.tasks !== prev.tasks) && away) {
       for (const notice of noticesBetween(prev, next, !popupOn(), !islandUp())) {

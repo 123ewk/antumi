@@ -1221,6 +1221,12 @@ export function createRpcHandlers(
       if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
       return sources.automatic.cancel(id)
     },
+    'sources.autoInvestigation': ({ id }) => sources.automatic?.run(id) ?? null,
+    // Core's own go-ahead, not the user's message: the run stays automatic.
+    'sources.continueAutoInvestigation': ({ id }) => {
+      if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
+      return sources.automatic.proceed(id)
+    },
     'sources.saveSettings': (params) => sources.saveSettings(params),
     'sources.login': ({ provider, instance, flowId }, connection) => ({
       flowId: sources.login(connection, provider, instance, flowId)

@@ -1,8 +1,8 @@
-import type { AgentProfile, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentProfile, AutoInvestigationRun, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
 import { getLocale, t } from './i18n'
-import { accountsSupported, activeAccount, forChannels, isHelper, usageAccount, type AccountKey, type AgentAccounts } from '@antumi/protocol'
+import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import {
@@ -108,6 +108,8 @@ export type CoreState = {
   connection: ConnectionState
   rpc: RpcConnection | null
   workFailure: WorkFailureNotice | null
+  // The latest automatic run core stopped because its issue changed, to tell the user of.
+  sourceRunStopped: AutoInvestigationRun | null
   tasks: Record<string, Task>
   conversations: Record<string, Conversation>
   // Conversations whose turn finished while the user was elsewhere, until they look.
@@ -277,6 +279,7 @@ export const useCore = create<CoreState>()(() => ({
   connection: 'connecting',
   rpc: null,
   workFailure: null,
+  sourceRunStopped: null,
   tasks: {},
   conversations: {},
   unseen: {},
@@ -1817,8 +1820,9 @@ export function startCoreConnection(scope: 'app' | 'requests' = 'app'): void {
           showError(t('AgentAccounts.duplicate', { value1: other ? accountName(other) : same, value2: agentLabel(agent) }))
         })
         rpc.on('sources.listChanged', ({ sources }) => useCore.setState({ sources }))
-        rpc.on('sources.autoInvestigationChanged', ({ provider, instance, info }) => useCore.setState((s) => ({
-          sources: s.sources?.map((source) => source.provider === provider ? { ...source, instances: source.instances.map((entry) => entry.instance === instance ? { ...entry, autoInvestigation: info } : entry) } : source) ?? null
+        rpc.on('sources.autoInvestigationChanged', ({ provider, instance, info, run }) => useCore.setState((s) => ({
+          sources: s.sources?.map((source) => source.provider === provider ? { ...source, instances: source.instances.map((entry) => entry.instance === instance ? { ...entry, autoInvestigation: info } : entry) } : source) ?? null,
+          ...(run && sourceRunStop(run) ? { sourceRunStopped: run } : {})
         })))
         // The last shell exiting puts the panel away, as closing the last tab would.
         rpc.on('terminals.changed', ({ terminals }) =>

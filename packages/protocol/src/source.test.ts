@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { rpcSchemas } from './rpc'
+import { CORE_FEATURES, rpcSchemas } from './rpc'
+import { MOBILE_METHODS } from './mobile-access'
 import { AutoInvestigationConfig, AutoInvestigationRun, SourceDescriptor, SourceKey, sourceRunStop } from './source'
 
 describe('SourceKey', () => {
@@ -46,5 +47,15 @@ describe('sourceRunStop', () => {
   it('takes a cause it does not know, and runs from before it', () => {
     expect(AutoInvestigationRun.parse({ ...run, stop: { cause: 'asked-on-tracker', at: 3 } }).stop?.cause).toBe('asked-on-tracker')
     expect(AutoInvestigationRun.parse(run).stop).toBeUndefined()
+  })
+})
+
+describe('going on from a stop', () => {
+  it('is a feature of its own, kept off phones', () => {
+    expect(CORE_FEATURES).toContain('source-run-reconcile')
+    for (const method of ['sources.autoInvestigation', 'sources.continueAutoInvestigation']) {
+      expect(Object.hasOwn(rpcSchemas, method), method).toBe(true)
+      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(false)
+    }
   })
 })

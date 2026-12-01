@@ -6290,6 +6290,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .auto-investigation-settings { border-top: 1px solid var(--border); padding-top: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .auto-investigation-summary { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+/* A run stopped because its issue changed: the reason reads as text, the one way on beside it. */
+.source-run-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
+.inbox-row-automation .source-run-stop { flex-basis: 100%; }
 .settings-card:has(> .source-settings) { padding-top: 0; }
 .source-settings { display: flex; flex-direction: column; gap: 24px; min-width: 0; container-type: inline-size; }
 .source-settings .input { min-height: 36px; font-size: 14px; }

@@ -306,6 +306,10 @@ export class SourceInvestigationService {
     if (run && ACTIVE.has(run.status)) this.update(run, { status: 'waiting-user', reason, canRetry: false })
   }
   pending(id: string): InvestigationRun | null { return this.store.run(id) }
+  run(id: string): AutoInvestigationRun | null {
+    const run = this.store.run(id)
+    return run ? AutoInvestigationRun.parse(run) : null
+  }
   downloadingImages(id: string): boolean { return this.imageDownloads.has(id) }
   // Only the user going on themselves (their own message, or stopping the agent) ends the run.
   takeover(id: string, reason: 'user-stopped' | null = null): void {
