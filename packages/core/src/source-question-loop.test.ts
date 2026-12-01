@@ -2,10 +2,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { NO_WRITEBACK_OPTIONS, type SourceWrite, type TaskSource, type WritebackOptions } from '@antumi/protocol'
+import { NO_WRITEBACK_OPTIONS, type SourceDelivery, type SourceUpdateTarget, type SourceWrite, type TaskSource, type WritebackOptions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { SourceQuestionStore } from './source-question-store'
-import { SourceQuestionLoop, type QuestionSubject } from './source-question-loop'
+import { REPLY_INTRO, SourceQuestionLoop, type QuestionSubject } from './source-question-loop'
+import type { StoredComment } from './source-update-store'
+import { Rejection } from './rejection'
 import { SourceRunEvents } from './source-run-events'
 import { REPLY_WINDOW_MS } from './source-question'
 import type { QuestionRequest } from './source-writeback'
@@ -27,6 +29,10 @@ describe('questions on the issue', () => {
   // How the next post ends: a state, or an error thrown before it is tried.
   let outcome: SourceWrite['state'] | Error
   let changes: number
+  let comments: StoredComment[]
+  let own: Set<string>
+  let sends: Array<[SourceUpdateTarget, string, number, string]>
+  let delivery: SourceDelivery['state'] | Error
 
   const write = (request: QuestionRequest, state: SourceWrite['state']): SourceWrite => ({
     id: request.writeId, target: { kind: 'conversation', id: runId }, provider: 'demo', instance: 'default', key: 'D-1', kind: 'comment', trigger: 'manual',
@@ -49,6 +55,13 @@ describe('questions on the issue', () => {
       return made
     },
     write: (id) => writes.get(id),
+    comments: () => comments,
+    own: () => own,
+    send: async (target, requestId, through, intro) => {
+      sends.push([target, requestId, through, intro])
+      if (delivery instanceof Error) throw delivery
+      return delivery
+    },
     events,
     changed: () => { changes++ }
   }, () => clock)
@@ -64,6 +77,7 @@ describe('questions on the issue', () => {
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     clock = 1_000_000; options = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }
     writes = new Map(); asked = []; outcome = 'sent'; changes = 0
+    comments = []; own = new Set(['c-q']); sends = []; delivery = 'submitted'
     loop = make()
   })
   afterEach(() => { events.close(); store.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -147,5 +161,99 @@ describe('questions on the issue', () => {
     expect(loop.state(subject())).toMatchObject({ kind: 'cancelled', question: { state: 'cancelled', reason: 'user-took-over' } })
     loop.cancel(runId, 'again')
     expect(events.list(runId).filter((event) => event.kind === 'question-cancelled')).toMatchObject([{ detail: { reason: 'user-took-over' } }])
+  })
+
+  describe('once it is out', () => {
+    const comment = (id: string, patch: Partial<StoredComment> = {}): StoredComment => ({
+      id, author: 'PM', authorId: pm.id, createdAt: clock + 1000, updatedAt: null, url: `https://example.test/D-1#${id}`, markdown: 'Chrome 120', truncated: false, sequence: comments.length + 1, ...patch
+    })
+    async function posted() {
+      loop.state(subject()); await settled()
+      comments.push(comment('c-q', { authorId: 'me', author: 'Me', createdAt: clock + 10 }))
+      return loop.state(subject())
+    }
+
+    it('wakes on the reporter\'s reply and delivers it with what came before, once', async () => {
+      await posted()
+      comments.push(comment('c-1', { authorId: 'passer', author: 'Passer-by', sequence: 2 }), comment('c-2', { createdAt: clock + 2000, sequence: 3 }), comment('c-3', { createdAt: clock + 3000, sequence: 4 }))
+      const state = loop.state(subject())
+      expect(state).toMatchObject({ kind: 'wake', question: { postedAt: clock + 10, wake: { commentId: 'c-2', sequence: 3, authorId: 'pm', author: 'PM' } } })
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(sends).toEqual([[{ kind: 'conversation', id: runId }, state.question.requestId, 3, REPLY_INTRO]])
+      expect(loop.state(subject())).toMatchObject({ kind: 'answered' })
+      expect(loop.view(runId, 'analysis')).toMatchObject({ state: 'answered', answeredBy: 'PM' })
+      expect(events.list(runId).at(-1)).toMatchObject({ kind: 'question-answered', detail: { by: { id: 'pm', name: 'PM' }, commentId: 'c-2' } })
+      // Asked again, after a restart too: nothing goes twice.
+      loop = make()
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(sends).toHaveLength(1)
+      expect(loop.awaiting()).toEqual([])
+    })
+
+    it('delivers under the same request after a restart, and tries again when it did not go', async () => {
+      await posted()
+      comments.push(comment('c-1'))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      delivery = new Error('chat busy')
+      expect(await loop.deliver(state.question)).toBe(false)
+      delivery = 'failed'
+      expect(await loop.deliver(state.question)).toBe(false)
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake' })
+      loop = make()
+      delivery = 'submitted'
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(new Set(sends.map(([, requestId]) => requestId)).size).toBe(1)
+    })
+
+    it('takes comments another batch already sent as delivered', async () => {
+      await posted()
+      comments.push(comment('c-1'))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      delivery = new Rejection('source-no-new-comments')
+      expect(await loop.deliver(state.question)).toBe(true)
+    })
+
+    it('does not wake on a passer-by, a bot or Antumi itself, and tells of a reply it cannot place', async () => {
+      await posted()
+      comments.push(comment('c-1', { authorId: 'passer' }), comment('c-2', { bot: true }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
+      expect(loop.view(runId, 'analysis')?.unattributed).toBeUndefined()
+      comments.push(comment('c-3', { authorId: undefined }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { unattributed: true } })
+      expect(loop.view(runId, 'analysis')).toMatchObject({ unattributed: true })
+      expect(sends).toEqual([])
+    })
+
+    it('wakes on someone the source trusts, as the options are now', async () => {
+      await posted()
+      comments.push(comment('c-1', { authorId: 'lead', author: 'Lead' }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
+      options = { ...options, responders: [{ id: 'lead', name: 'Lead' }] }
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake', question: { wake: { authorId: 'lead' } } })
+    })
+
+    it('expires rather than wakes on a reply past the deadline', async () => {
+      await posted()
+      comments.push(comment('c-1', { createdAt: clock + REPLY_WINDOW_MS + 1 }))
+      clock += REPLY_WINDOW_MS + 2
+      expect(loop.state(subject())).toMatchObject({ kind: 'expired' })
+    })
+
+    it('reads sooner only the issues a posted question waits on, and looks again once one synced', async () => {
+      loop.state(subject())
+      expect(loop.awaiting()).toEqual([])
+      await settled()
+      expect(loop.awaiting()).toEqual([{ kind: 'conversation', id: runId }])
+      const before = changes
+      loop.synced([{ kind: 'task', id: 'other' }], clock)
+      expect(changes).toBe(before)
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      expect(changes).toBe(before + 1)
+      loop.cancel(runId, 'user-took-over')
+      expect(loop.awaiting()).toEqual([])
+    })
   })
 })

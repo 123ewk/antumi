@@ -31,9 +31,10 @@ describe('watched issue updates', () => {
   let snapshot: SourceSnapshot
   let changedSnapshot: SourceSnapshot | null
   let fetchedImages: string[]
+  let fetchedKeys: string[]
   function make() {
-    return new SourceUpdates(store, { updateConnection: () => ({ binding, supported: true,
-      fetch: async () => snapshot,
+    return new SourceUpdates(store, { updateConnection: (from: { key: string }) => ({ binding, supported: true,
+      fetch: async () => { fetchedKeys.push(from.key); return snapshot },
       image: async (ref: { id: string; name: string }) => {
         fetchedImages.push(ref.id)
         return ref.id === 'broken' ? null : { id: `stored-${ref.id}`, name: ref.name, width: 1, height: 1 }
@@ -59,6 +60,7 @@ describe('watched issue updates', () => {
     snapshot = baseline
     changedSnapshot = null
     fetchedImages = []
+    fetchedKeys = []
     now = 100_000
     binding = 'original-binding'
     changes = 0
@@ -199,6 +201,43 @@ describe('watched issue updates', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  it('reads every two minutes only the issues a question waits on, watched or not, and tells of each sync', async () => {
+    vi.useFakeTimers()
+    const other: SourceUpdateTarget = { kind: 'task', id: 'two' }
+    owners.push({ target: other, source: { ...source, key: 'D-2' }, snapshot: baseline, active: true, conversationId: 'chat-2', sendBlocker: null })
+    updates.initial(other, { ...source, key: 'D-2' }, baseline)
+    const synced: Array<[SourceUpdateTarget[], number]> = []
+    let awaiting: SourceUpdateTarget[] = []
+    updates.setQuestions({ awaiting: () => awaiting, synced: (targets, startedAt) => { synced.push([[...targets], startedAt]) } })
+    updates.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(fetchedKeys.sort()).toEqual(['D-1', 'D-2'])
+    expect(synced.map(([targets]) => targets)).toEqual(expect.arrayContaining([[target], [other]]))
+    fetchedKeys = []; synced.length = 0
+    // Nothing waits: the two-minute pass reads nothing.
+    now += 2 * 60_000
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(fetchedKeys).toEqual([])
+    awaiting = [target]
+    updates.watching(target, false)
+    await vi.advanceTimersByTimeAsync(0)
+    fetchedKeys = []
+    comments.push(comment('reply', 2000))
+    now += 2 * 60_000
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(fetchedKeys).toEqual(['D-1'])
+    expect(synced).toEqual([[[target], now]])
+    expect(updates.comments(target).map((each) => each.id)).toEqual(['old', 'reply'])
+    expect(updates.comments({ kind: 'task', id: 'none' })).toEqual([])
+  })
+  it('tells a run its delivery is the answer to its question', async () => {
+    comments.push(comment('reply', 2000))
+    await updates.poll()
+    const sent = await updates.send(target, randomUUID(), updates.summary(target).through, '你在事项上提的问题有了回复。')
+    expect(sent.text.startsWith('你在事项上提的问题有了回复。\n\n这个任务来自 Demo D-1')).toBe(true)
+    expect(sent.text).toContain('<untrusted-source')
+    expect(sent.text).not.toContain('请结合以下补充资料')
+  })
   it('starts a new baseline for a redone task while retaining earlier delivery history', async () => {
     comments.push(comment('before-redo', 2000))
     await updates.refresh(target)
