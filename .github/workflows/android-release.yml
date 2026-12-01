@@ -68,18 +68,18 @@ jobs:
             'platform-tools' 'platforms;android-37.0' "build-tools;$BUILD_TOOLS" 'ndk;27.1.12297006' 'cmake;3.22.1' > /dev/null
       - name: Restore release key
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANTUMI_RELEASE_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
         run: |
-          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Secret ANTUMI_RELEASE_KEYSTORE_BASE64 is missing"; exit 1; fi
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::error::Secret ANDROID_RELEASE_KEYSTORE_BASE64 is missing"; exit 1; fi
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/antumi-release.jks"
       - name: Build APKs
         working-directory: packages/mobile
         env:
           # Gradle reads ORG_GRADLE_PROJECT_<name> as a project property, which plugins/release-signing.js asks for.
           ORG_GRADLE_PROJECT_ANTUMI_RELEASE_STORE_FILE: ${{ runner.temp }}/antumi-release.jks
-          ORG_GRADLE_PROJECT_ANTUMI_RELEASE_KEY_ALIAS: ${{ secrets.ANTUMI_RELEASE_KEY_ALIAS }}
-          ORG_GRADLE_PROJECT_ANTUMI_RELEASE_STORE_PASSWORD: ${{ secrets.ANTUMI_RELEASE_STORE_PASSWORD }}
-          ORG_GRADLE_PROJECT_ANTUMI_RELEASE_KEY_PASSWORD: ${{ secrets.ANTUMI_RELEASE_KEY_PASSWORD }}
+          ORG_GRADLE_PROJECT_ANTUMI_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_ANTUMI_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_ANTUMI_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
         run: |
           pnpm prebuild:android
           (cd android && ./gradlew assembleRelease --no-daemon)
