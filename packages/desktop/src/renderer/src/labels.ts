@@ -342,6 +342,7 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'worktree-root-unwritable': t('labels.worktreeRootUnwritable'),
   'chat-start-failed': t('labels.agentCouldNotStartInChatMode'),
   'chat-session-lost': t('labels.agentSOriginalSessionNoLongerExists'),
+  'branch-switch-busy': t('labels.failedToSwitchBranch'),
   // Chromium's own word on it (net::ERR_NAME_NOT_RESOLVED, a certificate), which says what to fix.
   'browser-navigation-failed': t('labels.cannotOpenPage'),
   'git-commit-failed': t('labels.commitFailed'),

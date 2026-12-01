@@ -230,7 +230,7 @@ export function createRpcHandlers(
   }
   conversations.setGitGuard((dirs) => git.guardAgent(dirs))
   service.setGitGuard((dirs) => git.guardAgent(dirs))
-  conversations.setGitPreparation((dirs, run, requireIdle, exceptConversationId) => requireIdle ? git.withRepositories(dirs, run, exceptConversationId) : git.withRepositoryLock(dirs, run))
+  conversations.setGitPreparation((dirs, run, options) => options.requireIdle ? git.withRepositories(dirs, run, options) : git.withRepositoryLock(dirs, run))
   worktrees.setGitRemoval((dirs, run) => git.withRepositoryLock(dirs, run))
   profiles?.setGitLock((dirs, run) => git.withRepositoryLock(dirs, run))
   const files = new ConversationFiles((id) => conversations.get(id))

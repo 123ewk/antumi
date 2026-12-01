@@ -118,6 +118,7 @@ export type TaskChatLaunch = TaskLaunchOptions & {
 // somewhere else than its last stage did.
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
 type StageLaunch = { byUser?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: string; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[] }
+type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, options: { requireIdle: boolean; exceptConversationId?: string; switchTo?: string }) => Promise<T>
 // The provider session another conversation's stage ran, taken over through the turn `at` names;
 // neither null means a session the agent can fork, else the fork starts afresh.
 // latest: the point is the last the agent's session holds, so the session forked whole is the same.
@@ -209,8 +210,8 @@ export class ConversationService {
   // Conversations whose last start took its opening into the handoff it began from.
   private readonly openedInHandoff = new Set<string>()
   private readonly gitSending = new Map<string, number>()
-  private gitPreparation: (<T>(dirs: readonly string[], run: () => Promise<T>, requireIdle: boolean, exceptConversationId?: string) => Promise<T>) | null = null
-  setGitPreparation(prepare: <T>(dirs: readonly string[], run: () => Promise<T>, requireIdle: boolean, exceptConversationId?: string) => Promise<T>): void { this.gitPreparation = prepare }
+  private gitPreparation: GitPreparation | null = null
+  setGitPreparation(prepare: GitPreparation): void { this.gitPreparation = prepare }
   private gitGuard: ((dirs: readonly string[]) => Promise<void>) | null = null
 
   isGitPending(id: string): boolean { return this.launching.has(id) || this.gitSending.has(id) }
@@ -767,7 +768,7 @@ export class ConversationService {
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
     const projects = deferredWorkspace ? resolved.projects : this.gitPreparation && (branch || worktree)
-      ? await this.gitPreparation(resolved.projects, prepare, !worktree) : await prepare()
+      ? await this.gitPreparation(resolved.projects, prepare, { requireIdle: !worktree, switchTo: worktree ? undefined : branch }) : await prepare()
     let workspace: string
     if (projects.length === 0) {
       workspace = path.join(this.sessionsRoot, id, 'workspace')
@@ -1069,7 +1070,7 @@ export class ConversationService {
       }
     }
     const repos = cleaned.map((worktree) => worktree.repo)
-    await (this.gitPreparation ? this.gitPreparation(repos, restore, true) : restore())
+    await (this.gitPreparation ? this.gitPreparation(repos, restore, { requireIdle: true }) : restore())
     this.store.setCleanedWorktrees(id, failed)
     const setup = this.worktreeSetup
     if (made.length === 0 || !setup) return
@@ -1540,7 +1541,7 @@ export class ConversationService {
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
           return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id), commit)
         }
-        const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, false) : prepare())
+        const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: false }) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }
         this.store.setWorkspacePreparation(id, plan)
       }
@@ -1551,7 +1552,7 @@ export class ConversationService {
       if (!primary) throw new Rejection('missing-repo')
       const branch = plan.branch
       const prepare = () => switchProjectBranch(primary, branch)
-      await (this.gitPreparation ? this.gitPreparation(projects, prepare, true, id) : prepare())
+      await (this.gitPreparation ? this.gitPreparation(projects, prepare, { requireIdle: true, exceptConversationId: id, switchTo: branch }) : prepare())
     }
     const workspace = paths[0] ?? path.join(this.sessionsRoot, id, 'workspace')
     if (!paths.length) await mkdir(workspace, { recursive: true, mode: 0o700 })

@@ -1205,9 +1205,9 @@ describe('ConversationService', () => {
     git('branch', 'feature')
     const favorites = new GitFavoriteStore(path.join(root, 'antumi.db'))
     const management = new GitService({ get: () => { throw new Error('no tasks') }, list: () => [], isLaunching: () => false }, service, favorites)
-    service.setGitPreparation((dirs, run, requireIdle, exceptConversationId) => requireIdle ? management.withRepositories(dirs, run, exceptConversationId) : management.withRepositoryLock(dirs, run))
+    service.setGitPreparation((dirs, run, options) => options.requireIdle ? management.withRepositories(dirs, run, options) : management.withRepositoryLock(dirs, run))
     try {
-      const source = await service.create('claude', [app])
+      const source = await service.create('claude', [app], undefined, { title: 'Review deployment plan' })
       daemon.reply = () => {}
       await service.send(source.id, 'working')
       expect(service.get(source.id).chat?.turn).toBe('running')
@@ -1219,9 +1219,19 @@ describe('ConversationService', () => {
       }
       expect(git('branch', '--show-current')).toBe('main')
       expect(readFileSync(path.join(app, 'draft.md'), 'utf8')).toBe('unfinished\n')
-      await expect(service.create('claude', [app], undefined, { branch: 'refs/heads/feature' })).rejects.toMatchObject({ reason: 'chat-busy' })
+      await expect(service.create('claude', [app], undefined, { branch: 'refs/heads/feature' })).rejects.toMatchObject({
+        reason: 'branch-switch-busy',
+        message: expect.stringContaining('会话「Review deployment plan」正在使用「app」的工作目录')
+      })
+      daemon.emit(source.sessionId!, exitPlanMode('branch-plan'))
+      expect(service.get(source.id).chat?.turn).toBe('awaiting')
       const pending = await service.create('claude', [app], undefined, { branch: 'refs/heads/feature', deferStart: true, deferWorkspace: true })
-      await expect(service.continue(pending.id)).rejects.toMatchObject({ reason: 'chat-busy' })
+      const spawnCount = daemon.spawns.length
+      await expect(service.continue(pending.id)).rejects.toMatchObject({
+        reason: 'branch-switch-busy',
+        message: '目标分支「feature」。会话「Review deployment plan」正在使用项目「app」，等待计划审批。请回到该会话处理，等它空闲后重试。'
+      })
+      expect(daemon.spawns).toHaveLength(spawnCount)
       expect(git('branch', '--show-current')).toBe('main')
       await management.withRepositoryLock([app], async () => {
         await expect(service.create('claude', [app], undefined, { worktree: true })).rejects.toMatchObject({ reason: 'git-busy' })
