@@ -32,6 +32,8 @@ describe('automatic source investigations', () => {
   let reports: Map<string, SourceOutcome>
   let issueFacts: SourceTransitions | null | Error
   let events: SourceRunEvents
+  let stoppedTurns: string[]
+  let sends: string[]
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
@@ -55,7 +57,10 @@ describe('automatic source investigations', () => {
       createTask,
       changed: () => {},
       checks: new SourceRunChecks(async () => { if (issueFacts instanceof Error) throw issueFacts; return issueFacts }, () => clock),
-      events
+      events,
+      stopTurn: async (id) => { stoppedTurns.push(id); idle.add(id); edit(id, { chat: { turn: 'idle' } }) },
+      send: async (id, _text, ref) => { sends.push(ref); idle.delete(id); edit(id, { chat: { turn: 'running' } }) },
+      sent: (_id, ref) => sends.includes(ref)
     }, () => clock)
   }
   function edit(id: string, patch: Partial<Conversation>) {
@@ -90,7 +95,7 @@ describe('automatic source investigations', () => {
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
-    issueFacts = null
+    issueFacts = null; stoppedTurns = []; sends = []
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     createTask.mockClear()
     makeService()
@@ -725,6 +730,82 @@ describe('automatic source investigations', () => {
       clock += RECONCILE_INTERVAL_MS
       await service.tick(); await settle()
       expect(store.run(id)?.startFacts).toMatchObject({ ownership: 'sole' })
+    })
+
+    // Started on the user's issue, then read again five minutes on as `now`.
+    async function changed(now: SourceTransitions | Error, start = mine()) {
+      issueFacts = start
+      const id = await running()
+      await settle()
+      issueFacts = now
+      clock += RECONCILE_INTERVAL_MS
+      await service.tick(); await settle()
+      return id
+    }
+
+    it('stops without taking it over once the issue is closed, and stays stopped', async () => {
+      const id = await changed(mine({ status: 'Closed', statusCategory: 'done' }))
+      const task = reserveTask(id)
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', message: '事项已被完成或关闭', stop: { cause: 'done', at: clock }, interrupted: true })
+      expect(stoppedTurns).toEqual([id])
+      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'reconcile-stopped'])
+      // The turn it cut short ended: that is not the analysis being done, nor an answer going on.
+      await service.tick()
+      service.answered(id)
+      expect(store.run(id)?.status).toBe('waiting-user')
+      expect(tasks.get(task.id)?.status).toBe('pending')
+      // Nor after a restart.
+      makeService(); service.reconciled()
+      await service.tick()
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', stop: { cause: 'done' } })
+    })
+
+    it('stops once the issue is reassigned, naming to whom', async () => {
+      const id = await changed(mine({ assignees: [{ id: 'qa', name: 'QA' }] }))
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', message: '事项已改派给 QA', stop: { cause: 'reassigned', assignee: 'QA' } })
+    })
+
+    it('goes on for an issue that was never the user\'s, and when the facts cannot be read', async () => {
+      const id = await changed(mine({ assignees: [{ id: 'dev', name: 'Dev' }] }), mine({ assignees: [{ id: 'qa', name: 'QA' }] }))
+      expect(store.run(id)?.status).toBe('running')
+      issueFacts = new Error('rate limited')
+      clock += RECONCILE_INTERVAL_MS
+      await service.tick(); await settle()
+      expect(store.run(id)?.status).toBe('running')
+      expect(stoppedTurns).toEqual([])
+    })
+
+    it('goes on from the issue as it is now, sending the go-ahead once', async () => {
+      const id = await changed(mine({ statusCategory: 'done' }))
+      const at = store.run(id)!.stop!.at
+      clock += 1000
+      const run = await service.proceed(id)
+      expect(run).toMatchObject({ status: 'running', reason: null, message: null })
+      expect(run.stop).toBeUndefined()
+      expect(store.run(id)?.startFacts).toMatchObject({ statusCategory: 'done', at: clock })
+      expect(sends).toEqual([`source-continue:${id}:${at}`])
+      expect(events.list(id).at(-1)).toMatchObject({ kind: 'user-continued', detail: { stage: 'analysis', ref: sends[0] } })
+      await service.tick()
+      await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'invalid-params' })
+      // The same change does not stop it again, and a restart does not repeat the go-ahead.
+      clock += RECONCILE_INTERVAL_MS
+      await service.tick(); await settle()
+      expect(store.run(id)?.status).toBe('running')
+      makeService(); service.reconciled()
+      await service.tick(); await settle()
+      expect(sends).toHaveLength(1)
+      expect(store.run(id)?.status).toBe('running')
+    })
+
+    it('sends the go-ahead after a restart cut it off, rather than calling the analysis done', async () => {
+      const id = await changed(mine({ statusCategory: 'done' }))
+      const ref = `source-continue:${id}:${store.run(id)!.stop!.at}`
+      const stopped = store.run(id)!
+      store.saveRun({ ...stopped, status: 'running', reason: null, stop: undefined, continueRef: ref, startFacts: { ...stopped.startFacts!, statusCategory: 'done' } })
+      makeService(); service.reconciled()
+      await service.tick(); await settle()
+      expect(sends).toEqual([ref])
+      expect(store.run(id)?.status).toBe('running')
     })
   })
 })

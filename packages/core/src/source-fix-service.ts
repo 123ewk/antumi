@@ -3,7 +3,7 @@ import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
-import { runFacts } from './source-run-reconcile'
+import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type Delivery = { urls: string[]; local: string[] }
@@ -32,8 +32,17 @@ type Deps = {
   transferred(run: InvestigationRun, task: Task): void
   changed(id: string, info: SourceFixInfo): void
   events?: SourceRunEvents
+  // Reading the issue while the task works, and core's own stop and go-ahead when it changed.
+  checks?: SourceRunChecks
+  stopTurn?(task: Task): Promise<void>
+  sent?(task: Task, ref: string): boolean
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
+// Where the issue changing under the task stops it: from its first message until it is delivered.
+const RECONCILED = new Set(['working', 'checking', 'opening-pr'])
+// Stopped for the issue's change: only the user going on (proceed) lifts it.
+const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!record.stop
+const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}) })
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
 const PULL_REQUEST_TYPE = 'pull-request'
 
@@ -64,13 +73,13 @@ export class SourceFixService {
   }
   taskDeleted(taskId: string): void {
     const record = this.store.forTask(taskId)
-    if (record) this.update(record, { taskId: null, state: 'handed-over', message: '关联任务已删除' })
+    if (record) this.update(record, { taskId: null, state: 'handed-over', message: '关联任务已删除', stop: undefined })
   }
   // User actions stop automation even while the original chat is still waiting to be handed over.
   takeover(conversationId: string): void {
     for (const record of this.store.list()) {
       const task = record.taskId ? this.deps.task(record.taskId) : null
-      if ((record.taskId === conversationId || task?.conversationId === conversationId || task?.sourceInvestigationConversationId === conversationId) && record.state !== 'handed-over') this.update(record, { state: 'handed-over', message: '用户已接手，自动处理停止推进' })
+      if ((record.taskId === conversationId || task?.conversationId === conversationId || task?.sourceInvestigationConversationId === conversationId) && record.state !== 'handed-over') this.update(record, { state: 'handed-over', message: '用户已接手，自动处理停止推进', stop: undefined })
     }
   }
   // Checked and created while the investigation waits on it, so whatever stops it comes back to the
@@ -130,7 +139,7 @@ export class SourceFixService {
       this.update(record, { state: 'working', awaitsAnswer: false, message: null })
     }
     const records = this.store.list()
-    for (const record of records) this.deps.changed(record.id, { taskId: record.taskId, state: record.state, urls: record.urls, message: record.message })
+    for (const record of records) this.deps.changed(record.id, info(record))
     const work: Promise<void>[] = []
     for (const record of records) {
       if (TERMINAL.has(record.state) || this.creating.has(record.id)) continue
@@ -138,13 +147,14 @@ export class SourceFixService {
       if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让分析会话重新新建' }); continue }
       const run = runs.find((each) => each.id === record.id)
       if (!run || !this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); continue }
+      if (RECONCILED.has(record.state) && record.startFacts) void this.check(record.id, run)
       work.push(this.advance(record.id, run))
     }
     await Promise.allSettled(work)
   }
   private live(id: string): FixRecord {
     const record = this.store.get(id)
-    if (!record || record.state === 'handed-over' || this.closed) throw new Rejection('source-fix-taken-over')
+    if (!record || record.state === 'handed-over' || stopped(record) || this.closed) throw new Rejection('source-fix-taken-over')
     return record
   }
   private async advance(id: string, run: InvestigationRun): Promise<void> {
@@ -188,6 +198,7 @@ export class SourceFixService {
       }
       const chat = this.deps.conversation(task)
       if (!chat || chat.sessionId === null) { this.update(record, { state: 'waiting-user', message: '任务会话已退出，请打开任务继续' }); return }
+      if (record.continueRef && this.deps.sent && !this.deps.sent(task, record.continueRef)) { await this.deps.repair(task, CONTINUE_INSTRUCTION, record.continueRef); return }
       if (chat.chat?.turn === 'running' || chat.starting) return
       if (chat.chat?.turn !== 'idle') { this.update(record, { state: 'waiting-user', awaitsAnswer: true, message: '任务需要你回答或批准' }); return }
       if (task.status !== 'running') { this.update(record, { state: 'handed-over', message: '用户已改变任务阶段' }); return }
@@ -222,7 +233,7 @@ export class SourceFixService {
       this.update(record, { state: 'ready', urls: delivery.urls, message: null })
     } catch (error) {
       const record = this.store.get(id)
-      if (record && record.state !== 'handed-over' && !this.closed) {
+      if (record && record.state !== 'handed-over' && !stopped(record) && !this.closed) {
         const state = error instanceof Rejection && error.reason === 'source-fix-taken-over' ? 'handed-over'
           : error instanceof Rejection && error.reason === 'source-already-imported' ? 'skipped'
           : error instanceof Rejection && ['agent-capacity', 'dependencies-unfinished', 'source-investigation-busy', 'run-in-progress'].includes(error.reason) ? 'preparing'
@@ -231,9 +242,50 @@ export class SourceFixService {
       }
     }
   }
+  // Whether the issue is still what the task started from; stops it where it is not.
+  private async check(id: string, run: InvestigationRun): Promise<void> {
+    const facts = await this.deps.checks?.due(`execution:${id}`, run)
+    const record = this.store.get(id)
+    if (!facts || this.closed || !record?.startFacts || !RECONCILED.has(record.state)) return
+    const verdict = reconcile(record.startFacts, facts)
+    if (!verdict.stop) return
+    const task = record.taskId ? this.deps.task(record.taskId) : null
+    const chat = task ? this.deps.conversation(task) : null
+    const interrupted = !!chat && chat.sessionId !== null && (chat.chat?.turn !== 'idle' || !!chat.starting)
+    const at = Date.now()
+    // Waiting before the turn ends, so its end is not read as the agent having delivered nothing.
+    this.update(record, { state: 'waiting-user', awaitsAnswer: false, message: verdict.message, interrupted,
+      stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at } })
+    this.deps.events?.append(id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'execution', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
+    if (interrupted && task) await this.deps.stopTurn?.(task).catch((error: unknown) => console.error('[antumi-core] stopping a task whose issue changed failed:', error))
+  }
+  // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
+  // and the agent is told to go on where its turn was cut short.
+  async proceed(id: string): Promise<void> {
+    const record = this.store.get(id)
+    if (!record || !stopped(record)) throw new Rejection('invalid-params', '这个任务没有因事项变化而停下')
+    const run = this.deps.candidates().find((each) => each.id === id)
+    if (!run || !this.deps.allowed(run)) throw new Rejection('source-changed', '自动处理已关闭或来源已变更')
+    const task = record.taskId ? this.deps.task(record.taskId) : null
+    if (!task) throw new Rejection('not-found', '关联任务已被删除')
+    const chat = this.deps.conversation(task)
+    if (record.interrupted && (!chat || chat.sessionId === null)) throw new Rejection('agent-exited', '任务会话已退出，请打开任务继续')
+    const facts = await this.deps.checks?.facts(run, `execution:${id}`) ?? null
+    const current = this.store.get(id)
+    if (!current?.stop || !stopped(current)) return
+    const at = Date.now()
+    const startFacts = facts ? runFacts(facts, at) : undefined
+    const ref = current.interrupted ? continueRefFor(id, current.stop.at) : current.continueRef
+    this.update(current, { state: 'working', message: null, revision: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
+    this.deps.events?.append(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    void this.tick()
+  }
   private update(record: FixRecord, patch: Partial<FixRecord>): FixRecord {
+    // A step begun before the stop must not undo it.
+    const stored = this.store.get(record.id)
+    if (stored && stopped(stored) && !record.stop) throw new Rejection('source-fix-taken-over')
     const next = this.store.save({ ...record, ...patch })
-    this.deps.changed(next.id, { taskId: next.taskId, state: next.state, urls: next.urls, message: next.message })
+    this.deps.changed(next.id, info(next))
     return next
   }
 }

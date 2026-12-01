@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, agentDescriptor, isStartRef, type AgentKind, type ChatItem,
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_STOPPED, agentDescriptor, isStartRef, sourceRunStop, type AgentKind, type ChatItem,
   type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
 import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
-import { runFacts, type SourceRunChecks } from './source-run-reconcile'
+import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type InvestigationSnapshot = {
@@ -36,6 +36,12 @@ type Deps = {
   // Reading the issue while the run goes on, and keeping what came of it.
   checks?: SourceRunChecks
   events?: SourceRunEvents
+  // Core's own stop and go-ahead when the issue changed: never through the user's entry points,
+  // which would count as taking the run over.
+  stopTurn?(id: string): Promise<void>
+  send?(id: string, text: string, ref: string): Promise<void>
+  sent?(id: string, ref: string): boolean
+  continueFix?(id: string): Promise<void>
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
 const QUEUED = new Set(['queued', 'retry-wait'])
@@ -76,6 +82,7 @@ export class SourceInvestigationService {
   private readonly failures = new Map<string, string>()
   private readonly preparing = new Set<string>()
   private readonly imageDownloads = new Set<string>()
+  private readonly continuing = new Set<string>()
   private readonly repairReplies = new Map<string, { ref: string; delivered: boolean; completed: boolean; draftId?: string }>()
   private startConfirmedRepair: ((id: string, draftId: string) => Promise<Task>) | undefined
 
@@ -306,7 +313,7 @@ export class SourceInvestigationService {
     this.deps.takeoverFix?.(id)
     const run = this.store.run(id)
     if (run?.conversationId && run.status !== 'handed-over') {
-      this.update(run, { status: 'handed-over', reason, message: null, canRetry: false, retryAt: null })
+      this.update(run, { status: 'handed-over', reason, message: null, canRetry: false, retryAt: null, stop: undefined })
       void this.tick()
     }
   }
@@ -528,17 +535,69 @@ export class SourceInvestigationService {
         .catch((error: unknown) => console.error('[antumi-core] recovering investigation images failed:', error))
         .finally(() => { this.images(run.id, false); this.changed() })
     }
+    // The go-ahead after a stop is not in yet: the agent was not idle because its work was done.
+    if (run.continueRef && this.deps.sent && !this.deps.sent(run.id, run.continueRef)) {
+      void this.sendContinue(run).catch((error: unknown) => console.error('[antumi-core] going on with an investigation failed:', error))
+      return
+    }
     if (!run.imagesPending && this.deps.idle(run.id)) { this.update(run, { status: 'completed', reason: null }); return }
-    if (!run.startFacts) void this.readStart(run)
+    if (run.status === 'running') void this.check(run.id)
   }
-  // The facts the run works from: the first read once it runs, retried while none succeeds.
-  private async readStart(run: InvestigationRun): Promise<void> {
-    const facts = await this.deps.checks?.due(`analysis:${run.id}`, run)
-    const current = this.store.run(run.id)
-    if (!facts || this.stopped || current?.status !== 'running' || current.startFacts) return
-    const startFacts = runFacts(facts, this.now())
-    this.update(current, { startFacts })
-    this.deps.events?.append(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'analysis', ...startFacts }, startFacts.at)
+  // The facts the run works from, read once it runs, then whether the issue is still what it was.
+  private async check(id: string): Promise<void> {
+    const run = this.store.run(id)
+    const facts = run && await this.deps.checks?.due(`analysis:${id}`, run)
+    const current = this.store.run(id)
+    if (!facts || this.stopped || current?.status !== 'running') return
+    if (!current.startFacts) {
+      const startFacts = runFacts(facts, this.now())
+      this.update(current, { startFacts })
+      this.deps.events?.append(id, SOURCE_RUN_EVENT.startFacts, { stage: 'analysis', ...startFacts }, startFacts.at)
+      return
+    }
+    const verdict = reconcile(current.startFacts, facts)
+    if (!verdict.stop) return
+    const at = this.now()
+    const interrupted = !this.deps.idle(id)
+    // Waiting before the turn ends, so its end is not read as the analysis being done.
+    this.update(current, { status: 'waiting-user', reason: SOURCE_RUN_STOPPED, message: verdict.message, canRetry: false,
+      stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at }, interrupted })
+    this.deps.events?.append(id, SOURCE_RUN_EVENT.reconcileStopped, { stage: 'analysis', cause: verdict.cause, assignee: verdict.assignee, message: verdict.message, interrupted, facts: runFacts(facts, at) }, at)
+    if (interrupted) await this.deps.stopTurn?.(id).catch((error: unknown) => console.error('[antumi-core] stopping an investigation whose issue changed failed:', error))
+  }
+  private async sendContinue(run: InvestigationRun): Promise<void> {
+    const ref = run.continueRef
+    if (!ref || !this.deps.send || this.continuing.has(run.id)) return
+    this.continuing.add(run.id)
+    try { await this.deps.send(run.id, CONTINUE_INSTRUCTION, ref) }
+    finally { this.continuing.delete(run.id); void this.tick() }
+  }
+  // The user going on from a stop for the issue's change, in whichever stage it is: the issue as it
+  // is now becomes the run's start, so the same change does not stop it again.
+  async proceed(id: string): Promise<AutoInvestigationRun> {
+    const run = this.require(id)
+    if (run.status === 'waiting-user' && run.reason === SOURCE_RUN_STOPPED) await this.proceedAnalysis(run)
+    else if (sourceRunStop(AutoInvestigationRun.parse(run)) && this.deps.continueFix) await this.deps.continueFix(id)
+    else throw new Rejection('invalid-params', '这个事项的自动处理没有因事项变化而停下')
+    return AutoInvestigationRun.parse(this.require(id))
+  }
+  private async proceedAnalysis(run: InvestigationRun): Promise<void> {
+    const setting = this.store.setting(run.provider, run.instance)
+    if (!setting?.config.enabled || setting.binding !== run.binding || setting.scope !== run.scope) throw new Rejection('source-changed', '请检查来源和事项自动化设置')
+    const conversation = this.deps.getConversation(run.id)
+    if (!conversation || conversation.archivedAt != null) throw new Rejection('not-found', '分析会话不存在')
+    if (run.interrupted && conversation.sessionId === null) throw new Rejection('agent-exited', 'Agent 已退出，请打开会话继续')
+    const facts = await this.deps.checks?.facts(run, `analysis:${run.id}`) ?? null
+    const current = this.require(run.id)
+    if (current.status !== 'waiting-user' || current.reason !== SOURCE_RUN_STOPPED || !current.stop) return
+    const at = this.now()
+    // Unread now, the next read becomes the start.
+    const startFacts = facts ? runFacts(facts, at) : undefined
+    const ref = current.interrupted ? continueRefFor(run.id, current.stop.at) : current.continueRef
+    const next = this.update(current, { status: 'running', reason: null, message: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
+    this.deps.events?.append(run.id, SOURCE_RUN_EVENT.userContinued, { stage: 'analysis', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    if (ref && ref !== run.continueRef) await this.sendContinue(next)
+    else void this.tick()
   }
   // Back to running once nothing waits on the user: a usage limit only when the user retried it.
   // The run must still be the source's to automate; a conversation gone or exited is observe's to settle.

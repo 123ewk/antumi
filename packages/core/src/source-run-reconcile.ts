@@ -36,6 +36,10 @@ export function reconcile(start: SourceRunFacts, now: SourceTransitions | null):
   return { stop: false }
 }
 
+// What the agent is told once the user saw the change and went on; sent under continueRefFor(), once.
+export const CONTINUE_INSTRUCTION = '事项的变化用户已经看过，决定继续。请从刚才中断的地方接着做。'
+export const continueRefFor = (runId: string, stoppedAt: number) => `source-continue:${runId}:${stoppedAt}`
+
 export const RECONCILE_INTERVAL_MS = 5 * 60_000
 const READS_PER_INSTANCE = 2
 

@@ -16,7 +16,9 @@ export const InvestigationRun = AutoInvestigationRun.extend({
   binding: z.string(), scope: z.string(), config: AutoInvestigationConfig.nullable(),
   submitted: z.boolean(), imagesPending: z.boolean().default(false), aliases: z.array(z.string()).default([]),
   // The issue as it was when the run took it up; absent where the source cannot say.
-  startFacts: SourceRunFacts.optional()
+  startFacts: SourceRunFacts.optional(),
+  // A stop that cut a turn short, and the go-ahead sent once the user went on from one.
+  interrupted: z.boolean().optional(), continueRef: z.string().optional()
 })
 export type InvestigationRun = z.infer<typeof InvestigationRun>
 const JsonRow = z.object({ data: z.string() })

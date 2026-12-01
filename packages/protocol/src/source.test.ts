@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { rpcSchemas } from './rpc'
-import { AutoInvestigationConfig, SourceDescriptor, SourceKey } from './source'
+import { AutoInvestigationConfig, AutoInvestigationRun, SourceDescriptor, SourceKey, sourceRunStop } from './source'
 
 describe('SourceKey', () => {
   it('accepts tracker keys and GitHub owner/repository keys', () => {
@@ -26,5 +26,25 @@ describe('SourceKey', () => {
     expect(AutoInvestigationConfig.safeParse({ dailyLimit: 1.5 }).success).toBe(false)
     expect(SourceDescriptor.parse({ provider: 'custom', name: 'Custom', settings: [], instances: [{ instance: 'default', enabled: true, settings: {}, credential: { configured: false, source: null, account: null } }] }).instances[0]?.autoInvestigation).toBeUndefined()
     expect(rpcSchemas['sources.autoInvestigations'].params.parse({ provider: 'custom', instance: 'default' }).limit).toBe(30)
+  })
+})
+
+describe('sourceRunStop', () => {
+  const run = AutoInvestigationRun.parse({ id: '10000000-0000-4000-8000-000000000001', provider: 'demo', instance: 'default', key: 'D-1', title: 'Bug', url: 'https://demo.test/D-1',
+    status: 'completed', conversationId: null, reason: null, message: null, attempts: 1, retryAt: null, createdAt: 1, updatedAt: 1, startedAt: 1, canRetry: false })
+  const stop = { cause: 'reassigned', assignee: 'QA', at: 2 }
+  const fix = { taskId: null, state: 'working' as const, urls: [], message: null }
+
+  it('finds the stop a run waits on in either stage', () => {
+    expect(sourceRunStop(run)).toBeNull()
+    expect(sourceRunStop({ ...run, status: 'waiting-user', reason: 'issue-changed', stop })).toEqual(stop)
+    expect(sourceRunStop({ ...run, status: 'waiting-user', reason: 'user-input', stop })).toBeNull()
+    expect(sourceRunStop({ ...run, fix: { ...fix, state: 'waiting-user', stop } })).toEqual(stop)
+    expect(sourceRunStop({ ...run, fix: { ...fix, stop } })).toBeNull()
+  })
+
+  it('takes a cause it does not know, and runs from before it', () => {
+    expect(AutoInvestigationRun.parse({ ...run, stop: { cause: 'asked-on-tracker', at: 3 } }).stop?.cause).toBe('asked-on-tracker')
+    expect(AutoInvestigationRun.parse(run).stop).toBeUndefined()
   })
 })

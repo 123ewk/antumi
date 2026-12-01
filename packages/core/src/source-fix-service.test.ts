@@ -11,6 +11,7 @@ import { SourceFixStore } from './source-fix-store'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceRunEvents } from './source-run-events'
+import { RECONCILE_INTERVAL_MS, SourceRunChecks } from './source-run-reconcile'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -39,6 +40,9 @@ let duringPrepare: (() => void) | null
 let capacity: boolean
 let legacy: boolean
 let events: SourceRunEvents
+let clock: number
+let unreadable: boolean
+let stoppedTurns: string[]
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -66,7 +70,10 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   finish: (task: Task) => { sequence.push('review'); tasks.update(task.id, { status: 'review' }) },
   transferred: () => {},
   changed: () => {},
-  events
+  events,
+  checks: new SourceRunChecks(async () => { if (unreadable) throw new Error('rate limited'); return facts }, () => clock),
+  stopTurn: async (task) => { stoppedTurns.push(task.id); turn = 'idle' },
+  sent: (_task, ref) => sent.includes(ref)
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -85,6 +92,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
+  clock = 0; unreadable = false; stoppedTurns = []
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -322,4 +330,89 @@ it('keeps no start where the source cannot say', async () => {
   await open()
   expect(store.get(id)?.startFacts).toBeUndefined()
   expect(events.list(id)).toEqual([])
+})
+
+// Lets a read started by a pass settle.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+// The task at work on the user's issue, then the issue read five minutes on as it is now.
+async function changed(now: Partial<SourceTransitions>) {
+  const task = await open()
+  await service.tick(); await settle()
+  expect(store.get(id)?.state).toBe('working')
+  facts = { ...facts!, ...now }
+  clock += RECONCILE_INTERVAL_MS
+  await service.tick(); await settle()
+  return task
+}
+
+it('stops a task without taking it over once its issue is closed, and keeps it stopped', async () => {
+  const task = await changed({ status: 'Closed', statusCategory: 'done' })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项已被完成或关闭', awaitsAnswer: false, interrupted: true, stop: { cause: 'done', at: expect.any(Number) } })
+  expect(stoppedTurns).toEqual([task.id])
+  expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'reconcile-stopped'])
+  // The turn it cut short ended with nothing delivered: that is not what it waits on.
+  report = null
+  await service.tick()
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项已被完成或关闭' })
+  expect(tasks.get(task.id)?.status).toBe('running')
+  service = make()
+  await service.tick()
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' } })
+  expect(sequence).toEqual([])
+})
+
+it('stops a task once its issue is reassigned, naming to whom', async () => {
+  await changed({ assignees: [{ id: 'qa', name: 'QA' }] })
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项已改派给 QA', stop: { cause: 'reassigned', assignee: 'QA' } })
+})
+
+it('goes on for an issue that was never the user\'s, and when the issue cannot be read', async () => {
+  facts = { ...facts!, assignees: [{ id: 'qa', name: 'QA' }] }
+  await changed({ assignees: [{ id: 'dev', name: 'Dev' }] })
+  expect(store.get(id)?.state).toBe('working')
+  unreadable = true
+  clock += RECONCILE_INTERVAL_MS
+  await service.tick(); await settle()
+  expect(store.get(id)?.state).toBe('working')
+  expect(stoppedTurns).toEqual([])
+})
+
+it('keeps a stop that comes while the task is being checked', async () => {
+  await open()
+  turn = 'idle'
+  duringCheck = () => store.save({ ...store.get(id)!, state: 'waiting-user', message: '事项已被完成或关闭', stop: { cause: 'done', at: 1 } })
+  await service.tick()
+  expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' } })
+  expect(delivered).toBe(0)
+})
+
+it('goes on from the issue as it is now, telling the agent once', async () => {
+  const task = await changed({ assignees: [{ id: 'qa', name: 'QA' }] })
+  const at = store.get(id)!.stop!.at
+  await service.proceed(id)
+  expect(store.get(id)).toMatchObject({ state: 'working', message: null, startFacts: { ownership: 'other', assigneeIds: ['qa'] } })
+  expect(store.get(id)?.stop).toBeUndefined()
+  await service.tick()
+  expect(sent).toEqual([`source-continue:${id}:${at}`])
+  expect(events.list(id).at(-1)).toMatchObject({ kind: 'user-continued', detail: { stage: 'execution', ref: sent[0] } })
+  await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'invalid-params' })
+  // The same change does not stop it again, and neither a retry nor a restart tells it twice.
+  clock += RECONCILE_INTERVAL_MS
+  await service.tick(); await settle()
+  service = make()
+  await service.tick(); await settle()
+  expect(sent).toHaveLength(1)
+  expect(store.get(id)?.state).toBe('working')
+  // Its turn done, it is checked and delivered as before.
+  turn = 'idle'; report = { ...report!, updatedAt: report!.updatedAt + 1 }
+  await service.tick()
+  expect(tasks.get(task.id)?.status).toBe('review')
+  expect(delivered).toBe(1)
+})
+
+it('lets the user take over a stopped task', async () => {
+  await changed({ statusCategory: 'done' })
+  service.takeover(id)
+  expect(store.get(id)?.state).toBe('handed-over')
+  await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'invalid-params' })
 })

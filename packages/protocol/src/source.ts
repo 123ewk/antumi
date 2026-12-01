@@ -120,11 +120,26 @@ export const DEFAULT_INVESTIGATION_PROMPT = {
     'Stop and ask me when key information is missing.'
   ].join('\n')
 } satisfies Record<UiLocale, string>
+// Why core stopped a run whose issue changed under it: it waits as waiting-user until the user goes
+// on (sources.continueAutoInvestigation). cause is 'done' or 'reassigned' this far, a plain string
+// so a later one parses; a client shows the run's message for one it does not know. Older cores
+// leave it out.
+export const SourceRunStop = z.object({
+  cause: z.string().max(64),
+  // Whom it went to, by the names the tracker gives.
+  assignee: z.string().max(2000).optional(),
+  at: z.number()
+})
+export type SourceRunStop = z.infer<typeof SourceRunStop>
+// The reason of an analysis stopped so.
+export const SOURCE_RUN_STOPPED = 'issue-changed'
+
 export const SourceFixInfo = z.object({
   taskId: z.string().uuid().nullable(),
   state: z.enum(['queued', 'preparing', 'working', 'checking', 'opening-pr', 'ready', 'waiting-user', 'failed', 'skipped', 'handed-over']),
   urls: z.array(z.string().max(4000)).max(10),
-  message: z.string().nullable()
+  message: z.string().nullable(),
+  stop: SourceRunStop.optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 
@@ -153,9 +168,15 @@ export const AutoInvestigationRun = z.object({
   attempts: z.number().int().nonnegative(), retryAt: z.number().nullable(),
   createdAt: z.number(), updatedAt: z.number(), startedAt: z.number().nullable(),
   canRetry: z.boolean(),
-  fix: SourceFixInfo.optional()
+  fix: SourceFixInfo.optional(),
+  stop: SourceRunStop.optional()
 })
 export type AutoInvestigationRun = z.infer<typeof AutoInvestigationRun>
+// The stop a run waits on the user to go on from, in whichever stage it is in.
+export function sourceRunStop(run: AutoInvestigationRun): SourceRunStop | null {
+  if (run.status === 'waiting-user' && run.reason === SOURCE_RUN_STOPPED && run.stop) return run.stop
+  return run.fix?.state === 'waiting-user' && run.fix.stop ? run.fix.stop : null
+}
 export const AutoInvestigationSummary = z.object({
   baselineReady: z.boolean(), today: z.number().int(), queued: z.number().int(),
   reason: z.string().nullable(), message: z.string().nullable(), resetsAt: z.number(),

@@ -964,9 +964,18 @@ const sourceName = (provider: string) => sources.list().find((source) => source.
 const sourceRunChecks = new SourceRunChecks(async ({ provider, instance, key, url }) =>
   await sources.writer({ provider, instance, key, url, name: sourceName(provider) })?.transitions() ?? null)
 const sourceRunEvents = new SourceRunEvents(paths.database)
+// A go-ahead core sent under a ref, or one still queued: never sent twice.
+const sourceRunSent = (conversationId: string, ref: string) => {
+  const receipt = conversations.sourceDeliveryReceipt(conversationId, ref, 'uncertain')
+  return !!receipt && receipt.state !== 'failed'
+}
 sourceInvestigations = new SourceInvestigationService(new SourceInvestigationStore(paths.database), {
   checks: sourceRunChecks,
   events: sourceRunEvents,
+  stopTurn: (id) => conversations.interrupt(id),
+  send: (id, text, ref) => conversations.send(id, text, [], true, false, ref),
+  sent: sourceRunSent,
+  continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   validate: async (config) => {
     if (!config.agent) throw new Error('请选择 Agent')
@@ -1084,6 +1093,9 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   validate: validateSourceTaskProposal,
   prepare: (run) => sources.fixContext({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sourceName(run.provider) }),
   events: sourceRunEvents,
+  checks: sourceRunChecks,
+  stopTurn: async (task) => { if (task.conversationId) await conversations.interrupt(task.conversationId) },
+  sent: (task, ref) => !!task.conversationId && sourceRunSent(task.conversationId, ref),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,
