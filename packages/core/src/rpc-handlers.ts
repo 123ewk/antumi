@@ -303,7 +303,30 @@ export function createRpcHandlers(
     sources.automatic?.takeover(id)
     return result
   }
-  const sendUserMessage = ({ id, text, images, queue, steer, ref, references }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
+  const taskChatReadyForPhone = (id: string): void => {
+    const conversation = conversations.get(id)
+    if (conversation.taskId) service.checkChatSend(conversation.taskId, conversation)
+  }
+  const guardChatChanges = (id: string): void => {
+    const conversation = conversations.get(id)
+    notChannel(id)
+    profiles?.guardUser(id, true)
+    squads?.guardUser(id, true)
+    if (conversation.archivedAt != null) throw new Rejection('conversation-archived')
+  }
+  const guardTaskChat = (taskId: string, conversationId: string): void => {
+    if (conversations.get(conversationId).taskId !== taskId) throw new Rejection('task-conversation')
+    guardChatChanges(conversationId)
+  }
+  const resumeTaskChat = (id: string, allowBypass?: boolean, fromPhone = false) => {
+    const { conversationId } = service.get(id)
+    if (fromPhone) {
+      if (!conversationId) throw new Rejection('no-chat')
+      guardTaskChat(id, conversationId)
+    }
+    return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
+  }
+  const sendUserMessage = ({ id, text, images, queue, steer, ref, references, deliveryAttempt }: RpcParsedParams<'conversations.send'>, beforeSend?: () => void) => {
     notChannel(id)
     return userSent(id, async () => {
       // A delegation's or a squad's member only takes a message into the turn it is running.
@@ -311,11 +334,11 @@ export function createRpcHandlers(
       if (steer && !queue && (parentConversationId || squadRunId)) {
         profiles?.guardUser(id)
         squads?.guardUser(id)
-        await conversations.steer(id, text, images, ref, references)
+        await conversations.steer(id, text, images, ref, references, deliveryAttempt)
       } else {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
-        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend)
+        await conversations.send(id, text, images, queue, steer, ref, references, true, beforeSend, deliveryAttempt)
       }
       reviews?.userSaid(id, text)
       return OK
@@ -688,10 +711,7 @@ export function createRpcHandlers(
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
     'tasks.start': ({ id, allowBypass, ...options }) => userTask(id, () => service.start(id, allowBypass, undefined, options)),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
-    'tasks.resumeChat': ({ id, allowBypass }) => {
-      const { conversationId } = service.get(id)
-      return conversationId ? userActed(conversationId, () => service.resumeChat(id, allowBypass, true)) : service.resumeChat(id, allowBypass, true)
-    },
+    'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
     'tasks.handoff': ({ id, agent, note, allowBypass, permissionMode, model, effort, references, images, modelProvider }) => service.handoff(id, agent, note, allowBypass, { permissionMode, model, effort, references, images, modelProvider }),
     'tasks.savePlan': ({ id, stageId, requestId }) => service.savePlan(id, stageId, requestId),
@@ -753,25 +773,55 @@ export function createRpcHandlers(
     'conversations.setModelProvider': ({ id, modelProvider }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setModelProvider(id, modelProvider) },
     'conversations.setAccount': ({ id, account }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); return conversations.setAccount(id, account) },
     'conversations.setOption': async ({ id, option, value }) => { notChannel(id); profiles?.guardUser(id, true); squads?.guardUser(id, true); if (option === 'permissionMode') conversations.attend(id); await conversations.setOption(id, option, value); return OK },
-    'conversations.send': (params) => sendUserMessage(params),
+    'conversations.send': (params, connection) => {
+      const check = connection.mobile ? () => taskChatReadyForPhone(params.id) : undefined
+      check?.()
+      return sendUserMessage(params, check)
+    },
     'conversations.moveQueued': ({ id, ref, direction }) => { notChannel(id); conversations.moveQueued(id, ref, direction); return OK },
-    'conversations.cancelQueued': ({ id, ref }) => { notChannel(id); conversations.cancelQueued(id, ref); return OK },
-    'conversations.sendQueued': ({ id, ref, now }) => { notChannel(id); return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK }) },
+    'conversations.cancelQueued': ({ id, ref, requireQueued }) => { notChannel(id); conversations.cancelQueued(id, ref, requireQueued); return OK },
+    'conversations.sendQueued': ({ id, ref, now }, connection) => {
+      notChannel(id)
+      if (connection.mobile) {
+        taskChatReadyForPhone(id)
+        profiles?.guardUser(id, true)
+        squads?.guardUser(id, true)
+      }
+      return userSent(id, async () => { await conversations.sendQueued(id, ref, now); return OK })
+    },
     'conversations.setUsageLimitAutoContinue': ({ id, stageId, itemId, autoContinue }) => { notChannel(id);
       if (autoContinue) sources.automatic?.takeover(id)
       limits.setAutoContinue(id, stageId, itemId, autoContinue)
       return OK
     },
     'conversations.retryUsageLimit': async ({ id, stageId, itemId }) => { notChannel(id); await limits.retry(id, stageId, itemId); sources.automatic?.answered(id); return OK },
-    'conversations.retryTurn': async ({ id, stageId, itemId }) => { notChannel(id); await conversations.retryTurn(id, stageId, itemId); sources.automatic?.answered(id); return OK },
+    'conversations.retryTurn': async ({ id, stageId, itemId, syncOnly }) => {
+      guardChatChanges(id)
+      const { taskId } = conversations.get(id)
+      if (syncOnly) {
+        await conversations.retryTurn(id, stageId, itemId, undefined, true)
+        return OK
+      }
+      if (taskId) service.checkResumeChat(taskId, id)
+      await userActed(id, () => conversations.retryTurn(id, stageId, itemId, taskId ? {
+        resume: () => {
+          service.checkResumeChat(taskId, id)
+          return service.resumeChat(taskId, undefined, true)
+        },
+        checkSend: () => service.checkChatSend(taskId, conversations.get(id))
+      } : undefined))
+      sources.automatic?.answered(id)
+      return OK
+    },
     'conversations.resolveDelegationDelivery': async ({ id, batchId, action }) => { notChannel(id); await conversations.resolveDelegationDelivery(id, batchId, action); return OK },
     'conversations.interrupt': ({ id, settle }) => interruptUserTurn(id, undefined, settle),
     'conversations.stopBackground': async ({ id, itemId }) => { notChannel(id); await conversations.stopBackground(id, itemId); return OK },
     'conversations.respond': ({ id, requestId, ...answer }) => respondAsUser(id, requestId, answer),
     // Read after subscribing, so an item that changes in between reaches the client either way.
-    'conversations.watchChat': ({ id, limit }, connection) => {
+    'conversations.watchChat': ({ id, limit, delivery }, connection) => {
       connection.watching.add(id)
-      return page(conversations.chatPage(id, undefined, limit))
+      const result = page(conversations.chatPage(id, undefined, limit))
+      return delivery ? { ...result, deliveryStatus: conversations.sendDeliveryStatus(id, delivery.ref, delivery.attempt) } : result
     },
     'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
     'conversations.chatItems': ({ id, before, limit }) => page(conversations.chatPage(id, before, limit)),

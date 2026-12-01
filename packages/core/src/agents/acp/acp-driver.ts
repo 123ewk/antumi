@@ -1,17 +1,17 @@
 import { z } from 'zod'
-import { CHAT_PERMISSION_MODES, ChatPermissionMode, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatReference, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
+import { CHAT_PERMISSION_MODES, ChatPermissionMode, RESERVED_MCP_SERVER_NAME, takeImageMarkers, type ChatReference, type ChatQueued, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatTurnActivity, type ChatTurnState } from '@antumi/protocol'
 import { ChatItems, clip } from '../../chat-items'
 import { StageState } from '../../chat-stage-state'
 import { ChatQueue } from '../../chat-queue'
 import { AntumiRequests } from '../../antumi-requests'
 import { markKeptImages, keepImageBlocks, stripImageBytes } from '../../image-frames'
-import { messageText, steerRefusedText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage, type TurnSignal } from '../../chat-driver'
+import { isLiteralSlashPrompt, messageText, steerRefusedText, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage, type TurnSignal } from '../../chat-driver'
 import { Rejection } from '../../rejection'
 import { referencePathIn } from '../../reference-paths'
 import { startNote } from '../../agent-prompt'
 import { withoutCost } from '../../model-metering'
 import semver from 'semver'
-import type { AcpDialect, AcpSteer, AcpTodos } from './acp-dialect'
+import { ACP_LITERAL_PROMPT, type AcpDialect, type AcpSteer, type AcpTodos } from './acp-dialect'
 import { AcpConfig, AcpConfigs, valuesOf, type AcpOptionValue } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
@@ -50,6 +50,7 @@ const FormChoice = z.looseObject({ const: z.string(), title: z.string().optional
 const FormField = z.looseObject({ title: z.string().optional(), description: z.string().optional(), oneOf: z.array(FormChoice).optional(), items: z.looseObject({ anyOf: z.array(FormChoice).optional(), oneOf: z.array(FormChoice).optional() }).optional() })
 const FormQuestion = z.looseObject({ mode: z.literal('form'), message: z.string(), requestedSchema: z.looseObject({ properties: z.record(z.string(), FormField) }) })
 const Prompt = z.looseObject({ sessionId: z.string(), prompt: z.array(Content) })
+const SteerParams = z.looseObject({ _meta: z.object({ [ACP_LITERAL_PROMPT]: z.boolean().optional() }).nullish() })
 // What a turn used, where the agent says (ACP's PromptResponse.usage): input apart from what the
 // cache served, so Antumi adds it back, and reasoning apart from the reply.
 const TurnTokens = z.looseObject({
@@ -112,7 +113,7 @@ const PermissionOutcome = z.looseObject({ outcome: z.looseObject({ outcome: z.st
 type Pending = { rawId: string | number; itemId: string; kind: 'permission' | 'permissionQuestion' | 'question' | 'formQuestion' | 'plan'; options?: z.infer<typeof Permission>['options']; planRunMode?: ChatPermissionMode; multiple?: ReadonlySet<string> }
 const FORM = 'elicitation/create'
 type Request = { method: string; params: unknown }
-type Steering = { text: string; images: ChatImage[]; ref: string; turnRef: string | null; strict: boolean; steerBy: AcpSteer }
+type Steering = Omit<ChatQueued, 'held'> & { turnRef: string | null; strict: boolean; steerBy: AcpSteer }
 type ThoughtLevel = { id: string; name: string; values: AcpOptionValue[] }
 
 // Speaks the Agent Client Protocol for any agent, asking its dialect for what the agent adds.
@@ -245,7 +246,7 @@ export class AcpDriver implements ChatDriver {
       const parsed = Frame.safeParse(record.frame)
       if (parsed.success) {
         if (record.dir === 'in') this.receive(parsed.data, record.at)
-        else this.sent(parsed.data, record.at, record.ref, record.images ?? [], record.strict ?? false)
+        else this.sent(parsed.data, record)
       }
     } else if (record.dir === 'queue') {
       if (record.text === null && record.ref === this.execution?.ref) this.execution = null
@@ -343,14 +344,16 @@ export class AcpDriver implements ChatDriver {
     return answer === undefined ? 'pending' : answer
   }
 
-  steer(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  steer(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
     if (!this.steerBy) throw new Rejection('chat-no-steer', `${this.name} ACP 不支持向正在执行的回合追加消息`)
     if (this.steerBy.mode === 'takeover' && this.turn && !this.stopping && this.pending.size > 0) throw new Rejection('chat-no-steer', '请先处理当前待确认请求，再插入消息')
     if (!this.canSteer()) throw new Rejection('chat-no-steer', '没有可以追加消息的回合')
     if (images.length && !this.images) throw new Rejection('chat-images-unsupported', `此 ${this.name} CLI 不支持图片输入`)
     const { method, key, meta } = this.steerBy
+    const literal = this.dialect.literalSlashPrompt && (literalSlashPrompt ?? isLiteralSlashPrompt(text, references))
+    const metadata = literal ? { ...meta, [ACP_LITERAL_PROMPT]: true } : meta
     const id = this.id(`steer-${this.steers + 1}`)
-    const params = (prompt: unknown[]) => ({ sessionId: this.session, [key]: prompt, ...(meta ? { _meta: meta } : {}) })
+    const params = (prompt: unknown[]) => ({ sessionId: this.session, [key]: prompt, ...(metadata ? { _meta: metadata } : {}) })
     const wire = rpc(id, method, params([{ type: 'text', text }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))]))
     this.assertWireSize(wire)
     return { wire, logged: rpc(id, method, params([{ type: 'text', text }])) }
@@ -358,7 +361,7 @@ export class AcpDriver implements ChatDriver {
   queuedToSend() { return this.ready() && !this.turn && !this.changing() ? this.execution ?? this.queue.next() : null }
   takeMessages(): StageMessage[] { const taken = this.messages; this.messages = []; return taken }
 
-  send(text: string, images: readonly ChatImageFile[] = []): ChatOutgoing {
+  send(text: string, images: readonly ChatImageFile[] = [], references?: readonly ChatReference[], literalSlashPrompt?: boolean): ChatOutgoing {
     if (!this.ready()) throw new Rejection('chat-starting', `${this.name} 尚未就绪`)
     if (this.turn) throw new Rejection('chat-busy', `${this.name} 正在处理上一条消息`)
     if (this.changing()) throw new Rejection('chat-option-changing', `请等待 ${this.name} 确认配置变更`)
@@ -369,7 +372,12 @@ export class AcpDriver implements ChatDriver {
     // only on the wire: the chat, its search and its handoffs show the message alone.
     const start = this.turns === 0 ? [startNote({ instructions: this.options.instructions, knowledgeBase: this.options.knowledgeBase, todos: Boolean(this.options.mcp) && this.options.todos !== false }), this.dialect.startNote?.(this.options)].filter(Boolean).join('\n\n') : null
     const note = start ? `${start}\n\n` : ''
-    const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', { ...base, prompt: [{ type: 'text', text: `${note}${text}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))] })
+    const literal = this.dialect.literalSlashPrompt && (literalSlashPrompt ?? isLiteralSlashPrompt(text, references))
+    const wire = rpc(this.id(`prompt-${this.turns + 1}`), 'session/prompt', {
+      ...base,
+      prompt: [{ type: 'text', text: `${note}${text}` }, ...images.map((image) => ({ type: 'image', mimeType: image.mime, data: Buffer.from(image.read()).toString('base64') }))],
+      ...(literal ? { _meta: { [ACP_LITERAL_PROMPT]: true } } : {})
+    })
     this.assertWireSize(wire)
     return { wire, logged }
   }
@@ -532,7 +540,7 @@ export class AcpDriver implements ChatDriver {
     }
   }
 
-  private sent(frame: Frame, at: number, ref: string | undefined, images: readonly ChatImage[], strict = false): void {
+  private sent(frame: Frame, { at, ref, images = [], strict = false, references, deliveryAttempt }: Extract<ChatRecord, { dir: 'out' }>): void {
     if (frame.method) {
       if (frame.id !== undefined) {
         this.requests.set(keyOf(frame.id), { method: frame.method, params: frame.params })
@@ -541,9 +549,10 @@ export class AcpDriver implements ChatDriver {
       if (frame.method === this.dialect.rewind?.method && frame.id !== undefined) this.rewinds.set(keyOf(frame.id), 'pending')
       if (this.isSteerRequest(frame) && this.steerBy && frame.id !== undefined) {
         this.steers++
-        const blocks = z.array(Content).safeParse(z.record(z.string(), z.unknown()).safeParse(frame.params).data?.[this.steerBy.key]).data ?? []
+        const params = SteerParams.safeParse(frame.params).data
+        const blocks = z.array(Content).safeParse(params?.[this.steerBy.key]).data ?? []
         const text = blocks.map((part) => part.text ?? '').join('')
-        this.steering.set(keyOf(frame.id), { text, images: [...images], ref: ref ?? this.id(`steer-${this.steers}`), turnRef: this.turn?.ref ?? null, strict, steerBy: this.steerBy })
+        this.steering.set(keyOf(frame.id), { text, images: [...images], ref: ref ?? this.id(`steer-${this.steers}`), turnRef: this.turn?.ref ?? null, strict, steerBy: this.steerBy, references, deliveryAttempt, literalSlashPrompt: params?._meta?.[ACP_LITERAL_PROMPT] })
         return
       }
       if (frame.method === 'initialize') this.initSent = true
@@ -615,7 +624,7 @@ export class AcpDriver implements ChatDriver {
     }
     if (error) {
       const held = !this.turn && this.lastTurnState !== null && this.lastTurnState !== 'completed'
-      this.queue.add(message.text, message.ref, message.images, held)
+      this.queue.add(message.text, message.ref, message.images, held, message.references, undefined, message.deliveryAttempt, message.literalSlashPrompt)
       this.items.notice('info', `没能插进正在进行的这一轮（${error}），已排到回合结束后发送`, at)
       return
     }

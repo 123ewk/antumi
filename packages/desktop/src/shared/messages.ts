@@ -133,6 +133,24 @@ export const MESSAGES = {
   "ChatDelivery.details": { zh: "查看详情", en: "View details" },
   "ChatDelivery.hideDetails": { zh: "收起详情", en: "Hide details" },
   "ChatDelivery.uncertain": { zh: "提交结果待确认，消息可能已经送达。请先检查本轮输出，再决定是否重新发送。", en: "Delivery is unconfirmed; the message may have reached the agent. Check this turn before sending it again." },
+  "ChatDelivery.editAndSend": { zh: "编辑后发送", en: "Edit to send" },
+  "ChatDelivery.editImagesFull": {
+    "zh": "当前草稿没有足够的图片位置。移除几张图片或发出当前草稿后，可继续编辑原消息。",
+    "en": "There is not enough room for the images in this draft. Remove some images or send this draft before editing the original message."
+  },
+  "ChatDelivery.editStorageUnavailable": {
+    "zh": "无法保存编辑草稿，已保留原消息。",
+    "en": "The draft could not be saved. The original message was kept."
+  },
+  "ChatDelivery.recoverQueuedEdit": {
+    "zh": "恢复排队编辑：{message}",
+    "en": "Recover queued edit: {message}"
+  },
+  "ChatDelivery.unlockInput": {
+    "zh": "解除输入锁定",
+    "en": "Unlock input"
+  },
+  "ChatDelivery.syncStatus": { zh: "同步发送状态", en: "Sync delivery status" },
   "ChatDelivery.restoreInput": { zh: "恢复到输入框", en: "Restore to input" },
   "ChatDelivery.removeLocal": { zh: "移除本地记录", en: "Remove local record" },
   "ChatDelivery.removeLocalHint": { zh: "仅移除这条本地发送记录，不会停止或撤销 Agent 的执行", en: "Only removes this local delivery record; it does not stop or undo the agent's work." },
@@ -141,6 +159,8 @@ export const MESSAGES = {
   "ChatDelivery.failed": { zh: "发送失败：{reason}", en: "Send failed: {reason}" },
   "ChatDelivery.notSent": { zh: "消息未发送，请重试", en: "Message not sent. Try again." },
   "ChatDelivery.requiresNewerCore": { zh: "当前后台版本不支持安全重试，请更新后台", en: "Update the backend to retry this message safely." },
+  "ChatDelivery.taskRetryUpgrade": { zh: "请在任务页的输入框发送新消息，或更新后台后重试此回合。", en: "Send a new message from the task page, or update the backend to retry this turn." },
+  "ChatDelivery.taskRetrySyncUpgrade": { zh: "请在任务页查看回合输出，或更新后台后同步重试状态。", en: "Check the turn output on the task page, or update the backend to sync retry status." },
   "SourceAutomation.flow": {"zh": "自动化流程", "en": "Automation workflow"},
   "SourceAutomation.analyze": {"zh": "分析事项", "en": "Analyze issue"},
   "SourceTaskDraft.review": {"zh": "查看任务草稿", "en": "Review task draft"},
