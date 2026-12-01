@@ -1,6 +1,6 @@
 # 事项自动化：下一步的实施计划
 
-> 状态：叫法和运行中对账已完成（2026-12-02），问答回路和下游回流尚未开工。设计和取舍见 [SOURCE-AUTOMATION.md](SOURCE-AUTOMATION.md)，已实现的流程见 [SOURCE-AUTO-INVESTIGATION.md](SOURCE-AUTO-INVESTIGATION.md)。
+> 状态：叫法、运行中对账和问答回路已完成（2026-12-02），下游回流尚未开工。设计和取舍见 [SOURCE-AUTOMATION.md](SOURCE-AUTOMATION.md)，已实现的流程见 [SOURCE-AUTO-INVESTIGATION.md](SOURCE-AUTO-INVESTIGATION.md)。
 
 先统一叫法，再补三个断点，按这个顺序做：**运行中对账 → 问答回路 → 下游回流**。对账最小，而且后两期在唤醒和返工之前都要先对账；回流要用到问答回路给评论加的作者 ID。
 
@@ -93,6 +93,17 @@
 
 **提交。** ① 协议字段和 `wakes` 测试 ② 问题表和 `ask` ③ 快轮询和自动投递 ④ 两个服务的等待与续跑 ⑤ 结果不明的读回核实 ⑥ 设置和显示 ⑦ 插件（另一个仓库）。
 
+状态：已实现（2026-12-02），行为见 SOURCE-AUTO-INVESTIGATION.md 的「在事项上提问」。⑦ 这次只做了 SDK 0.8.0（本仓库），各平台插件还没接。和上面的计划不同处，以实现为准：
+
+- 开关和白名单是 `writebackOptions.askOnIssue`、`responders`（可选字段，旧客户端保存时 core 保留原值）；评论行上的「允许此人的回复唤醒 Agent」走新 RPC `sources.allowReplies`。
+- 提问评论的回写记录用已有的 `trigger: 'manual'`、`origin: 'report'`，加可选的 `purpose: 'question'`（字符串）；插件写提及时记录上另存 `mentions`，手动重试也带上。
+- 问不出的原因除了开关、禅道、演练、`other`，还有「报告人就是当前账号」「报告人未知且白名单为空」「连续 3 次读不到事项」。分析阶段问不出、第 4 问和过期都把分析记录转为已完成（`reason` 写 `question-not-asked`、`reply-expired`，`message` 写原因），和以前 `needs_input` 的结局一样留着待办任务，不另开一种等待；执行阶段转 `waiting-user` 写明原因。`blocked` 只在开关打开时带上 `blocker` 原因。
+- 纯函数在 `source-question.ts`（`wakes`、`replies`、`askable`、`postedQuestion`），表在 `source-question-store.ts`；两个服务共用的推进在 `source-question-loop.ts`（`SourceQuestionLoop`：发评论、算唤醒、过期、投递、核实），服务只做各自记录的状态变化。
+- 唤醒前对账发现事项已关闭或改派，问题标为取消、按第一期停下；用户之后点「继续」不会补投那条回复，要手动从「来源更新」发。
+- 结果不明的提问在之后的同步里按「作者、正文、发送前一分钟之后」找；`SourceUpdates` 同步完成时告诉问题循环（`setQuestions`），快轮询也经它拿要读的事项。
+- 过期的通知由桌面端发，和停下的通知同一条路径，同一个问题只发一次。手机推送没有做。
+- 顺带修了 `SourceInvestigationService.tick()` 在一轮结束、`ticking` 清空之前请求的重跑会丢的问题。
+
 ## 三、下游回流
 
 **目标。** 交接之后被打回、PR 被要求修改或检查变红，原任务自己返工；别人把事情做完，任务自己收尾。
@@ -140,7 +151,7 @@
 
 1. **自动验收后要不要跳过「由我关闭」规则。** 计划里是跳过。
 2. **对账停下后，任务留在进行中还是提示废弃。** 计划里是留着，由用户决定。
-3. **平台提问默认关。** 开了之后每周期 3 问、72 小时过期，两个数要不要做成可配。
+3. **平台提问默认关。** 开了之后每周期 3 问、72 小时过期，两个数要不要做成可配。已定：默认关，两个数是常量。
 4. **返工是否跟随「自动开始执行」。** 计划里是跟随，不另设开关。
 
 ## 验证
