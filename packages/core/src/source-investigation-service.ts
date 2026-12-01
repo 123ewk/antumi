@@ -7,6 +7,8 @@ import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
 import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
+import { runFacts, type SourceRunChecks } from './source-run-reconcile'
+import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type InvestigationSnapshot = {
   provider: string; instance: string; binding: string; scope: string
@@ -31,6 +33,9 @@ type Deps = {
   // The user going on with a conversation themselves: stops a task core advances there.
   takeoverFix?(id: string): void
   changed(provider: string, instance: string, info: AutoInvestigationInfo, run?: AutoInvestigationRun): void
+  // Reading the issue while the run goes on, and keeping what came of it.
+  checks?: SourceRunChecks
+  events?: SourceRunEvents
 }
 const BACKOFF = [60_000, 5 * 60_000, 15 * 60_000]
 const QUEUED = new Set(['queued', 'retry-wait'])
@@ -523,7 +528,17 @@ export class SourceInvestigationService {
         .catch((error: unknown) => console.error('[antumi-core] recovering investigation images failed:', error))
         .finally(() => { this.images(run.id, false); this.changed() })
     }
-    if (!run.imagesPending && this.deps.idle(run.id)) this.update(run, { status: 'completed', reason: null })
+    if (!run.imagesPending && this.deps.idle(run.id)) { this.update(run, { status: 'completed', reason: null }); return }
+    if (!run.startFacts) void this.readStart(run)
+  }
+  // The facts the run works from: the first read once it runs, retried while none succeeds.
+  private async readStart(run: InvestigationRun): Promise<void> {
+    const facts = await this.deps.checks?.due(`analysis:${run.id}`, run)
+    const current = this.store.run(run.id)
+    if (!facts || this.stopped || current?.status !== 'running' || current.startFacts) return
+    const startFacts = runFacts(facts, this.now())
+    this.update(current, { startFacts })
+    this.deps.events?.append(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'analysis', ...startFacts }, startFacts.at)
   }
   // Back to running once nothing waits on the user: a usage limit only when the user retried it.
   // The run must still be the source's to automate; a conversation gone or exited is observe's to settle.

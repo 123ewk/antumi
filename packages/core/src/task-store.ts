@@ -565,7 +565,11 @@ export const MIGRATIONS = [
    ALTER TABLE tasks ADD COLUMN source_initial_setup TEXT;
    CREATE UNIQUE INDEX tasks_source_investigation ON tasks(source_investigation_conversation_id);`,
   `ALTER TABLE tasks ADD COLUMN source_investigation_only INTEGER NOT NULL DEFAULT 0;
-   ALTER TABLE tasks ADD COLUMN source_repair_draft_id TEXT;`
+   ALTER TABLE tasks ADD COLUMN source_repair_draft_id TEXT;`,
+  // What happened to an automatic source run, step by step (docs/SOURCE-AUTO-INVESTIGATION.md):
+  // appended only, for its timeline and for finding out what went wrong.
+  `CREATE TABLE source_run_events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL);
+   CREATE INDEX source_run_events_run ON source_run_events(run_id, id);`
 ]
 
 

@@ -3,6 +3,8 @@ import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
+import { runFacts } from './source-run-reconcile'
+import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -29,6 +31,7 @@ type Deps = {
   finish(task: Task, delivery: Delivery): void
   transferred(run: InvestigationRun, task: Task): void
   changed(id: string, info: SourceFixInfo): void
+  events?: SourceRunEvents
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
@@ -90,7 +93,9 @@ export class SourceFixService {
     if (context.facts?.statusCategory === 'done') throw new Rejection('source-done', '事项已完成，不新建任务')
     if (context.facts?.type?.id === PULL_REQUEST_TYPE) throw new Rejection('source-pull-request', 'PR 类事项不新建任务，请在这个会话里按要求处理')
     await this.deps.validate(proposal, run)
-    let record = this.update({ id: run.id, taskId: null, state: 'preparing', proposal, urls: [], message: null, attempts: 0, revision: null }, {})
+    const startFacts = context.facts ? runFacts(context.facts, Date.now()) : undefined
+    let record = this.update({ id: run.id, taskId: null, state: 'preparing', proposal, urls: [], message: null, attempts: 0, revision: null, startFacts }, {})
+    if (startFacts) this.deps.events?.append(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts })
     let task: Task
     try {
       task = await this.deps.create(run, context, proposal, this.store.taskLink(record, context.source, [run.key, ...run.aliases], () => !this.closed && this.deps.allowed(run) && (this.deps.canClaim?.(run) ?? true), this.deps.reservedTask?.(run.id)?.id))

@@ -2,11 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, type SourceIssue, type SourceOutcome, type SourceTaskProposal } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, type SourceIssue, type SourceOutcome, type SourceTaskProposal, type SourceTransitions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { SourceInvestigationService, investigationPermission, repairReply, type InvestigationSnapshot } from './source-investigation-service'
+import { RECONCILE_INTERVAL_MS, SourceRunChecks } from './source-run-reconcile'
+import { SourceRunEvents } from './source-run-events'
 
 const issue = (key: string): SourceIssue => ({ key, title: `Bug ${key}`, url: `https://example.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null })
 const enabled = AutoInvestigationConfig.parse({ enabled: true, agent: 'cursor', projectPaths: ['/project'], note: 'Check related tests', model: 'model', effort: 'high' })
@@ -28,6 +30,8 @@ describe('automatic source investigations', () => {
   let retried: InvestigationRun[]
   let recoveredImages: string[]
   let reports: Map<string, SourceOutcome>
+  let issueFacts: SourceTransitions | null | Error
+  let events: SourceRunEvents
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
@@ -49,7 +53,9 @@ describe('automatic source investigations', () => {
       reportOutcome: (id) => reports.get(id),
       finishTask: (id, status) => tasks.update(tasks.taskForInvestigation(id)!.id, { status }),
       createTask,
-      changed: () => {}
+      changed: () => {},
+      checks: new SourceRunChecks(async () => { if (issueFacts instanceof Error) throw issueFacts; return issueFacts }, () => clock),
+      events
     }, () => clock)
   }
   function edit(id: string, patch: Partial<Conversation>) {
@@ -84,11 +90,13 @@ describe('automatic source investigations', () => {
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
+    issueFacts = null
+    events = new SourceRunEvents(path.join(dir, 'core.db'))
     createTask.mockClear()
     makeService()
     service.reconciled()
   })
-  afterEach(async () => { await service.stop(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
+  afterEach(async () => { await service.stop(); events.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
 
   it('keeps repair policy when an older client edits investigation settings and can disable the source', async () => {
     const autoFix = { enabled: true }
@@ -680,5 +688,43 @@ describe('automatic source investigations', () => {
     expect(service.info('demo', 'default').summary.reason).toBe('source-auth-failed')
     await discover('D-1', 'D-2', 'D-3')
     expect(launched).toHaveLength(2)
+  })
+
+  describe('while the analysis runs', () => {
+    const mine = (patch: Partial<SourceTransitions> = {}): SourceTransitions => ({ status: 'Open', statusCategory: 'todo', options: [], viewer: { id: 'me', name: 'Me' }, assignees: [{ id: 'me', name: 'Me' }], ...patch })
+    async function running() {
+      await service.save('demo', 'default', enabled)
+      await discover('D-1', 'D-2')
+      const id = launched[0]!.id
+      await begin(id)
+      return id
+    }
+    // Lets a read started by a pass settle, then runs the pass that acts on it.
+    async function settle() { await new Promise((resolve) => setTimeout(resolve, 0)); await service.tick() }
+
+    it('keeps the facts it started from once it runs, and none where the source cannot say', async () => {
+      issueFacts = mine()
+      const id = await running()
+      await settle()
+      expect(store.run(id)?.startFacts).toEqual({ statusCategory: 'todo', ownership: 'sole', assigneeIds: ['me'], at: clock })
+      expect(events.list(id)).toMatchObject([{ kind: 'start-facts', detail: { stage: 'analysis', statusCategory: 'todo', ownership: 'sole' } }])
+      issueFacts = mine({ assignees: [{ id: 'qa', name: 'QA' }] })
+      clock += RECONCILE_INTERVAL_MS
+      await service.tick(); await settle()
+      expect(store.run(id)?.startFacts?.ownership).toBe('sole')
+    })
+
+    it('reads again for its start when the first read fails', async () => {
+      issueFacts = new Error('offline')
+      const id = await running()
+      await settle()
+      expect(store.run(id)?.startFacts).toBeUndefined()
+      issueFacts = mine()
+      await service.tick(); await settle()
+      expect(store.run(id)?.startFacts).toBeUndefined()
+      clock += RECONCILE_INTERVAL_MS
+      await service.tick(); await settle()
+      expect(store.run(id)?.startFacts).toMatchObject({ ownership: 'sole' })
+    })
   })
 })

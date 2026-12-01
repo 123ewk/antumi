@@ -3,6 +3,8 @@ import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { SourceFixService } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
+import { SourceRunChecks } from './source-run-reconcile'
+import { SourceRunEvents } from './source-run-events'
 import { git as readGit, gitOrNull } from './git-changes'
 import { githubRemote } from './github-remote'
 import type { WorkFailureNotice } from '@antumi/protocol'
@@ -957,7 +959,14 @@ daemon.onConnect(() => {
     .catch((error) => console.error('[antumi-core] reconcile failed', error))
 })
 
+const sourceName = (provider: string) => sources.list().find((source) => source.provider === provider)?.name ?? provider
+// What an automatic run's issue is now, read for both stages through the same limit.
+const sourceRunChecks = new SourceRunChecks(async ({ provider, instance, key, url }) =>
+  await sources.writer({ provider, instance, key, url, name: sourceName(provider) })?.transitions() ?? null)
+const sourceRunEvents = new SourceRunEvents(paths.database)
 sourceInvestigations = new SourceInvestigationService(new SourceInvestigationStore(paths.database), {
+  checks: sourceRunChecks,
+  events: sourceRunEvents,
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
   validate: async (config) => {
     if (!config.agent) throw new Error('请选择 Agent')
@@ -1073,7 +1082,8 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     return task?.sourceInvestigationOnly ? task : null
   },
   validate: validateSourceTaskProposal,
-  prepare: (run) => sources.fixContext({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sources.list().find((source) => source.provider === run.provider)?.name ?? run.provider }),
+  prepare: (run) => sources.fixContext({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sourceName(run.provider) }),
+  events: sourceRunEvents,
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,
@@ -1291,6 +1301,7 @@ async function shutdown(): Promise<void> {
   await server?.close()
   await sourceFixes?.close()
   await sourceInvestigations?.stop()
+  sourceRunEvents.close()
   await removeCoreEndpoint(process.pid)
   writeback.close()
   channelReports.close()

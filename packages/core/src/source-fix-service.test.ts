@@ -10,6 +10,7 @@ import { SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
+import { SourceRunEvents } from './source-run-events'
 
 const source = { provider: 'demo', instance: 'default', key: 'D-1', name: 'Demo', url: 'https://demo.test/D-1' }
 const snapshot = SourceSnapshot.parse({ markdown: 'A reproducible defect', fetchedAt: 1, images: [] })
@@ -37,6 +38,7 @@ let duringCheck: (() => void) | null
 let duringPrepare: (() => void) | null
 let capacity: boolean
 let legacy: boolean
+let events: SourceRunEvents
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -63,7 +65,8 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   deliver: async () => { sequence.push('pr'); delivered++; return { urls: ['https://github.com/demo/repo/pull/1'], local: [] } },
   finish: (task: Task) => { sequence.push('review'); tasks.update(task.id, { status: 'review' }) },
   transferred: () => {},
-  changed: () => {}
+  changed: () => {},
+  events
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -81,10 +84,11 @@ beforeEach(() => {
   facts = { status: 'Open', statusCategory: 'todo', options: [], viewer: { id: 'me', name: 'Me' }, assignees: [{ id: 'me', name: 'Me' }], type: { id: 'bug', name: 'Bug' } }
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
+  events = new SourceRunEvents(path.join(dir, 'core.db'))
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
-afterEach(async () => { await service.close(); db.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
+afterEach(async () => { await service.close(); events.close(); db.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
 
 it('creates one source-linked task atomically, refuses a second, and resumes after a restart', async () => {
   const task = await open()
@@ -305,4 +309,17 @@ it('stops before publishing if the user takes over during project checks', async
   await service.tick()
   expect(delivered).toBe(0)
   expect(store.get(id)?.state).toBe('handed-over')
+})
+
+it('keeps the facts the task started from, and none where the source cannot say', async () => {
+  await open()
+  expect(store.get(id)?.startFacts).toMatchObject({ statusCategory: 'todo', ownership: 'sole', assigneeIds: ['me'] })
+  expect(events.list(id)).toMatchObject([{ kind: 'start-facts', detail: { stage: 'execution', ownership: 'sole' } }])
+})
+
+it('keeps no start where the source cannot say', async () => {
+  facts = null
+  await open()
+  expect(store.get(id)?.startFacts).toBeUndefined()
+  expect(events.list(id)).toEqual([])
 })
