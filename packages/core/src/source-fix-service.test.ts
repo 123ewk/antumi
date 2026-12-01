@@ -349,6 +349,8 @@ it('stops a task without taking it over once its issue is closed, and keeps it s
   const task = await changed({ status: 'Closed', statusCategory: 'done' })
   expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项已被完成或关闭', awaitsAnswer: false, interrupted: true, stop: { cause: 'done', at: expect.any(Number) } })
   expect(stoppedTurns).toEqual([task.id])
+  // Nothing of core's own wakes it meanwhile: a delegation's result, a usage limit's resume.
+  expect(service.halted(task.id)).toBe(true)
   expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'reconcile-stopped'])
   // The turn it cut short ended with nothing delivered: that is not what it waits on.
   report = null

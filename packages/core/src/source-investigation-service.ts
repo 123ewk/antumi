@@ -306,6 +306,11 @@ export class SourceInvestigationService {
     if (run && ACTIVE.has(run.status)) this.update(run, { status: 'waiting-user', reason, canRetry: false })
   }
   pending(id: string): InvestigationRun | null { return this.store.run(id) }
+  // Stopped for its issue's change: nothing is to wake its agent until the user goes on.
+  halted(id: string): boolean {
+    const run = this.store.run(id)
+    return run?.status === 'waiting-user' && run.reason === SOURCE_RUN_STOPPED
+  }
   run(id: string): AutoInvestigationRun | null {
     const run = this.store.run(id)
     return run ? AutoInvestigationRun.parse(run) : null

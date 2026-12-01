@@ -4,6 +4,7 @@ import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { SourceFixService } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
 import { SourceRunChecks } from './source-run-reconcile'
+import { stopTurn } from './turn-stop'
 import { SourceRunEvents } from './source-run-events'
 import { git as readGit, gitOrNull } from './git-changes'
 import { githubRemote } from './github-remote'
@@ -153,6 +154,13 @@ let squadCalls: SquadCallService | undefined
 let delegationDelivery: DelegationDeliveryService | undefined
 let sourceFixes: SourceFixService | undefined
 let sourceInvestigations: SourceInvestigationService | undefined
+// A source run core stopped for its issue's change, in either stage: nothing core does on its own
+// (a usage limit's resume, a delegation's result) wakes its agent until the user goes on.
+function sourceRunHalted(conversationId: string): boolean {
+  if (sourceInvestigations?.halted(conversationId)) return true
+  const taskId = conversationsStore.get(conversationId)?.taskId
+  return !!taskId && !!sourceFixes?.halted(taskId)
+}
 let sourceUpdates: SourceUpdates | undefined
 // Changes that come together are answered once: each answer reads every watched issue.
 let sourceOwnersDue = false
@@ -256,7 +264,7 @@ const conversations = new ConversationService(
       // A question from a chat platform is answered or it is not: nothing goes on with it later.
       const forChannel = Boolean(conversationsStore.get(event.conversationId)?.channel)
       if (forChannel) channels?.conversationItems(event.conversationId, event.items)
-      else if (!sourceInvestigations?.managed(event.conversationId)) limits.observe(event.conversationId, event.items)
+      else if (!sourceInvestigations?.managed(event.conversationId)) { if (!sourceRunHalted(event.conversationId)) limits.observe(event.conversationId, event.items) }
       else if (event.items.some((item) => item.kind === 'usageLimit')) sourceInvestigations.waiting(event.conversationId, 'quota-exhausted')
       schedules.observe(event.conversationId, event.items)
       turns.observe(event.conversationId, event.items)
@@ -848,6 +856,7 @@ const teamCalls = squadCalls
 service.setWorkspaceStarts((id) => teamCalls.starts(id))
 squads.registerRunPolicy({ snapshot: (id) => teamCalls.snapshot(id), brief: (id) => teamCalls.brief(id), beforeStart: (id) => teamCalls.beforeStart(id), beforeFinish: (run) => teamCalls.beforeFinish(run), memberAllowed: (member) => teamCalls.memberAllowed(member) })
 const delivery = new DelegationDeliveryService(paths.database, conversations, (id) => conversations.refreshDelegation(id))
+delivery.hold(sourceRunHalted)
 delivery.register(profiles.deliverySource())
 delivery.register(teamCalls.deliverySource())
 conversations.setDelegationDelivery(delivery)
@@ -969,10 +978,19 @@ const sourceRunSent = (conversationId: string, ref: string) => {
   const receipt = conversations.sourceDeliveryReceipt(conversationId, ref, 'uncertain')
   return !!receipt && receipt.state !== 'failed'
 }
+// Core's own stop of a source run whose issue changed: the turn, what it delegated, and a usage
+// limit's resume from before, as the user's stop does, but no takeover. Done once the turn has
+// ended, so what is sent next starts a turn of its own.
+const stopSourceRunTurn = async (conversationId: string) => {
+  const since = limits.mark()
+  await stopTurn({ conversations, profiles, squads }, conversationId)
+  await conversations.settled(conversationId)
+  limits.cancelFor(conversationId, since)
+}
 sourceInvestigations = new SourceInvestigationService(new SourceInvestigationStore(paths.database), {
   checks: sourceRunChecks,
   events: sourceRunEvents,
-  stopTurn: (id) => conversations.interrupt(id),
+  stopTurn: stopSourceRunTurn,
   send: (id, text, ref) => conversations.send(id, text, [], true, false, ref),
   sent: sourceRunSent,
   continueFix: (id) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '自动执行尚未就绪'); return sourceFixes.proceed(id) },
@@ -1036,6 +1054,8 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
     server?.broadcast('sources.autoInvestigationChanged', { provider, instance, info, run })
     sources.automaticChanged(provider, instance)
     queueMicrotask(() => void sourceFixes?.tick())
+    // Results held while it was stopped go once it runs again.
+    delegationDelivery?.tick()
   }
 })
 sources.automatic = sourceInvestigations
@@ -1094,7 +1114,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   prepare: (run) => sources.fixContext({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sourceName(run.provider) }),
   events: sourceRunEvents,
   checks: sourceRunChecks,
-  stopTurn: async (task) => { if (task.conversationId) await conversations.interrupt(task.conversationId) },
+  stopTurn: async (task) => { if (task.conversationId) await stopSourceRunTurn(task.conversationId) },
   sent: (task, ref) => !!task.conversationId && sourceRunSent(task.conversationId, ref),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
@@ -1168,7 +1188,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     sources.fixLinked(task)
     try { sourceUpdates?.watching({ kind: 'conversation', id: run.id }, false) } catch { /* The hub may have been archived or deleted. */ }
   },
-  changed: (id, fix) => { sourceInvestigations?.fixChanged(id, fix); writeback.taskMoved() }
+  changed: (id, fix) => { sourceInvestigations?.fixChanged(id, fix); writeback.taskMoved(); delegationDelivery?.tick() }
 })
 
 service.setInvestigationTasks({

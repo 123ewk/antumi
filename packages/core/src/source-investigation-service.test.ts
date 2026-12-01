@@ -748,6 +748,7 @@ describe('automatic source investigations', () => {
       const task = reserveTask(id)
       expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', message: '事项已被完成或关闭', stop: { cause: 'done', at: clock }, interrupted: true })
       expect(stoppedTurns).toEqual([id])
+      expect(service.halted(id)).toBe(true)
       expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'reconcile-stopped'])
       // The turn it cut short ended: that is not the analysis being done, nor an answer going on.
       await service.tick()

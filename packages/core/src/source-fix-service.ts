@@ -66,6 +66,11 @@ export class SourceFixService {
     return record?.state === 'opening-pr' && run && this.deps.allowed(run) ? record.revision : null
   }
   taskRun(taskId: string): string | null { return this.store.forTask(taskId)?.id ?? null }
+  // Stopped for its issue's change: nothing is to wake the task's agent until the user goes on.
+  halted(taskId: string): boolean {
+    const record = this.store.forTask(taskId)
+    return !!record && stopped(record)
+  }
   canStart(taskId: string): boolean {
     const record = this.store.forTask(taskId)
     const run = record ? this.deps.candidates().find((each) => each.id === record.id) : undefined
