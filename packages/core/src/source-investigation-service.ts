@@ -454,7 +454,11 @@ export class SourceInvestigationService {
       do { this.rerun = false; await this.pass() } while (this.rerun && !this.stopped)
     }
     this.ticking = pass().catch((error: unknown) => console.error('[antumi-core] automatic investigation pass failed:', error))
-      .finally(() => { this.ticking = null })
+      .finally(() => {
+        this.ticking = null
+        // Asked for between the last pass and here, after the loop stopped looking.
+        if (this.rerun && !this.stopped) void this.tick()
+      })
     return this.ticking
   }
   private async pass(): Promise<void> {

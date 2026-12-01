@@ -40,11 +40,12 @@ describe('automatic source investigations', () => {
   let resumeFails: boolean
   let continuedWith: Array<[string, unknown]>
   let runEvents: () => SourceRunEvents
+  let onSnapshot: (() => void) | null
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
     service = new SourceInvestigationService(store, {
-      snapshot: (provider, instance) => snapshots.get(`${provider}/${instance}`) ?? null,
+      snapshot: (provider, instance) => { onSnapshot?.(); return snapshots.get(`${provider}/${instance}`) ?? null },
       validate: async () => { if (validation) await validation }, available: () => availability, capacity: () => capacity,
       getConversation: (id) => conversations.get(id) ?? null,
       idle: (id) => idle.has(id), receipt: (id) => receipts.get(id) ?? null,
@@ -103,6 +104,7 @@ describe('automatic source investigations', () => {
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
+    onSnapshot = null
     issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false; continuedWith = []
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     runEvents = () => events
@@ -119,6 +121,25 @@ describe('automatic source investigations', () => {
     expect(service.info('demo', 'default').config.autoFix).toEqual(autoFix)
     await service.save('demo', 'default', { ...enabled, enabled: false })
     expect(service.info('demo', 'default').config.enabled).toBe(false)
+  })
+
+  it('runs again for a pass asked for as the last one ends, however late', async () => {
+    await service.save('demo', 'default', enabled)
+    const idle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
+    await idle()
+    for (let hops = 0; hops < 10; hops++) {
+      let reads = 0
+      makeService()
+      onSnapshot = () => {
+        if (reads++) return
+        let later = Promise.resolve()
+        for (let i = 0; i < hops; i++) later = later.then(() => {})
+        void later.then(() => service.tick())
+      }
+      service.reconciled()
+      await idle()
+      expect(reads, `asked ${hops} hops after the pass read`).toBeGreaterThanOrEqual(2)
+    }
   })
 
   it('allows the coordinator to choose projects without a required project or type list', async () => {
