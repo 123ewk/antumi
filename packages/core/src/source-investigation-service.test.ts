@@ -140,7 +140,7 @@ describe('automatic source investigations', () => {
     expect(repairReply(text)).toBe(intent)
   })
 
-  it.each(['use-draft', 'revise-scope', 'no-new-draft', 'failed-send', 'failed-turn', 'queued-correction'] as const)(
+  it.each(['use-draft', 'first-draft', 'revise-scope', 'no-new-draft', 'failed-send', 'failed-turn', 'queued-correction'] as const)(
     'starts a repair from the original investigation chat only with a delivered reply and matching draft (%s)',
     async (variant) => {
       await service.save('demo', 'default', enabled)
@@ -151,11 +151,11 @@ describe('automatic source investigations', () => {
       service.setRepairStarter(start)
       await begin(id)
       const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
-      await service.proposeTask(id, proposal)
+      if (variant !== 'first-draft') await service.proposeTask(id, proposal)
       idle.add(id)
       edit(id, { chat: { turn: 'idle' } })
       await service.tick()
-      const previous = service.taskDraft(id)!
+      const previous = service.taskDraft(id)
       expect(service.beforeUserReply(id, '怎么修复这个问题？', 'question')).toBeUndefined()
       const scoped = variant === 'revise-scope' || variant === 'no-new-draft'
       const ref = 'repair-reply'
@@ -169,16 +169,21 @@ describe('automatic source investigations', () => {
       await service.tick()
       expect(start).not.toHaveBeenCalled()
       idle.delete(id)
+      if (variant === 'first-draft') {
+        expect(previous).toBeNull()
+        await expect(service.proposeTask(id, proposal)).resolves.toEqual({ kind: 'draft', startsAfterReply: true })
+      }
       if (variant === 'revise-scope') {
-        await service.proposeTask(id, { ...proposal, repos: [...proposal.repos, { path: '/web', reference: true }] })
-        expect(service.taskDraft(id)?.id).not.toBe(previous.id)
+        await expect(service.proposeTask(id, { ...proposal, repos: [...proposal.repos, { path: '/web', reference: true }] }))
+          .resolves.toEqual({ kind: 'draft', startsAfterReply: true })
+        expect(service.taskDraft(id)?.id).not.toBe(previous?.id)
       }
       if (variant === 'queued-correction') service.beforeUserReply(id, '先别修', 'queued-correction', false)
       idle.add(id)
       service.replyTurn(id, [{ ...turn, id: `turn:${ref}`, state: variant === 'failed-turn' ? 'failed' : 'completed' }])
       await service.tick()
       await service.tick()
-      if (variant === 'use-draft' || variant === 'revise-scope') {
+      if (variant === 'use-draft' || variant === 'first-draft' || variant === 'revise-scope') {
         expect(start).toHaveBeenCalledExactlyOnceWith(id, service.taskDraft(id)?.id)
       } else {
         expect(start).not.toHaveBeenCalled()

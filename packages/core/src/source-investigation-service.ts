@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import {
   AutoInvestigationConfig, AutoInvestigationRun, agentDescriptor, agentSupportsReadOnly, isStartRef, type AgentKind, type ChatItem, type ChatPermissionMode,
-  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type SourceIssue, type SourceOutcome
+  type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
 import { Rejection } from './rejection'
@@ -369,7 +369,7 @@ export class SourceInvestigationService {
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
     return this.deps.createTask(proposal, run)
   }
-  async proposeTask(id: string, proposal: SourceTaskProposal): Promise<{ kind: 'task'; task: Task } | { kind: 'draft' }> {
+  async proposeTask(id: string, proposal: SourceTaskProposal): Promise<RpcResult<'sources.proposeTask'>> {
     const run = this.require(id)
     const conversation = this.deps.getConversation(id)
     if (conversation?.taskId) throw new Rejection('source-already-imported', '这个会话已成为任务会话')
@@ -387,9 +387,10 @@ export class SourceInvestigationService {
     if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
     const taskDraft = { id: randomUUID(), task: { ...proposal, repos } }
     const reply = this.repairReplies.get(id)
-    if (reply && !reply.completed) reply.draftId = taskDraft.id
+    const startsAfterReply = reply && !reply.completed
+    if (startsAfterReply) reply.draftId = taskDraft.id
     this.update(run, { taskDraft })
-    return { kind: 'draft' }
+    return startsAfterReply ? { kind: 'draft', startsAfterReply: true } : { kind: 'draft' }
   }
 
   taskDraft(id: string): SourceTaskDraft | null {

@@ -1108,7 +1108,10 @@ export const rpcMethods = {
   'sources.createTask': { params: ConversationRef.extend({ task: SourceTaskProposal }), result: Task },
   'sources.proposeTask': {
     params: ConversationRef.extend({ task: SourceTaskProposal }),
-    result: z.discriminatedUnion('kind', [z.object({ kind: z.literal('task'), task: Task }), z.object({ kind: z.literal('draft') })])
+    result: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('task'), task: Task }),
+      z.object({ kind: z.literal('draft'), startsAfterReply: z.literal(true).optional() })
+    ])
   },
   'sources.taskDraft': { params: ConversationRef, result: SourceTaskDraft.nullable() },
   'sources.createTaskFromDraft': {

@@ -24,7 +24,7 @@ export function investigationBrief(source: TaskSource, snapshot: SourceSnapshot,
 export function automaticInstructions(prompt: string, tasks: boolean): string {
   const rules = tasks
     ? `需要改代码时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 查已登记的项目、可用的执行 Agent 和服务商，用 ${SOURCE_TASK_READ_TOOLS[1]} 查模型和推理强度，再调用 ${SOURCE_TASK_CREATE_TOOL} 为当前事项提交自动修复方案。排查结束后，Antumi 会在独立工作区继续使用这条会话。排查阶段保持只读，由 Antumi 创建所需的 worktree。方案被退回时按错误修正后再试。PR 类事项只做审查。`
-    : `这个来源由用户在会话里确认修复。只有在确认需要修复的 Bug 时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 选已登记的项目和执行 Agent，再用 ${SOURCE_TASK_CREATE_TOOL} 保存修复方案。给出排查结论后停下，用户可在结论下点「开始修复」，也可直接在会话里要求修复。PR 类事项只做审查。`
+    : `这个来源由用户在会话里确认修复。只有在确认需要修复的 Bug 时，先用 ${SOURCE_TASK_READ_TOOLS[0]} 选已登记的项目和执行 Agent，再用 ${SOURCE_TASK_CREATE_TOOL} 保存修复方案。只有工具返回方案待确认时，才提示用户可在结论下点「开始修复」。用户也可直接在会话里要求修复。PR 类事项只做审查。`
   return [
     prompt.trim() || DEFAULT_INVESTIGATION_PROMPT['zh-CN'],
     '## 和 Antumi 的配合',
