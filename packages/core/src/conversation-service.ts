@@ -1361,6 +1361,10 @@ export class ConversationService {
     this.store.setForkedFrom(id, sourceId)
     this.store.setModelProvider(id, source.modelProvider ?? null)
     this.store.setChatOptions(id, this.store.chatOptions(sourceId))
+    // The same agent as the source, held to the same role, folders and limits.
+    if (source.profile) this.store.setProfile(id, source.profile)
+    if (source.workspaceReadOnly) this.store.setWorkspaceReadOnly(id, true)
+    if (source.referencePaths?.length) this.store.setReferencePaths(id, source.referencePaths)
     this.store.update(id, { title: `${source.title} · 分支`, titleLocked: true })
     // The chat so far: every earlier stage whole, the cut stage up to the point, each as a stage
     // of the new conversation that has ended, with the messages those turns recorded.
