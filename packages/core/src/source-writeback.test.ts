@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, pickTransition, resolveLane, Task, type SourceTransitions, type SourceUpdateTarget, type SourceWritebackConfig, type TaskSource, type WritebackLane, type WritebackOptions } from '@antumi/protocol'
+import { EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, pickTransition, resolveLane, Task, type SourceTransitions, type SourceUpdateTarget, type SourceUser, type SourceWritebackConfig, type TaskSource, type WritebackLane, type WritebackOptions } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import { intentFor, SourceWriteback } from './source-writeback'
 import { SourceWritebackStore } from './source-writeback-store'
@@ -38,7 +38,7 @@ describe('source writeback', () => {
   let writeback: SourceWriteback
   let rules: SourceWritebackConfig
   let transitions: SourceTransitions
-  let comments: { markdown: string; writeId: string }[]
+  let comments: { markdown: string; writeId: string; mentions?: readonly SourceUser[] }[]
   let moves: string[]
   let commentFailure: Error | null
   let reply: string | null
@@ -51,6 +51,7 @@ describe('source writeback', () => {
 
   const writer = {
     comments: true,
+    mentions: false,
     transitions: async () => transitions,
     transition: async (id: string) => {
       if (transitionFailures > 0) { transitionFailures--; throw new Error('socket hang up') }
@@ -59,9 +60,9 @@ describe('source writeback', () => {
       transitions = { ...transitions, status: option.name, statusCategory: option.category }
       return { status: option.name, statusCategory: option.category }
     },
-    comment: async (markdown: string, writeId: string) => {
+    comment: async (markdown: string, writeId: string, mentions?: readonly SourceUser[]) => {
       if (commentFailure) throw commentFailure
-      comments.push({ markdown, writeId })
+      comments.push({ markdown, writeId, ...(mentions ? { mentions } : {}) })
       return { id: `c-${comments.length}`, url: `https://example.test/D-1#c-${comments.length}` }
     }
   }
@@ -101,6 +102,7 @@ describe('source writeback', () => {
     connected = true
     transitionFailures = 0
     currentStatus = undefined
+    writer.mentions = false
     writeback = make()
   })
   afterEach(() => { writeback.close(); store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
@@ -565,6 +567,105 @@ describe('source writeback', () => {
     expect(moves).toEqual(['31']); expect(comments).toHaveLength(1)
   })
 
+  describe('asking on the issue', () => {
+    const me = { id: 'me', name: 'Me' }
+    const pm = { id: 'pm', name: 'PM' }
+    const writeId = '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c12'
+    let plans: unknown[]
+    const ask = (text = 'Which browser shows it, /Users/ann/app?', id = writeId) =>
+      writeback.ask(target, { writeId: id, text, posting: (plan) => { plans.push(plan) } })
+    beforeEach(() => {
+      plans = []
+      transitions = { ...open, viewer: me, assignees: [me], reporter: pm }
+    })
+
+    it('mentions the reporter before the text where the plugin cannot, as a question of its own', async () => {
+      const write = await ask()
+      expect(comments).toEqual([{ markdown: '@PM Which browser shows it, ~/app?', writeId }])
+      expect(write).toMatchObject({ id: writeId, kind: 'comment', trigger: 'manual', origin: 'report', purpose: 'question', state: 'sent', result: 'c-1', guard: 'sole' })
+      expect(plans).toEqual([{ mentions: [pm], reporter: pm, viewer: me }])
+      expect(writeback.ownComments(source).has('c-1')).toBe(true)
+      // Asked again after a restart: the record answers, and nothing goes out twice.
+      expect(await ask()).toMatchObject({ id: writeId, state: 'sent' })
+      expect(comments).toHaveLength(1)
+    })
+
+    it('hands mentions to a plugin that writes them itself', async () => {
+      writer.mentions = true
+      expect(await ask('Which browser?')).toMatchObject({ mentions: [pm] })
+      expect(comments).toEqual([{ markdown: 'Which browser?', writeId, mentions: [pm] }])
+      // A retry by hand mentions them the same way.
+      commentFailure = new Error('socket hang up')
+      const other = '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c15'
+      await ask('Which version?', other)
+      commentFailure = null
+      await writeback.retry(other)
+      expect(comments.at(-1)).toEqual({ markdown: 'Which version?', writeId: other, mentions: [pm] })
+    })
+
+    it('asks with no one to mention where only trusted people may answer', async () => {
+      transitions = { ...transitions, reporter: null }
+      options = { ...NO_WRITEBACK_OPTIONS, responders: [{ id: 'lead', name: 'Lead' }] }
+      expect(await ask('Which browser?')).toMatchObject({ state: 'sent' })
+      expect(comments).toEqual([{ markdown: 'Which browser?', writeId }])
+    })
+
+    it.each<[string, () => void, string]>([
+      ['someone else\'s issue', () => { transitions = { ...transitions, assignees: [{ id: 'qa', name: 'QA' }] } }, '事项现在归 QA，不归你，没有在事项上提问'],
+      ['an issue the user reported', () => { transitions = { ...transitions, reporter: me } }, '事项是你自己报告的，没有在事项上提问'],
+      ['nobody who could answer', () => { transitions = { ...transitions, reporter: undefined } }, '不知道事项的报告人，也没有设置能唤醒 Agent 的人，没有在事项上提问']
+    ])('does not ask on %s', async (_name, arrange, reason) => {
+      arrange()
+      expect(await ask()).toMatchObject({ id: writeId, purpose: 'question', state: 'skipped', reason })
+      expect(comments).toEqual([])
+      expect(plans).toEqual([])
+    })
+
+    it('records what it would have asked in a dry run', async () => {
+      options = { ...NO_WRITEBACK_OPTIONS, dryRun: true }
+      expect(await ask('Which browser?')).toMatchObject({ state: 'skipped', planned: true, detail: '@PM Which browser?', reason: '演练模式，没有在事项上提问' })
+      expect(comments).toEqual([])
+      expect(plans).toEqual([])
+    })
+
+    it('does not ask where the tracker takes no comments', async () => {
+      const statusOnly = new SourceWriteback(store, { ...sources, writer: () => ({ ...writer, comments: false }) }, {
+        owner: (ref) => ({ target: ref, source, conversationId: 'chat-1' }), lastReply: () => reply, changed: () => {}
+      }, () => now++)
+      expect(await statusOnly.ask(target, { writeId, text: 'Which browser?', posting: () => {} })).toMatchObject({ state: 'skipped', reason: '这个来源不支持发评论，没有在事项上提问' })
+      expect(comments).toEqual([])
+    })
+
+    it('tells a refused comment from one that may have gone', async () => {
+      commentFailure = new Rejection('source-forbidden', 'token is read-only')
+      expect(await ask()).toMatchObject({ state: 'failed', reason: '没有写权限：token is read-only' })
+      commentFailure = new Error('socket hang up')
+      expect(await ask('Again?', '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c13')).toMatchObject({ state: 'uncertain' })
+    })
+
+    it('throws where the issue could not be read for now, and records a refusal to read it', async () => {
+      const unread = new SourceWriteback(store, { ...sources, writer: () => ({ ...writer, transitions: async () => { throw new Error('offline') } }) }, {
+        owner: (ref) => ({ target: ref, source, conversationId: 'chat-1' }), lastReply: () => reply, changed: () => {}
+      }, () => now++)
+      await expect(unread.ask(target, { writeId, text: 'Which browser?', posting: () => {} })).rejects.toThrow('offline')
+      expect(store.write(writeId)).toBeUndefined()
+    })
+
+    it('takes a question found among the comments as sent, and posts one that was not under the same id', async () => {
+      commentFailure = new Error('socket hang up')
+      await ask('Which browser?')
+      expect(writeback.questionFound(writeId, { id: 'c-9', url: 'https://example.test/D-1#c-9' })).toMatchObject({ state: 'sent', result: 'c-9' })
+      expect(writeback.ownComments(source).has('c-9')).toBe(true)
+      const other = '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c14'
+      await ask('Which version?', other)
+      commentFailure = null
+      expect(await writeback.repostQuestion(other)).toMatchObject({ id: other, state: 'sent', result: 'c-1' })
+      expect(comments).toEqual([{ markdown: '@PM Which version?', writeId: other }])
+      // Only an uncertain one goes again.
+      expect(await writeback.repostQuestion(other)).toMatchObject({ state: 'sent' })
+      expect(comments).toHaveLength(1)
+    })
+  })
 })
 
 describe('a summary for a task from a chat platform', () => {
@@ -598,4 +699,5 @@ describe('a summary for a task from a chat platform', () => {
     expect(() => writeback.saveReport({ kind: 'task', id: 'other' }, 'x')).toThrow(Rejection)
     expect(writeback.view({ kind: 'task', id: 'other' }).reportable).toBeUndefined()
   })
+
 })

@@ -2,7 +2,7 @@ import type { SourceInvestigationService, InvestigationSnapshot } from './source
 import type { InvestigationRun } from './source-investigation-store'
 import { investigationRef } from './source-investigation-service'
 import { createHash } from 'node:crypto'
-import type { SourceUpdateTarget, SourceCommentImage, SourceCommentOptions } from '@antumi/protocol'
+import type { SourceUpdateTarget, SourceCommentImage, SourceCommentOptions, SourceUser } from '@antumi/protocol'
 import type { ChatReference } from '@antumi/protocol'
 import {
   agentDescriptor,
@@ -1025,13 +1025,16 @@ export class SourceService {
         if (!parsed.success) throw new Rejection('source-request-failed', `${provider.name} answered with something core cannot accept`)
         return parsed.data
       })
+    const mentions = provider.commentMentions === 1
     return {
       comments: !!provider.comment,
+      // Whether the plugin writes mentions itself; otherwise they go before the text as @name.
+      mentions,
       transitions: () => run((signal) => provider.transitions!(settings, credential, source.key, signal), SourceTransitions),
       transition: (id: string) => run((signal) => provider.transition!(settings, credential, source.key, id, signal), SourceStatusResult),
-      comment: (markdown: string, writeId: string) => !provider.comment
+      comment: (markdown: string, writeId: string, people: readonly SourceUser[] = []) => !provider.comment
         ? Promise.reject(new Rejection('source-writeback-no-comments', `${provider.name} 不支持发评论`))
-        : run((signal) => provider.comment!(settings, credential, source.key, { markdown: markdown.slice(0, MAX_WRITEBACK_COMMENT), writeId }, signal), SourceCommentResult)
+        : run((signal) => provider.comment!(settings, credential, source.key, { markdown: markdown.slice(0, MAX_WRITEBACK_COMMENT), writeId, ...(mentions && people.length ? { mentions: people } : {}) }, signal), SourceCommentResult)
     }
   }
 

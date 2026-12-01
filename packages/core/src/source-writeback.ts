@@ -3,12 +3,14 @@ import {
   MAX_SOURCE_REPORT,
   SOURCE_REPORT_LIMIT,
   MAX_WRITEBACK_COMMENT,
+  SOURCE_WRITE_QUESTION,
   pickTransition,
   sourceOwnership,
   type SourceOwnership,
   type SourceReport,
   type SourceTransitions,
   type SourceUpdateTarget,
+  type SourceUser,
   type SourceWrite,
   type SourceWriteback as WritebackView,
   type SourceWritePlan,
@@ -23,6 +25,7 @@ import type { SourceService } from './source-service'
 import { itemKey, type SourceWritebackStore, type StoredIntent } from './source-writeback-store'
 import type { ReportAudience } from './source-report-prompt'
 import type { TaskWriteLink } from './task-store'
+import { askable } from './source-question'
 
 // Writing back to the issue a task or an investigation came from: by hand, or by the source's rules
 // as the task starts, goes for review and is accepted. See docs/SOURCE-WRITEBACK.md. A rule's write
@@ -45,6 +48,14 @@ type Sources = Pick<SourceService, 'writer' | 'writebackFor' | 'writebackWanted'
 export type Condense = (conversationId: string, platform: string, reply: string, guidance: string, audience?: ReportAudience) => Promise<string | null>
 type Writer = NonNullable<ReturnType<SourceService['writer']>>
 type Trigger = Exclude<SourceWriteTrigger, 'manual'>
+
+// A question an automatic run asks on its issue, under the write id the question keeps across
+// restarts. posting runs once whom it mentions is known, just before the comment is tried.
+export type QuestionRequest = {
+  writeId: string
+  text: string
+  posting(plan: { mentions: SourceUser[]; reporter: SourceUser | null; viewer: SourceUser | null }): void
+}
 
 // Failures that say the tracker refused, so the write did not happen.
 const DEFINITE = new Set(['source-auth-failed', 'source-forbidden', 'source-not-found', 'source-bad-query', 'source-invalid-settings', 'source-not-configured'])
@@ -127,6 +138,60 @@ export class SourceWriteback {
     if (!writer.comments) throw new Rejection('source-writeback-no-comments', '这个来源不支持发评论')
     return this.queued(owner.source, () => this.post(owner, writer, text, 'manual', 'user'))
   }
+
+  // Asks on the issue for an automatic run, in the issue's queue like any write: read afresh, held
+  // to whose the issue is, made fit for the tracker. Every way it ends is a record under the
+  // request's write id: sent or uncertain when it went or may have, skipped or failed when not.
+  // A question asked before (a restart) answers with its record. Throws only where the issue could
+  // not be read for a reason another try may mend.
+  ask(target: SourceUpdateTarget, request: QuestionRequest): Promise<SourceWrite> {
+    const { owner, writer } = this.require(target)
+    return this.queued(owner.source, async () => {
+      const existing = this.store.write(request.writeId)
+      if (existing) return existing
+      const question = (fields: Parameters<SourceWriteback['record']>[5], detail = '') => this.record(owner, 'comment', 'manual', detail, 'report', { purpose: SOURCE_WRITE_QUESTION, ...fields }, request.writeId)
+      if (!writer.comments) return this.save(question({ state: 'skipped', reason: '这个来源不支持发评论，没有在事项上提问' }))
+      let facts: SourceTransitions
+      try {
+        facts = await writer.transitions()
+      } catch (error) {
+        if (refused(error)) return this.save(question({ state: 'failed', reason: reasonOf(error) }))
+        throw error
+      }
+      const { lane, options } = this.sources.writebackFor(owner.source.provider, owner.source.instance, facts)
+      const mark: Mark = { guard: sourceOwnership(facts), lane }
+      const verdict = askable({ ownership: mark.guard, reporter: facts.reporter, viewer: facts.viewer, assignees: facts.assignees, responders: options.responders ?? [] })
+      if (!verdict.ask) return this.save(question({ state: 'skipped', reason: verdict.reason, ...mark }))
+      const body = (this.hooks.sanitize?.(owner, request.text) ?? request.text).trim()
+      // A plugin that writes mentions itself gets them apart; otherwise they lead the text.
+      const markdown = writer.mentions || !verdict.mentions.length ? body : `${verdict.mentions.map((user) => `@${user.name || user.id}`).join(' ')} ${body}`
+      if (options.dryRun) return this.save(question({ state: 'skipped', reason: '演练模式，没有在事项上提问', planned: true, ...mark }, markdown))
+      request.posting({ mentions: verdict.mentions, reporter: facts.reporter ?? null, viewer: facts.viewer ?? null })
+      return this.send(writer, this.save(question({ state: 'pending', ...mark, ...(writer.mentions && verdict.mentions.length ? { mentions: verdict.mentions } : {}) }, markdown)))
+    })
+  }
+
+  // A question's comment whose post had no answer, found among the issue's comments: it went.
+  questionFound(writeId: string, comment: { id: string; url: string }): SourceWrite | null {
+    const write = this.store.write(writeId)
+    if (write?.state !== 'uncertain') return write ?? null
+    return this.save({ ...write, state: 'sent', result: comment.id, url: comment.url, reason: null, updatedAt: this.now() })
+  }
+
+  // A question's comment the issue's comments show never went: posted again, under the same write
+  // id, which a tracker that dedupes by it (Linear) also takes as the same comment.
+  async repostQuestion(writeId: string): Promise<SourceWrite | null> {
+    const write = this.store.write(writeId)
+    if (write?.state !== 'uncertain') return write ?? null
+    const { owner, writer } = this.require(write.target)
+    return this.queued(owner.source, async () => {
+      const current = this.store.write(writeId)
+      if (current?.state !== 'uncertain') return current ?? null
+      return this.send(writer, this.save({ ...current, state: 'pending', reason: null, updatedAt: this.now() }))
+    })
+  }
+
+  write(id: string): SourceWrite | undefined { return this.store.write(id) }
 
   // Tries a write again that failed or whose result is unknown. A status is chosen afresh, so a
   // move the tracker already made is not made twice.
@@ -406,7 +471,7 @@ export class SourceWriteback {
   // A comment's write id is its record's id, the same on every try.
   private async send(writer: Writer, write: SourceWrite): Promise<SourceWrite> {
     try {
-      const result = await writer.comment(write.detail, write.id)
+      const result = await writer.comment(write.detail, write.id, write.mentions)
       return this.save({ ...write, state: 'sent', result: result.id, url: result.url, updatedAt: this.now() })
     } catch (error) {
       // A comment that may have gone through is not posted again unasked: a duplicate is worse.
@@ -414,10 +479,10 @@ export class SourceWriteback {
     }
   }
 
-  private record(owner: WritebackOwner, kind: SourceWrite['kind'], trigger: SourceWriteTrigger, detail: string, origin: SourceWrite['origin'], fields: Pick<SourceWrite, 'state'> & Partial<Pick<SourceWrite, 'reason' | 'result' | 'guard' | 'lane' | 'planned' | 'attempts'>>): SourceWrite {
+  private record(owner: WritebackOwner, kind: SourceWrite['kind'], trigger: SourceWriteTrigger, detail: string, origin: SourceWrite['origin'], fields: Pick<SourceWrite, 'state'> & Partial<Pick<SourceWrite, 'reason' | 'result' | 'guard' | 'lane' | 'planned' | 'attempts' | 'purpose' | 'mentions'>>, id: string = randomUUID()): SourceWrite {
     const at = this.now()
     const { provider, instance, key } = owner.source
-    return { id: randomUUID(), target: owner.target, provider, instance, key, kind, trigger, detail, origin, result: null, url: null, reason: null, createdAt: at, updatedAt: at, ...fields }
+    return { id, target: owner.target, provider, instance, key, kind, trigger, detail, origin, result: null, url: null, reason: null, createdAt: at, updatedAt: at, ...fields }
   }
 
   private save(write: SourceWrite, emit = true): SourceWrite {

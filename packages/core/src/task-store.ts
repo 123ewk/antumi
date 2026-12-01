@@ -569,7 +569,11 @@ export const MIGRATIONS = [
   // What happened to an automatic source run, step by step (docs/SOURCE-AUTO-INVESTIGATION.md):
   // appended only, for its timeline and for finding out what went wrong.
   `CREATE TABLE source_run_events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL, at INTEGER NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL);
-   CREATE INDEX source_run_events_run ON source_run_events(run_id, id);`
+   CREATE INDEX source_run_events_run ON source_run_events(run_id, id);`,
+  // What an automatic run asked on its issue and how it came out, one row a report that asked.
+  `CREATE TABLE source_questions (id TEXT PRIMARY KEY, run_id TEXT NOT NULL, stage TEXT NOT NULL, report_at INTEGER NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
+   CREATE UNIQUE INDEX source_questions_report ON source_questions(run_id, stage, report_at);
+   CREATE INDEX source_questions_state ON source_questions(state);`
 ]
 
 

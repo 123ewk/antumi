@@ -7,7 +7,14 @@ export const SOURCE_RUN_EVENT = {
   // The facts the run works from, read when it was claimed or its task opened, or when the user went on.
   startFacts: 'start-facts',
   reconcileStopped: 'reconcile-stopped',
-  userContinued: 'user-continued'
+  userContinued: 'user-continued',
+  // A question on the issue: posted, not posted and why, answered (by whom), unanswered in time,
+  // or dropped as the user took over.
+  questionAsked: 'question-asked',
+  questionNotAsked: 'question-not-asked',
+  questionAnswered: 'question-answered',
+  questionExpired: 'question-expired',
+  questionCancelled: 'question-cancelled'
 } as const
 
 export type SourceRunEvent = { id: number; runId: string; at: number; kind: string; detail: Record<string, unknown> }

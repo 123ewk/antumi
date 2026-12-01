@@ -112,7 +112,9 @@ export const SourceWrite = z.object({
   intentId: z.number().int().positive().optional(),
   // What core wrote it for besides a rule or the user: 'question', an automatic run asking on the
   // issue (trigger manual, origin report). A plain string, so one a later core adds still parses.
-  purpose: z.string().max(64).optional()
+  purpose: z.string().max(64).optional(),
+  // Whom a question mentions, for a plugin that writes mentions itself; kept so a retry does too.
+  mentions: z.array(SourceUser).max(20).optional()
 })
 export const SOURCE_WRITE_QUESTION = 'question'
 export type SourceWrite = z.infer<typeof SourceWrite>
