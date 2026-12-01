@@ -11158,7 +11158,7 @@ button.squad-member-main { cursor: pointer; }
 .squad-launch-ways label:has(input:disabled) { opacity: 0.55; cursor: not-allowed; }
 .squad-launch-ways input { margin-top: 3px; }
 .squad-launch-ways .muted { display: block; font-size: 12px; }
-.squad-work-panel { display: flex; flex-direction: column; gap: 24px; padding: 16px; overflow: auto; }
+.squad-work-panel { display: flex; flex-direction: column; gap: 24px; }
 /* A squad at work: its members a row each with what they do now, then its work a line each,
    opened in place. Only what runs moves; waiting is the warning colour, still. */
 .squad-run { display: flex; flex-direction: column; gap: 12px; }
