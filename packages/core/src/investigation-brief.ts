@@ -2,7 +2,7 @@ import { DEFAULT_INVESTIGATION_PROMPT, SOURCE_REPORT_TOOL, SOURCE_TASK_CREATE_TO
 
 // What a conversation opened from an inbox issue reads first: the issue, fenced off as the
 // tracker's words, and what to do with it. Opened by hand it starts read-only, so it stops at a
-// finding and a proposed fix; the user decides whether to fix it there.
+// finding and a plan, whatever kind of issue it is; the user decides whether to go on there.
 // pending: images still being downloaded, sent as a later message.
 // automatic: the user's prompt, sent after this, says what to do, so the brief only hands over the issue.
 export function investigationBrief(source: TaskSource, snapshot: SourceSnapshot, images: readonly SnapshotImagePath[], pending = 0, automatic = false): string {
@@ -11,10 +11,10 @@ export function investigationBrief(source: TaskSource, snapshot: SourceSnapshot,
     untrustedSource(source, snapshot, images),
     ...(pending > 0 ? [`附件里还有 ${pending} 张图片在下载，下载好后会作为下一条消息发给你。先根据文字分析；只有看图才能确定的地方，说明需要看图，不要猜。`] : []),
     ...(automatic ? [] : ['## 请这样分析', [
-      '1. 先弄清问题：它说的现象是什么，能否从代码或现有记录里确认，缺什么信息就问我。',
-      '2. 定位根因：复现路径、相关代码（给出文件和行号）、为什么会这样，以及影响范围。',
-      '3. 给出结论和修复方案：改哪里、怎么改、有什么风险，以及怎么验证。',
-      '4. 到这里停下，不要修改代码，等我确认后再修。'
+      '1. 先弄清事项：它是缺陷、需求还是 PR，要解决什么，能否从代码或现有记录里确认，缺什么信息就问我。',
+      '2. 查清现状，给出相关代码的文件和行号、影响范围：缺陷要定位根因（怎么复现、为什么会这样）；需求要看现在是怎么实现的、要动哪些地方、是否合理可行；PR 要评审它的改动。',
+      '3. 给出结论和方案：改哪里、怎么改、有什么风险，以及怎么验证。不建议做或做不了时说明理由。',
+      '4. 到这里停下，不要修改代码，等我确认后再动手。'
     ].join('\n')])
   ].join('\n\n')
 }

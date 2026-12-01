@@ -10,6 +10,8 @@ describe('investigationBrief', () => {
     const brief = investigationBrief(source, snapshot, [])
     expect(brief).toContain('缺什么信息就问我')
     expect(brief).toContain('到这里停下，不要修改代码')
+    expect(brief).toContain('缺陷要定位根因')
+    expect(brief).toContain('需求要看现在是怎么实现的')
   })
 
   it('hands over only the issue when automatic, leaving what to do to the prompt', () => {
