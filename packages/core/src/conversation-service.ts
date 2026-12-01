@@ -37,6 +37,7 @@ import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import type { UsageReport } from './usage-source'
 import { normalizeRepoPath, prepareConversationWorktrees, projectHead, restoreWorktree } from './workspace'
+import { worktreeRoots, type WorktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 import type { NewWorktree, WorktreeSetup } from './worktree-setup'
 import { DEFAULT_AGENT_CONCURRENCY } from './chat-settings'
 import { WireLog } from './wire-log'
@@ -197,6 +198,7 @@ export class ConversationService {
   private userBrowser: boolean | undefined
   private userTodos = true
   private knowledgeBase: KnowledgeBase | null = null
+  private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
   private readonly launchReleases = new Map<string, Promise<void>>()
   private readonly launching = new Map<string, PendingLaunch>()
@@ -290,10 +292,11 @@ export class ConversationService {
     // agent without Antumi's tools.
     private readonly mcp: ((conversationId: string) => McpServer) | null = null,
     // Where a conversation started in worktrees lays them out; null offers none.
-    private readonly worktreesRoot: string | null = null,
+    worktreesRoot: WorktreeRootsInput | null = null,
     // Where chat stages' raw traffic goes while the user has it on; null keeps none.
     private readonly wire: WireLog | null = null
   ) {
+    this.worktreesRoot = worktreesRoot === null ? null : worktreeRoots(worktreesRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
       settled: (stage, items) => this.titles.observe(stage.conversationId, items),
@@ -591,7 +594,7 @@ export class ConversationService {
   private async projectBranchesFor(project: string, id: string | null): Promise<ProjectBranches> {
     const { main, ...branches } = await projectBranches(project)
     const all = this.store.list()
-    const roots = this.worktreesRoot ? [this.worktreesRoot, await realpath(this.worktreesRoot).catch(() => this.worktreesRoot ?? '')] : []
+    const roots = (await Promise.all((this.worktreesRoot?.all() ?? []).map(async (root) => [root, await realpath(root).catch(() => root)]))).flat()
     const live = all.filter((other) => other.id !== id && other.sessionId !== null)
     return {
       path: project,
@@ -755,7 +758,7 @@ export class ConversationService {
       const primaryStart = branch && primary && worktreesRoot ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
       if (branch && primary && !worktreesRoot) await switchProjectBranch(primary, branch)
       if (!worktreesRoot) return resolved.projects
-      const worktrees = await prepareConversationWorktrees(id, resolved.projects, worktreesRoot, primaryStart)
+      const worktrees = await prepareConversationWorktrees(id, resolved.projects, await worktreesRoot.forId(id), primaryStart)
       made = worktrees.flatMap(({ dir, topLevel, created }) => (created ? [{ dir, topLevel }] : []))
       return await Promise.all(worktrees.map(({ dir }) => realpath(dir)))
     }
@@ -1505,7 +1508,7 @@ export class ConversationService {
           const primary = projects[0]
           const commit = branch && primary ? (await resolveStart(primary, branch, null, Date.now())).commit : undefined
           if (!this.worktreesRoot) throw new Rejection('missing-repo')
-          return prepareConversationWorktrees(id, projects, this.worktreesRoot, commit)
+          return prepareConversationWorktrees(id, projects, await this.worktreesRoot.forId(id), commit)
         }
         const worktrees = await (this.gitPreparation ? this.gitPreparation(projects, prepare, false) : prepare())
         plan = { ...plan, worktrees: worktrees.map(({ topLevel, dir }) => ({ topLevel, dir })) }

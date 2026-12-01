@@ -48,7 +48,7 @@
 | `packages/mobile` | Android 手机端（React Native + Expo）：配对后查看会话、回答确认、发消息；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) |
 | `packages/harmony` | 鸿蒙原生版手机端（ArkTS）：功能同 Android 版；只经过 core 的手机网关连接，见 [MOBILE.md](MOBILE.md) 的「鸿蒙原生版」 |
 
-运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`、`sessions/`、`browser/`（`host.json`，桌面端写的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
+运行时数据在 `~/.antumi/`（可用 `ANTUMI_HOME` 覆盖）：`antumi.db`、`core.json`（端口与 token，权限 0600）、`worktrees/`（新建的 worktree 可在设置里改放到别处，见「存放位置」）、`sessions/`、`browser/`（`host.json`，桌面端写的浏览器宿主地址）、`skills/`（技能库：`skills.json` 锁文件、`repos/` 里的 git 克隆、`bundles/` 里交给 Agent 的目录）、`mcp-servers.json`（用户的 MCP 服务器，不含密钥）、`credentials.json`（任务来源和 MCP 服务器的密钥，权限 0600）。
 
 ### 进程边界
 
@@ -304,7 +304,7 @@ CodeBuddy 和 ZCode 不 fork：停掉进程后照常开一个恢复原会话的�
 
 
 - **主项目与附加项目**：第一项为主项目，项目选择器里用高亮颜色标出；右键其他项目选「设为主项目」可以把它移到首位，其余项目顺序不变；移除主项目后下一项自动成为主项目。任务执行中、启动准备期间及已废弃时不能调整项目。主项目就是 Agent 会话的工作目录，会话途中不能换：任务的对话开始后主项目就固定了，附加项目仍可增删，下一条消息时 Agent 带上新的目录。
-- **多个仓库隔离执行**：每个 Git 仓库各建一个 worktree，放在 `~/.antumi/worktrees/<任务id>/<项目名>/`，分支名相同。Agent 在主项目的 worktree 中运行，通过 `--add-dir` 访问其他 worktree。Antumi 在 prompt 中列出各项目目录和分支，提醒 Agent 先读取附加项目适用的指令，并在对应仓库执行 Git、构建和测试。更换主项目保留已有 worktree 和分支。普通文件夹（非 Git）只能作为任务唯一的项目目录，原地执行。附加项目可以在任务详情的「起点」里勾选「只读参考」（`TaskRepo.reference`）：Agent 在原目录读它，不建 worktree 和分支，也不作为可写目录交给 Agent（不加 `--add-dir`，不进 Codex 的可写目录或 ACP 的 `additionalDirectories`），prompt 里标明只读。各 Agent 的文件编辑工具都改不了它：Claude Code 加读取放行和编辑禁止规则；Pi 和 DeepSeek 把它列为不可编辑；OpenCode 的 Antumi 模式和它自带的 Build 都加上「可读参考目录、禁止编辑」的规则（Build 默认什么都不问，只有这样才拦得住）；Cursor、Codex、Antigravity 和 ZCode 要编辑参考目录时发来的审批由 Antumi 直接拒绝，不交给用户（`reference-paths.ts`）；Antigravity 的文件工具本来就只能访问主项目（见 [ANTIGRAVITY.md](ANTIGRAVITY.md)）。shell 命令写文件拦不住，只靠 prompt 约束。参考项目可以不是 Git 仓库，多项目任务里非 Git 文件夹只能这样用。会话把这些目录记在 `referencePaths`，团队成员同样只读。主项目不能设为参考；已经建了 worktree 的项目不能再改成参考，以免丢下 worktree 里的改动，参考项目随时可以改回可写。
+- **多个仓库隔离执行**：每个 Git 仓库各建一个 worktree，放在 `~/.antumi/worktrees/<任务id>/<项目名>/`（位置可在设置里改，见「存放位置」），分支名相同。Agent 在主项目的 worktree 中运行，通过 `--add-dir` 访问其他 worktree。Antumi 在 prompt 中列出各项目目录和分支，提醒 Agent 先读取附加项目适用的指令，并在对应仓库执行 Git、构建和测试。更换主项目保留已有 worktree 和分支。普通文件夹（非 Git）只能作为任务唯一的项目目录，原地执行。附加项目可以在任务详情的「起点」里勾选「只读参考」（`TaskRepo.reference`）：Agent 在原目录读它，不建 worktree 和分支，也不作为可写目录交给 Agent（不加 `--add-dir`，不进 Codex 的可写目录或 ACP 的 `additionalDirectories`），prompt 里标明只读。各 Agent 的文件编辑工具都改不了它：Claude Code 加读取放行和编辑禁止规则；Pi 和 DeepSeek 把它列为不可编辑；OpenCode 的 Antumi 模式和它自带的 Build 都加上「可读参考目录、禁止编辑」的规则（Build 默认什么都不问，只有这样才拦得住）；Cursor、Codex、Antigravity 和 ZCode 要编辑参考目录时发来的审批由 Antumi 直接拒绝，不交给用户（`reference-paths.ts`）；Antigravity 的文件工具本来就只能访问主项目（见 [ANTIGRAVITY.md](ANTIGRAVITY.md)）。shell 命令写文件拦不住，只靠 prompt 约束。参考项目可以不是 Git 仓库，多项目任务里非 Git 文件夹只能这样用。会话把这些目录记在 `referencePaths`，团队成员同样只读。主项目不能设为参考；已经建了 worktree 的项目不能再改成参考，以免丢下 worktree 里的改动，参考项目随时可以改回可写。
 - **分支名**：`antumi/[<issue key>-]<任务id前8位>-<标题 slug>`，slug 取标题里的英文和数字。标题含中文等非 ASCII 字母时，任务创建、改标题或换 Agent 后，由任务 Agent 的便宜小模型概括出几个英文单词作 slug，存在任务上；开始执行时还没生成好就最多等 10 秒，仍没有就只用任务 id。分支只在第一次建出时命名，之后改标题不改名。
 - **规划与历史任务**：只读规划以主项目起点的只读副本为 cwd（起点是项目当前的分支时用原目录），只读访问其他项目，不建任务分支。开始执行后这些副本会被移除；副本里若有改动或只有它才有的提交，就留着不动。历史数据沿用原列表第一项作为主项目，无需数据库迁移。
 - **依赖**：依赖的任务全部「已完成」（验收通过）后才能执行，「待验收」的不算，不能形成循环。同一个 Git 仓库里恰好有一个依赖留下了分支时，新 worktree 从那个分支拉出，直接用上前置任务的改动；prompt 里也会列出依赖任务和它们的分支。
@@ -349,7 +349,7 @@ GitHub 在 设置 → 集成 → GitHub 中登录，登录时输入 Personal acc
 ### 清理 worktree
 
 
-worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明它什么都没留下时才自己清理（见下文「自动清理」），其余的都由你决定。积累下来的 worktree 在状态栏右下角可以看到：一共几个、占多大空间、几个可以清理，点开是 worktree 页面，按能不能清理分组列出 `~/.antumi/worktrees/` 下的每一个：
+worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明它什么都没留下时才自己清理（见下文「自动清理」），其余的都由你决定。积累下来的 worktree 在状态栏右下角可以看到：一共几个、占多大空间、几个可以清理，点开是 worktree 页面，按能不能清理分组列出 worktree 存放位置下的每一个（默认 `~/.antumi/worktrees/`，改过位置的话新旧位置都列）：
 
 - **可以清理**：任务已完成或已废弃，或会话已归档，没有未提交的改动。
 - **找不到任务**：任务或会话删了，worktree 还在；干净的也可以清理。
@@ -361,6 +361,8 @@ worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明�
 每行显示任务、分支、提交和 origin 默认分支相比的情况（比如「3 个提交还没合进 origin/main」）以及大小，大小在后台统计。可以清理的默认全选，确认后清理：只删 worktree 目录，**分支和提交都保留**，之后在这个任务上继续修改时，Antumi 从分支重建 worktree；被 `.gitignore` 忽略的文件（如 `node_modules`、`.env`）会一起删除。清理前 Antumi 会对每一个重新检查一遍，删除时不带 `--force`，有变化的会留下并说明原因。已完成、已废弃任务的「⋯」菜单和右键菜单里也有「清理 worktree」。
 
 **会话的 worktree**（core 声明 `archived-worktrees`）：在 worktree 里开的会话，归档后它的 worktree 就可以清理（`ManagedWorktree.conversationArchived`，`checkCleanWorktree` 只拦没归档的会话）。归档或删除这样的会话时，确认框里有「同时清理它的 worktree」，默认勾上，只在它干净、提交都在分支上时出现；先归档（或删除）再清理，没清掉的说明原因。清理归档会话的 worktree 时，core 先记下目录、仓库、当时的分支和提交（`conversations.cleaned_worktrees`，记在每个用这个目录的已归档会话上），取出归档时照原样建回来：分支还在且没被别处检出就检出分支，否则在那个提交上 detach；再按项目配置复制文件、在后台跑 setup（不挡取出）。建不回来的（仓库或提交没了）留着记录，下次取出再试。切换分支时如果分支被已归档会话的 worktree 占着，提示里有「清理那个 worktree 并切换」。
+
+**存放位置**（core 声明 `worktree-root`，`ChatSettings.worktreeRoot`，设置 → 会话里的「worktree 存放位置」）：默认 `~/.antumi/worktrees/`（`system.hello` 的 `worktreesDefault`）。改成别的文件夹后，只有之后新建的任务 worktree、规划副本、会话 worktree 和委派 worktree 放到那里；已有的不搬，留在原处。一个任务或会话已经在某处建过 worktree 或规划副本的（记录的 `worktreePath` 在某个根目录下，或某个根目录下已有它的 `<短id>` 目录），之后追加项目、重新建都沿用那个根目录，不会一半在旧位置一半在新位置。core 把用过的每个根目录记在 `~/.antumi/worktree-roots.json`（`worktree-roots.ts`），worktree 页面、自动清理、规划副本的清理和切分支时「被谁占用」的判断都看全部根目录；清理后空的 `<短id>` 目录删掉，根目录本身保留。读不到的根目录（比如盘没挂载）只是看不到那里的 worktree，不删任何记录；要在它下面新建时报 `worktree-root-unavailable`，不会去创建它。设置时校验：要绝对路径，不存在就建，存在必须是可写的文件夹；不能在 Git 工作区里（那个仓库会多出未跟踪目录），也不能是 `ANTUMI_HOME` 本身或它里面除默认 worktrees 以外的目录；设成默认目录按未设置存。用户选的文件夹里可能有别的东西，所以那里只认名字是 8 位十六进制短 id 的目录，用户自己的 worktree 不会被列出或清理。手机不能改这项（`system.setChatSettings` 不在 `MOBILE_METHODS` 里）。暂不支持按项目设置或相对路径。
 
 **自动清理**（`ChatSettings.worktreeCleanDays`，默认 7 天，设置 → 会话里可改为 1、7、14、30 天或关闭）：core 每小时（启动 1 分钟后先跑一次，改设置时也跑）找出已归档超过这么多天的会话的 worktree，以及任务或会话已删除、这么多天没动过的 worktree，逐个按清理的规则再查一遍后删掉，分支保留。任务的、规划用的、委派的不在此列；任何会话（包括群聊成员、小队成员这类不进列表的）还没归档、还在用这个目录的也跳过。另外多一条：被 `.gitignore` 忽略的文件里，只要有既不在项目配置的复制列表里、也不是安装或构建产物（`node_modules`、`dist`、`.venv`、`*.log` 等，见 `worktree-leftovers.ts`）的，就不自动清理，因为那可能是你自己放进去、别处没有的文件；这种手动清理时照常会删。
 
