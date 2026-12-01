@@ -14,9 +14,7 @@ Antumi 是一个桌面工作台：任务和 Bug 进来它先接手，同事在�
 [![Android](https://img.shields.io/badge/Android-3DDC84?logo=android&logoColor=white)](docs/MOBILE.md)
 [![HarmonyOS](https://img.shields.io/badge/HarmonyOS-000000?logo=harmonyos&logoColor=white)](https://github.com/flyhero/antumi/releases?q=harmony-v&expanded=true)
 
-**[下载最新版](#下载) · [三分钟开始](#三分钟开始)**
-
-[它做什么](#它做什么) · [支持的 Agent](#支持的-agent) · [还能做什么](#还能做什么) · [常见问题](#常见问题)
+**[下载最新版](#下载) · [三分钟开始](#三分钟开始)** · [它做什么](#它做什么) · [支持的 Agent](#支持的-agent) · [还能做什么](#还能做什么) · [常见问题](#常见问题)
 
 **简体中文** · [English](README.en.md)
 

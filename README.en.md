@@ -15,9 +15,7 @@ Antumi is a desktop workbench: it takes on new tasks and bugs as they come in, a
 [![HarmonyOS](https://img.shields.io/badge/HarmonyOS-000000?logo=harmonyos&logoColor=white)](https://github.com/flyhero/antumi/releases?q=harmony-v&expanded=true)
 [![License](https://img.shields.io/github/license/flyhero/antumi?color=lightgrey)](LICENSE)
 
-**[Download the latest](#download) · [Start in three minutes](#start-in-three-minutes)**
-
-[What it does](#what-it-does) · [Supported agents](#supported-agents) · [Also included](#also-included) · [FAQ](#faq)
+**[Download the latest](#download) · [Start in three minutes](#start-in-three-minutes)** · [What it does](#what-it-does) · [Supported agents](#supported-agents) · [Also included](#also-included) · [FAQ](#faq)
 
 [简体中文](README.md) · **English**
 
