@@ -97,7 +97,7 @@ describe('automatic source investigations', () => {
           writes.set(write.id, write)
           return write
         },
-        write: (id) => writes.get(id),
+        write: (id) => writes.get(id), found: () => {}, repost: async () => null,
         comments: () => issueComments,
         own: () => new Set([...writes.values()].flatMap((write) => (write.result ? [write.result] : []))),
         send: async (target, requestId) => {

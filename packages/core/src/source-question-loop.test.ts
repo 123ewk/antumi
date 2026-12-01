@@ -33,6 +33,8 @@ describe('questions on the issue', () => {
   let own: Set<string>
   let sends: Array<[SourceUpdateTarget, string, number, string]>
   let delivery: SourceDelivery['state'] | Error
+  let reposts: string[]
+  let repostState: SourceWrite['state']
 
   const write = (request: QuestionRequest, state: SourceWrite['state']): SourceWrite => ({
     id: request.writeId, target: { kind: 'conversation', id: runId }, provider: 'demo', instance: 'default', key: 'D-1', kind: 'comment', trigger: 'manual',
@@ -55,6 +57,14 @@ describe('questions on the issue', () => {
       return made
     },
     write: (id) => writes.get(id),
+    found: (writeId, found) => { const current = writes.get(writeId)!; writes.set(writeId, { ...current, state: 'sent', result: found.id, url: found.url }) },
+    repost: async (writeId) => {
+      reposts.push(writeId)
+      const current = writes.get(writeId)!
+      const next: SourceWrite = { ...current, state: repostState, result: repostState === 'sent' ? 'c-again' : null, reason: repostState === 'failed' ? '没有写权限' : null, updatedAt: clock }
+      writes.set(writeId, next)
+      return next
+    },
     comments: () => comments,
     own: () => own,
     send: async (target, requestId, through, intro) => {
@@ -77,7 +87,7 @@ describe('questions on the issue', () => {
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     clock = 1_000_000; options = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }
     writes = new Map(); asked = []; outcome = 'sent'; changes = 0
-    comments = []; own = new Set(['c-q']); sends = []; delivery = 'submitted'
+    comments = []; own = new Set(['c-q']); sends = []; delivery = 'submitted'; reposts = []; repostState = 'sent'
     loop = make()
   })
   afterEach(() => { events.close(); store.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -254,6 +264,70 @@ describe('questions on the issue', () => {
       expect(changes).toBe(before + 1)
       loop.cancel(runId, 'user-took-over')
       expect(loop.awaiting()).toEqual([])
+    })
+  })
+
+  describe('when whether it went is unknown', () => {
+    const synced = (patch: Partial<StoredComment>): StoredComment =>
+      ({ id: 'c-found', author: 'Me', authorId: 'me', createdAt: clock + 10, updatedAt: null, url: 'https://example.test/D-1#c-found', markdown: 'PM Which browser shows it?', truncated: false, sequence: comments.length + 1, ...patch })
+    async function uncertain() {
+      outcome = 'uncertain'
+      loop.state(subject()); await settled()
+      const [request] = asked
+      return request!.writeId
+    }
+
+    it('takes the question found among the comments as posted, and posts nothing more', async () => {
+      const writeId = await uncertain()
+      comments.push(synced({}))
+      loop.synced([{ kind: 'conversation', id: runId }], clock + 1)
+      expect(writes.get(writeId)).toMatchObject({ state: 'sent', result: 'c-found' })
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { commentId: 'c-found', url: 'https://example.test/D-1#c-found', postedAt: clock + 10 } })
+      expect(reposts).toEqual([])
+    })
+
+    it('does not take someone else\'s comment, or one from before, for it', async () => {
+      await uncertain()
+      comments.push(synced({ id: 'c-quote', authorId: 'passer' }), synced({ id: 'c-old', createdAt: clock - 120_000 }))
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { commentId: null } })
+    })
+
+    it('posts once more under the same id where a later sync shows it never went, and no more', async () => {
+      const writeId = await uncertain()
+      // A sync begun before the post's answer was lost proves nothing.
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      expect(reposts).toEqual([])
+      clock += 1000
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      await settled()
+      expect(reposts).toEqual([writeId])
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { commentId: 'c-again', resent: true } })
+      expect(store.posted(runId, 1)).toBe(1)
+    })
+
+    it('posts no third time when the second also has no answer, a restart included', async () => {
+      const writeId = await uncertain()
+      repostState = 'uncertain'
+      clock += 1000
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      await settled()
+      loop = make()
+      clock += 1000
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      await settled()
+      expect(reposts).toEqual([writeId])
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
+    })
+
+    it('hands the run to the user where the second post is refused', async () => {
+      await uncertain()
+      repostState = 'failed'
+      clock += 1000
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      await settled()
+      expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没有写权限' })
+      expect(store.posted(runId, 1)).toBe(0)
     })
   })
 })

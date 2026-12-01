@@ -597,7 +597,7 @@ describe('asking on the issue', () => {
       writes.set(write.id, write)
       return write
     },
-    write: (writeId) => writes.get(writeId),
+    write: (writeId) => writes.get(writeId), found: () => {}, repost: async () => null,
     comments: () => issueComments,
     own: () => new Set([...writes.values()].flatMap((write) => (write.result ? [write.result] : []))),
     send: async (_target, requestId) => { delivered.push(requestId); turn = 'running'; return 'submitted' },

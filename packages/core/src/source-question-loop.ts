@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { SourceDelivery, SourceReport, SourceRunQuestion, SourceUpdateTarget, SourceWrite, TaskSource, WritebackOptions } from '@antumi/protocol'
 import { Rejection } from './rejection'
-import { QUESTIONS_PER_CYCLE, REPLY_WINDOW_MS, replies } from './source-question'
+import { QUESTIONS_PER_CYCLE, REPLY_WINDOW_MS, postedQuestion, replies } from './source-question'
 import { sourceRunSent } from './source-run-reconcile'
 import type { StoredComment } from './source-update-store'
 import { QUESTION_STATE, type SourceQuestion, type SourceQuestionStore } from './source-question-store'
@@ -29,6 +29,9 @@ type Deps = {
   options(provider: string, instance: string): WritebackOptions
   ask(target: SourceUpdateTarget, request: QuestionRequest): Promise<SourceWrite>
   write(id: string): SourceWrite | undefined
+  // A post with no answer: found among the issue's comments, or posted once more under its write id.
+  found(writeId: string, comment: { id: string; url: string }): void
+  repost(writeId: string): Promise<SourceWrite | null>
   // The issue's comments as synced for a target, and those Antumi posted itself.
   comments(target: SourceUpdateTarget): StoredComment[]
   own(source: TaskSource): ReadonlySet<string>
@@ -98,10 +101,36 @@ export class SourceQuestionLoop {
     return [...targets.values()]
   }
 
-  // A sync of these targets' issue finished: what it brought may wake a run.
-  synced(targets: readonly SourceUpdateTarget[], _startedAt: number): void {
+  // A sync of these targets' issue finished: a question whose post had no answer is looked for in
+  // what it brought, and what it brought may wake a run.
+  synced(targets: readonly SourceUpdateTarget[], startedAt: number): void {
     const keys = new Set(targets.map((target) => `${target.kind}:${target.id}`))
-    if (this.store.open().some((question) => keys.has(`${question.target.kind}:${question.target.id}`))) this.deps.changed()
+    const open = this.store.open().filter((question) => keys.has(`${question.target.kind}:${question.target.id}`))
+    for (const question of open) if (question.posted && !question.commentId) this.verify(question, startedAt)
+    if (open.length) this.deps.changed()
+  }
+
+  // Never posted blind: by the account core writes as, with the question's words, from when it was
+  // tried. Found, it went. Not there in a sync begun after the post's answer was lost, it did not,
+  // and goes once more under the same write id; never a third time.
+  private verify(question: SourceQuestion, startedAt: number): void {
+    const write = this.deps.write(question.writeId)
+    if (write?.state !== 'uncertain') return
+    const comment = this.deps.comments(question.target).find((each) => postedQuestion(each, { text: write.detail, viewerId: question.viewerId, sentAt: write.createdAt }))
+    if (comment) {
+      this.deps.found(write.id, comment)
+      this.save({ ...question, commentId: comment.id, url: comment.url, postedAt: comment.createdAt })
+      return
+    }
+    if (question.resent || startedAt <= write.updatedAt || this.asking.has(question.id)) return
+    // Kept before it goes, so a restart halfway does not post a third.
+    const resent = this.save({ ...question, resent: true })
+    this.asking.add(question.id)
+    void this.deps.repost(write.id).then((posted) => {
+      const current = this.store.get(resent.id)
+      if (posted && current) this.settle(current, posted)
+    }).catch((error: unknown) => console.error('[antumi-core] posting a question again failed:', error))
+      .finally(() => { this.asking.delete(question.id); this.deps.changed() })
   }
 
   // Sends the waking reply, with every comment before it not yet sent, to the run's agent: once,
@@ -167,6 +196,14 @@ export class SourceQuestionLoop {
       if (!write || write.state === 'pending') { this.post(question); return { kind: 'asking' } }
       return this.stateOf(this.settle(question, write))
     }
+    if (!question.commentId) {
+      const write = this.deps.write(question.writeId)
+      if (write && write.state !== 'uncertain') {
+        const settled = this.settle(question, write)
+        if (settled.state !== QUESTION_STATE.asked) return this.stateOf(settled)
+        question = settled
+      }
+    }
     return this.replied(question)
   }
 
@@ -221,7 +258,11 @@ export class SourceQuestionLoop {
 
   // What the post's record says of a question not yet known to have gone.
   private settle(question: SourceQuestion, write: SourceWrite): SourceQuestion {
-    if (write.state === 'sent' || write.state === 'uncertain') {
+    if (question.posted) {
+      // Known by now to have gone (found, or retried by hand), or refused when posted again.
+      if (write.state === 'sent') return write.result === question.commentId ? question : this.save({ ...question, commentId: write.result, url: write.url })
+      if (write.state === 'uncertain' || write.state === 'pending') return question
+    } else if (write.state === 'sent' || write.state === 'uncertain') {
       const sent = write.state === 'sent'
       const posted = this.save({ ...question, posted: true, commentId: sent ? write.result : null, url: sent ? write.url : null })
       this.event(posted, SOURCE_RUN_EVENT.questionAsked, { writeId: write.id, mentions: posted.mentions, ...(sent ? { commentId: write.result, url: write.url } : { uncertain: true }) })
@@ -229,7 +270,7 @@ export class SourceQuestionLoop {
     }
     if (write.state === 'pending') return question
     const reason = write.reason ?? '没有在事项上提问'
-    const dropped = this.save({ ...question, state: QUESTION_STATE.cancelled, reason })
+    const dropped = this.save({ ...question, state: QUESTION_STATE.cancelled, posted: false, reason })
     this.event(dropped, SOURCE_RUN_EVENT.questionNotAsked, { writeId: write.id, reason, ...(write.planned ? { planned: write.detail } : {}) })
     return dropped
   }
