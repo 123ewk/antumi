@@ -849,6 +849,26 @@
       "value": "完全访问"
     },
     {
+      "name": "mode_omp_ask",
+      "value": "默认"
+    },
+    {
+      "name": "mode_omp_acceptedits",
+      "value": "自动"
+    },
+    {
+      "name": "mode_omp_plan",
+      "value": "规划"
+    },
+    {
+      "name": "mode_omp_readonly",
+      "value": "只读"
+    },
+    {
+      "name": "mode_omp_bypass",
+      "value": "全部放行"
+    },
+    {
       "name": "chat_image",
       "value": "聊天图片"
     },

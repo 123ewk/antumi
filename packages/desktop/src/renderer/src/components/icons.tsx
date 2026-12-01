@@ -272,7 +272,16 @@ function TraeMark() {
   )
 }
 
-const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark } satisfies Record<AgentKind, () => ReactElement>
+// omp's Pi with its plugin connector, from assets/icon.svg in can1357/oh-my-pi, in one colour.
+function OmpMark() {
+  return (
+    <svg className="agent-mark" viewBox="10 -5 100 100" fill="currentColor" aria-hidden="true">
+      <path fillRule="evenodd" d="M10 8h100v12H10zM25 20h12v62H25zM75 20h12v35h4v16H71V55h4zM76 59v8h3v-8zm6 0v8h3v-8z" />
+    </svg>
+  )
+}
+
+const AGENT_MARKS = { claude: ClaudeMark, codex: CodexMark, cursor: CursorMark, opencode: OpenCodeMark, pi: PiMark, dsh: DeepSeekMark, antigravity: AntigravityMark, zcode: ZCodeMark, kimi: KimiMark, gemini: GeminiMark, codebuddy: CodeBuddyMark, codearts: CodeArtsMark, trae: TraeMark, omp: OmpMark } satisfies Record<AgentKind, () => ReactElement>
 
 export function AgentIcon({ agent }: { agent: AgentKind | null }) {
   if (agent === null) return <NoAgentMark />
