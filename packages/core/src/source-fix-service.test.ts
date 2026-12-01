@@ -416,3 +416,13 @@ it('lets the user take over a stopped task', async () => {
   expect(store.get(id)?.state).toBe('handed-over')
   await expect(service.proceed(id)).rejects.toMatchObject({ reason: 'invalid-params' })
 })
+
+it('reads a start a later core wrote in a shape it does not know as no start', async () => {
+  await open()
+  const record = store.get(id)!
+  db.prepare('UPDATE source_fixes SET data=? WHERE id=?').run(JSON.stringify({ ...record, startFacts: { ...record.startFacts, ownership: 'delegated' } }), id)
+  expect(store.get(id)).toMatchObject({ state: record.state })
+  expect(store.get(id)?.startFacts).toBeUndefined()
+  const run = InvestigationRun.parse({ ...candidates[0], startFacts: { statusCategory: 'blocked', ownership: 'sole', assigneeIds: [], at: 1 } })
+  expect(run.startFacts).toBeUndefined()
+})

@@ -15,8 +15,9 @@ export const InvestigationRun = AutoInvestigationRun.extend({
   taskDraft: SourceTaskDraft.optional(),
   binding: z.string(), scope: z.string(), config: AutoInvestigationConfig.nullable(),
   submitted: z.boolean(), imagesPending: z.boolean().default(false), aliases: z.array(z.string()).default([]),
-  // The issue as it was when the run took it up; absent where the source cannot say.
-  startFacts: SourceRunFacts.optional(),
+  // The issue as it was when the run took it up; absent where the source cannot say. One a later
+  // core wrote in a shape this one does not know is as good as none.
+  startFacts: SourceRunFacts.optional().catch(undefined),
   // A stop that cut a turn short, and the go-ahead sent once the user went on from one.
   interrupted: z.boolean().optional(), continueRef: z.string().optional()
 })

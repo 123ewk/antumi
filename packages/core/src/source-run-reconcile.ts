@@ -30,10 +30,19 @@ export function reconcile(start: SourceRunFacts, now: SourceTransitions | null):
   if (!now) return { stop: false }
   if (now.statusCategory === 'done' && start.statusCategory !== 'done') return { stop: true, cause: 'done', message: '事项已被完成或关闭' }
   if ((start.ownership === 'sole' || start.ownership === 'shared') && sourceOwnership(now) === 'other') {
-    const assignee = (now.assignees ?? []).map((each) => each.name.trim() || each.id).join('、')
+    const assignee = assigneeNames((now.assignees ?? []).map((each) => each.name.trim() || each.id))
     return { stop: true, cause: 'reassigned', assignee, message: `事项已改派给 ${assignee}` }
   }
   return { stop: false }
+}
+
+// Names come from the tracker's plugin, as many and as long as it likes: a few, each cut short, and
+// how many there are in all, well inside what a stop holds.
+const NAMES_SHOWN = 3
+const NAME_LENGTH = 40
+export function assigneeNames(names: readonly string[]): string {
+  const shown = names.slice(0, NAMES_SHOWN).map((name) => name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH - 1)}…` : name).join('、')
+  return names.length > NAMES_SHOWN ? `${shown} 等 ${names.length} 人` : shown
 }
 
 // What the agent is told once the user saw the change and went on; sent under continueRefFor(), once.

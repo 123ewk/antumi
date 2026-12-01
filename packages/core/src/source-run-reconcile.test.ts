@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { SourceTransitions } from '@antumi/protocol'
-import { RECONCILE_INTERVAL_MS, SourceRunChecks, reconcile, runFacts, type SourceRunFacts } from './source-run-reconcile'
+import { SourceRunStop, type SourceTransitions } from '@antumi/protocol'
+import { RECONCILE_INTERVAL_MS, SourceRunChecks, assigneeNames, reconcile, runFacts, type SourceRunFacts } from './source-run-reconcile'
 
 const me = { id: 'me', name: 'Me' }
 const qa = { id: 'qa', name: 'QA Lead' }
@@ -27,6 +27,17 @@ describe('reconcile', () => {
     ['goes on when the facts could not be read', start('doing', [me]), null, { stop: false }]
   ])('%s', (_name, from, now, verdict) => {
     expect(reconcile(from, now)).toEqual(verdict)
+  })
+
+  it('names a few of many assignees, however long their names, within what a stop holds', () => {
+    const many = Array.from({ length: 50 }, (_, index) => ({ id: `u${index}`, name: `${'名'.repeat(500)}${index}` }))
+    const verdict = reconcile(start('doing', [me]), facts('doing', many))
+    if (!verdict.stop) throw new Error('expected a stop')
+    expect(verdict.assignee!.length).toBeLessThanOrEqual(200)
+    expect(verdict.assignee).toMatch(/ 等 50 人$/)
+    expect(() => SourceRunStop.parse({ cause: verdict.cause, assignee: verdict.assignee, at: 1 })).not.toThrow()
+    expect(assigneeNames(['QA', 'Dev'])).toBe('QA、Dev')
+    expect(assigneeNames(['A', 'B', 'C', 'D'])).toBe('A、B、C 等 4 人')
   })
 
   it('takes whose the issue was from the facts it started with', () => {
@@ -74,3 +85,4 @@ describe('SourceRunChecks', () => {
     expect(await checks.facts(issue())).toBeNull()
   })
 })
+
