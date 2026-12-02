@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
 import { SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore, type Reopen } from './source-fix-store'
@@ -61,6 +61,9 @@ let sharedCounts: boolean
 // What core sent the agent after the handover, and how the next try goes.
 let reopened: Reopen[]
 let reopening: boolean | Error
+// The task's pull requests as core last polled them, and whether the source says what the issue is.
+let pullLinks: PullRequestLink[]
+let tracked: boolean
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -101,7 +104,9 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
     if (tasks.get(task.id)?.status === 'review') tasks.update(task.id, { status: 'running' })
     if (reopening) { sent.push(step.ref); turn = 'running' }
     return reopening
-  }
+  },
+  pulls: () => pullLinks,
+  trackable: () => tracked
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -120,7 +125,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
+  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -1035,6 +1040,78 @@ describe('after the handover', () => {
     clock += 5 * 60_000
     await service.tick()
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'reassigned', assignee: 'QA' } })
+  })
+
+  const pullRequest = (checks: PullRequestCheck[] = [], reviews: PullRequestReview[] = [], state: 'open' | 'merged' = 'open', headSha = 'sha1'): PullRequestLink => ({
+    taskId: tasks.list()[0]?.id ?? '', repoPath: '/repo', repo: { host: 'github', owner: 'demo', name: 'repo' }, number: 1, url: 'https://github.com/demo/repo/pull/1', headBranch: 'antumi/fix', base: 'main',
+    status: { state, draft: false, title: 'Fix', headSha, base: 'main', mergeable: 'mergeable', checks, reviews, comments: [], mergedAt: null, updatedAt: 1 }, problem: null, fetchedAt: 1, refreshing: false
+  })
+  const changesRequested = (reviewId = 'r1'): PullRequestReview => ({ id: reviewId, author: 'ann', state: 'changes_requested', body: 'Add a test', submittedAt: 1 })
+  const failing: PullRequestCheck = { id: 'ci', name: 'ci', state: 'failure', url: null, completedAt: 1 }
+  // The agent answers what it was handed, and core delivers again.
+  async function redelivered() {
+    turn = 'idle'
+    report = { text: 'Addressed the feedback.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'ready', message: null })
+  }
+
+  it('hands requested changes back once, then delivers again in the same round', async () => {
+    await handedToQa()
+    const task = tasks.list()[0]!
+    pullLinks = [pullRequest([], [changesRequested()])]
+    await service.tick()
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'pull', ref: `source-pull-request:${id}:1`, repoPath: '/repo', number: 1, handoff: 'reviews', ids: ['r1'] })])
+    expect(tasks.get(task.id)?.status).toBe('running')
+    expect(store.get(id)).toMatchObject({ state: 'working', cycle: 1, message: 'PR #1 要求修改的评审已交回 Agent（这个 PR 第 1 次）', notice: { kind: 'handed-back' } })
+    expect(service.taskRun(task.id)).toBe(id)
+    await redelivered()
+    expect(delivered).toBe(2)
+    // The same review, still on the pull request, is not handed back again.
+    clock += later
+    await service.tick(); await service.tick()
+    expect(reopened).toHaveLength(1)
+    expect(kinds().filter((kind) => kind === 'pull-request-handed-back')).toHaveLength(1)
+    expect(store.get(id)).toMatchObject({ state: 'ready', cycle: 1 })
+  })
+
+  it('hands a failed check back once per head, and the user the fourth time', async () => {
+    await handedToQa()
+    for (const [round, head] of ['sha1', 'sha2', 'sha3'].entries()) {
+      pullLinks = [pullRequest([failing], [], 'open', head)]
+      await service.tick()
+      expect(reopened).toHaveLength(round + 1)
+      expect(reopened[round]).toMatchObject({ kind: 'pull', handoff: 'checks', ids: ['ci'] })
+      await redelivered()
+      // The same head failing still is the failure handed back already.
+      await service.tick()
+      expect(reopened).toHaveLength(round + 1)
+    }
+    pullLinks = [pullRequest([failing], [], 'open', 'sha4')]
+    await service.tick()
+    expect(reopened).toHaveLength(3)
+    expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'pull-limit', attention: true } })
+    expect(store.get(id)?.message).toContain('已自动交回 Agent 3 次')
+  })
+
+  it('follows the pull requests alone where the source says nothing of the issue', async () => {
+    tracked = false
+    await handed()
+    expect(store.get(id)?.handoff).toBeUndefined()
+    pullLinks = [pullRequest([], [changesRequested()])]
+    await service.tick()
+    expect(reopened).toHaveLength(1)
+  })
+
+  it('hands nothing back where the issue cannot be read this round', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handedToQa()
+    unreadable = true
+    clock += later
+    pullLinks = [pullRequest([failing])]
+    await service.tick()
+    expect(reopened).toEqual([])
+    error.mockRestore()
   })
 
   it('takes no handover facts from an issue it cannot read, and reads again later', async () => {

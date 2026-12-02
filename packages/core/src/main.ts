@@ -1152,6 +1152,8 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   resume: async (task) => { await service.resumeChat(task.id) },
   questions: sourceQuestions,
   writebackSettled: (task) => writeback.settled(task.id),
+  pulls: (task) => pullRequestStore.list(task.id),
+  trackable: (run) => !!sources.writer({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sourceName(run.provider) }),
   writebackOptions: (run) => {
     const { dryRun, sharedCounts } = sources.writebackFor(run.provider, run.instance, {}).options
     return { dryRun, sharedCounts }
@@ -1162,7 +1164,12 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     if (sourceRunDelivered(conversationId, step.ref)) return true
     // Going on from review, or starting an agent that exited: core's own, not the user taking over.
     if (task.status === 'review' || conversations.get(conversationId).sessionId === null) await service.resumeChat(task.id)
-    if (step.kind !== 'rework') return false
+    if (step.kind === 'pull') {
+      const prs = pullRequests.current
+      if (!prs) throw new Error('PR 服务尚未连接')
+      await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref })
+      return sourceRunDelivered(conversationId, step.ref)
+    }
     if (!sourceUpdates) throw new Rejection('source-comments-unavailable')
     // What was said since the handover, its images only told of: anyone may have written there.
     try {

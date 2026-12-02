@@ -185,6 +185,8 @@ export const SourceFixInfo = z.object({
   cycle: z.number().int().positive().optional(),
   // The latest time the issue was sent back, by the tracker's status names.
   returned: SourceFixReturn.optional(),
+  // How often core handed a pull request's failed checks or requested changes back to the agent.
+  handbacks: z.number().int().nonnegative().optional(),
   // Core no longer follows the task in review: why (a plain string, so a later cause parses), and
   // whether that hands it to the user.
   settled: SourceFixSettled.optional(),

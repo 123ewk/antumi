@@ -118,6 +118,18 @@ describe('PullRequestService.handoff', () => {
     expect(chat.send).toHaveBeenCalledWith(task.conversationId, expect.stringContaining('请先读取 /tmp/text.md'))
   })
 
+  it('tells the agent a hand-back of core\'s own is to be judged first, and sends it under core\'s ref', async () => {
+    task = Task.parse({ ...task, status: 'review' })
+    await service.handoff(task.id, '/repo', 'checks', ['run:1'], { automatic: true, ref: 'source-pull-request:run:1' })
+    expect(chat.send).toHaveBeenCalledWith(task.conversationId, expect.stringContaining('这是 Antumi 自动交回的。先判断失败是不是这个分支的改动造成的'), 'source-pull-request:run:1')
+    expect(String(chat.send.mock.calls[0]?.[1])).toContain('调用 source_report 提交一份新的 delivered 总结')
+    await service.handoff(task.id, '/repo', 'reviews', ['review:1'], { automatic: true, ref: 'r2' })
+    const reviews = String(chat.send.mock.calls[1]?.[1])
+    expect(reviews).toContain('下面是要求修改的 1 条')
+    expect(reviews).toContain('先判断每条意见是不是针对这个分支的改动')
+    expect(reviews.indexOf('Needs tests')).toBeLessThan(reviews.indexOf('</untrusted-source>'))
+  })
+
   it('needs a task that has run, with a pull request it knows', async () => {
     task = Task.parse({ ...task, status: 'pending', conversationId: null })
     await expect(service.handoff(task.id, '/repo', 'checks', ['run:1'])).rejects.toMatchObject({ reason: 'not-done' })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { type Conversation, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
+import { type Conversation, type PullRequestLink, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
@@ -8,7 +8,7 @@ import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerd
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
-import { decide, handoffFacts, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
+import { decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -54,6 +54,10 @@ type Deps = {
   // Sends the agent what core owes it after the handover, the task going on from review (or its
   // agent starting again) first: not the user taking over. True once it went or is on its way.
   reopen?(task: Task, step: Reopen): Promise<boolean>
+  // The task's pull requests as core last polled them; the host is not asked for this.
+  pulls?(task: Task): PullRequestLink[]
+  // Whether the source can say what its issues are now (it writes back, and is connected).
+  trackable?(run: InvestigationRun): boolean
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -62,6 +66,7 @@ const RECONCILED = new Set(['working', 'checking', 'opening-pr'])
 const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!record.stop
 const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}), ...(record.question ? { question: record.question } : {}),
   ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
+  ...(record.handbacks ? { handbacks: Object.values(record.handbacks.counts).reduce((sum, count) => sum + count, 0) } : {}),
   ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}) })
 // How long a handed-over task goes between reads of its issue.
 export const OBSERVE_INTERVAL_MS = 15 * 60_000
@@ -458,29 +463,35 @@ export class SourceFixService {
     const task = record?.taskId ? this.deps.task(record.taskId) : null
     if (record?.state !== 'ready' || !run || !task || task.status !== 'review') return
     // The source unread for now, or no longer the run's: nothing is judged on it this round.
-    if (this.deps.allowed(run) !== true) return
-    if (!record.handoff) {
+    if (this.deps.allowed(run) !== true || record.settled) return
+    // A source that cannot write back says nothing of the issue: its pull requests are all to go by.
+    const tracked = this.deps.trackable?.(run) ?? true
+    let now: SourceTransitions | null | undefined
+    if (!record.handoff && tracked) {
       // Read as the handover's writes left it, which may have moved it on or handed it to QA.
       if (!(this.deps.writebackSettled?.(task) ?? true)) return
       const facts = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
       const current = this.store.get(id)
-      if (!facts || this.closed || current?.state !== 'ready' || current.handoff) return
-      const handoff = handoffFacts(facts, Date.now())
-      const cycle = current.cycle ?? 1
-      this.update(current, { handoff, observed: handoff, cycle })
-      this.event(id, SOURCE_RUN_EVENT.handoffFacts, { stage: 'execution', cycle, ...handoff }, handoff.at)
-      return
+      if (this.closed || current?.state !== 'ready' || current.handoff) return
+      // Unread this round is nothing to go by, pull requests included.
+      if (facts === null) return
+      if (facts) {
+        const handoff = handoffFacts(facts, Date.now())
+        const cycle = current.cycle ?? 1
+        this.update(current, { handoff, observed: handoff, cycle })
+        this.event(id, SOURCE_RUN_EVENT.handoffFacts, { stage: 'execution', cycle, ...handoff }, handoff.at)
+        return
+      }
     }
-    if (record.settled) return
     const options = this.deps.writebackOptions?.(run) ?? { dryRun: false, sharedCounts: false }
     // A dry run writes nothing, and nothing is reworked or accepted for it either.
     if (options.dryRun) return
-    const now = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
+    if (record.handoff && tracked) now = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
     const current = this.store.get(id)
-    if (this.closed || current?.state !== 'ready' || current.settled || !current.handoff) return
+    if (this.closed || current?.state !== 'ready' || current.settled) return
     const at = Date.now()
     const observed = now ? handoffFacts(now, at) : undefined
-    const verdict = decide({ handoff: current.handoff, now, last: current.observed, pulls: [], cycle: current.cycle ?? 1, handbacks: NO_HANDBACKS, sharedCounts: options.sharedCounts })
+    const verdict = decide({ handoff: current.handoff, now, last: current.observed, pulls: this.deps.pulls?.(task) ?? [], cycle: current.cycle ?? 1, handbacks: current.handbacks ?? NO_HANDBACKS, sharedCounts: options.sharedCounts })
     await this.act(current, task, verdict, observed, at)
   }
   // What the round decided, done: core's own moves, none of them the user taking over.
@@ -501,6 +512,7 @@ export class SourceFixService {
         return
       }
       case 'rework': return this.rework(record, verdict, observed, at)
+      case 'hand-back': return this.handBack(record, verdict, observed, at)
       case 'escalate': return this.settle(record, { cause: verdict.cause, at, attention: true }, verdict.message, seen)
       default: return
     }
@@ -520,6 +532,29 @@ export class SourceFixService {
     this.event(record.id, SOURCE_RUN_EVENT.reworkStarted, { stage: 'execution', cycle }, at)
     void this.tick()
   }
+  // A pull request's failed checks or requested changes go back to the agent, as the user would
+  // hand them; then the task is checked, pushed and handed over again, in the same round.
+  private handBack(record: FixRecord, verdict: Extract<ReworkVerdict, { kind: 'hand-back' }>, observed: HandoffFacts | undefined, at: number): void {
+    const before = record.handbacks ?? NO_HANDBACKS
+    const key = pullKey(verdict)
+    const count = (before.counts[key] ?? 0) + 1
+    const total = Object.values(before.counts).reduce((sum, each) => sum + each, 0) + 1
+    // The newest only: ids of old heads and settled reviews are never seen again.
+    const kept = (list: readonly string[], added: readonly string[]) => [...list, ...added].slice(-500)
+    const handbacks = { counts: { ...before.counts, [key]: count }, checks: verdict.handoff === 'checks' ? kept(before.checks, verdict.keys) : [...before.checks], reviews: verdict.handoff === 'reviews' ? kept(before.reviews, verdict.keys) : [...before.reviews] }
+    // Not a round of its own: the issue as handed over stays what it is judged against, and what
+    // the task starts from (an issue resolved by the handover is not one closed under it).
+    const start = observed ?? record.handoff
+    const startFacts = start ? { statusCategory: start.statusCategory, ownership: start.ownership, assigneeIds: start.assigneeIds, at } : undefined
+    const what = verdict.handoff === 'checks' ? '失败的检查' : '要求修改的评审'
+    const message = `PR #${verdict.number} ${what}已交回 Agent（这个 PR 第 ${count} 次）`
+    this.update(record, { state: 'working', handbacks, ...(observed ? { observed } : {}), reportAt: at, attempts: 0, revision: null,
+      startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message,
+      notice: { kind: 'handed-back', at, message },
+      reopen: { kind: 'pull', ref: `source-pull-request:${record.id}:${total}`, repoPath: verdict.repoPath, number: verdict.number, handoff: verdict.handoff, ids: verdict.ids, tries: 0 } })
+    this.event(record.id, SOURCE_RUN_EVENT.pullHandedBack, { stage: 'execution', repoPath: verdict.repoPath, number: verdict.number, kind: verdict.handoff, ids: verdict.ids, keys: verdict.keys, count }, at)
+    void this.tick()
+  }
   // No longer followed: the task stays where it is, and the user hears why when it is theirs.
   private settle(record: FixRecord, settled: NonNullable<FixRecord['settled']>, message: string, patch: Partial<FixRecord> = {}): void {
     this.update(record, { ...patch, settled, message, notice: { kind: 'settled', at: settled.at, message } })
@@ -535,10 +570,12 @@ export class SourceFixService {
     } catch (error) { failure = error instanceof Error ? error.message : String(error) }
     const current = this.live(record.id)
     if (JSON.stringify(current.reopen) !== JSON.stringify(step)) return
-    if (failure === null) { this.update(current, { reopen: undefined, message: null }); return }
+    // What the round is about stays on show; a failed try's note does not.
+    if (failure === null) { this.update(current, { reopen: undefined, ...(step.tries ? { message: null } : {}) }); return }
     const tries = step.tries + 1
-    if (tries >= REOPEN_TRIES) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把返工交给 Agent：${failure}` }); return }
-    this.update(current, { reopen: { ...step, tries }, message: `返工还没能交给 Agent，稍后再试：${failure}` })
+    const what = step.kind === 'rework' ? '返工' : `PR #${step.number} 的反馈`
+    if (tries >= REOPEN_TRIES) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把${what}交给 Agent：${failure}` }); return }
+    this.update(current, { reopen: { ...step, tries }, message: `${what}还没能交给 Agent，稍后再试：${failure}` })
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
   // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.
