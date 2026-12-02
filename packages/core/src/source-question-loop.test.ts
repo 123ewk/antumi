@@ -224,6 +224,36 @@ describe('questions on the issue', () => {
     expect(events.list(runId).filter((event) => event.kind === 'question-expired')).toHaveLength(1)
   })
 
+  it('settles overdue questions on its own, whether a run asks after them or not', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      loop.state(subject()); await settled()
+      const pending = changes
+      loop.start()
+      vi.advanceTimersByTime(5 * 60_000)
+      expect(changes).toBe(pending)
+      clock += REPLY_WINDOW_MS
+      vi.advanceTimersByTime(5 * 60_000)
+      expect(changes).toBe(pending + 1)
+      expect(store.forRun(runId)[0]).toMatchObject({ state: 'expired' })
+      expect(loop.awaiting()).toEqual([])
+      expect(events.list(runId).filter((event) => event.kind === 'question-expired')).toHaveLength(1)
+      vi.advanceTimersByTime(5 * 60_000)
+      expect(changes).toBe(pending + 1)
+    } finally { loop.stop(); vi.useRealTimers() }
+  })
+
+  it('asks a newer report\'s question in place of the one before, and drops one whose report is gone', async () => {
+    loop.state(subject(10)); await settled()
+    loop.state(subject(20, 'Which version?')); await settled()
+    expect(store.forRun(runId).map((question) => [question.reportAt, question.state]).sort()).toEqual([[10, 'cancelled'], [20, 'asked']])
+    expect(events.list(runId).find((event) => event.kind === 'question-cancelled')).toMatchObject({ detail: { reason: 'report-replaced' } })
+    loop.cancel(runId, 'report-changed', 'execution')
+    expect(store.forReport(runId, 'analysis', 20)?.state).toBe('asked')
+    loop.cancel(runId, 'report-changed', 'analysis')
+    expect(loop.awaiting()).toEqual([])
+  })
+
   it('cancels what a run waits on once the user takes over', async () => {
     loop.state(subject()); await settled()
     loop.cancel(runId, 'user-took-over')

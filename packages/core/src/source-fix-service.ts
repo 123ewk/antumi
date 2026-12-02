@@ -376,7 +376,12 @@ export class SourceFixService {
       return
     }
     const report = this.deps.taskReport(task)
-    if (report?.outcome !== 'needs_input' || !report.question || report.updatedAt !== record.reportAt) { settle({ message: unaskedMessage('没有找到要问的问题') }); return }
+    if (report?.outcome !== 'needs_input' || !report.question || report.updatedAt !== record.reportAt) {
+      // Rewritten while it waited: the question it asked is no longer the agent's.
+      questions.cancel(id, 'report-changed', 'execution')
+      settle({ message: unaskedMessage('没有找到要问的问题') })
+      return
+    }
     const state = questions.state({ runId: id, stage: 'execution', target: { kind: 'task', id: task.id }, source: task.source, report: { ...report, question: report.question } })
     const question = questions.view(id, 'execution')
     if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {

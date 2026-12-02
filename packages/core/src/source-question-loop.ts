@@ -55,6 +55,8 @@ const CYCLE = 1
 // long after each failed one the next is made.
 const ASK_TRIES = 3
 const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000]
+// How often questions past their deadline are looked for, whether a run asks after them or not.
+const SWEEP_MS = 5 * 60_000
 // A post with no answer goes again only once syncs begun this long after it did not show it, twice.
 const REPOST_AFTER_MS = 2 * 60_000
 const REPOST_MISSES = 2
@@ -87,7 +89,30 @@ export class SourceQuestionLoop {
   private readonly asking = new Set<string>()
   // Kept in memory: a restart only tries a little sooner.
   private readonly failures = new Map<string, { tries: number; at: number }>()
+  private timer: ReturnType<typeof setInterval> | undefined
   constructor(private readonly store: SourceQuestionStore, private readonly deps: Deps, private readonly now: () => number = Date.now) {}
+
+  // Looks at overdue questions on its own, so one no run asks after any more (its report rewritten,
+  // its record gone) still ends, and its issue is no longer read every two minutes.
+  start(): void {
+    if (this.timer) return
+    this.timer = setInterval(() => {
+      try { this.sweep() }
+      catch (error) { console.error('[antumi-core] settling overdue questions failed:', error) }
+    }, SWEEP_MS)
+    this.timer.unref()
+  }
+  stop(): void { clearInterval(this.timer); this.timer = undefined }
+
+  // Every open question past its deadline: given up on as not asked, expired, or its reply undelivered.
+  sweep(): void {
+    let settled = false
+    for (const question of this.store.open()) {
+      if (this.now() < question.deadline || this.asking.has(question.id)) continue
+      settled = this.stateOf(question).kind !== 'wake' || settled
+    }
+    if (settled) this.deps.changed()
+  }
 
   // Whether the source asks on the issue at all; off, a run that needs input waits for the user as before.
   wanted(provider: string, instance: string): boolean {
@@ -231,10 +256,12 @@ export class SourceQuestionLoop {
     return held.length > 0
   }
 
-  // The user took the run over, or it ended: its open questions, and a reply held for going on, are
-  // no longer waited on. A reply that comes still syncs, and goes to the agent only as the user sends it.
-  cancel(runId: string, reason: string): void {
+  // The user took the run over, or it ended, or (in a stage) the report that asked is gone: its open
+  // questions, and a reply held for going on, are no longer waited on. A reply that comes still
+  // syncs, and goes to the agent only as the user sends it.
+  cancel(runId: string, reason: string, stage?: QuestionStage): void {
     for (const question of this.store.forRun(runId)) {
+      if (stage && question.stage !== stage) continue
       if (question.state !== QUESTION_STATE.asked && question.state !== QUESTION_STATE.held) continue
       this.save({ ...question, state: QUESTION_STATE.cancelled, reason })
       this.event(question, SOURCE_RUN_EVENT.questionCancelled, { reason })
@@ -242,6 +269,13 @@ export class SourceQuestionLoop {
   }
 
   private open(subject: QuestionSubject): SourceQuestion {
+    // A newer report asks in place of the one before: one question a run and stage waits on.
+    for (const question of this.store.forRun(subject.runId)) {
+      if (question.stage === subject.stage && question.state === QUESTION_STATE.asked) {
+        this.save({ ...question, state: QUESTION_STATE.cancelled, reason: 'report-replaced' })
+        this.event(question, SOURCE_RUN_EVENT.questionCancelled, { reason: 'report-replaced' })
+      }
+    }
     const at = this.now()
     const question: SourceQuestion = {
       id: randomUUID(), runId: subject.runId, stage: subject.stage, target: subject.target, source: subject.source, cycle: CYCLE,

@@ -1081,6 +1081,19 @@ describe('automatic source investigations', () => {
       error.mockRestore()
     })
 
+    it('asks the rewritten report\'s question in place of the first, and drops its question where the report asks nothing', async () => {
+      const id = await running()
+      await asks(id)
+      saved.set(id, { text: 'Need the version too.', updatedAt: clock + 5, outcome: 'needs_input', question: 'Which version?' })
+      await settle()
+      expect(posted).toEqual(['Which browser shows it?', 'Which version?'])
+      expect(questionStore.forRun(id).map((question) => [question.text, question.state]).sort()).toEqual([['Which browser shows it?', 'cancelled'], ['Which version?', 'asked']])
+      saved.set(id, { text: 'Found it.', updatedAt: clock + 6, outcome: 'answered' })
+      await settle()
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: 'question-not-asked' })
+      expect(questionStore.open()).toEqual([])
+    })
+
     it('ends as it always did where the source does not ask', async () => {
       askOptions = NO_WRITEBACK_OPTIONS
       const id = await running()

@@ -770,6 +770,15 @@ describe('asking on the issue', () => {
     expect(store.get(id)).toMatchObject({ state: 'working', question: { state: 'answered' } })
   })
 
+  it('drops its question where the agent rewrote its report while it waited', async () => {
+    await asks()
+    report = { text: 'Found it myself.', updatedAt: 20, outcome: 'needs_input', question: 'Something else?' }
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 需要你补充信息：没有找到要问的问题', question: { state: 'cancelled' } })
+    expect(events.list(id).at(-1)).toMatchObject({ kind: 'question-cancelled', detail: { stage: 'execution', reason: 'report-changed' } })
+    expect(questionStore.open()).toEqual([])
+  })
+
   it('waits on the user as before where the source does not ask', async () => {
     askOptions = NO_WRITEBACK_OPTIONS
     await asks()

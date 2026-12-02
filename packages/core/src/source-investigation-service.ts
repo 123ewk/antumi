@@ -614,7 +614,12 @@ export class SourceInvestigationService {
       ended('question-cancelled', '事项自动化已关闭、来源已变更或会话已归档，不再等事项上的回复')
       return
     }
-    if (report?.outcome !== 'needs_input' || !report.question) { ended('question-not-asked', unaskedMessage('没有找到要问的问题')); return }
+    if (report?.outcome !== 'needs_input' || !report.question) {
+      // Rewritten while it waited: the question it asked is no longer the agent's.
+      questions.cancel(id, 'report-changed', 'analysis')
+      ended('question-not-asked', unaskedMessage('没有找到要问的问题'))
+      return
+    }
     const state = questions.state({ runId: id, stage: 'analysis', target: { kind: 'conversation', id }, source: conversation.source, report: { ...report, question: report.question } })
     const question = questions.view(id, 'analysis')
     if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {

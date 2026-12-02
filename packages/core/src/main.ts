@@ -1013,6 +1013,7 @@ const sourceQuestions = new SourceQuestionLoop(new SourceQuestionStore(paths.dat
   changed: () => { sourceInvestigations?.changed(); void sourceFixes?.tick() }
 })
 sourceUpdates.setQuestions(sourceQuestions)
+sourceQuestions.start()
 sourceInvestigations = new SourceInvestigationService(new SourceInvestigationStore(paths.database), {
   checks: sourceRunChecks,
   events: sourceRunEvents,
@@ -1350,6 +1351,7 @@ async function shutdown(): Promise<void> {
   await squads.close()
   discussions.close()
   sourceUpdates?.stop()
+  sourceQuestions.stop()
   pullRequests.current?.stop()
   sourceInvestigations?.suspend()
   sources.stop()
