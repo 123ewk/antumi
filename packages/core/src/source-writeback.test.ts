@@ -664,6 +664,11 @@ describe('source writeback', () => {
       }, () => now++)
       await expect(unread.ask(target, { writeId, text: 'Which browser?', posting: () => {} })).rejects.toThrow('offline')
       expect(store.write(writeId)).toBeUndefined()
+      // Not connected for now: a rejection to try again on, never a throw.
+      connected = false
+      let asking: Promise<unknown> | undefined
+      expect(() => { asking = ask() }).not.toThrow()
+      await expect(asking).rejects.toThrow('来源不支持回写，或还没有连接')
     })
 
     it('takes a question found among the comments as sent, and posts one that was not under the same id', async () => {

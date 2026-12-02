@@ -142,9 +142,9 @@ export class SourceWriteback {
   // Asks on the issue for an automatic run, in the issue's queue like any write: read afresh, held
   // to whose the issue is, made fit for the tracker. Every way it ends is a record under the
   // request's write id: sent or uncertain when it went or may have, skipped or failed when not.
-  // A question asked before (a restart) answers with its record. Throws only where the issue could
-  // not be read for a reason another try may mend.
-  ask(target: SourceUpdateTarget, request: QuestionRequest): Promise<SourceWrite> {
+  // A question asked before (a restart) answers with its record. Rejects only where the issue could
+  // not be read, or the source is not connected, for a reason another try may mend.
+  async ask(target: SourceUpdateTarget, request: QuestionRequest): Promise<SourceWrite> {
     const { owner, writer } = this.require(target)
     return this.queued(owner.source, async () => {
       const existing = this.store.write(request.writeId)

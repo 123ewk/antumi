@@ -43,7 +43,8 @@ describe('questions on the issue', () => {
     reason: state === 'skipped' ? '演练模式，没有在事项上提问' : state === 'failed' ? '没有写权限' : null, createdAt: clock, updatedAt: clock, purpose: 'question',
     ...(state === 'skipped' ? { planned: true } : {})
   })
-  const make = () => new SourceQuestionLoop(store, {
+  const make = () => new SourceQuestionLoop(store, deps(), () => clock)
+  const deps = (): ConstructorParameters<typeof SourceQuestionLoop>[1] => ({
     options: () => options,
     // Queued behind the issue's other writes, as SourceWriteback does.
     ask: async (_target, request) => {
@@ -75,7 +76,7 @@ describe('questions on the issue', () => {
     },
     events,
     changed: () => { changes++ }
-  }, () => clock)
+  })
   const subject = (updatedAt = 10, question = 'Which browser shows it?'): QuestionSubject =>
     ({ runId, stage: 'analysis', target: { kind: 'conversation', id: runId }, source, report: { text: 'Need the browser.', updatedAt, outcome: 'needs_input', question } })
   // Lets a post started by a look finish.
@@ -143,7 +144,7 @@ describe('questions on the issue', () => {
 
   it('gives up on a question it could not post, and on one the tracker refused or a dry run held', async () => {
     outcome = new Error('offline')
-    for (let i = 0; i < 3; i++) { loop.state(subject()); await settled() }
+    for (let i = 0; i < 3; i++) { loop.state(subject()); await settled(); clock += 5 * 60_000 }
     expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没能在事项上提问：offline' })
     outcome = 'failed'
     loop.state(subject(20)); await settled()
@@ -155,6 +156,43 @@ describe('questions on the issue', () => {
     expect(events.list(runId)[2]).toMatchObject({ detail: { planned: '@PM Which browser shows it?' } })
     // None of them counts against the cycle.
     expect(store.posted(runId, 1)).toBe(0)
+  })
+
+  it('tries again after one, then five minutes, and gives up on the third try', async () => {
+    outcome = new Error('offline')
+    loop.state(subject()); await settled()
+    expect(asked).toHaveLength(1)
+    clock += 59_999
+    expect(loop.state(subject())).toEqual({ kind: 'asking' }); await settled()
+    expect(asked).toHaveLength(1)
+    clock += 1
+    loop.state(subject()); await settled()
+    expect(asked).toHaveLength(2)
+    clock += 4 * 60_000
+    loop.state(subject()); await settled()
+    expect(asked).toHaveLength(2)
+    clock += 60_000
+    loop.state(subject()); await settled()
+    expect(asked).toHaveLength(3)
+    expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没能在事项上提问：offline' })
+  })
+
+  it('takes a source that throws before it answers (not connected) as a failed try, and settles', async () => {
+    loop = new SourceQuestionLoop(store, { ...deps(), ask: () => { asked.push({ writeId: '', text: '', posting: () => {} }); throw new Rejection('source-writeback-unavailable', '来源不支持回写，或还没有连接') } }, () => clock)
+    expect(loop.state(subject())).toEqual({ kind: 'asking' }); await settled()
+    expect(changes).toBe(1)
+    for (const wait of [60_000, 5 * 60_000]) { clock += wait; loop.state(subject()); await settled() }
+    expect(asked).toHaveLength(3)
+    expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没能在事项上提问：来源不支持回写，或还没有连接' })
+  })
+
+  it('gives a question that never got out up at its deadline', async () => {
+    outcome = 'pending'
+    loop.state(subject()); await settled()
+    expect(loop.state(subject())).toEqual({ kind: 'asking' }); await settled()
+    clock += REPLY_WINDOW_MS
+    expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '一直没能在事项上提问' })
+    expect(loop.awaiting()).toEqual([])
   })
 
   it('waits on a post whose result is unknown as asked', async () => {
