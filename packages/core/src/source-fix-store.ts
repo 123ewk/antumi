@@ -9,10 +9,12 @@ import { HandoffFacts } from './source-rework'
 
 // A step core owes the task's agent after the handover, made durable before it is tried, so a
 // restart neither loses nor repeats it: the rework's go-ahead, or a pull request's feedback.
+// tries: failed tries so far; retryAt: when the next is due after one failed.
 const Reopen = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('rework'), ref: z.string(), requestId: z.string().uuid(), from: z.string(), to: z.string(), tries: z.number().int().nonnegative() }),
+  // at: when the issue was seen sent back; the comments are synced past it before the go-ahead goes.
+  z.object({ kind: z.literal('rework'), ref: z.string(), requestId: z.string().uuid(), from: z.string(), to: z.string(), at: z.number().optional(), tries: z.number().int().nonnegative(), retryAt: z.number().optional() }),
   // more: how many failed checks or reviews there were past the ids named.
-  z.object({ kind: z.literal('pull'), ref: z.string(), repoPath: z.string(), number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), more: z.number().int().nonnegative().optional(), tries: z.number().int().nonnegative() })
+  z.object({ kind: z.literal('pull'), ref: z.string(), repoPath: z.string(), number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), more: z.number().int().nonnegative().optional(), tries: z.number().int().nonnegative(), retryAt: z.number().optional() })
 ])
 export type Reopen = z.infer<typeof Reopen>
 // What of pull requests went back to the agent (PullHandbacks), kept so the same failure goes once.

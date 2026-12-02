@@ -77,8 +77,10 @@ const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, sta
   ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}) })
 // How long a handed-over task goes between reads of its issue.
 export const OBSERVE_INTERVAL_MS = 15 * 60_000
-// Tries at sending what core owes the agent after the handover, a pass apart, before the user gets it.
-const REOPEN_TRIES = 3
+// How long after each failed try at sending what core owes the agent after the handover the next is
+// made; one more failing hands it to the user. An agent at capacity or starting is waited out uncounted.
+const REOPEN_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000]
+const REOPEN_WAITS = new Set(['agent-capacity', 'run-in-progress', 'chat-starting', 'chat-busy'])
 const NO_HANDBACKS: PullHandbacks = { counts: {}, checks: [], reviews: [] }
 export const REWORKING = '事项被打回，正在返工'
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
@@ -598,7 +600,7 @@ export class SourceFixService {
       startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: REWORKING,
       returned: { from: verdict.from, to: verdict.to, at },
       notice: { kind: 'returned', at, message: `事项被打回（「${statusName(verdict.from)}」→「${statusName(verdict.to)}」），开始第 ${cycle} 轮返工` },
-      reopen: { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, tries: 0 } })
+      reopen: { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, at, tries: 0 } })
     this.event(record.id, SOURCE_RUN_EVENT.reworkStarted, { stage: 'execution', cycle }, at)
     void this.tick()
   }
@@ -633,22 +635,33 @@ export class SourceFixService {
     this.update(record, { ...patch, settled, message, notice: { kind: notice, at: settled.at, message } })
     this.event(record.id, SOURCE_RUN_EVENT.observationEnded, { stage: 'execution', cause: settled.cause, message }, settled.at)
   }
-  // Sends what core owes the agent; a try that fails is made again next pass, a few times at most.
+  // Sends what core owes the agent; a try that fails is made again a while later, a few times at most.
   private async reopen(record: FixRecord, task: Task): Promise<void> {
     const step = record.reopen
     if (!step || !this.deps.reopen) return
+    if (step.retryAt !== undefined && this.now() < step.retryAt) return
+    const what = step.kind === 'rework' ? '返工' : `PR #${step.number} 的反馈`
+    const waiting = `等待执行 Agent 空出位置，再把${what}交给它`
     let failure: string | null = null
-    try {
-      if (!(await this.deps.reopen(task, step))) failure = '消息还没有送出'
-    } catch (error) { failure = error instanceof Error ? error.message : String(error) }
+    let wait = !!this.deps.conversation(task)?.starting
+    if (!wait) {
+      try {
+        if (!(await this.deps.reopen(task, step))) failure = '消息还没有送出'
+      } catch (error) {
+        wait = error instanceof Rejection && REOPEN_WAITS.has(error.reason)
+        failure = error instanceof Error ? error.message : String(error)
+      }
+    }
     const current = this.live(record.id)
     if (JSON.stringify(current.reopen) !== JSON.stringify(step)) return
-    // What the round is about stays on show; a failed try's note does not.
-    if (failure === null) { this.update(current, { reopen: undefined, ...(step.tries ? { message: null } : {}) }); return }
+    if (wait) { if (current.message !== waiting) this.update(current, { message: waiting }); return }
+    // What the round is about goes back on show in place of a try's note.
+    const round = step.kind === 'rework' ? REWORKING : current.notice?.message ?? null
+    if (failure === null) { this.update(current, { reopen: undefined, ...(current.message !== round ? { message: round } : {}) }); return }
     const tries = step.tries + 1
-    const what = step.kind === 'rework' ? '返工' : `PR #${step.number} 的反馈`
-    if (tries >= REOPEN_TRIES) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把${what}交给 Agent：${failure}` }); return }
-    this.update(current, { reopen: { ...step, tries }, message: `${what}还没能交给 Agent，稍后再试：${failure}` })
+    const delay = REOPEN_BACKOFF_MS[tries - 1]
+    if (delay === undefined) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把${what}交给 Agent：${failure}` }); return }
+    this.update(current, { reopen: { ...step, tries, retryAt: this.now() + delay }, message: `${what}还没能交给 Agent，稍后再试：${failure}` })
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
   // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.

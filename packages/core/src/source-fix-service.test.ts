@@ -105,6 +105,7 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   resume: async (task) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(task.id); session = 'session'; turn = 'idle' },
   writebackSettled: () => writesSettled,
   statusWrite: () => statusWrite,
+  now: () => clock,
   writebackOptions: () => ({ dryRun, sharedCounts }),
   reopen: async (task, step) => {
     reopened.push(step)
@@ -1034,27 +1035,40 @@ describe('after the handover', () => {
   it('keeps its round over a restart and sends the go-ahead under the same ref, until it goes', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     await handedToQa()
-    reopening = new Error('agent-capacity')
+    reopening = new Error('comments would not sync')
     await issue('Reopened', 'doing')
-    expect(store.get(id)).toMatchObject({ state: 'working', cycle: 2, reopen: { tries: 1 }, message: '返工还没能交给 Agent，稍后再试：agent-capacity' })
+    expect(store.get(id)).toMatchObject({ state: 'working', cycle: 2, reopen: { tries: 1, retryAt: clock + 60_000 }, message: '返工还没能交给 Agent，稍后再试：comments would not sync' })
     const { requestId } = reopened[0]!.kind === 'rework' ? reopened[0]! : { requestId: '' }
     service = make()
     reopening = true
     await service.tick()
+    expect(reopened).toHaveLength(1)
+    clock += 60_000
+    await service.tick()
     expect(reopened.map((step) => step.ref)).toEqual([`source-rework:${id}:2`, `source-rework:${id}:2`])
     expect(reopened[1]).toMatchObject({ requestId, tries: 1 })
+    expect(store.get(id)).toMatchObject({ message: '事项被打回，正在返工' })
     expect(store.get(id)?.reopen).toBeUndefined()
     await service.tick()
     expect(reopened).toHaveLength(2)
     error.mockRestore()
   })
 
-  it('hands the user a rework it could not send in three tries', async () => {
+  it('waits out an agent at capacity without counting it, then backs off 1, 5 and 15 minutes before handing the user a rework it could not send', async () => {
     await handedToQa()
-    reopening = false
+    reopening = new Rejection('agent-capacity')
     await issue('Reopened', 'doing')
-    await service.tick(); await service.tick()
-    expect(reopened).toHaveLength(3)
+    for (let pass = 0; pass < 5; pass++) await service.tick()
+    expect(reopened).toHaveLength(6)
+    expect(store.get(id)).toMatchObject({ state: 'working', reopen: { tries: 0 }, message: '等待执行 Agent 空出位置，再把返工交给它' })
+    reopening = false
+    const tries = async (count: number) => { await service.tick(); expect(reopened).toHaveLength(6 + count) }
+    await tries(1)
+    expect(store.get(id)?.reopen).toMatchObject({ tries: 1 })
+    clock += 59_000; await tries(1)
+    clock += 1_000; await tries(2)
+    clock += 5 * 60_000; await tries(3)
+    clock += 15 * 60_000; await tries(4)
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '没能把返工交给 Agent：消息还没有送出' })
   })
 

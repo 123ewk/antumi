@@ -3,7 +3,7 @@ import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { SourceFixService } from './source-fix-service'
 import { deliverSourceFix } from './source-fix-delivery'
-import { reworkAlone, reworkIntro } from './source-rework'
+import { sourceFixReopener } from './source-fix-reopen'
 import { SourceFixStore } from './source-fix-store'
 import { SourceRunChecks, sendSourceRunMessage, sourceRunSent } from './source-run-reconcile'
 import { stopTurn } from './turn-stop'
@@ -1160,29 +1160,14 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     const { dryRun, sharedCounts } = sources.writebackFor(run.provider, run.instance, {}).options
     return { dryRun, sharedCounts }
   },
-  reopen: async (task, step) => {
-    const conversationId = task.conversationId
-    if (!conversationId) throw new Error('任务还没有会话')
-    if (sourceRunDelivered(conversationId, step.ref)) return true
-    // Going on from review, or starting an agent that exited: core's own, not the user taking over.
-    if (task.status === 'review' || conversations.get(conversationId).sessionId === null) await service.resumeChat(task.id)
-    if (step.kind === 'pull') {
-      const prs = pullRequests.current
-      if (!prs) throw new Error('PR 服务尚未连接')
-      await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref, ...(step.more ? { more: step.more } : {}) })
-      return sourceRunDelivered(conversationId, step.ref)
-    }
-    if (!sourceUpdates) throw new Rejection('source-comments-unavailable')
-    // What was said since the handover, its images only told of: anyone may have written there.
-    try {
-      const delivery = await sourceUpdates.send({ kind: 'task', id: task.id }, step.requestId, Number.MAX_SAFE_INTEGER, { intro: reworkIntro(step.from, step.to), images: () => false })
-      return sourceRunSent(delivery.state)
-    } catch (error) {
-      if (!(error instanceof Rejection && error.reason === 'source-no-new-comments')) throw error
-    }
-    await sendSourceRunMessage(conversations, conversationId, reworkAlone(step.from, step.to), step.ref)
-    return sourceRunDelivered(conversationId, step.ref)
-  },
+  reopen: sourceFixReopener({
+    session: (conversationId) => conversations.get(conversationId).sessionId,
+    delivered: sourceRunDelivered,
+    resume: async (taskId) => { await service.resumeChat(taskId) },
+    say: (conversationId, text, ref) => sendSourceRunMessage(conversations, conversationId, text, ref),
+    prs: () => pullRequests.current,
+    updates: () => sourceUpdates ?? null
+  }),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,
