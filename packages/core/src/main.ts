@@ -415,6 +415,15 @@ sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   },
   snapshot: (target, snapshot) => { if (target.kind === 'task') service.setSnapshot(target.id, snapshot, true) },
   receipt: (delivery) => conversations.sourceDeliveryReceipt(delivery.conversationId, delivery.ref, delivery.state),
+  release: async (delivery) => {
+    try { await conversations.sendQueued(delivery.conversationId, delivery.ref) }
+    catch (error) {
+      // Gone from the queue meanwhile: sent again under the same ref on the next try.
+      if (error instanceof Rejection && error.reason === 'chat-nothing-queued') return { state: 'cancelled', error: error.message }
+      throw error
+    }
+    return conversations.sourceDeliveryReceipt(delivery.conversationId, delivery.ref, 'submitted') ?? { state: 'uncertain' }
+  },
   send: async (owner, delivery) => {
     const id = delivery.conversationId
     let text = delivery.text
@@ -995,10 +1004,11 @@ const sourceQuestions = new SourceQuestionLoop(new SourceQuestionStore(paths.dat
   repost: (writeId) => writeback.repostQuestion(writeId),
   comments: (target) => sourceUpdates?.comments(target) ?? [],
   own: (source) => writeback.ownComments(source),
-  send: async (target, requestId, through, intro) => {
+  send: (target, requestId, through, intro) => {
     if (!sourceUpdates) throw new Rejection('source-comments-unavailable')
-    return (await sourceUpdates.send(target, requestId, through, intro)).state
+    return sourceUpdates.send(target, requestId, through, intro)
   },
+  delivered: (target, commentId) => sourceUpdates?.delivered(target, commentId) ?? false,
   events: sourceRunEvents,
   changed: () => { sourceInvestigations?.changed(); void sourceFixes?.tick() }
 })

@@ -255,6 +255,8 @@ export const MESSAGES = {
   "SourceQuestion.unattributed": {"zh": "有新回复，但看不出是谁写的，请在「来源更新」里查看并手动交给 Agent", "en": "A reply came that cannot be attributed. Check source updates and send it on yourself."},
   "SourceQuestion.notice": {"zh": "事项上的提问没有回复", "en": "No reply to the question on the issue"},
   "SourceQuestion.expired": {"zh": "72 小时没有能接着做的回复，需要你处理", "en": "No reply to carry on with in 72 hours; needs you"},
+  "SourceQuestion.undeliveredNotice": {"zh": "事项上的回复没能送达 Agent", "en": "A reply on the issue did not reach the Agent"},
+  "SourceQuestion.undelivered": {"zh": "有回复但没能送达，请在「来源更新」里发送", "en": "A reply came but could not be delivered; send it from source updates"},
   "AutoInvestigation.failed": {"zh": "分析失败", "en": "Analysis failed"},
   "AutoInvestigation.skipped": {"zh": "已跳过", "en": "Skipped"},
   "AutoInvestigation.cancelled": {"zh": "已取消", "en": "Cancelled"},

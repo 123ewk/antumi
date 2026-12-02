@@ -5,7 +5,7 @@ import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
-import { EXPIRED_MESSAGE, blockedMessage, unaskedMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { EXPIRED_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 
 export type Delivery = { urls: string[]; local: string[] }
@@ -379,11 +379,12 @@ export class SourceFixService {
     if (report?.outcome !== 'needs_input' || !report.question || report.updatedAt !== record.reportAt) { settle({ message: unaskedMessage('没有找到要问的问题') }); return }
     const state = questions.state({ runId: id, stage: 'execution', target: { kind: 'task', id: task.id }, source: task.source, report: { ...report, question: report.question } })
     const question = questions.view(id, 'execution')
-    if (state.kind === 'asking' || state.kind === 'waiting') {
-      const message = state.kind === 'waiting' ? waitingMessage(state.question) : '正在事项上提问'
+    if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
+      const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : '正在事项上提问'
       if (record.message !== message || JSON.stringify(record.question) !== JSON.stringify(question)) this.update(record, { message, question })
     } else if (state.kind === 'unasked') settle({ message: unaskedMessage(state.reason) })
     else if (state.kind === 'expired') settle({ message: EXPIRED_MESSAGE })
+    else if (state.kind === 'undelivered') settle({ message: undeliveredMessage(state.question) })
     else if (state.kind === 'cancelled') settle({ message: '事项上的提问已取消' })
     else if (state.kind === 'answered') settle({ state: 'working', message: null })
     else await this.wake(record, run, task, state.question, questions)
@@ -391,10 +392,12 @@ export class SourceFixService {
   // Someone answered: the issue is checked against where the task started, its agent is started
   // again if it exited while it waited, and the reply goes to it. Not the user taking over.
   private async wake(record: FixRecord, run: InvestigationRun, task: Task, question: SourceQuestion, questions: QuestionDesk): Promise<void> {
-    const facts = record.startFacts ? await this.deps.checks?.facts(run, `execution:${record.id}`) ?? null : null
+    const facts = record.startFacts && this.deps.checks ? await this.deps.checks.facts(run, `execution:${record.id}`) : null
     if (this.closed) return
     let current = this.store.get(record.id)
     if (current?.state !== 'waiting-user' || !current.awaitsReply) return
+    // What comes from outside goes to an agent nobody watches only once the issue is known unchanged.
+    if (record.startFacts && this.deps.checks && !facts) { questions.missed(question, '读不到事项，没能核对它有没有变化'); return }
     const verdict = current.startFacts && facts ? reconcile(current.startFacts, facts) : null
     if (verdict?.stop && facts) {
       questions.cancel(record.id, 'issue-changed')
@@ -403,11 +406,10 @@ export class SourceFixService {
     }
     const chat = this.deps.conversation(task)
     if (!chat || chat.sessionId === null) {
-      if (!this.deps.resume) return
+      if (!this.deps.resume) { questions.missed(question, '任务的 Agent 已退出'); return }
       try { await this.deps.resume(task) }
       catch (error) {
-        const latest = this.store.get(record.id)
-        if (latest) this.update(latest, { message: `有人回复了，但任务的 Agent 没能重新启动，稍后再试：${error instanceof Error ? error.message : String(error)}` })
+        questions.missed(question, `任务的 Agent 没能重新启动：${error instanceof Error ? error.message : String(error)}`)
         return
       }
     }

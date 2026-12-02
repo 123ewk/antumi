@@ -36,4 +36,7 @@ describe('a run whose question on the issue went unanswered', () => {
     expect(runNotice({ ...run, fix: { taskId, state: 'waiting-user', urls: [], message: null, question } })).toMatchObject({ notice: { target: { kind: 'task', id: taskId } } })
     expect(runNotice({ ...run, fix: { taskId, state: 'working', urls: [], message: null, question } })).toBeNull()
   })
+  it('tells of a reply that came but could not be delivered', () => {
+    expect(runNotice({ ...run, status: 'completed', reason: 'reply-undelivered', question: { ...question, state: 'undelivered' } })).toMatchObject({ notice: { title: '事项上的回复没能送达 Agent', body: 'acme/app#7 Broken redirect · 有回复但没能送达，请在「来源更新」里发送' } })
+  })
 })

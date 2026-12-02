@@ -11,10 +11,12 @@ export function sourceRunStopText(stop: SourceRunStop, message: string | null): 
   return message || t('SourceRunStop.other')
 }
 
-// A question on the issue nobody answered in time, which hands the run to the user.
+// A question on the issue nobody answered in time, or whose reply could not reach the agent, which
+// hands the run to the user.
+const HANDED = new Set(['expired', 'undelivered'])
 export function expiredQuestion(run: AutoInvestigationRun): SourceRunQuestion | null {
-  if (run.fix?.state === 'waiting-user' && run.fix.question?.state === 'expired') return run.fix.question
-  return run.status === 'completed' && run.question?.state === 'expired' ? run.question : null
+  if (run.fix?.state === 'waiting-user' && HANDED.has(run.fix.question?.state ?? '')) return run.fix.question ?? null
+  return run.status === 'completed' && HANDED.has(run.question?.state ?? '') ? run.question ?? null : null
 }
 
 // What to tell of a run that came to need the user on its own: a stop, or a question left unanswered.
@@ -23,7 +25,9 @@ export function runNotice(run: AutoInvestigationRun): { key: string; notice: Not
   if (stopped) return stopped
   const question = expiredQuestion(run)
   if (!question) return null
-  return { key: `${run.id}:question:${question.askedAt}`, notice: { title: t('SourceQuestion.notice'), body: `${run.key} ${run.title} · ${t('SourceQuestion.expired')}`, target: noticeTarget(run) } }
+  const undelivered = question.state === 'undelivered'
+  return { key: `${run.id}:question:${question.askedAt}`, notice: { title: t(undelivered ? 'SourceQuestion.undeliveredNotice' : 'SourceQuestion.notice'),
+    body: `${run.key} ${run.title} · ${t(undelivered ? 'SourceQuestion.undelivered' : 'SourceQuestion.expired')}`, target: noticeTarget(run) } }
 }
 
 const noticeTarget = (run: AutoInvestigationRun): Notice['target'] => run.fix?.taskId ? { kind: 'task' as const, id: run.fix.taskId }

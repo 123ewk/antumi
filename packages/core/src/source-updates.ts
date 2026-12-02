@@ -10,6 +10,8 @@ type Hooks = {
   owners(): SourceUpdateOwner[]
   snapshot(target: SourceUpdateTarget, snapshot: SourceSnapshot): void
   send(owner: SourceUpdateOwner, delivery: SourceDelivery): Promise<SourceDeliveryReceipt>
+  // Lets a batch held in the conversation's queue (its turn cut short) go, rather than writing it twice.
+  release?(delivery: SourceDelivery): Promise<SourceDeliveryReceipt>
   receipt(delivery: SourceDelivery): SourceDeliveryReceipt | null
   changed(summaries: SourceUpdateSummary[]): void
 }
@@ -342,6 +344,11 @@ export class SourceUpdates {
     await Promise.all(Array.from({ length: 4 }, worker))
   }
   sending(target: SourceUpdateTarget): boolean { return this.sends.has(key(target)) }
+  // Whether a batch that went to the target's agent, or is on its way, holds the comment.
+  delivered(target: SourceUpdateTarget, commentId: string): boolean {
+    this.reconcile()
+    return this.store.deliveries().some((delivery) => key(delivery.target) === key(target) && ['submitted', 'uncertain', 'queued'].includes(delivery.state) && delivery.commentIds.includes(commentId))
+  }
 
   pendingComments(target: SourceUpdateTarget, ref: string): StoredComment[] {
     const { comments, deliveries } = this.records(this.owner(target))
@@ -397,6 +404,17 @@ export class SourceUpdates {
     void operation.finally(() => { if (this.sends.get(scope) === operation) this.sends.delete(scope) }).catch(() => {})
     return operation
   }
+  private async release(delivery: SourceDelivery, release: NonNullable<Hooks['release']>): Promise<SourceDelivery> {
+    try {
+      const receipt = await release(delivery)
+      delivery = { ...delivery, state: receipt.state, error: receipt.error ?? null }
+    } catch (error) {
+      delivery = { ...delivery, error: error instanceof Error ? error.message : String(error) }
+    }
+    this.store.saveDelivery(delivery)
+    this.emit()
+    return delivery
+  }
   private async sendNow(target: SourceUpdateTarget, requestId: string, through: number, intro?: string): Promise<SourceDelivery> {
     this.reconcile()
     const owner = this.owner(target)
@@ -405,7 +423,9 @@ export class SourceUpdates {
     let delivery = this.store.deliveries().find((delivery) => delivery.requestId === requestId)
     if (delivery && key(delivery.target) !== key(target)) throw new Rejection('invalid-params')
     if (delivery && (delivery.generation ?? '') !== (owner.generation ?? '')) throw new Rejection('source-update-previous-attempt', '请使用当前任务的新评论批次')
-    if (delivery && !['prepared', 'failed'].includes(delivery.state)) return delivery
+    if (delivery?.state === 'held' && this.hooks.release) return this.release(delivery, this.hooks.release)
+    // Dropped from the queue, it goes again under the same ref.
+    if (delivery && !['prepared', 'failed', 'cancelled'].includes(delivery.state)) return delivery
     if (delivery) {
       const retryId = delivery.id
       const otherReservations = this.store.deliveries().filter((batch) => batch.id !== retryId && key(batch.target) === key(target) && !['failed', 'cancelled'].includes(batch.state)).flatMap((batch) => batch.commentIds)

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, type SourceDelivery, type SourceIssue, type SourceOutcome, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type WritebackOptions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
@@ -55,6 +55,7 @@ describe('automatic source investigations', () => {
   let writes: Map<string, SourceWrite>
   let issueComments: StoredComment[]
   let delivered: string[]
+  let sending: SourceDelivery['state'] | Error
   const createTask = vi.fn(async (proposal: SourceTaskProposal, _run: InvestigationRun) => tasks.create(proposal.title))
   const snapshot = () => snapshots.get('demo/default')!
   function makeService() {
@@ -100,11 +101,13 @@ describe('automatic source investigations', () => {
         write: (id) => writes.get(id), found: () => {}, repost: async () => null,
         comments: () => issueComments,
         own: () => new Set([...writes.values()].flatMap((write) => (write.result ? [write.result] : []))),
-        send: async (target, requestId) => {
+        send: async (target, requestId, through) => {
           delivered.push(requestId)
-          idle.delete(target.id); edit(target.id, { chat: { turn: 'running' } })
-          return 'submitted'
+          if (sending instanceof Error) throw sending
+          if (sending === 'submitted') { idle.delete(target.id); edit(target.id, { chat: { turn: 'running' } }) }
+          return { state: sending, error: null, commentIds: issueComments.filter((comment) => comment.sequence <= through).map((comment) => comment.id) }
         },
+        delivered: () => false,
         events: runEvents(),
         changed: () => service.changed()
       }, () => clock),
@@ -144,7 +147,7 @@ describe('automatic source investigations', () => {
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
     onSnapshot = null
-    saved = new Map(); askOptions = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }; posted = []; postState = 'sent'; writes = new Map(); issueComments = []; delivered = []
+    saved = new Map(); askOptions = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }; posted = []; postState = 'sent'; writes = new Map(); issueComments = []; delivered = []; sending = 'submitted'
     questionStore = new SourceQuestionStore(path.join(dir, 'core.db'))
     issueFacts = null; stoppedTurns = []; sends = []; onStop = null; resumed = []; resumeFails = false; continuedWith = []
     events = new SourceRunEvents(path.join(dir, 'core.db'))
@@ -1046,6 +1049,36 @@ describe('automatic source investigations', () => {
       await settle()
       expect(store.run(id)).toMatchObject({ status: 'completed', reason: null })
       expect(posted).toHaveLength(1)
+    })
+
+    it('tries a reply it cannot hand over again with time between, then gives the analysis to the user', async () => {
+      const id = await running()
+      await asks(id)
+      sending = 'cancelled'
+      issueComments.push(reply('c-1'))
+      await settle()
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'tracker-reply', message: '事项上有回复，还没能送达 Agent，稍后再试：消息从会话的队列里撤下了' })
+      for (const wait of [60_000, 5 * 60_000, 15 * 60_000]) { clock += wait; await settle() }
+      expect(delivered).toHaveLength(4)
+      expect(store.run(id)).toMatchObject({ status: 'completed', reason: 'reply-undelivered', message: '事项上有回复但没能送达 Agent，请在「来源更新」里发送（消息从会话的队列里撤下了）', question: { state: 'undelivered' } })
+      expect(events.list(id).at(-1)).toMatchObject({ kind: 'question-undelivered' })
+    })
+
+    it('hands nothing to the agent while the issue cannot be read before it wakes', async () => {
+      const id = await running()
+      await asks(id)
+      issueFacts = new Error('rate limited')
+      issueComments.push(reply('c-1'))
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      await settle()
+      expect(delivered).toEqual([])
+      expect(store.run(id)?.message).toContain('读不到事项')
+      issueFacts = mine()
+      clock += 60_000
+      await settle()
+      expect(delivered).toHaveLength(1)
+      expect(store.run(id)?.status).toBe('running')
+      error.mockRestore()
     })
 
     it('ends as it always did where the source does not ask', async () => {

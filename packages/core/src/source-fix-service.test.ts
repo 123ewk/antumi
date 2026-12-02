@@ -4,10 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
+import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
 import { SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore } from './source-fix-store'
+import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceRunEvents } from './source-run-events'
@@ -621,6 +622,8 @@ describe('asking on the issue', () => {
   let writes: Map<string, SourceWrite>
   let issueComments: StoredComment[]
   let delivered: string[]
+  // How a try at sending the reply comes back.
+  let sending: SourceDelivery['state'] | Error
   let now: number
   const loop = () => new SourceQuestionLoop(questionStore, {
     options: () => askOptions,
@@ -638,7 +641,13 @@ describe('asking on the issue', () => {
     write: (writeId) => writes.get(writeId), found: () => {}, repost: async () => null,
     comments: () => issueComments,
     own: () => new Set([...writes.values()].flatMap((write) => (write.result ? [write.result] : []))),
-    send: async (_target, requestId) => { delivered.push(requestId); turn = 'running'; return 'submitted' },
+    send: async (_target, requestId, through) => {
+      delivered.push(requestId)
+      if (sending instanceof Error) throw sending
+      if (sending === 'submitted') turn = 'running'
+      return { state: sending, error: null, commentIds: issueComments.filter((comment) => comment.sequence <= through).map((comment) => comment.id) }
+    },
+    delivered: () => false,
     events,
     changed: () => {}
   }, () => now)
@@ -656,7 +665,7 @@ describe('asking on the issue', () => {
   beforeEach(async () => {
     questionStore = new SourceQuestionStore(path.join(dir, 'core.db'))
     askOptions = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }
-    posted = []; writes = new Map(); issueComments = []; delivered = []; now = 1_000_000
+    posted = []; writes = new Map(); issueComments = []; delivered = []; sending = 'submitted'; now = 1_000_000
     await service.close()
     store = new SourceFixStore(path.join(dir, 'core.db'))
     service = asking()
@@ -715,6 +724,50 @@ describe('asking on the issue', () => {
     allowed = false
     await settle()
     expect(store.get(id)).toMatchObject({ state: 'handed-over', question: { state: 'cancelled' } })
+  })
+
+  it('tries a reply it cannot hand over again after 1, 5 and 15 minutes, then gives the task to the user', async () => {
+    await asks()
+    sending = new Rejection('source-update-send-blocked', '请先通过原有入口继续任务')
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(delivered).toHaveLength(1)
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true, message: '事项上有回复，还没能送达 Agent，稍后再试：请先通过原有入口继续任务' })
+    await settle()
+    expect(delivered).toHaveLength(1)
+    for (const wait of [60_000, 5 * 60_000, 15 * 60_000]) { now += wait; await settle() }
+    expect(delivered).toHaveLength(4)
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '事项上有回复但没能送达 Agent，请在「来源更新」里发送（请先通过原有入口继续任务）', question: { state: 'undelivered' } })
+    expect(store.get(id)?.awaitsReply).toBeUndefined()
+    now += 60 * 60_000
+    await settle()
+    expect(delivered).toHaveLength(4)
+  })
+
+  it('hands nothing to the agent while the issue cannot be read before it wakes, and tries again later', async () => {
+    await asks()
+    unreadable = true
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(delivered).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true, message: '事项上有回复，还没能送达 Agent，稍后再试：读不到事项，没能核对它有没有变化' })
+    unreadable = false
+    now += 60_000
+    await settle()
+    expect(delivered).toHaveLength(1)
+    expect(store.get(id)?.state).toBe('working')
+  })
+
+  it('takes a reply held in the queue as not delivered', async () => {
+    await asks()
+    sending = 'held'
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true, question: { state: 'asked' } })
+    sending = 'submitted'
+    now += 60_000
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'working', question: { state: 'answered' } })
   })
 
   it('waits on the user as before where the source does not ask', async () => {

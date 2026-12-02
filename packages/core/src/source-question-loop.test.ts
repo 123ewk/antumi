@@ -35,6 +35,9 @@ describe('questions on the issue', () => {
   let sends: Array<[SourceUpdateTarget, string, number, string]>
   let delivery: SourceDelivery['state'] | Error
   let reposts: string[]
+  // Comments another batch holds, so a send leaves them out, and those such a batch took to the agent.
+  let batched: Set<string>
+  let went: Set<string>
   let repostState: SourceWrite['state']
 
   const write = (request: QuestionRequest, state: SourceWrite['state']): SourceWrite => ({
@@ -72,8 +75,9 @@ describe('questions on the issue', () => {
     send: async (target, requestId, through, intro) => {
       sends.push([target, requestId, through, intro])
       if (delivery instanceof Error) throw delivery
-      return delivery
+      return { state: delivery, error: null, commentIds: comments.filter((comment) => comment.sequence <= through && !batched.has(comment.id)).map((comment) => comment.id) }
     },
+    delivered: (_target, commentId) => went.has(commentId),
     events,
     changed: () => { changes++ }
   })
@@ -89,7 +93,7 @@ describe('questions on the issue', () => {
     events = new SourceRunEvents(path.join(dir, 'core.db'))
     clock = 1_000_000; options = { ...NO_WRITEBACK_OPTIONS, askOnIssue: true }
     writes = new Map(); asked = []; outcome = 'sent'; changes = 0
-    comments = []; own = new Set(['c-q']); sends = []; delivery = 'submitted'; reposts = []; repostState = 'sent'
+    comments = []; own = new Set(['c-q']); sends = []; delivery = 'submitted'; reposts = []; repostState = 'sent'; batched = new Set(); went = new Set()
     loop = make()
   })
   afterEach(() => { events.close(); store.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -269,13 +273,73 @@ describe('questions on the issue', () => {
       expect(new Set(sends.map(([, requestId]) => requestId)).size).toBe(1)
     })
 
-    it('takes comments another batch already sent as delivered', async () => {
+    it('takes a reply another batch already took to the agent as delivered, and only that', async () => {
       await posted()
       comments.push(comment('c-1'))
       const state = loop.state(subject())
       if (state.kind !== 'wake') throw new Error('expected a wake')
-      delivery = new Rejection('source-no-new-comments')
+      delivery = new Rejection('source-no-new-comments', '没有尚未发送的新评论')
+      expect(await loop.deliver(state.question)).toBe(false)
+      expect(store.get(state.question.id)).toMatchObject({ state: 'asked', deliveries: 1, failure: '没有尚未发送的新评论' })
+      batched.add('c-1'); went.add('c-1')
       expect(await loop.deliver(state.question)).toBe(true)
+    })
+
+    it('answers only once the batch that went holds the reply', async () => {
+      await posted()
+      comments.push(comment('c-1'))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      // Another batch, the user's, holds the reply but has not gone.
+      batched.add('c-1')
+      expect(await loop.deliver(state.question)).toBe(false)
+      expect(store.get(state.question.id)).toMatchObject({ state: 'asked', failure: '回复不在送出的评论里' })
+    })
+
+    it.each<[SourceDelivery['state'], string]>([
+      ['held', '消息还扣在会话的队列里'], ['cancelled', '消息从会话的队列里撤下了'], ['failed', '发送失败'], ['prepared', '还没有发出']
+    ])('tries a reply that came back %s again after 1, 5 and 15 minutes, then hands it to the user', async (state, failure) => {
+      await posted()
+      comments.push(comment('c-1'))
+      delivery = state
+      let woken = loop.state(subject())
+      for (const wait of [60_000, 5 * 60_000, 15 * 60_000]) {
+        if (woken.kind !== 'wake') throw new Error('expected a wake')
+        expect(woken.due).toBe(true)
+        expect(await loop.deliver(woken.question)).toBe(false)
+        clock += wait - 1
+        expect(loop.state(subject())).toMatchObject({ kind: 'wake', due: false, question: { failure } })
+        clock += 1
+        woken = loop.state(subject())
+      }
+      if (woken.kind !== 'wake') throw new Error('expected a wake')
+      expect(await loop.deliver(woken.question)).toBe(false)
+      expect(loop.state(subject())).toMatchObject({ kind: 'undelivered', question: { state: 'undelivered', reason: failure } })
+      expect(loop.view(runId, 'analysis')).toMatchObject({ state: 'undelivered' })
+      expect(sends).toHaveLength(4)
+      expect(events.list(runId).at(-1)).toMatchObject({ kind: 'question-undelivered', detail: { reason: failure, commentId: 'c-1' } })
+      expect(loop.awaiting()).toEqual([])
+    })
+
+    it('counts a try the run could not make (the issue unread, the agent not back) as one that failed', async () => {
+      await posted()
+      comments.push(comment('c-1'))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      loop.missed(state.question, '读不到事项')
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake', due: false, question: { deliveries: 1, failure: '读不到事项' } })
+      expect(sends).toEqual([])
+    })
+
+    it('hands a woken run to the user at its deadline, with time left for a reply found just before it', async () => {
+      await posted()
+      clock += REPLY_WINDOW_MS - 1000
+      comments.push(comment('c-1', { createdAt: clock - 10 }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake', due: true })
+      clock += 29 * 60_000
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake' })
+      clock += 60_000
+      expect(loop.state(subject())).toMatchObject({ kind: 'undelivered', question: { reason: '到截止时间也没能送达' } })
     })
 
     it('does not wake on a passer-by, a bot or Antumi itself, and tells of a reply it cannot place', async () => {

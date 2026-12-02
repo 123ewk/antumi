@@ -9,7 +9,7 @@ import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
-import { EXPIRED_MESSAGE, blockedMessage, unaskedMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { EXPIRED_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 
 export type InvestigationSnapshot = {
@@ -617,11 +617,12 @@ export class SourceInvestigationService {
     if (report?.outcome !== 'needs_input' || !report.question) { ended('question-not-asked', unaskedMessage('没有找到要问的问题')); return }
     const state = questions.state({ runId: id, stage: 'analysis', target: { kind: 'conversation', id }, source: conversation.source, report: { ...report, question: report.question } })
     const question = questions.view(id, 'analysis')
-    if (state.kind === 'asking' || state.kind === 'waiting') {
-      const message = state.kind === 'waiting' ? waitingMessage(state.question) : '正在事项上提问'
+    if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
+      const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : '正在事项上提问'
       if (run.message !== message || JSON.stringify(run.question) !== JSON.stringify(question)) this.update(run, { message, question })
     } else if (state.kind === 'unasked') ended('question-not-asked', unaskedMessage(state.reason))
     else if (state.kind === 'expired') ended('reply-expired', EXPIRED_MESSAGE)
+    else if (state.kind === 'undelivered') ended('reply-undelivered', undeliveredMessage(state.question))
     else if (state.kind === 'cancelled') ended('question-cancelled', '事项上的提问已取消')
     else if (state.kind === 'answered') this.update(run, { status: 'running', reason: null, message: null, question })
     else await this.wake(run, state.question, questions)
@@ -629,10 +630,12 @@ export class SourceInvestigationService {
   // Someone answered: the issue is checked against where the run started, the agent is started
   // again if it exited while it waited, and the reply goes to it. Not the user taking over.
   private async wake(run: InvestigationRun, question: SourceQuestion, questions: QuestionDesk): Promise<void> {
-    const facts = run.startFacts ? await this.deps.checks?.facts(run, `analysis:${run.id}`) ?? null : null
+    const facts = run.startFacts && this.deps.checks ? await this.deps.checks.facts(run, `analysis:${run.id}`) : null
     if (this.stopped) return
     let current = this.store.run(run.id)
     if (current?.status !== 'waiting-user' || current.reason !== SOURCE_RUN_AWAITING_REPLY) return
+    // What comes from outside goes to an agent nobody watches only once the issue is known unchanged.
+    if (run.startFacts && this.deps.checks && !facts) { questions.missed(question, '读不到事项，没能核对它有没有变化'); return }
     const verdict = current.startFacts && facts ? reconcile(current.startFacts, facts) : null
     if (verdict?.stop && facts) {
       questions.cancel(run.id, SOURCE_RUN_STOPPED)
@@ -643,11 +646,10 @@ export class SourceInvestigationService {
       return
     }
     if (this.deps.getConversation(run.id)?.sessionId == null) {
-      if (!this.deps.resume) return
+      if (!this.deps.resume) { questions.missed(question, 'Agent 已退出'); return }
       try { await this.deps.resume(run.id) }
       catch (error) {
-        const latest = this.store.run(run.id)
-        if (latest) this.update(latest, { message: `有人回复了，但 Agent 没能重新启动，稍后再试：${error instanceof Error ? error.message : String(error)}` })
+        questions.missed(question, `Agent 没能重新启动：${error instanceof Error ? error.message : String(error)}`)
         return
       }
     }

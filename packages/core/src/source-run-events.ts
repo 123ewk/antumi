@@ -9,11 +9,12 @@ export const SOURCE_RUN_EVENT = {
   reconcileStopped: 'reconcile-stopped',
   userContinued: 'user-continued',
   // A question on the issue: posted, not posted and why, answered (by whom), unanswered in time,
-  // or dropped as the user took over.
+  // replied to but not delivered in its tries, or dropped as the user took over.
   questionAsked: 'question-asked',
   questionNotAsked: 'question-not-asked',
   questionAnswered: 'question-answered',
   questionExpired: 'question-expired',
+  questionUndelivered: 'question-undelivered',
   questionCancelled: 'question-cancelled'
 } as const
 
