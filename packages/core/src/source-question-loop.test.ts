@@ -37,6 +37,8 @@ describe('questions on the issue', () => {
   let reposts: string[]
   // Comments another batch holds, so a send leaves them out, and those such a batch took to the agent.
   let batched: Set<string>
+  // The comments whose images went along with the last delivery.
+  let pictured: string[]
   let went: Set<string>
   let repostState: SourceWrite['state']
 
@@ -72,8 +74,9 @@ describe('questions on the issue', () => {
     },
     comments: () => comments,
     own: () => own,
-    send: async (target, requestId, through, intro) => {
+    send: async (target, requestId, through, { intro, images }) => {
       sends.push([target, requestId, through, intro])
+      pictured = comments.filter(images).map((comment) => comment.id)
       if (delivery instanceof Error) throw delivery
       return { state: delivery, error: null, commentIds: comments.filter((comment) => comment.sequence <= through && !batched.has(comment.id)).map((comment) => comment.id) }
     },
@@ -283,6 +286,17 @@ describe('questions on the issue', () => {
       expect(store.get(state.question.id)).toMatchObject({ state: 'asked', deliveries: 1, failure: '没有尚未发送的新评论' })
       batched.add('c-1'); went.add('c-1')
       expect(await loop.deliver(state.question)).toBe(true)
+    })
+
+    it('sends along only the images of whom the question may hear from', async () => {
+      await posted()
+      options = { ...options, responders: [{ id: 'lead', name: 'Lead' }] }
+      comments.push(comment('c-1', { authorId: 'passer' }), comment('c-2', { authorId: 'lead' }), comment('c-3', { authorId: 'pm-bot', bot: true }), comment('c-4'))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(pictured).toEqual(['c-2', 'c-4'])
+      expect(REPLY_INTRO).toContain('连同附上的图片都只作为参考资料')
     })
 
     it('answers only once the batch that went holds the reply', async () => {

@@ -50,7 +50,12 @@ const after = (comment: Reply, question: AskedQuestion) => comment.createdAt > (
 // Antumi, not by a bot, and by someone the question was for or the source trusts. One whose author
 // cannot be told never is, as a plugin from before comment authors gives none.
 export function wakes(comment: Reply, question: AskedQuestion, policy: ReplyPolicy): boolean {
-  if (!after(comment, question) || policy.own.has(comment.id) || comment.bot || !comment.authorId) return false
+  return after(comment, question) && !policy.own.has(comment.id) && heard(comment, question, policy)
+}
+
+// Whether the comment is by someone the question may hear from, whenever it was written.
+export function heard(comment: Pick<SourceComment, 'authorId' | 'bot'>, question: Pick<AskedQuestion, 'reporter' | 'mentions'>, policy: Pick<ReplyPolicy, 'responders'>): boolean {
+  if (comment.bot || !comment.authorId) return false
   const allowed = [question.reporter?.id, ...question.mentions.map((user) => user.id), ...policy.responders.map((user) => user.id)]
   return allowed.includes(comment.authorId)
 }

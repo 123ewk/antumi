@@ -22,6 +22,7 @@ const POLL_MS = 15 * 60_000
 export const QUESTION_POLL_MS = 2 * 60_000
 // What waits on an issue's replies (SourceQuestionLoop): which targets to read sooner, and word of
 // each sync, with when it started, so a question's post can be looked for among what it brought.
+export type SendOptions = { intro?: string; images?: (comment: StoredComment) => boolean }
 export type SourceUpdateQuestions = { awaiting(): readonly SourceUpdateTarget[]; synced(targets: readonly SourceUpdateTarget[], startedAt: number): void }
 
 export class SourceUpdates {
@@ -379,9 +380,12 @@ export class SourceUpdates {
 
   // The images the comments name, fetched only now that they go to an agent; one that does not
   // come is told in the note rather than holding the comments back.
-  private async commentImages(owner: SourceUpdateOwner, comments: readonly StoredComment[]): Promise<{ imageIds: string[]; note: string }> {
-    const refs = comments.flatMap((comment) => comment.images ?? [])
-    if (!refs.length) return { imageIds: [], note: '' }
+  // images: whose comments' images go along; the others' are only told of.
+  private async commentImages(owner: SourceUpdateOwner, comments: readonly StoredComment[], images: (comment: StoredComment) => boolean): Promise<{ imageIds: string[]; note: string }> {
+    const refs = comments.filter(images).flatMap((comment) => comment.images ?? [])
+    const left = comments.filter((comment) => !images(comment)).reduce((count, comment) => count + (comment.images?.length ?? 0), 0)
+    const unsent = left ? `另有 ${left} 张图片来自其他人的评论，没有附上，需要时打开评论链接查看。` : ''
+    if (!refs.length) return { imageIds: [], note: unsent ? `\n\n${unsent}` : '' }
     const connection = this.sources.updateConnection(owner.source)
     const imageIds: string[] = []
     let lost = Math.max(0, refs.length - MAX_TASK_IMAGES)
@@ -390,16 +394,16 @@ export class SourceUpdates {
       if (!image) lost++
       else if (!imageIds.includes(image.id)) imageIds.push(image.id)
     }
-    const parts = [imageIds.length ? `评论里的 ${imageIds.length} 张图片附在这条消息里。` : '', lost ? `还有 ${lost} 张图片没能下载，需要时打开评论链接查看。` : ''].filter(Boolean)
+    const parts = [imageIds.length ? `评论里的 ${imageIds.length} 张图片附在这条消息里。` : '', lost ? `还有 ${lost} 张图片没能下载，需要时打开评论链接查看。` : '', unsent].filter(Boolean)
     return { imageIds, note: `\n\n${parts.join('')}` }
   }
 
   // intro: what the agent is told the comments are, in place of the plain go-on, as a reply to a
-  // question core asked for it.
-  send(target: SourceUpdateTarget, requestId: string, through: number, intro?: string): Promise<SourceDelivery> {
+  // question core asked for it. images: whose comments' images go along (all, as the user sends).
+  send(target: SourceUpdateTarget, requestId: string, through: number, options: SendOptions = {}): Promise<SourceDelivery> {
     const scope = key(target)
     const previous = this.sends.get(scope) ?? Promise.resolve(null)
-    const operation = previous.catch(() => null).then(() => this.sendNow(target, requestId, through, intro))
+    const operation = previous.catch(() => null).then(() => this.sendNow(target, requestId, through, options))
     this.sends.set(scope, operation)
     void operation.finally(() => { if (this.sends.get(scope) === operation) this.sends.delete(scope) }).catch(() => {})
     return operation
@@ -415,7 +419,7 @@ export class SourceUpdates {
     this.emit()
     return delivery
   }
-  private async sendNow(target: SourceUpdateTarget, requestId: string, through: number, intro?: string): Promise<SourceDelivery> {
+  private async sendNow(target: SourceUpdateTarget, requestId: string, through: number, { intro, images = () => true }: SendOptions): Promise<SourceDelivery> {
     this.reconcile()
     const owner = this.owner(target)
     if (owner.sendBlocker || !owner.conversationId) throw new Rejection('source-update-send-blocked', owner.sendBlocker ?? '任务还没有会话')
@@ -442,7 +446,7 @@ export class SourceUpdates {
         bytes += size
       }
       if (!selected.length) throw new Rejection('source-no-new-comments', '没有尚未发送的新评论')
-      const { imageIds, note } = await this.commentImages(owner, selected)
+      const { imageIds, note } = await this.commentImages(owner, selected, images)
       const markdown = selected.map((comment) => `### ${comment.author || '未知作者'} · ${new Date(comment.createdAt).toISOString()}\n${comment.url}\n\n${comment.markdown}${comment.truncated ? '\n（评论过长，完整内容见原文链接）' : ''}`).join('\n\n')
       const id = randomUUID()
       delivery = { id, requestId, target, generation: owner.generation ?? '', conversationId: owner.conversationId, ref: `source-comments:${id}`, commentIds: selected.map((comment) => comment.id),

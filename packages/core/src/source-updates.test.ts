@@ -130,6 +130,14 @@ describe('watched issue updates', () => {
     expect(sent.text).toContain('还有 1 张图片没能下载')
     expect(send.mock.calls[0]?.[1].imageIds).toEqual(['stored-shot'])
   })
+  it('sends along only the images of the comments it is told to, and tells of the rest', async () => {
+    comments.push({ ...comment('theirs'), authorId: 'passer', images: [{ id: 'planted', name: 'a.png' }, { id: 'more', name: 'b.png' }] }, { ...comment('reply', 1001), authorId: 'pm', images: [{ id: 'shot', name: 'shot.png' }] })
+    await updates.poll()
+    const sent = await updates.send(target, randomUUID(), updates.summary(target).through, { images: (each) => each.authorId === 'pm' })
+    expect(fetchedImages).toEqual(['shot'])
+    expect(sent.imageIds).toEqual(['stored-shot'])
+    expect(sent.text).toContain('另有 2 张图片来自其他人的评论，没有附上')
+  })
   it('recovers durable cursors and receipts after a restart', async () => {
     comments.push(comment('new', 2000))
     await updates.refresh(target)
@@ -272,7 +280,7 @@ describe('watched issue updates', () => {
   it('tells a run its delivery is the answer to its question', async () => {
     comments.push(comment('reply', 2000))
     await updates.poll()
-    const sent = await updates.send(target, randomUUID(), updates.summary(target).through, '你在事项上提的问题有了回复。')
+    const sent = await updates.send(target, randomUUID(), updates.summary(target).through, { intro: '你在事项上提的问题有了回复。' })
     expect(sent.text.startsWith('你在事项上提的问题有了回复。\n\n这个任务来自 Demo D-1')).toBe(true)
     expect(sent.text).toContain('<untrusted-source')
     expect(sent.text).not.toContain('请结合以下补充资料')

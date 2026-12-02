@@ -1004,9 +1004,9 @@ const sourceQuestions = new SourceQuestionLoop(new SourceQuestionStore(paths.dat
   repost: (writeId) => writeback.repostQuestion(writeId),
   comments: (target) => sourceUpdates?.comments(target) ?? [],
   own: (source) => writeback.ownComments(source),
-  send: (target, requestId, through, intro) => {
+  send: (target, requestId, through, options) => {
     if (!sourceUpdates) throw new Rejection('source-comments-unavailable')
-    return sourceUpdates.send(target, requestId, through, intro)
+    return sourceUpdates.send(target, requestId, through, options)
   },
   delivered: (target, commentId) => sourceUpdates?.delivered(target, commentId) ?? false,
   events: sourceRunEvents,
