@@ -368,6 +368,22 @@ export class SourceWriteback {
     if (off) return this.store.dropIntent(intent.id)
     const rule = rules[trigger]
     const mark: Mark = { guard: sourceOwnership(facts), lane }
+    // The summary goes before the status: a move to "resolved" often hands the issue to the reporter,
+    // and the ownership guard would then skip a comment this very delivery owes.
+    if ('comment' in rule && rule.comment && !intent.commentDone) {
+      if (mark.guard === 'other') this.save(this.record(owner, 'comment', trigger, '', null, { state: 'skipped', reason: notMine(facts), ...mark }))
+      // A comment made for this very change, before a restart: once is enough.
+      else if (!this.store.ruleWrites(owner.target).some((write) => write.kind === 'comment' && write.trigger === trigger && write.createdAt >= intent.createdAt && (write.state === 'sent' || write.state === 'uncertain'))
+        && !(trigger === 'done' && this.commented(owner.target))) {
+        try {
+          await this.ruleComment(owner, writer, trigger, rules.guidance, mark, options.dryRun)
+        } catch (error) {
+          return !refused(error) && this.again(intent) ? undefined : this.giveUp(owner, intent, reasonOf(error), 'comment')
+        }
+      }
+      intent = { ...intent, commentDone: true }
+      this.store.saveIntent(intent)
+    }
     let pending = false
     if (rule.status && !intent.statusDone && !(trigger === 'start' && this.started(owner.target))) {
       const blocked = statusBlock(mark.guard, facts, options)
@@ -383,21 +399,8 @@ export class SourceWriteback {
       }
     }
     intent = { ...intent, statusDone: !pending }
-    this.store.saveIntent(intent)
-    if ('comment' in rule && rule.comment && !intent.commentDone) {
-      if (mark.guard === 'other') this.save(this.record(owner, 'comment', trigger, '', null, { state: 'skipped', reason: notMine(facts), ...mark }))
-      // A comment made for this very change, before a restart: once is enough.
-      else if (!this.store.ruleWrites(owner.target).some((write) => write.kind === 'comment' && write.trigger === trigger && write.createdAt >= intent.createdAt && (write.state === 'sent' || write.state === 'uncertain'))
-        && !(trigger === 'done' && this.commented(owner.target))) {
-        try {
-          await this.ruleComment(owner, writer, trigger, rules.guidance, mark, options.dryRun)
-        } catch (error) {
-          return !refused(error) && this.again(intent) ? undefined : this.giveUp(owner, intent, reasonOf(error))
-        }
-      }
-    }
     if (!pending) return this.store.dropIntent(intent.id)
-    this.store.saveIntent({ ...intent, commentDone: true, attempts: intent.attempts + 1, nextAt: this.now() + (RETRY_MS[intent.attempts] ?? 0) })
+    this.store.saveIntent({ ...intent, attempts: intent.attempts + 1, nextAt: this.now() + (RETRY_MS[intent.attempts] ?? 0) })
   }
 
   // Puts an intent off that could not be worked out yet; false once it has had its tries.
@@ -407,8 +410,8 @@ export class SourceWriteback {
     return true
   }
 
-  private giveUp(owner: WritebackOwner, intent: StoredIntent, reason: string): void {
-    const write = this.record(owner, intent.statusDone ? 'comment' : 'status', intent.trigger, '', null, { state: 'failed', reason, attempts: intent.attempts })
+  private giveUp(owner: WritebackOwner, intent: StoredIntent, reason: string, kind: SourceWrite['kind'] = intent.statusDone ? 'comment' : 'status'): void {
+    const write = this.record(owner, kind, intent.trigger, '', null, { state: 'failed', reason, attempts: intent.attempts })
     this.save({ ...write, intentId: intent.id })
     // Keep enough to resolve the lane and both actions after reconnecting, without polling forever.
     this.store.suspendIntent(intent)
@@ -453,7 +456,7 @@ export class SourceWriteback {
   }
 
   private async guardedPost(owner: WritebackOwner, writer: Writer, text: string, trigger: Trigger, origin: SourceWrite['origin'], mark: Mark, dryRun: boolean): Promise<SourceWrite> {
-    // A transition can hand the issue to somebody else; condensation can take time too.
+    // Condensing can take time, and someone may have taken the issue meanwhile.
     const facts = await writer.transitions()
     const fresh = { ...mark, guard: sourceOwnership(facts) }
     if (fresh.guard === 'other') return this.save(this.record(owner, 'comment', trigger, '', null, { state: 'skipped', reason: notMine(facts), ...fresh }))

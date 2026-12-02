@@ -318,7 +318,8 @@ describe('source writeback', () => {
     await settled()
     expect(moves).toEqual([])
     expect(comments).toEqual([])
-    const [comment, status] = writeback.view(target).writes
+    // Newest first.
+    const [status, comment] = writeback.view(target).writes
     expect(status).toMatchObject({ kind: 'status', state: 'skipped', planned: true, detail: 'In Review' })
     expect(comment).toMatchObject({ kind: 'comment', state: 'skipped', planned: true, detail: 'Fixed the redirect.' })
     // What a dry run recorded stands in for nothing: the real run still writes.
@@ -466,23 +467,77 @@ describe('source writeback', () => {
     expect(comments).toEqual([])
   })
 
-  it('checks ownership again when a transition hands the issue to QA', async () => {
-    rules = handIn
-    transitions = { ...open, viewer: me, assignees: [me] }
-    writeback.saveReport(target, 'Fixed the redirect.')
+  // A tracker whose workflow hands the issue to the reporter once it is resolved.
+  const handsOverOnDone = () => {
     const original = writer.transition
     writer.transition = async (id) => {
       const result = await original(id)
       transitions = { ...transitions, assignees: [qa] }
       return result
     }
+    return () => { writer.transition = original }
+  }
+
+  it('posts the summary before the status, so a move that hands the issue over does not skip it', async () => {
+    rules = handIn
+    transitions = { ...open, viewer: me, assignees: [me] }
+    writeback.saveReport(target, 'Fixed the redirect.')
+    const restore = handsOverOnDone()
+    const order: string[] = []
+    const post = writer.comment
+    writer.comment = async (...args) => { order.push('comment'); return post(...args) }
     try {
       moved(task('running'), task('review'))
       await settled()
       expect(moves).toEqual(['31'])
-      expect(comments).toEqual([])
-      expect(writeback.view(target).writes[0]).toMatchObject({ kind: 'comment', state: 'skipped', guard: 'other' })
-    } finally { writer.transition = original }
+      expect(comments.map((comment) => comment.markdown)).toEqual(['Fixed the redirect.'])
+      const writes = writeback.view(target).writes
+      expect(writes.map((write) => [write.kind, write.state])).toEqual(expect.arrayContaining([['comment', 'sent'], ['status', 'sent']]))
+      const comment = writes.find((write) => write.kind === 'comment')!
+      const status = writes.find((write) => write.kind === 'status')!
+      expect(comment.createdAt).toBeLessThan(status.createdAt)
+      expect(comment.guard).toBe('sole')
+      expect(order).toEqual(['comment'])
+    } finally { restore(); writer.comment = post }
+  })
+
+  it('writes neither where the issue was someone else’s before the hand-in', async () => {
+    rules = handIn
+    transitions = { ...open, viewer: me, assignees: [qa] }
+    writeback.saveReport(target, 'Fixed the redirect.')
+    const restore = handsOverOnDone()
+    try {
+      moved(task('running'), task('review'))
+      await settled()
+    } finally { restore() }
+    expect(moves).toEqual([])
+    expect(comments).toEqual([])
+  })
+
+  it('does not comment again after a restart between the comment and the status, and still moves the status', async () => {
+    rules = handIn
+    transitions = { ...open, viewer: me, assignees: [me] }
+    writeback.saveReport(target, 'Fixed the redirect.')
+    const restore = handsOverOnDone()
+    const original = writer.transition
+    // Core stops as the status is being written: the comment is out, the intent is still there.
+    writer.transition = async () => { throw new Error('killed') }
+    try {
+      moved(task('running'), task('review'))
+      await settled()
+      expect(comments).toHaveLength(1)
+      expect(moves).toEqual([])
+      await writeback.drain()
+      expect(comments).toHaveLength(1)
+      // A restart loses the intent's progress: the sent comment still keeps a second one out.
+      const intent = store.dueIntents(Number.MAX_SAFE_INTEGER)[0]
+      if (intent) store.saveIntent({ ...intent, commentDone: false, nextAt: now })
+      writer.transition = original
+      now += 60_000
+      await make().drain()
+    } finally { restore() }
+    expect(comments).toHaveLength(1)
+    expect(moves).toEqual(['31'])
   })
 
   it('checks ownership after condensing the last reply', async () => {
@@ -528,7 +583,7 @@ describe('source writeback', () => {
     expect(comments.map((comment) => comment.markdown)).toEqual(['Fixed the redirect.'])
   })
 
-  it('keeps the successful status when the ownership refresh fails before a comment', async () => {
+  it('tries the whole hand-in again, comment first, when the ownership refresh fails before the comment', async () => {
     rules = handIn
     writeback.saveReport(target, 'Fixed the redirect.')
     const original = writer.transitions
@@ -540,13 +595,13 @@ describe('source writeback', () => {
     try {
       moved(task('running'), task('review'))
       await settled()
-      expect(moves).toEqual(['31'])
+      expect(moves).toEqual([])
       expect(comments).toEqual([])
-      expect(store.dueIntents(Number.MAX_SAFE_INTEGER)[0]).toMatchObject({ statusDone: true, commentDone: false })
+      expect(store.dueIntents(Number.MAX_SAFE_INTEGER)[0]).toMatchObject({ statusDone: false, commentDone: false })
       now += 60_000
       await writeback.drain()
-      expect(moves).toEqual(['31'])
       expect(comments).toHaveLength(1)
+      expect(moves).toEqual(['31'])
     } finally { writer.transitions = original }
   })
 
