@@ -231,7 +231,7 @@
 ## 插件协议
 
 - **SDK 0.7.0（地基，没有新方法）**：`transitions()` 的返回值加可选事实 `statusId`、`viewer`、`assignees`、`reporter`、`type`、`scope`，选项加 `toStatusId`；`SourceIssue` 加可选 `typeId`、`scope`；manifest 的来源加 `writebackTypes`。旧 core 丢弃不认识的字段，旧插件不返回就是 `unknown`。不加新方法有两个原因：SDK 运行时遇到不认识的方法会直接退出；每次调用是一个新进程，一步交接拆成几次调用太慢。
-- **SDK 0.8.0（问答回路）**：评论加可选 `authorId`、`bot`；来源声明 `commentMentions: 1` 后 `comment` 多收可选 `mentions: [{ id, name }]`，没声明的插件由 core 在正文前写纯文本「@名字」。
+- **SDK 0.8.0（问答回路）**：评论加可选 `authorId`、`bot`；来源声明 `commentMentions: 1` 后 `comment` 多收可选 `mentions: [{ id, name }]`，没声明的插件由 core 在正文前写纯文字称呼「致 名字：」，不写「@」。
 - **之后各期（manifest 声明了才调用）**：`catalog`、`assign` / `roles`、`link`、`history`；评论的回复关系。
 
 ## 各平台

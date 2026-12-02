@@ -25,7 +25,7 @@ import type { SourceService } from './source-service'
 import { itemKey, type SourceWritebackStore, type StoredIntent } from './source-writeback-store'
 import type { ReportAudience } from './source-report-prompt'
 import type { TaskWriteLink } from './task-store'
-import { askable } from './source-question'
+import { addressed, askable, withoutMentions } from './source-question'
 
 // Writing back to the issue a task or an investigation came from: by hand, or by the source's rules
 // as the task starts, goes for review and is accepted. See docs/SOURCE-WRITEBACK.md. A rule's write
@@ -162,9 +162,9 @@ export class SourceWriteback {
       const mark: Mark = { guard: sourceOwnership(facts), lane }
       const verdict = askable({ ownership: mark.guard, reporter: facts.reporter, viewer: facts.viewer, assignees: facts.assignees, responders: options.responders ?? [] })
       if (!verdict.ask) return this.save(question({ state: 'skipped', reason: verdict.reason, ...mark }))
-      const body = (this.hooks.sanitize?.(owner, request.text) ?? request.text).trim()
-      // A plugin that writes mentions itself gets them apart; otherwise they lead the text.
-      const markdown = writer.mentions || !verdict.mentions.length ? body : `${verdict.mentions.map((user) => `@${user.name || user.id}`).join(' ')} ${body}`
+      const body = withoutMentions((this.hooks.sanitize?.(owner, request.text) ?? request.text).trim())
+      // A plugin that writes mentions itself gets them apart; otherwise the text names whom it is for.
+      const markdown = writer.mentions ? body : addressed(verdict.mentions, body)
       if (options.dryRun) return this.save(question({ state: 'skipped', reason: '演练模式，没有在事项上提问', planned: true, ...mark }, markdown))
       request.posting({ mentions: verdict.mentions, reporter: facts.reporter ?? null, viewer: facts.viewer ?? null })
       return this.send(writer, this.save(question({ state: 'pending', ...mark, ...(writer.mentions && verdict.mentions.length ? { mentions: verdict.mentions } : {}) }, markdown)))

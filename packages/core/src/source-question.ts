@@ -25,6 +25,15 @@ export function askable({ ownership, reporter, viewer, assignees, responders }: 
   return { ask: true, mentions: reporter ? [reporter] : [] }
 }
 
+// Text core posts never mentions anyone by itself: an @ the agent wrote (an issue's words may steer
+// it there) is broken with a zero-width space, so only the mentions core hands the plugin notify.
+export const withoutMentions = (text: string) => text.replace(/(^|[^\p{L}\p{N}_])@(?=[\p{L}\p{N}_])/gu, '$1@\u200b')
+
+// Whom a question is for where the plugin cannot write mentions: by name, never after an @, which a
+// tracker that reads plain @ (GitHub, GitLab) may take for someone else's login.
+export const addressed = (mentions: readonly SourceUser[], text: string) =>
+  mentions.length ? `致 ${withoutMentions(mentions.map((user) => user.name || user.id).join('、'))}：${text}` : text
+
 export type AskedQuestion = {
   // When it was asked by this machine's clock, and by the tracker's once its comment came back.
   askedAt: number

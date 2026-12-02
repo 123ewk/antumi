@@ -579,9 +579,9 @@ describe('source writeback', () => {
       transitions = { ...open, viewer: me, assignees: [me], reporter: pm }
     })
 
-    it('mentions the reporter before the text where the plugin cannot, as a question of its own', async () => {
+    it('names the reporter before the text where the plugin cannot mention, as a question of its own', async () => {
       const write = await ask()
-      expect(comments).toEqual([{ markdown: '@PM Which browser shows it, ~/app?', writeId }])
+      expect(comments).toEqual([{ markdown: '致 PM：Which browser shows it, ~/app?', writeId }])
       expect(write).toMatchObject({ id: writeId, kind: 'comment', trigger: 'manual', origin: 'report', purpose: 'question', state: 'sent', result: 'c-1', guard: 'sole' })
       expect(plans).toEqual([{ mentions: [pm], reporter: pm, viewer: me }])
       expect(writeback.ownComments(source).has('c-1')).toBe(true)
@@ -601,6 +601,21 @@ describe('source writeback', () => {
       commentFailure = null
       await writeback.retry(other)
       expect(comments.at(-1)).toEqual({ markdown: 'Which version?', writeId: other, mentions: [pm] })
+    })
+
+    it('mentions nobody the agent wrote in, nor by a name a tracker could take for a login', async () => {
+      transitions = { ...transitions, reporter: { id: 'u-7', name: 'Tom Smith' } }
+      await ask('Is @alice right? cc @bob, mail a@example.test')
+      expect(comments[0]!.markdown).toBe('致 Tom Smith：Is @\u200balice right? cc @\u200bbob, mail a@example.test')
+      expect(comments[0]!.markdown).not.toMatch(/(^|\s)@[A-Za-z]/)
+      writer.mentions = true
+      transitions = { ...transitions, reporter: { id: 'u-8', name: '@carol' } }
+      await ask('@dave knows', '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c16')
+      expect(comments[1]).toEqual({ markdown: '@\u200bdave knows', writeId: '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c16', mentions: [{ id: 'u-8', name: '@carol' }] })
+      writer.mentions = false
+      transitions = { ...transitions, reporter: { id: 'u-9', name: '@erin' } }
+      await ask('Which?', '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c17')
+      expect(comments[2]!.markdown).toBe('致 @\u200berin：Which?')
     })
 
     it('asks with no one to mention where only trusted people may answer', async () => {
@@ -623,7 +638,7 @@ describe('source writeback', () => {
 
     it('records what it would have asked in a dry run', async () => {
       options = { ...NO_WRITEBACK_OPTIONS, dryRun: true }
-      expect(await ask('Which browser?')).toMatchObject({ state: 'skipped', planned: true, detail: '@PM Which browser?', reason: '演练模式，没有在事项上提问' })
+      expect(await ask('Which browser?')).toMatchObject({ state: 'skipped', planned: true, detail: '致 PM：Which browser?', reason: '演练模式，没有在事项上提问' })
       expect(comments).toEqual([])
       expect(plans).toEqual([])
     })
@@ -660,7 +675,7 @@ describe('source writeback', () => {
       await ask('Which version?', other)
       commentFailure = null
       expect(await writeback.repostQuestion(other)).toMatchObject({ id: other, state: 'sent', result: 'c-1' })
-      expect(comments).toEqual([{ markdown: '@PM Which version?', writeId: other }])
+      expect(comments).toEqual([{ markdown: '致 PM：Which version?', writeId: other }])
       // Only an uncertain one goes again.
       expect(await writeback.repostQuestion(other)).toMatchObject({ state: 'sent' })
       expect(comments).toHaveLength(1)
