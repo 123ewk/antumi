@@ -19,7 +19,15 @@ export const SOURCE_RUN_EVENT = {
   questionHeld: 'question-held',
   questionCancelled: 'question-cancelled',
   // After the handover: the issue as it was handed over, then what became of it.
-  handoffFacts: 'handoff-facts'
+  handoffFacts: 'handoff-facts',
+  // Sent back to the user (from and to which status), and the round of rework that starts; sent
+  // back to someone else, only told; moved within the same kind of status, only recorded.
+  issueReturned: 'issue-returned',
+  reworkStarted: 'rework-started',
+  returnedElsewhere: 'returned-elsewhere',
+  statusMoved: 'status-moved',
+  // No longer followed, and why.
+  observationEnded: 'observation-ended'
 } as const
 
 export type SourceRunEvent = { id: number; runId: string; at: number; kind: string; detail: Record<string, unknown> }

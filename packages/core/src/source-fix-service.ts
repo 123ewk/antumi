@@ -1,13 +1,14 @@
+import { randomUUID } from 'node:crypto'
 import { type Conversation, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
-import { SourceFixStore, type FixRecord } from './source-fix-store'
+import { SourceFixStore, type FixRecord, type Reopen } from './source-fix-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
-import { handoffFacts } from './source-rework'
+import { decide, handoffFacts, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -48,6 +49,11 @@ type Deps = {
   // After the handover: whether the writes its status change asked for are done with, so the issue
   // is read as they left it.
   writebackSettled?(task: Task): boolean
+  // The source's dry run and whether an issue shared with others counts as the user's.
+  writebackOptions?(run: InvestigationRun): { dryRun: boolean; sharedCounts: boolean }
+  // Sends the agent what core owes it after the handover, the task going on from review (or its
+  // agent starting again) first: not the user taking over. True once it went or is on its way.
+  reopen?(task: Task, step: Reopen): Promise<boolean>
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -55,9 +61,14 @@ const RECONCILED = new Set(['working', 'checking', 'opening-pr'])
 // Stopped for the issue's change: only the user going on (proceed) lifts it.
 const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!record.stop
 const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}), ...(record.question ? { question: record.question } : {}),
-  ...(record.cycle ? { cycle: record.cycle } : {}) })
+  ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
+  ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}) })
 // How long a handed-over task goes between reads of its issue.
 export const OBSERVE_INTERVAL_MS = 15 * 60_000
+// Tries at sending what core owes the agent after the handover, a pass apart, before the user gets it.
+const REOPEN_TRIES = 3
+const NO_HANDBACKS: PullHandbacks = { counts: {}, checks: [], reviews: [] }
+export const REWORKING = '事项被打回，正在返工'
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
 const PULL_REQUEST_TYPE = 'pull-request'
 // What a task starts from: the analysis's start where the issue has since left it (so the task stops
@@ -250,6 +261,7 @@ export class SourceFixService {
         if (this.deps.receipt(task) !== 'submitted') { this.update(record, { state: 'waiting-user', message: '首条指令未确认送达，请打开任务检查后继续' }); return }
         record = this.update(record, { state: 'working' })
       }
+      if (record.reopen) { await this.reopen(record, task); return }
       const chat = this.deps.conversation(task)
       if (!chat || chat.sessionId === null) { this.update(record, { state: 'waiting-user', message: '任务会话已退出，请打开任务继续' }); return }
       if (record.continueRef && this.deps.sent && !this.deps.sent(task, record.continueRef)) { await this.deps.repair(task, CONTINUE_INSTRUCTION, record.continueRef); return }
@@ -392,7 +404,7 @@ export class SourceFixService {
       settle({ message: unaskedMessage('没有找到要问的问题') })
       return
     }
-    const state = questions.state({ runId: id, stage: 'execution', target: { kind: 'task', id: task.id }, source: task.source, report: { ...report, question: report.question } })
+    const state = questions.state({ runId: id, stage: 'execution', target: { kind: 'task', id: task.id }, source: task.source, report: { ...report, question: report.question }, cycle: record.cycle ?? 1 })
     const question = questions.view(id, 'execution')
     if (state.kind === 'asking' || state.kind === 'waiting' || (state.kind === 'wake' && !state.due)) {
       const message = state.kind === 'waiting' ? waitingMessage(state.question) : state.kind === 'wake' ? retryingMessage(state.question) : '正在事项上提问'
@@ -457,7 +469,76 @@ export class SourceFixService {
       const cycle = current.cycle ?? 1
       this.update(current, { handoff, observed: handoff, cycle })
       this.event(id, SOURCE_RUN_EVENT.handoffFacts, { stage: 'execution', cycle, ...handoff }, handoff.at)
+      return
     }
+    if (record.settled) return
+    const options = this.deps.writebackOptions?.(run) ?? { dryRun: false, sharedCounts: false }
+    // A dry run writes nothing, and nothing is reworked or accepted for it either.
+    if (options.dryRun) return
+    const now = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
+    const current = this.store.get(id)
+    if (this.closed || current?.state !== 'ready' || current.settled || !current.handoff) return
+    const at = Date.now()
+    const observed = now ? handoffFacts(now, at) : undefined
+    const verdict = decide({ handoff: current.handoff, now, last: current.observed, pulls: [], cycle: current.cycle ?? 1, handbacks: NO_HANDBACKS, sharedCounts: options.sharedCounts })
+    await this.act(current, task, verdict, observed, at)
+  }
+  // What the round decided, done: core's own moves, none of them the user taking over.
+  private async act(record: FixRecord, task: Task, verdict: ReworkVerdict, observed: HandoffFacts | undefined, at: number): Promise<void> {
+    const seen = observed ? { observed } : {}
+    switch (verdict.kind) {
+      case 'none':
+        if (observed && JSON.stringify(observed) !== JSON.stringify(record.observed)) this.update(record, seen)
+        return
+      case 'moved':
+        this.event(record.id, SOURCE_RUN_EVENT.statusMoved, { stage: 'execution', from: verdict.from, to: verdict.to }, at)
+        this.update(record, seen)
+        return
+      case 'noted': {
+        const message = `事项被打回到「${statusName(verdict.to)}」，但现在归 ${verdict.assignee}，没有返工`
+        this.event(record.id, SOURCE_RUN_EVENT.returnedElsewhere, { stage: 'execution', from: verdict.from, to: verdict.to, assignee: verdict.assignee }, at)
+        this.update(record, { ...seen, message, notice: { kind: 'returned-elsewhere', at, message } })
+        return
+      }
+      case 'rework': return this.rework(record, verdict, observed, at)
+      case 'escalate': return this.settle(record, { cause: verdict.cause, at, attention: true }, verdict.message, seen)
+      default: return
+    }
+  }
+  // Sent back to the user's account: the task goes round again in its own chat, from the issue as
+  // it is now, and its agent is told why with what was said on the issue since the handover.
+  private rework(record: FixRecord, verdict: Extract<ReworkVerdict, { kind: 'rework' }>, observed: HandoffFacts | undefined, at: number): void {
+    const cycle = (record.cycle ?? 1) + 1
+    const startFacts = observed ? { statusCategory: observed.statusCategory, ownership: observed.ownership, assigneeIds: observed.assigneeIds, at } : undefined
+    this.event(record.id, SOURCE_RUN_EVENT.issueReturned, { stage: 'execution', from: verdict.from, to: verdict.to }, at)
+    // An old report is no delivery: the agent hands in a new one for this round.
+    this.update(record, { state: 'working', cycle, handoff: undefined, observed: undefined, reportAt: at, attempts: 0, revision: null,
+      startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message: REWORKING,
+      returned: { from: verdict.from, to: verdict.to, at },
+      notice: { kind: 'returned', at, message: `事项被打回（「${statusName(verdict.from)}」→「${statusName(verdict.to)}」），开始第 ${cycle} 轮返工` },
+      reopen: { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, tries: 0 } })
+    this.event(record.id, SOURCE_RUN_EVENT.reworkStarted, { stage: 'execution', cycle }, at)
+    void this.tick()
+  }
+  // No longer followed: the task stays where it is, and the user hears why when it is theirs.
+  private settle(record: FixRecord, settled: NonNullable<FixRecord['settled']>, message: string, patch: Partial<FixRecord> = {}): void {
+    this.update(record, { ...patch, settled, message, notice: { kind: 'settled', at: settled.at, message } })
+    this.event(record.id, SOURCE_RUN_EVENT.observationEnded, { stage: 'execution', cause: settled.cause, message }, settled.at)
+  }
+  // Sends what core owes the agent; a try that fails is made again next pass, a few times at most.
+  private async reopen(record: FixRecord, task: Task): Promise<void> {
+    const step = record.reopen
+    if (!step || !this.deps.reopen) return
+    let failure: string | null = null
+    try {
+      if (!(await this.deps.reopen(task, step))) failure = '消息还没有送出'
+    } catch (error) { failure = error instanceof Error ? error.message : String(error) }
+    const current = this.live(record.id)
+    if (JSON.stringify(current.reopen) !== JSON.stringify(step)) return
+    if (failure === null) { this.update(current, { reopen: undefined, message: null }); return }
+    const tries = step.tries + 1
+    if (tries >= REOPEN_TRIES) { this.update(current, { state: 'waiting-user', reopen: undefined, message: `没能把返工交给 Agent：${failure}` }); return }
+    this.update(current, { reopen: { ...step, tries }, message: `返工还没能交给 Agent，稍后再试：${failure}` })
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
   // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.

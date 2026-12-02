@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
 import { SourceFixService, type FixContext } from './source-fix-service'
-import { SourceFixStore } from './source-fix-store'
+import { SourceFixStore, type Reopen } from './source-fix-store'
 import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
@@ -56,6 +56,11 @@ let resumed: string[]
 let resumeFails: boolean
 // Whether the handover's writes are done with.
 let writesSettled: boolean
+let dryRun: boolean
+let sharedCounts: boolean
+// What core sent the agent after the handover, and how the next try goes.
+let reopened: Reopen[]
+let reopening: boolean | Error
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -88,7 +93,15 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   stopTurn: async (task) => { stoppedTurns.push(task.id); if (onStop) await onStop(); else turn = 'idle' },
   sent: (_task, ref) => sent.includes(ref),
   resume: async (task) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(task.id); session = 'session'; turn = 'idle' },
-  writebackSettled: () => writesSettled
+  writebackSettled: () => writesSettled,
+  writebackOptions: () => ({ dryRun, sharedCounts }),
+  reopen: async (task, step) => {
+    reopened.push(step)
+    if (reopening instanceof Error) throw reopening
+    if (tasks.get(task.id)?.status === 'review') tasks.update(task.id, { status: 'running' })
+    if (reopening) { sent.push(step.ref); turn = 'running' }
+    return reopening
+  }
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -107,7 +120,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; writesSettled = true; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
+  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -873,9 +886,10 @@ describe('asking on the issue', () => {
 
 describe('after the handover', () => {
   // The task delivered and in review, its handover read where it should be.
-  async function handed() {
+  async function handed(handover?: () => void) {
     await open(); turn = 'idle'; await service.tick()
     expect(store.get(id)?.state).toBe('ready')
+    handover?.()
     await service.tick()
   }
 
@@ -893,6 +907,134 @@ describe('after the handover', () => {
     await service.tick()
     expect(store.get(id)).toMatchObject({ cycle: 1, handoff: { status: 'Resolved' } })
     expect(events.list(id).filter((event) => event.kind === 'handoff-facts')).toHaveLength(1)
+  })
+
+  const me = { id: 'me', name: 'Me' }
+  const qa = { id: 'qa', name: 'QA' }
+  const later = 15 * 60_000
+  // Handed over as resolved and given to QA, as a test rule does.
+  async function handedToQa() {
+    await handed(() => { facts = { ...facts!, status: 'Resolved', statusCategory: 'done', assignees: [qa] } })
+    expect(store.get(id)?.handoff).toMatchObject({ status: 'Resolved', ownership: 'other' })
+  }
+  // The issue as the next round reads it.
+  async function issue(status: string, statusCategory: SourceTransitions['statusCategory'], assignees = [me]) {
+    facts = { ...facts!, status, statusCategory, assignees }
+    clock += later
+    await service.tick()
+  }
+  const kinds = () => events.list(id).map((event) => event.kind)
+
+  it('reworks a task sent back to the user, then delivers and hands it over again', async () => {
+    await handedToQa()
+    const task = tasks.list()[0]!
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework', ref: `source-rework:${id}:2`, from: 'Resolved', to: 'Reopened', tries: 0 })])
+    expect(tasks.get(task.id)?.status).toBe('running')
+    expect(store.get(id)).toMatchObject({ state: 'working', cycle: 2, returned: { from: 'Resolved', to: 'Reopened' }, notice: { kind: 'returned' }, startFacts: { ownership: 'sole' } })
+    expect(store.get(id)?.reopen).toBeUndefined()
+    expect(store.get(id)?.handoff).toBeUndefined()
+    expect(kinds()).toEqual(expect.arrayContaining(['issue-returned', 'rework-started']))
+    // The report from the last round is no delivery.
+    turn = 'idle'; await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 没有交付可验证的改动，请查看任务总结' })
+    expect(delivered).toBe(1)
+    // Going on from there is the user's; a new report in a fresh round delivers.
+    store.save({ ...store.get(id)!, state: 'working', message: null })
+    report = { text: 'Fixed the redirect again.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    await service.tick()
+    expect(sequence).toEqual(['check', 'pr', 'review', 'check', 'pr', 'review'])
+    expect(store.get(id)).toMatchObject({ state: 'ready', cycle: 2 })
+    expect(reopened).toHaveLength(1)
+    await issue('Resolved', 'done', [qa])
+    expect(store.get(id)).toMatchObject({ state: 'ready', cycle: 2, handoff: { status: 'Resolved' } })
+  })
+
+  it('only tells of a task sent back to someone else, once', async () => {
+    await handedToQa()
+    await issue('Reopened', 'doing', [qa])
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'ready', notice: { kind: 'returned-elsewhere' } })
+    await issue('Reopened', 'doing', [qa])
+    expect(kinds().filter((kind) => kind === 'returned-elsewhere')).toHaveLength(1)
+    // Handed to the user after all: that is sent back.
+    await issue('Reopened', 'doing')
+    expect(reopened).toHaveLength(1)
+  })
+
+  it('hands the user a task sent back once its rounds are spent', async () => {
+    await handedToQa()
+    store.save({ ...store.get(id)!, cycle: 3 })
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'cycle-limit', attention: true }, notice: { kind: 'settled' } })
+    expect(store.get(id)?.message).toContain('已返工 3 轮')
+    await issue('Reopened', 'doing')
+    expect(kinds().filter((kind) => kind === 'observation-ended')).toHaveLength(1)
+  })
+
+  it.each([
+    ['the issue cannot be read', () => { unreadable = true }],
+    ['the source cannot be told of for now', () => { allowed = null }],
+    ['the source is in a dry run', () => { dryRun = true }],
+    ['the source no longer allows automatic tasks', () => { allowed = false }]
+  ])('does nothing while %s, and acts once it can', async (_name, arrange) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handedToQa()
+    arrange()
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'ready', handoff: { status: 'Resolved' } })
+    expect(store.get(id)?.settled).toBeUndefined()
+    unreadable = false; allowed = true; dryRun = false
+    await issue('Reopened', 'doing')
+    expect(reopened).toHaveLength(1)
+    error.mockRestore()
+  })
+
+  it('leaves a task the user took over alone', async () => {
+    await handedToQa()
+    service.takeover(id)
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([])
+    expect(store.get(id)?.state).toBe('handed-over')
+  })
+
+  it('keeps its round over a restart and sends the go-ahead under the same ref, until it goes', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handedToQa()
+    reopening = new Error('agent-capacity')
+    await issue('Reopened', 'doing')
+    expect(store.get(id)).toMatchObject({ state: 'working', cycle: 2, reopen: { tries: 1 }, message: '返工还没能交给 Agent，稍后再试：agent-capacity' })
+    const { requestId } = reopened[0]!.kind === 'rework' ? reopened[0]! : { requestId: '' }
+    service = make()
+    reopening = true
+    await service.tick()
+    expect(reopened.map((step) => step.ref)).toEqual([`source-rework:${id}:2`, `source-rework:${id}:2`])
+    expect(reopened[1]).toMatchObject({ requestId, tries: 1 })
+    expect(store.get(id)?.reopen).toBeUndefined()
+    await service.tick()
+    expect(reopened).toHaveLength(2)
+    error.mockRestore()
+  })
+
+  it('hands the user a rework it could not send in three tries', async () => {
+    await handedToQa()
+    reopening = false
+    await issue('Reopened', 'doing')
+    await service.tick(); await service.tick()
+    expect(reopened).toHaveLength(3)
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: '没能把返工交给 Agent：消息还没有送出' })
+  })
+
+  it('stops a rework whose issue is handed elsewhere as it runs, as any running task', async () => {
+    await handedToQa()
+    await issue('Reopened', 'doing')
+    expect(store.get(id)?.state).toBe('working')
+    facts = { ...facts!, assignees: [qa] }
+    clock += 5 * 60_000
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'reassigned', assignee: 'QA' } })
   })
 
   it('takes no handover facts from an issue it cannot read, and reads again later', async () => {

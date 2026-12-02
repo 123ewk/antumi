@@ -14,8 +14,9 @@ import type { QuestionRequest } from './source-writeback'
 // stands and do what the answer says; the question's own steps (posting, waiting, expiring) are here.
 
 export type QuestionStage = 'analysis' | 'execution'
-// The run a question is for: where its comments are watched, and the report that asks.
-export type QuestionSubject = { runId: string; stage: QuestionStage; target: SourceUpdateTarget; source: TaskSource; report: SourceReport & { question: string } }
+// The run a question is for: where its comments are watched, and the report that asks. cycle: the
+// round the run is in (1 when left out); each round has its own questions to ask.
+export type QuestionSubject = { runId: string; stage: QuestionStage; target: SourceUpdateTarget; source: TaskSource; report: SourceReport & { question: string }; cycle?: number }
 export type QuestionState =
   | { kind: 'asking' }
   | { kind: 'waiting'; question: SourceQuestion }
@@ -49,8 +50,8 @@ type Deps = {
   changed(): void
 }
 
-// A run's first pass; rework (a later stage of the plan) starts another.
-const CYCLE = 1
+// A run's first pass; being sent back for rework starts another.
+const FIRST_CYCLE = 1
 // Tries at reading the issue before a question that could not be posted is given up on, and how
 // long after each failed one the next is made.
 const ASK_TRIES = 3
@@ -277,14 +278,15 @@ export class SourceQuestionLoop {
       }
     }
     const at = this.now()
+    const cycle = subject.cycle ?? FIRST_CYCLE
     const question: SourceQuestion = {
-      id: randomUUID(), runId: subject.runId, stage: subject.stage, target: subject.target, source: subject.source, cycle: CYCLE,
+      id: randomUUID(), runId: subject.runId, stage: subject.stage, target: subject.target, source: subject.source, cycle,
       reportAt: subject.report.updatedAt, text: subject.report.question, writeId: randomUUID(), requestId: randomUUID(),
       state: QUESTION_STATE.asked, reason: null, posted: false, commentId: null, url: null,
       askedAt: at, deadline: at + REPLY_WINDOW_MS, reporter: null, mentions: [], updatedAt: at
     }
     // The fourth is kept as not asked, so the run is told once.
-    if (this.store.posted(subject.runId, CYCLE) >= QUESTIONS_PER_CYCLE) {
+    if (this.store.posted(subject.runId, cycle) >= QUESTIONS_PER_CYCLE) {
       const capped = this.save({ ...question, state: QUESTION_STATE.cancelled, reason: `这一轮已经在事项上问过 ${QUESTIONS_PER_CYCLE} 次，不再提问` })
       this.event(capped, SOURCE_RUN_EVENT.questionNotAsked, { reason: capped.reason })
       return capped

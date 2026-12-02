@@ -156,6 +156,23 @@ export const SourceRunQuestion = z.object({
 })
 export type SourceRunQuestion = z.infer<typeof SourceRunQuestion>
 
+// After the handover (docs/SOURCE-AUTO-INVESTIGATION.md, 交接之后). Older cores leave these out.
+export const SourceFixReturn = z.object({ from: z.string().max(100), to: z.string().max(100), at: z.number() })
+export type SourceFixReturn = z.infer<typeof SourceFixReturn>
+// cause: 'done' and 'merged' (accepted for the user), 'reassigned', 'cycle-limit', 'pull-limit' this
+// far; status and assignee, where the issue's status and assignees say what it came to.
+export const SourceFixSettled = z.object({
+  cause: z.string().max(64),
+  at: z.number(),
+  attention: z.boolean().optional(),
+  status: z.string().max(100).optional(),
+  assignee: z.string().max(2000).optional()
+})
+export type SourceFixSettled = z.infer<typeof SourceFixSettled>
+// kind: 'returned', 'returned-elsewhere', 'accepted', 'settled', 'handed-back' this far; message is core's text.
+export const SourceFixNotice = z.object({ kind: z.string().max(64), at: z.number(), message: z.string().max(2000) })
+export type SourceFixNotice = z.infer<typeof SourceFixNotice>
+
 export const SourceFixInfo = z.object({
   taskId: z.string().uuid().nullable(),
   state: z.enum(['queued', 'preparing', 'working', 'checking', 'opening-pr', 'ready', 'waiting-user', 'failed', 'skipped', 'handed-over']),
@@ -165,7 +182,14 @@ export const SourceFixInfo = z.object({
   // The task's latest question on the issue; with waiting-user, it waits on the reply.
   question: SourceRunQuestion.optional(),
   // The round the task is in, from 1: sent back on its issue, it goes round again. Older cores leave it out.
-  cycle: z.number().int().positive().optional()
+  cycle: z.number().int().positive().optional(),
+  // The latest time the issue was sent back, by the tracker's status names.
+  returned: SourceFixReturn.optional(),
+  // Core no longer follows the task in review: why (a plain string, so a later cause parses), and
+  // whether that hands it to the user.
+  settled: SourceFixSettled.optional(),
+  // The latest thing core did or saw on its own that the user should hear of, told once by its at.
+  notice: SourceFixNotice.optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 

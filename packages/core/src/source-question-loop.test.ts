@@ -216,6 +216,14 @@ describe('questions on the issue', () => {
     expect(events.list(runId).at(-1)).toMatchObject({ kind: 'question-not-asked' })
   })
 
+  it('gives a round of rework three questions of its own', async () => {
+    for (const at of [10, 20, 30]) { loop.state(subject(at)); await settled() }
+    expect(loop.state({ ...subject(40), cycle: 2 })).toEqual({ kind: 'asking' })
+    await settled()
+    expect(asked).toHaveLength(4)
+    expect(store.forRun(runId).find((question) => question.reportAt === 40)?.cycle).toBe(2)
+  })
+
   it('expires a question nobody answered in three days, once', async () => {
     loop.state(subject()); await settled()
     clock += REPLY_WINDOW_MS
