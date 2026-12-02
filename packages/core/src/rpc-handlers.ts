@@ -27,6 +27,7 @@ import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-v
 import { ConversationPreviews } from './conversation-previews'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
+import { sendSourceRunMessage } from './source-run-reconcile'
 import { localSkillFolders } from './local-skills'
 import type { PluginService } from './plugin-service'
 import type { PetLibrary } from './pet-library'
@@ -87,6 +88,7 @@ import { parsePullRequestDraft, pullRequestPrompt } from './pull-request-draft'
 import { PullRequestService } from './pull-request-service'
 import type { PullRequestStore } from './pull-request-store'
 import { SWEEP_GRACE_MS, type AttachmentSweeper } from './attachment-sweep'
+import { stopTurn } from './turn-stop'
 
 const OK = { ok: true } as const
 
@@ -207,7 +209,7 @@ export function createRpcHandlers(
     chat: {
       turnOver: (id) => conversations.turnOver(id),
       resumeChat: (taskId) => service.resumeChat(taskId).then(() => {}),
-      send: (id, text) => conversations.send(id, text),
+      send: (id, text, ref) => ref ? sendSourceRunMessage(conversations, id, text, ref) : conversations.send(id, text),
       putText: (id, text) => attachments.store.putText(id, Buffer.from(text, 'utf8'))
     },
     accepting: { enabled: () => chatSettings.current().pullRequestAutoAccept ?? false, accept: (taskId) => { service.move(taskId, 'done') } }
@@ -376,14 +378,9 @@ export function createRpcHandlers(
   const interruptUserTurn = async (id: string, check?: () => void, settle = false) => {
     check?.()
     sources.automatic?.cancelRepairReply(id)
-    const child = conversations.get(id)
-    if (child.agentCallId && child.parentConversationId) { await profiles?.cancel(child.parentConversationId, child.agentCallId); return OK }
-    await profiles?.cancelForParent(id)
-    check?.()
-    const run = squads?.roster(id)
-    if (run?.leaderConversationId === id && run.state === 'running') await squads?.control(run.id, 'stop')
-    else await conversations.interrupt(id)
-    if (settle) await conversations.settled(id)
+    const { agentCallId, parentConversationId } = conversations.get(id)
+    await stopTurn({ conversations, profiles, squads }, id, check)
+    if (settle && !(agentCallId && parentConversationId)) await conversations.settled(id)
     return OK
   }
   const respondAsUser = async (id: string, requestId: string, answer: ChatAnswer) => {
@@ -461,7 +458,7 @@ export function createRpcHandlers(
     const draft = automatic?.taskDraft(id)
     if (!automatic || !run || draft?.id !== draftId) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
     const conversation = conversations.get(id)
-    if (!conversation.source || conversation.archivedAt != null) throw new Rejection('not-found', '排查事项来源不存在')
+    if (!conversation.source || conversation.archivedAt != null) throw new Rejection('not-found', '分析事项的来源不存在')
     const reserved = service.taskForInvestigation(id)
     const context = await sources.taskDraftContext(run, conversation.source, reserved?.sourceInvestigationOnly ? reserved.id : undefined)
     const created = await service.createTask(task, { ...context, repos: draft.task.repos, link: automatic.draftLink(id, draftId) })
@@ -488,7 +485,7 @@ export function createRpcHandlers(
       const registered = new Set(await Promise.all([...projects.recent(), ...configured, ...origin.projectPaths].map((dir) => realpath(dir).catch(() => null))))
       for (const { path } of proposal.repos) {
         const project = await realpath(path).catch(() => null)
-        if (!project || !registered.has(project)) throw new Rejection('source-project-unknown', '请在修复方案里选择已登记的项目')
+        if (!project || !registered.has(project)) throw new Rejection('source-project-unknown', '请在执行方案里选择已登记的项目')
       }
       await conversations.validateStartOptions(agent, { permissionMode, model: proposal.model, effort: proposal.effort }, proposal.modelProvider ?? undefined)
     }
@@ -1222,6 +1219,12 @@ export function createRpcHandlers(
       if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
       return sources.automatic.cancel(id)
     },
+    'sources.autoInvestigation': ({ id }) => sources.automatic?.run(id) ?? null,
+    // Core's own go-ahead, not the user's message: the run stays automatic.
+    'sources.continueAutoInvestigation': ({ id }) => {
+      if (!sources.automatic) throw new Rejection('source-investigate-unavailable')
+      return sources.automatic.proceed(id)
+    },
     'sources.saveSettings': (params) => sources.saveSettings(params),
     'sources.login': ({ provider, instance, flowId }, connection) => ({
       flowId: sources.login(connection, provider, instance, flowId)
@@ -1265,6 +1268,7 @@ export function createRpcHandlers(
     'sources.writebackComment': ({ target, markdown }) => writer().comment(target, markdown),
     'sources.writebackRetry': ({ id }) => writer().retry(id),
     'sources.saveWriteback': ({ provider, instance, config, lanes, options }) => sources.saveWriteback(provider, instance, config, lanes, options),
+    'sources.allowReplies': ({ provider, instance, person }) => sources.allowReplies(provider, instance, person),
     'sources.writebackPlan': ({ target, trigger }) => writer().plan(target, trigger),
     // A task's chat writes for the task, an investigation for itself.
     'sources.saveReport': ({ conversationId, text, ...result }) => {
@@ -1272,7 +1276,7 @@ export function createRpcHandlers(
       return writer().saveReport(conversation.taskId ? { kind: 'task', id: conversation.taskId } : { kind: 'conversation', id: conversation.id }, text, result)
     },
     'sources.createTask': ({ id, task }) => {
-      if (!sources.automatic) throw new Rejection('invalid-configuration', '自动排查尚未就绪')
+      if (!sources.automatic) throw new Rejection('invalid-configuration', '事项自动化尚未就绪')
       return sources.automatic.createTask(id, task)
     },
     'sources.proposeTask': ({ id, task }) => {
