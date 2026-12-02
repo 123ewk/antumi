@@ -6153,6 +6153,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
   gap: 10px;
 }
 
+/* Automatic runs by where they stand: one list a group, the page scrolling as a whole. */
+.inbox-view-switch { flex-shrink: 0; align-self: flex-start; margin-bottom: 12px; }
+.inbox-automation { flex: 1; min-height: 0; overflow-y: auto; gap: 20px; padding-bottom: 12px; }
+.inbox-automation-group { display: flex; flex-direction: column; gap: 8px; }
+.inbox-automation-group .count { color: var(--text-3); font-size: 12px; }
+.source-fix-rework { color: var(--text-muted); }
+.source-fix-message[data-attention] { color: var(--warning); }
+
 /* Keep the list mounted while an issue is read, including when its detail becomes a modal. */
 .inbox-page { display: flex; flex-direction: column; overflow: hidden; }
 .inbox-page:has(.inbox-setup) { overflow-y: auto; }

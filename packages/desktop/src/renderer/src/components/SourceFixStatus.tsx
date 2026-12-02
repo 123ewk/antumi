@@ -4,16 +4,21 @@ import { selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { SourceRunStopNotice } from './SourceRunStop'
 import { AnalysisQuestion, SourceQuestionNotice } from './SourceQuestion'
+import { fixStateText, reworkFacts, settledText } from '../source-automation'
 
 // runId: the run the task belongs to, so a stop for the issue's change can be gone on from here.
 export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued }: { info: SourceFixInfo; showTaskLink?: boolean; runId?: string; onContinued?: (run: AutoInvestigationRun) => void }) {
   const stop = runId && info.state === 'waiting-user' ? info.stop : undefined
   // Waiting on a reply to what it asked on the issue: told as such, not as needing the user.
   const asked = info.state === 'waiting-user' && !stop && info.question?.state === 'asked' ? info.question : undefined
+  // No longer followed in review: why, in place of the message that said so.
+  const settled = info.state === 'ready' && info.settled ? info.settled : undefined
   return <div className="auto-investigation-summary source-fix-status" role="status">
-    {!asked && <span>{t(`SourceFix.state.${info.state}`)}</span>}
+    {!asked && <span>{fixStateText(info)}</span>}
+    {reworkFacts(info).map((fact) => <span key={fact} className="source-fix-rework">{fact}</span>)}
     {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued} />
       : asked ? <SourceQuestionNotice question={asked} />
+      : settled ? <span className="source-fix-message" data-attention={settled.attention || undefined}>{settledText(settled, info.message)}</span>
       : info.message && <span className="source-fix-message">{info.message}</span>}
     {showTaskLink && info.taskId && <button type="button" className="link-button" onClick={() => selectTask(info.taskId)}>{t('SourceFix.openTask')}</button>}
     {info.urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">{url}</a>)}

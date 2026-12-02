@@ -12,6 +12,7 @@ import { sourceProblemText } from '../labels'
 import { activeInboxes, inboxKey, inboxTab, investigationProjects, type ActiveInbox } from '../source-inboxes'
 import { CloseIcon, GearIcon, InboxIcon, RefreshIcon } from './icons'
 import { InboxIssueDetail } from './InboxIssueDetail'
+import { SourceAutomationView } from './SourceAutomationView'
 
 const clock = (ms: number) =>
   new Date(ms).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -262,10 +263,15 @@ export function SourceInboxView() {
   const inboxes = useCore((s) => s.inboxes)
   const wanted = useCore((s) => s.inboxTab)
   const pluginsSupported = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
+  const automationSupported = useCore((s) => s.rpc?.features.includes('source-auto-investigation') ?? false)
   const [imported, setImported] = useState<Task | null>(null)
+  const [view, setView] = useState<'issues' | 'automation'>('issues')
   const active = activeInboxes(sources, inboxes)
   const tabbed = active.length > 1
   const selected = tabbed ? inboxTab(active, wanted) : null
+  // What automatic runs are doing, across sources, once any source has automation on.
+  const automation = automationSupported && active.some(({ inbox }) => inbox.autoInvestigation?.config.enabled)
+  const shown = automation ? view : 'issues'
 
   // Pin the tab once it is shown, so importing its last issue does not switch to another source.
   useEffect(() => {
@@ -292,10 +298,17 @@ export function SourceInboxView() {
   return (
     <section className="worktrees-page inbox-page" aria-label={t('InboxEntry.inbox_1125')}>
       <InboxHeader />
-      {imported && (
+      {automation && (
+        <div className="segmented inbox-view-switch" role="radiogroup" aria-label={t('SourceAutomation.view')}>
+          <button type="button" role="radio" aria-checked={shown === 'issues'} onClick={() => setView('issues')}>{t('SourceAutomation.issues')}</button>
+          <button type="button" role="radio" aria-checked={shown === 'automation'} onClick={() => setView('automation')}>{t('SourceAutomation.title')}</button>
+        </div>
+      )}
+      {shown === 'automation' && <SourceAutomationView inboxes={active} />}
+      {shown === 'issues' && imported && (
         <p className="restore-bar" role="status">{tr('SourceInboxView.importedAsTaskChooseItsProjectsNext', { value1: imported.title, value2: <button type="button" className="link-button" onClick={() => selectTask(imported.id)}>{t('SourceInboxView.openTask')}</button> })}</p>
       )}
-      {active
+      {shown === 'issues' && active
         .filter((entry) => !tabbed || entry.key === selected)
         .map(({ key, inbox, name }) => (
           <InboxSection

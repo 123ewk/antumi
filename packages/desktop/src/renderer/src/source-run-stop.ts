@@ -2,6 +2,7 @@ import { sourceRunStop, type AutoInvestigationRun, type SourceRunQuestion, type 
 import type { Notice } from './attention'
 import { t } from './i18n'
 import { inboxKey } from './source-inboxes'
+import { reworkNotice } from './source-automation'
 
 // What a stop for the issue's change says, by its cause. One a newer core gives that this one does
 // not know reads as the core's own message.
@@ -19,12 +20,16 @@ export function expiredQuestion(run: AutoInvestigationRun): SourceRunQuestion | 
   return run.status === 'completed' && HANDED.has(run.question?.state ?? '') ? run.question ?? null : null
 }
 
-// What to tell of a run that came to need the user on its own: a stop, or a question left unanswered.
+// What to tell of a run that came to need the user on its own: a stop, a question left unanswered,
+// or what became of its task after the handover.
 export function runNotice(run: AutoInvestigationRun): { key: string; notice: Notice } | null {
   const stopped = runStopNotice(run)
   if (stopped) return stopped
   const question = expiredQuestion(run)
-  if (!question) return null
+  if (!question) {
+    const rework = reworkNotice(run)
+    return rework ? { key: rework.key, notice: { title: rework.title, body: rework.body, target: noticeTarget(run) } } : null
+  }
   const undelivered = question.state === 'undelivered'
   return { key: `${run.id}:question:${question.askedAt}`, notice: { title: t(undelivered ? 'SourceQuestion.undeliveredNotice' : 'SourceQuestion.notice'),
     body: `${run.key} ${run.title} · ${t(undelivered ? 'SourceQuestion.undelivered' : 'SourceQuestion.expired')}`, target: noticeTarget(run) } }

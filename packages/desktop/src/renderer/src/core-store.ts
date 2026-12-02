@@ -64,6 +64,7 @@ import { usePreferences } from './preferences'
 import { closePane, panesAfterSelect, panesBeside, restorePanes, shownPanes, splitPanesOf, type SplitPanes } from './conversation-split'
 import { activeInboxes, inboxKey } from './source-inboxes'
 import { expiredQuestion } from './source-run-stop'
+import { reworkNotice } from './source-automation'
 import type { BrowserStatus } from '@antumi/protocol'
 import { focusBrowserConversation, focusBrowserTab, receiveBrowserTabs } from './browser-state'
 import type { InspectorTab } from './components/Inspector'
@@ -1824,7 +1825,7 @@ export function startCoreConnection(scope: 'app' | 'requests' = 'app'): void {
         rpc.on('sources.listChanged', ({ sources }) => useCore.setState({ sources }))
         rpc.on('sources.autoInvestigationChanged', ({ provider, instance, info, run }) => useCore.setState((s) => ({
           sources: s.sources?.map((source) => source.provider === provider ? { ...source, instances: source.instances.map((entry) => entry.instance === instance ? { ...entry, autoInvestigation: info } : entry) } : source) ?? null,
-          ...(run && (sourceRunStop(run) || expiredQuestion(run)) ? { sourceRunStopped: run } : {})
+          ...(run && (sourceRunStop(run) || expiredQuestion(run) || reworkNotice(run)) ? { sourceRunStopped: run } : {})
         })))
         // The last shell exiting puts the panel away, as closing the last tab would.
         rpc.on('terminals.changed', ({ terminals }) =>
