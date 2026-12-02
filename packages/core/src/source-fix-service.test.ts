@@ -636,6 +636,8 @@ describe('asking on the issue', () => {
       const write: SourceWrite = { id: request.writeId, target, provider: 'demo', instance: 'default', key: 'D-1', kind: 'comment', trigger: 'manual', detail: request.text, origin: 'report',
         state: 'sent', result: `c-q${posted.length}`, url: `https://demo.test/D-1#q${posted.length}`, reason: null, createdAt: now, updatedAt: now, purpose: 'question' }
       writes.set(write.id, write)
+      // The question comes back with the next sync, dated by the tracker.
+      issueComments.push({ id: `c-q${posted.length}`, author: 'Me', authorId: 'me', createdAt: now, updatedAt: null, url: `https://demo.test/D-1#q${posted.length}`, markdown: request.text, truncated: false, sequence: 0 })
       return write
     },
     write: (writeId) => writes.get(writeId), found: () => {}, repost: async () => null,

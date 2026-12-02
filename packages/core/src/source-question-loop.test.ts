@@ -414,6 +414,25 @@ describe('questions on the issue', () => {
       expect(sends).toEqual([])
     })
 
+    it('judges replies by the tracker\'s time for the question once it is back, not this machine\'s', async () => {
+      loop.state(subject()); await settled()
+      // This machine runs ten minutes behind the tracker: the reporter wrote five minutes before the question.
+      comments.push(comment('c-before', { createdAt: clock + 5 * 60_000 }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
+      comments.push(comment('c-q', { authorId: 'me', author: 'Me', createdAt: clock + 10 * 60_000 }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { postedAt: clock + 10 * 60_000 } })
+      comments.push(comment('c-after', { createdAt: clock + 11 * 60_000 }))
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake', question: { wake: { commentId: 'c-after' } } })
+    })
+
+    it('expires a question whose comment never came back', async () => {
+      loop.state(subject()); await settled()
+      comments.push(comment('c-1'))
+      expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
+      clock += REPLY_WINDOW_MS
+      expect(loop.state(subject())).toMatchObject({ kind: 'expired' })
+    })
+
     it('wakes on someone the source trusts, as the options are now', async () => {
       await posted()
       comments.push(comment('c-1', { authorId: 'lead', author: 'Lead' }))

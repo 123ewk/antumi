@@ -327,6 +327,12 @@ export class SourceQuestionLoop {
     // The tracker's own time for the question, once its comment is back: replies are judged by it.
     const own = question.commentId ? comments.find((comment) => comment.id === question.commentId) : undefined
     if (own && question.postedAt === undefined) question = this.save({ ...question, postedAt: own.createdAt })
+    // Not back yet: this machine's clock may run behind the tracker's, and a comment written before
+    // the question would read as after it.
+    if (question.commentId && question.postedAt === undefined) {
+      if (this.now() >= question.deadline) return { kind: 'expired', question: this.expire(question) }
+      return { kind: 'waiting', question }
+    }
     const { responders } = this.deps.options(question.source.provider, question.source.instance)
     const { wake, unattributed } = replies(comments, question, { own: this.deps.own(question.source), responders: responders ?? [] })
     // One written past the deadline, while core was away, comes too late to take the run on.

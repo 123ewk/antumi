@@ -96,6 +96,8 @@ describe('automatic source investigations', () => {
           const write: SourceWrite = { id: request.writeId, target, provider: 'demo', instance: 'default', key: 'D-1', kind: 'comment', trigger: 'manual', detail: request.text, origin: 'report',
             state: postState, result: postState === 'sent' ? `c-q${posted.length}` : null, url: null, reason: postState === 'skipped' ? '演练模式，没有在事项上提问' : null, createdAt: clock, updatedAt: clock, purpose: 'question' }
           writes.set(write.id, write)
+          // The question comes back with the next sync, dated by the tracker.
+          if (write.result) issueComments.push({ id: write.result, author: 'Me', authorId: 'me', createdAt: clock, updatedAt: null, url: `https://example.test/D-1#${write.result}`, markdown: request.text, truncated: false, sequence: 0 })
           return write
         },
         write: (id) => writes.get(id), found: () => {}, repost: async () => null,
