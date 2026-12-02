@@ -13,7 +13,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { AGENT_KINDS, SourceDeliveryInfo, agentDescriptor, agentReadiness, CORE_FEATURES, PROTOCOL_VERSION, type AgentKind, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -73,6 +73,8 @@ import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit
 import { QuickRequests } from './quick-request'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
+import { DanmakuService } from './danmaku-service'
+import type { DanmakuCorpusStore } from './danmaku-corpus'
 import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
@@ -145,7 +147,8 @@ export function createRpcHandlers(
   writeback?: SourceWriteback,
   agentProxy?: AgentProxyService,
   wechat?: WechatRemoteService,
-  memories?: AgentMemoryService
+  memories?: AgentMemoryService,
+  danmakuCorpus?: DanmakuCorpusStore
 ): RpcHandlers {
   const writer = (): SourceWriteback => {
     if (!writeback) throw new Rejection('source-writeback-unavailable')
@@ -258,7 +261,11 @@ export function createRpcHandlers(
     accounting: smallModels,
     account: async (agent) => {
       const launch = await accounts?.launch(agent)
-      return launch ? { ...launch, identity: accounts?.list().accounts.find((entry) => entry.agent === agent && entry.id === launch.id)?.email ?? null } : null
+      return launch ? {
+        ...launch,
+        home: accounts?.home(agent, launch.id),
+        identity: accounts?.list().accounts.find((entry) => entry.agent === agent && entry.id === launch.id)?.email ?? null
+      } : null
     },
     observe: (facts) => analytics?.quick(facts)
   })
@@ -277,6 +284,78 @@ export function createRpcHandlers(
     failed: (error) => console.error('[antumi-core] memory review failed', error)
   }) : null
   const formatSuggestions = new FormatSuggestions(quick)
+  const danmaku = new DanmakuService({
+    quick,
+    providers: modelProviders,
+    corpus: danmakuCorpus,
+    smallModels,
+    conversationRoute: (id) => {
+      try {
+        const conversation = conversations.get(id)
+        const provider = conversations.quickProvider(id)
+        const providerInfo = conversation.modelProvider
+          ? modelProviders?.list().find((entry) => entry.id === conversation.modelProvider)
+          : undefined
+        const modelLabel = providerInfo && provider
+          ? (providerInfo.models.find((entry) => entry.id === provider.model)?.label ?? null)
+          : null
+        if (!provider) {
+          const env = environment.current()
+          const disabled = chatSettings.current().disabledAgents ?? []
+          const list = modelProviders?.list() ?? []
+          const readiness = agentReadiness(conversation.agent, env, disabled, list)
+          if (readiness.state !== 'ready' && readiness.state !== 'unknown-auth' && readiness.state !== 'authorize-on-use') {
+            return null
+          }
+        }
+        return {
+          agent: conversation.agent,
+          provider,
+          modelLabel,
+          ...(providerInfo ? { providerId: providerInfo.id, providerName: providerInfo.name } : {})
+        }
+      } catch {
+        return null
+      }
+    },
+    titleModel: (agent) => chatSettings.current().titleModels[agent],
+    autoCandidates: () => {
+      const env = environment.current()
+      const disabled = chatSettings.current().disabledAgents ?? []
+      const providers = modelProviders?.list() ?? []
+      const readyQuickAccount: Array<{ agent: AgentKind; providerId?: string }> = []
+      const readyByProvider: Array<{ agent: AgentKind; providerId?: string }> = []
+      const readyDriverAccount: Array<{ agent: AgentKind; providerId?: string }> = []
+      const fallbackAuth: Array<{ agent: AgentKind; providerId?: string }> = []
+
+      for (const agent of AGENT_KINDS) {
+        if (disabled.includes(agent)) continue
+        const readiness = agentReadiness(agent, env, disabled, providers)
+        const hasNativeQuick = Boolean(agentDescriptor(agent).quickModels)
+        if (readiness.state === 'ready') {
+          if (readiness.via === 'account') {
+            if (hasNativeQuick) readyQuickAccount.push({ agent })
+            else readyDriverAccount.push({ agent })
+          } else {
+            readyByProvider.push({ agent, providerId: readiness.provider.id })
+          }
+        } else if (readiness.state === 'authorize-on-use' || readiness.state === 'unknown-auth') {
+          fallbackAuth.push({ agent })
+        }
+      }
+
+      // Any configured model provider with an API key can answer danmaku directly via HTTP.
+      const seenProviders = new Set(readyByProvider.map((entry) => entry.providerId))
+      for (const provider of providers) {
+        if (!provider.hasKey || seenProviders.has(provider.id)) continue
+        const preferredAgent = provider.agents[0] ?? 'claude'
+        readyByProvider.push({ agent: preferredAgent, providerId: provider.id })
+        seenProviders.add(provider.id)
+      }
+
+      return [...readyQuickAccount, ...readyByProvider, ...readyDriverAccount, ...fallbackAuth]
+    }
+  })
   conversations.setTitleGenerator(async (conversation, prompt) => (await quick.ask(conversation.agent, prompt,
     chatSettings.current().titleModels[conversation.agent], {
       kind: 'title', conversationId: conversation.id, baseline: () => conversations.costBaseline(conversation.id)
@@ -1297,6 +1376,14 @@ export function createRpcHandlers(
     },
     'sources.taskDraft': ({ id }) => sources.automatic?.taskDraft(id) ?? null,
     'sources.createTaskFromDraft': ({ id, draftId, task }) => createFromSourceDraft(id, draftId, task),
-    'sources.startRepair': ({ id, draftId, permissionMode }) => startRepair(id, draftId, permissionMode)
+    'sources.startRepair': ({ id, draftId, permissionMode }) => startRepair(id, draftId, permissionMode),
+    'danmaku.generate': (params) => danmaku.generate(params),
+    'danmaku.status': (params) => danmaku.status(params),
+    'danmaku.corpus': (params) => danmakuCorpus
+      ? danmakuCorpus.inspect(params)
+      : Promise.resolve({ dir: '', totalBytes: 0, totalLines: 0, byTone: { roast: 0, encourage: 0, custom: 0 }, entries: [] }),
+    'danmaku.clearCorpus': ({ tone }) => danmakuCorpus
+      ? danmakuCorpus.clear(tone)
+      : Promise.resolve({ dir: '', totalBytes: 0, totalLines: 0, byTone: { roast: 0, encourage: 0, custom: 0 }, entries: [] })
   }
 }

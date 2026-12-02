@@ -242,4 +242,7 @@ export interface AgentAdapter {
     command(prompt: string, model: string | null, outputFile: string): QuickCommand | Promise<QuickCommand>
     parse(printed: string, model: string | null): QuickAnswer
   }
+  // Removes provider-side files left behind by a scratch driver session (such as catalog probes or
+  // one-off commentary requests) so they never appear in the user's conversation history.
+  cleanupScratchSession?(sessionId: string, options?: { backend?: string | null; home?: string }): Promise<void>
 }

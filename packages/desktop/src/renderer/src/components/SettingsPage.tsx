@@ -55,6 +55,7 @@ import {
   RobotIcon,
   PulseIcon,
   ProxyIcon,
+  DanmakuIcon,
   TerminalIcon, PhoneIcon, ArchiveIcon, LaptopIcon, MonitorIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
@@ -81,6 +82,7 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { UpdateSettings } from './UpdateNotice'
 import { SettingsUpdateCount } from './SettingsUpdateCount'
 import { PetSettings } from './PetSettings'
+import { DanmakuSettings } from './DanmakuSettings'
 import { AppearanceSettings } from './AppearanceSettings'
 import { KeyboardShortcutSettings } from './KeyboardShortcutSettings'
 import './settings-page.css'
@@ -670,6 +672,16 @@ const SECTIONS: readonly Section[] = localized(() => ([
     keywords: ['pet', 'pets', 'mascot', 'moss', 'zip', 'clay', '宠物', '蚂蚁', '吉祥物', '毛毡', '软陶', '漫画', 'custom', 'sprite', '自定义', '素材', '规范', t('Pet.size'), t('Pet.activity'), t('Pet.createYourOwn')],
     Icon: SparkIcon,
     Body: PetSettings,
+    grouped: true
+  },
+  {
+    id: 'danmaku',
+    group: t('SettingsPage.interface'),
+    title: t('Danmaku.title'),
+    description: t('Danmaku.description'),
+    keywords: ['danmaku', 'bullet', 'commentary', 'roast', 'encourage', 'skin', '弹幕', '毒舌', '激励', '抽象', '吐槽', '自定义人设', '混合', '皮肤', t('Danmaku.title'), t('Danmaku.scope'), t('Danmaku.areaPercent'), t('Danmaku.maxVisible')],
+    Icon: DanmakuIcon,
+    Body: DanmakuSettings,
     grouped: true
   },
   {

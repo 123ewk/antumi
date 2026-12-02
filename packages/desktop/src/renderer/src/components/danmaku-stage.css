@@ -1,0 +1,707 @@
+/* Danmaku overlay stage: click-through except explicit jump actions on pinned reminders. */
+.danmaku-stage {
+  position: fixed;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 48;
+  transition: opacity 0.22s ease;
+  --dm-glass-bg: light-dark(rgb(255 255 255 / 84%), rgb(18 21 30 / 78%));
+  --dm-glass-border: light-dark(rgb(15 23 42 / 14%), rgb(255 255 255 / 18%));
+  --dm-glass-text: light-dark(#0f172a, #f8fafc);
+  --dm-glass-shadow: light-dark(0 5px 16px rgb(15 23 42 / 12%), 0 6px 20px rgb(0 0 0 / 44%));
+  --dm-cinema-stroke: light-dark(rgb(255 255 255 / 98%), rgb(0 0 0 / 94%));
+  --dm-cinema-text: light-dark(#111827, #f8fafc);
+  --dm-cinema-c1: light-dark(#0284c7, #38bdf8);
+  --dm-cinema-c2: light-dark(#db2777, #f472b6);
+  --dm-cinema-c3: light-dark(#059669, #34d399);
+  --dm-cinema-c4: light-dark(#d97706, #fbbf24);
+  --dm-cinema-c5: light-dark(#7c3aed, #c084fc);
+  --dm-sticker-border: light-dark(#18181b, #0f172a);
+  --dm-sticker-shadow: light-dark(#18181b, #000000);
+}
+
+.danmaku-stage[data-contained='true'] {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+}
+
+.danmaku-stage[data-hidden='true'] {
+  visibility: hidden;
+  opacity: 0;
+}
+
+/* Feather the right edge when clipped against the native Electron WebContentsView browser panel. */
+.danmaku-stage[data-clipped-right='true'] {
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 28px), transparent 100%);
+}
+
+@keyframes danmaku-shimmer {
+  0% { transform: translateX(-140%) skewX(-24deg); }
+  100% { transform: translateX(280%) skewX(-24deg); }
+}
+
+@keyframes danmaku-gradient-flow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes danmaku-sparkle {
+  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.9; }
+  50% { transform: scale(1.22) rotate(16deg); opacity: 1; }
+}
+
+.danmaku-item {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+  white-space: nowrap;
+  line-height: 1.32;
+  font-family: var(--font);
+  font-weight: 600;
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1));
+  opacity: var(--dm-opacity, 0.94);
+  will-change: transform, opacity;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+  max-width: none;
+}
+
+.danmaku-text {
+  overflow: visible;
+}
+
+/* Prominent sizing & strong visual hierarchy for pinned top/bottom banners (completed / awaiting / failed). */
+.danmaku-item[data-variant='milestone'],
+.danmaku-item[data-variant='alert'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.28);
+  font-weight: 800;
+  gap: 0.52em;
+  max-width: min(860px, 90vw);
+  letter-spacing: 0.015em;
+}
+
+.danmaku-item[data-variant='milestone'] .danmaku-text,
+.danmaku-item[data-variant='alert'] .danmaku-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.danmaku-item[data-variant='milestone'] .danmaku-agent,
+.danmaku-item[data-variant='alert'] .danmaku-agent {
+  width: 1.35em;
+  height: 1.35em;
+}
+
+.danmaku-item[data-variant='milestone'] .danmaku-agent svg,
+.danmaku-item[data-variant='alert'] .danmaku-agent svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.danmaku-item[data-variant='milestone'] .danmaku-jump,
+.danmaku-item[data-variant='alert'] .danmaku-jump {
+  padding: 0.18em 0.72em;
+  font-size: 0.8em;
+}
+
+.danmaku-item[data-spark='true']::after,
+.danmaku-item[data-variant='highlight']::after,
+.danmaku-item[data-variant='spotlight']::after,
+.danmaku-item[data-variant='milestone']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 44%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 42%), transparent);
+  animation: danmaku-shimmer 2.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.danmaku-item[data-skin='cinema']::after {
+  display: none;
+}
+
+.danmaku-agent {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25em;
+  height: 1.25em;
+  border-radius: 0.35em;
+  background: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 14%));
+  flex-shrink: 0;
+}
+
+.danmaku-agent svg,
+.danmaku-agent img {
+  width: 0.9em;
+  height: 0.9em;
+}
+
+.danmaku-spark-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  animation: danmaku-sparkle 1.5s ease-in-out infinite;
+}
+
+.danmaku-badge {
+  font-size: 0.76em;
+  font-weight: 800;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.02em;
+  flex-shrink: 0;
+}
+
+.danmaku-source {
+  font-size: 0.8em;
+  opacity: 0.82;
+  font-weight: 600;
+  padding-right: 5px;
+  border-right: 1px solid currentColor;
+  margin-right: 1px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+}
+
+.danmaku-jump {
+  pointer-events: auto;
+  cursor: pointer;
+  margin-left: 4px;
+  padding: 1.5px 8px;
+  border-radius: 999px;
+  font-family: var(--font);
+  font-size: 0.78em;
+  font-weight: 700;
+  border: 1px solid currentColor;
+  background: rgb(255 255 255 / 18%);
+  color: inherit;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+.danmaku-jump:hover {
+  background: rgb(255 255 255 / 34%);
+  transform: translateY(-0.5px);
+}
+
+.danmaku-jump:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ================= SKIN 1: IRIDESCENT GLASS ================= */
+.danmaku-item[data-skin='glass'] {
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: var(--dm-glass-bg);
+  color: var(--dm-glass-text);
+  border: 1.2px solid var(--dm-glass-border);
+  backdrop-filter: blur(12px) saturate(165%);
+  -webkit-backdrop-filter: blur(12px) saturate(165%);
+  box-shadow: var(--dm-glass-shadow), inset 0 1px 0 rgb(255 255 255 / 22%);
+}
+
+.danmaku-item[data-skin='glass'][data-pop='1'] {
+  border-color: rgb(56 189 248 / 46%);
+  background: linear-gradient(120deg, rgb(56 189 248 / 15%), rgb(168 85 247 / 12%)), var(--dm-glass-bg);
+}
+
+.danmaku-item[data-skin='glass'][data-pop='2'] {
+  border-color: rgb(244 114 182 / 46%);
+  background: linear-gradient(120deg, rgb(244 114 182 / 16%), rgb(251 146 60 / 12%)), var(--dm-glass-bg);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='progress'] {
+  border-color: rgb(56 189 248 / 55%);
+  border-left: 3.5px solid var(--info);
+  padding-left: 10px;
+  background: linear-gradient(90deg, rgb(56 189 248 / 18%), transparent 65%), var(--dm-glass-bg);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='progress'] .danmaku-badge {
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.15);
+  font-weight: 800;
+  padding: 0.42em 1.05em;
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='roast'] {
+  border: 1.5px solid rgb(249 115 22 / 78%);
+  background: linear-gradient(120deg, rgb(239 68 68 / 30%), rgb(249 115 22 / 24%), rgb(236 72 153 / 22%)), var(--dm-glass-bg);
+  box-shadow: 0 6px 22px rgb(239 68 68 / 34%), inset 0 1px 0 rgb(255 255 255 / 32%);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='encourage'] {
+  border: 1.5px solid rgb(251 191 36 / 82%);
+  background: linear-gradient(120deg, rgb(245 158 11 / 30%), rgb(16 185 129 / 24%), rgb(56 189 248 / 20%)), var(--dm-glass-bg);
+  box-shadow: 0 6px 22px rgb(245 158 11 / 32%), inset 0 1px 0 rgb(255 255 255 / 36%);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
+  background: linear-gradient(90deg, #f59e0b, #10b981);
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='custom'] {
+  border: 1.5px solid rgb(192 132 252 / 82%);
+  background: linear-gradient(120deg, rgb(168 85 247 / 30%), rgb(59 130 246 / 24%)), var(--dm-glass-bg);
+  box-shadow: 0 6px 22px rgb(168 85 247 / 32%);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='custom'] .danmaku-badge {
+  background: linear-gradient(90deg, #9333ea, #3b82f6);
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='glass'][data-variant='milestone'] {
+  padding: 0.52em 1.2em;
+  font-weight: 800;
+  border: 1.8px solid rgb(52 211 153 / 88%);
+  background: linear-gradient(90deg, rgb(16 185 129 / 34%), rgb(14 165 233 / 28%), rgb(168 85 247 / 24%)), var(--dm-glass-bg);
+  box-shadow: 0 10px 32px rgb(16 185 129 / 40%), inset 0 1px 0 rgb(255 255 255 / 38%);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='milestone'] .danmaku-badge {
+  background: linear-gradient(90deg, #10b981, #06b6d4);
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='glass'][data-variant='alert'] {
+  padding: 0.52em 1.2em;
+  font-weight: 800;
+  border: 2px solid rgb(251 191 36 / 92%);
+  background: linear-gradient(90deg, rgb(245 158 11 / 36%), rgb(239 68 68 / 26%)), var(--dm-glass-bg);
+  box-shadow: 0 10px 30px rgb(245 158 11 / 42%);
+}
+
+.danmaku-item[data-skin='glass'][data-variant='alert'] .danmaku-badge {
+  background: #f59e0b;
+  color: #111111;
+}
+
+/* ================= SKIN 2: CYBER NEON ================= */
+.danmaku-item[data-skin='neon'] {
+  padding: 5px 14px;
+  border-radius: 5px;
+  clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%);
+  background: linear-gradient(110deg, rgb(12 16 30 / 92%), rgb(22 28 52 / 90%));
+  color: #e0f7ff;
+  border: 1.4px solid #38bdf8;
+  box-shadow: 0 0 16px rgb(56 189 248 / 38%), inset 0 0 14px rgb(56 189 248 / 14%);
+  text-shadow: 0 0 9px rgb(56 189 248 / 55%);
+}
+
+.danmaku-item[data-skin='neon'][data-pop='1'] {
+  border-color: #f472b6;
+  color: #fdf2f8;
+  background: linear-gradient(110deg, rgb(38 12 42 / 92%), rgb(18 20 48 / 92%));
+  box-shadow: 0 0 18px rgb(244 114 182 / 45%);
+  text-shadow: 0 0 9px rgb(244 114 182 / 60%);
+}
+
+.danmaku-item[data-skin='neon'][data-pop='2'] {
+  border-color: #34d399;
+  color: #ecfdf5;
+  background: linear-gradient(110deg, rgb(6 40 36 / 92%), rgb(14 26 46 / 92%));
+  box-shadow: 0 0 18px rgb(52 211 153 / 42%);
+}
+
+.danmaku-item[data-skin='neon'] .danmaku-badge {
+  font-family: var(--mono);
+  border-radius: 2px;
+  background: rgb(56 189 248 / 26%);
+  color: #7dd3fc;
+  border: 1px solid rgb(56 189 248 / 65%);
+}
+
+.danmaku-item[data-skin='neon'][data-variant='progress'] {
+  border-color: #22d3ee;
+  box-shadow: 0 0 20px rgb(34 211 238 / 45%);
+}
+
+.danmaku-item[data-skin='neon'][data-variant='highlight'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.16);
+  font-weight: 800;
+  padding: 0.42em 1.15em;
+  background-size: 200% 200%;
+  animation: danmaku-gradient-flow 3s ease infinite;
+}
+
+.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='roast'] {
+  border-color: #fb7185;
+  color: #fff1f2;
+  background-image: linear-gradient(90deg, #9f1239, #ea580c, #be185d);
+  box-shadow: 0 0 24px rgb(244 63 94 / 65%);
+}
+
+.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
+  background: #fff1f2;
+  color: #be123c;
+  border-color: #ffffff;
+}
+
+.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='encourage'] {
+  border-color: #5eead4;
+  color: #f0fdfa;
+  background-image: linear-gradient(90deg, #047857, #0284c7, #7c3aed);
+  box-shadow: 0 0 24px rgb(45 212 191 / 60%);
+}
+
+.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
+  background: #fef08a;
+  color: #064e3b;
+  border-color: #fef08a;
+}
+
+.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='custom'] {
+  border-color: #e879f9;
+  color: #fdf4ff;
+  background-image: linear-gradient(90deg, #6b21a8, #2563eb, #db2777);
+  box-shadow: 0 0 24px rgb(192 132 252 / 62%);
+}
+
+.danmaku-item[data-skin='neon'][data-variant='milestone'] {
+  padding: 0.54em 1.3em;
+  font-weight: 800;
+  border-color: #5eead4;
+  background-image: linear-gradient(90deg, #0f172a, #0f766e, #4f46e5, #0f172a);
+  background-size: 240% 240%;
+  animation: danmaku-gradient-flow 3.6s ease infinite;
+  box-shadow: 0 0 32px rgb(45 212 191 / 72%);
+  color: #f0fdfa;
+}
+
+.danmaku-item[data-skin='neon'][data-variant='milestone'] .danmaku-badge {
+  background: #2dd4bf;
+  color: #042f2e;
+  border-color: #ccfbf1;
+}
+
+.danmaku-item[data-skin='neon'][data-variant='alert'] {
+  padding: 0.54em 1.3em;
+  font-weight: 800;
+  border-color: #fde047;
+  background-image: linear-gradient(90deg, #92400e, #b91c1c, #a16207);
+  background-size: 200% 200%;
+  animation: danmaku-gradient-flow 2.8s ease infinite;
+  box-shadow: 0 0 30px rgb(251 191 36 / 72%);
+  color: #fef9c3;
+}
+
+.danmaku-item[data-skin='neon'][data-variant='alert'] .danmaku-badge {
+  background: #fde047;
+  color: #1c1917;
+  border-color: #ffffff;
+}
+
+/* ================= SKIN 3: CINEMA FLOW ================= */
+.danmaku-item[data-skin='cinema'] {
+  padding: 2px 5px;
+  background: transparent;
+  border: none;
+  color: var(--dm-cinema-text);
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  overflow: visible;
+  text-shadow:
+    -1.2px -1.2px 0 var(--dm-cinema-stroke),
+     1.2px -1.2px 0 var(--dm-cinema-stroke),
+    -1.2px  1.2px 0 var(--dm-cinema-stroke),
+     1.2px  1.2px 0 var(--dm-cinema-stroke),
+     0px    2px   8px rgb(0 0 0 / 42%);
+}
+
+.danmaku-item[data-skin='cinema'][data-pop='1'] { color: var(--dm-cinema-c2); }
+.danmaku-item[data-skin='cinema'][data-pop='2'] { color: var(--dm-cinema-c3); }
+.danmaku-item[data-skin='cinema'][data-pop='3'] { color: var(--dm-cinema-c4); }
+.danmaku-item[data-skin='cinema'][data-variant='progress'] { color: var(--dm-cinema-c1); }
+
+.danmaku-item[data-skin='cinema'][data-variant='progress'] .danmaku-badge {
+  background: linear-gradient(90deg, #0284c7, #38bdf8);
+  color: #ffffff;
+  text-shadow: none;
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.24);
+  font-weight: 900;
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='roast'] {
+  color: light-dark(#dc2626, #ff5b37);
+  filter: drop-shadow(0 0 8px rgb(255 91 55 / 55%));
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+  color: #ffffff;
+  text-shadow: none;
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='encourage'] {
+  color: var(--dm-cinema-c4);
+  filter: drop-shadow(0 0 8px rgb(251 191 36 / 58%));
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
+  background: linear-gradient(90deg, #f59e0b, #eab308);
+  color: #111111;
+  text-shadow: none;
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='custom'] {
+  color: var(--dm-cinema-c5);
+  filter: drop-shadow(0 0 8px rgb(192 132 252 / 55%));
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='custom'] .danmaku-badge {
+  background: linear-gradient(90deg, #9333ea, #ec4899);
+  color: #ffffff;
+  text-shadow: none;
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='milestone'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.32);
+  color: var(--dm-cinema-c3);
+  padding: 0.45em 1.15em;
+  border-radius: 999px;
+  background: light-dark(rgb(255 255 255 / 92%), rgb(5 12 18 / 72%));
+  filter: drop-shadow(0 4px 14px rgb(52 211 153 / 48%));
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='milestone'] .danmaku-badge {
+  background: linear-gradient(90deg, #10b981, #06b6d4);
+  color: #ffffff;
+  text-shadow: none;
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='alert'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.30);
+  color: var(--dm-cinema-c4);
+  padding: 0.45em 1.15em;
+  border-radius: 999px;
+  background: light-dark(rgb(255 251 235 / 96%), rgb(20 12 4 / 76%));
+  filter: drop-shadow(0 4px 14px rgb(245 158 11 / 48%));
+}
+
+.danmaku-item[data-skin='cinema'][data-variant='alert'] .danmaku-badge {
+  background: #f59e0b;
+  color: #111111;
+  text-shadow: none;
+}
+
+/* ================= SKIN 4: DOPAMINE STICKER ================= */
+.danmaku-item[data-skin='sticker'] {
+  padding: 5px 13px;
+  border-radius: 10px;
+  background: #fef9c3;
+  color: #1c1917;
+  border: 1.8px solid var(--dm-sticker-border);
+  box-shadow: 3px 3px 0 var(--dm-sticker-shadow);
+  font-weight: 700;
+}
+
+.danmaku-item[data-skin='sticker'][data-pop='1'] {
+  background: #fce7f3;
+  color: #831843;
+  border-color: #db2777;
+  box-shadow: 3px 3px 0 #db2777;
+}
+
+.danmaku-item[data-skin='sticker'][data-pop='2'] {
+  background: #ccfbf1;
+  color: #134e4a;
+  border-color: #0d9488;
+  box-shadow: 3px 3px 0 #0d9488;
+}
+
+.danmaku-item[data-skin='sticker'][data-pop='3'] {
+  background: #ede9fe;
+  color: #4c1d95;
+  border-color: #7c3aed;
+  box-shadow: 3px 3px 0 #7c3aed;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='progress'] {
+  background: #dbeafe;
+  color: #1e3a8a;
+  border-color: #2563eb;
+  box-shadow: 3.5px 3.5px 0 #2563eb;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='progress'] .danmaku-badge {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'] {
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.16);
+  font-weight: 900;
+  padding: 0.44em 1.08em;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='roast'] {
+  background: linear-gradient(135deg, #ffe4e6, #fed7aa);
+  color: #881337;
+  border-color: #e11d48;
+  box-shadow: 4px 4px 0 #e11d48;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
+  background: #e11d48;
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='encourage'] {
+  background: linear-gradient(135deg, #fef08a, #bbf7d0);
+  color: #713f12;
+  border-color: #ca8a04;
+  box-shadow: 4px 4px 0 #ca8a04;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
+  background: #ca8a04;
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='custom'] {
+  background: linear-gradient(135deg, #f3e8ff, #dbeafe);
+  color: #4c1d95;
+  border-color: #7e22ce;
+  box-shadow: 4px 4px 0 #7e22ce;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='custom'] .danmaku-badge {
+  background: #7e22ce;
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='milestone'] {
+  padding: 0.54em 1.25em;
+  font-weight: 900;
+  background: linear-gradient(135deg, #bbf7d0, #a5f3fc);
+  color: #064e3b;
+  border: 2.2px solid #059669;
+  box-shadow: 5px 5px 0 #059669;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='milestone'] .danmaku-badge {
+  background: #059669;
+  color: #ffffff;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='alert'] {
+  padding: 0.54em 1.25em;
+  font-weight: 900;
+  background: linear-gradient(135deg, #fde68a, #fecaca);
+  color: #7c2d12;
+  border: 2.2px solid #ea580c;
+  box-shadow: 5px 5px 0 #ea580c;
+}
+
+.danmaku-item[data-skin='sticker'][data-variant='alert'] .danmaku-badge {
+  background: #ea580c;
+  color: #ffffff;
+}
+
+/* ================= SPOTLIGHT: SUPER BRIGHT STREAMING ACCENT ================= */
+.danmaku-item[data-variant='spotlight'] {
+  padding: 0.45em 1.15em;
+  border-radius: 999px;
+  clip-path: none;
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.22);
+  font-weight: 800;
+  color: #ffffff;
+  border: 1.8px solid rgb(255 255 255 / 74%);
+  text-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+  background-size: 240% 240%;
+  animation: danmaku-gradient-flow 2.8s ease infinite;
+}
+
+.danmaku-item[data-variant='spotlight'][data-tone='roast'] {
+  background-image: linear-gradient(105deg, #ff2e63, #ff7b00, #d946ef, #ff2e63);
+  box-shadow: 0 6px 26px rgb(255 46 99 / 56%), 0 0 14px rgb(255 123 0 / 45%);
+}
+
+.danmaku-item[data-variant='spotlight'][data-tone='encourage'] {
+  background-image: linear-gradient(105deg, #06b6d4, #10b981, #f59e0b, #ec4899);
+  box-shadow: 0 6px 26px rgb(16 185 129 / 52%), 0 0 14px rgb(245 158 11 / 45%);
+}
+
+.danmaku-item[data-variant='spotlight'][data-tone='custom'] {
+  background-image: linear-gradient(105deg, #6366f1, #ec4899, #f59e0b, #6366f1);
+  box-shadow: 0 6px 26px rgb(236 72 153 / 52%), 0 0 14px rgb(99 102 241 / 45%);
+}
+
+.danmaku-item[data-variant='spotlight'] .danmaku-badge {
+  background: rgb(255 255 255 / 94%);
+  color: #111827;
+  border: none;
+  text-shadow: none;
+}
+
+/* Pinned top/bottom centered reminders */
+.danmaku-pinned-top,
+.danmaku-pinned-bottom {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 4;
+  pointer-events: none;
+  max-width: calc(100% - 32px);
+}
+
+.danmaku-pinned-top { top: 14px; }
+.danmaku-pinned-bottom { bottom: 64px; }
+.danmaku-stage[data-contained='true'] .danmaku-pinned-bottom { bottom: 18px; }
+
+.danmaku-pinned-top .danmaku-item,
+.danmaku-pinned-bottom .danmaku-item {
+  position: relative;
+  left: auto;
+  top: auto;
+}
+
+/* Reduced motion & background rest */
+:root[data-resting] .danmaku-item::after,
+:root[data-resting] .danmaku-item,
+:root[data-resting] .danmaku-spark-icon {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .danmaku-stage,
+  .danmaku-item,
+  .danmaku-item::after,
+  .danmaku-spark-icon {
+    animation: none;
+    transition: none;
+  }
+  .danmaku-item::after {
+    display: none;
+  }
+}
