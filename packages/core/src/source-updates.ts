@@ -43,10 +43,11 @@ export class SourceUpdates {
 
   start(): void {
     this.stopped = false
-    void this.poll()
-    this.timer = setInterval(() => void this.poll(), POLL_MS)
+    const poll = (questions: boolean) => void this.poll(questions).catch((error: unknown) => console.error('[antumi-core] syncing source comments failed:', error))
+    poll(false)
+    this.timer = setInterval(() => poll(false), POLL_MS)
     this.timer.unref()
-    this.questionTimer = setInterval(() => void this.poll(true), QUESTION_POLL_MS)
+    this.questionTimer = setInterval(() => poll(true), QUESTION_POLL_MS)
     this.questionTimer.unref()
   }
   stop(): void {
@@ -207,7 +208,7 @@ export class SourceUpdates {
       if (connection && (!item.binding || item.binding === connection.binding)) this.store.saveItem({ ...item, blocked: false, retryAt: 0 })
     }
     this.changed()
-    void this.poll()
+    void this.poll().catch((error: unknown) => console.error('[antumi-core] syncing source comments failed:', error))
   }
   changed(): void {
     const owners = this.hooks.owners()

@@ -54,8 +54,18 @@ export class SourceQuestionStore {
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000')
   }
   close(): void { this.db.close() }
+  // A row this core cannot read (written by a later one, or damaged) is left alone, never fatal.
   private decode(rows: Record<string, unknown>[]): SourceQuestion[] {
-    return rows.map((row) => SourceQuestion.parse(JSON.parse(Row.parse(row).data)))
+    return rows.flatMap((row) => {
+      const data = Row.safeParse(row).data?.data
+      let parsed: unknown
+      try { parsed = data === undefined ? undefined : JSON.parse(data) }
+      catch { parsed = undefined }
+      const question = SourceQuestion.safeParse(parsed)
+      if (question.success) return [question.data]
+      console.error('[antumi-core] skipping a source question this version cannot read')
+      return []
+    })
   }
   save(question: SourceQuestion): SourceQuestion {
     const value = SourceQuestion.parse(question)

@@ -1,7 +1,8 @@
+import { DatabaseSync } from 'node:sqlite'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NO_WRITEBACK_OPTIONS, type SourceDelivery, type SourceUpdateTarget, type SourceWrite, type TaskSource, type WritebackOptions } from '@antumi/protocol'
 import { TaskStore } from './task-store'
 import { SourceQuestionStore } from './source-question-store'
@@ -91,6 +92,19 @@ describe('questions on the issue', () => {
     loop = make()
   })
   afterEach(() => { events.close(); store.close(); tasks.close(); rmSync(dir, { recursive: true, force: true }) })
+
+  it('skips a question row this version cannot read, rather than failing every look', async () => {
+    loop.state(subject()); await settled()
+    const db = new DatabaseSync(path.join(dir, 'core.db'))
+    db.prepare('INSERT INTO source_questions(id,run_id,stage,report_at,state,data) VALUES (?,?,?,?,?,?)').run('bad', runId, 'analysis', 20, 'asked', JSON.stringify({ id: 'bad', state: 'asked', target: { kind: 'nowhere' } }))
+    db.prepare('INSERT INTO source_questions(id,run_id,stage,report_at,state,data) VALUES (?,?,?,?,?,?)').run('torn', runId, 'analysis', 30, 'asked', '{')
+    db.close()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(loop.awaiting()).toEqual([{ kind: 'conversation', id: runId }])
+    expect(store.forRun(runId)).toHaveLength(1)
+    expect(error).toHaveBeenCalled()
+    error.mockRestore()
+  })
 
   it('asks only where the source has it on', () => {
     expect(loop.wanted('demo', 'default')).toBe(true)

@@ -230,6 +230,23 @@ describe('watched issue updates', () => {
     expect(updates.comments(target).map((each) => each.id)).toEqual(['old', 'reply'])
     expect(updates.comments({ kind: 'task', id: 'none' })).toEqual([])
   })
+  it('keeps polling on a timer whose pass throws, rather than taking core down', async () => {
+    vi.useFakeTimers()
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    updates.setQuestions({ awaiting: () => { throw new Error('unreadable row') }, synced: () => {} })
+    updates.start()
+    await vi.advanceTimersByTimeAsync(0)
+    now += 2 * 60_000
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(error).toHaveBeenCalledWith('[antumi-core] syncing source comments failed:', expect.objectContaining({ message: 'unreadable row' }))
+    updates.setQuestions({ awaiting: () => [], synced: () => {} })
+    comments.push(comment('later', 3000))
+    now += 15 * 60_000
+    await vi.advanceTimersByTimeAsync(15 * 60_000)
+    expect(updates.summary(target).pending).toBe(1)
+    error.mockRestore()
+  })
+
   it('tells a run its delivery is the answer to its question', async () => {
     comments.push(comment('reply', 2000))
     await updates.poll()
