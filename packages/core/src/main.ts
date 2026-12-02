@@ -111,6 +111,7 @@ import { timestampConsole } from './log-timestamps'
 import { useSystemProxy } from './system-proxy'
 import { MobileStore } from './mobile-store'
 import { MobileService } from './mobile-service'
+import { mobileChatUpdates } from './mobile-chat-page'
 import { harmonyPushSender, readHarmonyPushAccount } from './harmony-push'
 import { gitTopLevel } from './workspace'
 import { ChannelStore } from './channel-store'
@@ -188,8 +189,16 @@ let awake: ComputerAwakeService | null = null
 const pullRequests: { current: PullRequestService | null } = { current: null }
 const refreshAwake = () => awake?.refresh(conversations.workingCount(), schedules.openCount())
 
-const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string) =>
-  [...(server?.connections ?? [])].filter((c) => c.watching.has(conversationId)).forEach((c) => c.notify('conversations.chatItems', { conversationId, items, ...(replaceStage ? { replaceStage } : {}) }))
+const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage?: string) => {
+  let mobileUpdates: ChatItem[][] | undefined
+  for (const connection of server?.connections ?? []) {
+    if (!connection.watching.has(conversationId)) continue
+    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(items, replaceStage)]) : [items]
+    for (const batch of batches) {
+      connection.notify('conversations.chatItems', { conversationId, items: batch, ...(replaceStage ? { replaceStage } : {}) })
+    }
+  }
+}
 
 const wire = new WireLog(paths.sessions, (conversationId, stageId, entries) =>
   [...(server?.connections ?? [])].filter((c) => c.wiring.has(conversationId)).forEach((c) => c.notify('debug.wireEntries', { conversationId, stageId, entries }))
