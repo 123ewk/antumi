@@ -22,7 +22,15 @@ export const pi: AgentAdapter = {
   // Its agent folder's, then the Agent Skills folder; not Claude Code's (config.js in Pi 1.3).
   globalSkillDirs: (env) => [path.join(env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent'), 'skills'), path.join(os.homedir(), '.agents', 'skills')],
   transcripts: piTranscripts(),
-  maintenance: { packageName: '@earendil-works/pi-coding-agent', packageArgs: ['--ignore-scripts'], native: { roots: { darwin: ['.local/share/pi'], linux: ['.local/share/pi'], win32: ['AppData/Local/pi'] }, args: ['update', '--self'], latestUrl: 'https://registry.npmjs.org/@earendil-works/pi-coding-agent/latest' } },
+  maintenance: {
+    packageName: '@earendil-works/pi-coding-agent',
+    packageArgs: ['--ignore-scripts'],
+    native: {
+      roots: { darwin: ['.pi/agent/bin', '.local/share/pi'], linux: ['.pi/agent/bin', '.local/share/pi'], win32: ['AppData/Local/pi'] },
+      args: ['update', '--self'],
+      latestUrl: 'https://pi.dev/api/installer/releases/latest'
+    }
+  },
   createDriver: (stageId, options) => new PiRpc(stageId, options),
   command: piCommand,
   providerModels: piProviderModels,
