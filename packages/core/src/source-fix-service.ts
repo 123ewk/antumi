@@ -13,7 +13,9 @@ export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: 
 
 type Deps = {
   candidates(): InvestigationRun[]
-  allowed(run: InvestigationRun): boolean
+  // Whether the source still lets core advance the run; null while it cannot tell (a refresh
+  // failed, or none came since a restart), which waits a round rather than hands the run over.
+  allowed(run: InvestigationRun): boolean | null
   task(id: string): Task | null
   conversation(task: Task): Conversation | null
   capacity(proposal: SourceTaskProposal, conversationId?: string | null): boolean
@@ -78,7 +80,7 @@ export class SourceFixService {
   deliveryRevision(taskId: string): string | null {
     const record = this.store.forTask(taskId)
     const run = record ? this.deps.candidates().find((each) => each.id === record.id) : undefined
-    return record?.state === 'opening-pr' && run && this.deps.allowed(run) ? record.revision : null
+    return record?.state === 'opening-pr' && run && this.deps.allowed(run) === true ? record.revision : null
   }
   taskRun(taskId: string): string | null { return this.store.forTask(taskId)?.id ?? null }
   // Stopped for its issue's change: nothing is to wake the task's agent until the user goes on.
@@ -89,7 +91,7 @@ export class SourceFixService {
   canStart(taskId: string): boolean {
     const record = this.store.forTask(taskId)
     const run = record ? this.deps.candidates().find((each) => each.id === record.id) : undefined
-    return !this.closed && record?.state === 'preparing' && !!run && this.deps.allowed(run)
+    return !this.closed && record?.state === 'preparing' && !!run && this.deps.allowed(run) === true
   }
   taskDeleted(taskId: string): void {
     const record = this.store.forTask(taskId)
@@ -121,7 +123,7 @@ export class SourceFixService {
     const existing = this.store.get(run.id)
     const linked = existing?.taskId ? this.deps.task(existing.taskId) : null
     if (linked) throw new Rejection('source-already-imported', `这个事项已有任务「${linked.title}」，不重复创建`)
-    if (!this.deps.allowed(run)) throw new Rejection('invalid-configuration', '事项自动化已关闭、不允许新建任务，或来源已变更')
+    if (this.deps.allowed(run) !== true) throw new Rejection('invalid-configuration', '事项自动化已关闭、不允许新建任务，或来源已变更')
     const context = await this.deps.prepare(run)
     if (context.dryRun) throw new Rejection('source-dry-run', '来源处于演练模式，不新建任务')
     // An analysis the user went on with from a closed issue may still open its task.
@@ -133,7 +135,7 @@ export class SourceFixService {
     if (startFacts) this.event(run.id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts })
     let task: Task
     try {
-      task = await this.deps.create(run, context, proposal, this.store.taskLink(record, context.source, [run.key, ...run.aliases], () => !this.closed && this.deps.allowed(run) && (this.deps.canClaim?.(run) ?? true), this.deps.reservedTask?.(run.id)?.id))
+      task = await this.deps.create(run, context, proposal, this.store.taskLink(record, context.source, [run.key, ...run.aliases], () => !this.closed && this.deps.allowed(run) === true && (this.deps.canClaim?.(run) ?? true), this.deps.reservedTask?.(run.id)?.id))
     } catch (error) {
       const current = this.store.get(run.id) ?? record
       if (current.state !== 'handed-over') this.update(current, { state: 'failed', message: error instanceof Error ? error.message : String(error) })
@@ -169,7 +171,7 @@ export class SourceFixService {
       const run = runs.find((each) => each.id === record.id)
       const task = record.taskId ? this.deps.task(record.taskId) : null
       const conversation = task ? this.deps.conversation(task) : null
-      if (!run || !this.deps.allowed(run) || !conversation || conversation.chat?.turn === 'awaiting' || conversation.chat?.request) continue
+      if (!run || this.deps.allowed(run) !== true || !conversation || conversation.chat?.turn === 'awaiting' || conversation.chat?.request) continue
       this.update(record, { state: 'working', awaitsAnswer: false, message: null })
     }
     const records = this.store.list()
@@ -182,7 +184,9 @@ export class SourceFixService {
       // Core stopped between the record and its task: the investigation may open it again.
       if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让分析会话重新新建' }); continue }
       const run = runs.find((each) => each.id === record.id)
-      if (!run || !this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); continue }
+      const allowed = run ? this.deps.allowed(run) : false
+      if (!run || allowed === false) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); continue }
+      if (allowed === null) continue
       if (RECONCILED.has(record.state) && (record.startFacts || record.startPending)) {
         void this.check(record.id, run).catch((error: unknown) => console.error('[antumi-core] checking a task\'s issue failed:', error))
       }
@@ -206,7 +210,9 @@ export class SourceFixService {
         record = this.update(record, { transferred: true })
       }
       if (task.status === 'done' || task.status === 'abandoned') { this.update(record, { state: 'handed-over', message: '任务已由用户结束' }); return }
-      if (!this.deps.allowed(run)) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); return }
+      const allowed = this.deps.allowed(run)
+      if (allowed === false) { this.update(record, { state: 'handed-over', message: '自动处理已关闭或来源已变更' }); return }
+      if (allowed === null) return
       if (record.state === 'preparing') {
         const receipt = this.deps.receipt(task)
         if (reused && !task.conversationId && run.status !== 'completed') {
@@ -271,7 +277,10 @@ export class SourceFixService {
       // a check may run long enough for it to change unread. Stopping here never discards local work.
       const context = await this.deps.prepare(run)
       record = this.live(id)
-      if (context.dryRun || !this.deps.allowed(run) || (!record.startFacts && context.facts?.statusCategory === 'done')) {
+      // The source unread for now: the push waits for the next pass, still opening the PR.
+      const still = this.deps.allowed(run)
+      if (still === null) return
+      if (context.dryRun || !still ||(!record.startFacts && context.facts?.statusCategory === 'done')) {
         this.update(record, { state: 'waiting-user', message: '事项已完成或配置已变化，未自动推送' }); return
       }
       const verdict = record.startFacts ? reconcile(record.startFacts, context.facts) : null
@@ -353,7 +362,10 @@ export class SourceFixService {
     const run = this.deps.candidates().find((each) => each.id === id)
     const task = record.taskId ? this.deps.task(record.taskId) : null
     const settle = (patch: Partial<FixRecord>) => this.update(record, { awaitsReply: undefined, question: questions.view(id, 'execution'), ...patch })
-    if (!run || !this.deps.allowed(run) || !task?.source) {
+    const allowed = run ? this.deps.allowed(run) : false
+    // The source unread for now is no reason to stop waiting: the next pass looks again.
+    if (allowed === null) return
+    if (!run || !allowed || !task?.source) {
       questions.cancel(id, 'automation-off')
       settle({ state: 'handed-over', message: '自动处理已关闭或来源已变更' })
       return
@@ -409,7 +421,9 @@ export class SourceFixService {
     const record = this.store.get(id)
     if (!record || !stopped(record)) throw new Rejection('invalid-params', '这个任务没有因事项变化而停下')
     const run = this.deps.candidates().find((each) => each.id === id)
-    if (!run || !this.deps.allowed(run)) throw new Rejection('source-changed', '自动处理已关闭或来源已变更')
+    const allowed = run ? this.deps.allowed(run) : false
+    if (allowed === null) throw new Rejection('source-unavailable', '暂时读不到来源，请稍后再点继续')
+    if (!run || !allowed) throw new Rejection('source-changed', '自动处理已关闭或来源已变更')
     const task = record.taskId ? this.deps.task(record.taskId) : null
     if (!task) throw new Rejection('not-found', '关联任务已被删除')
     // Going on into a stop still under way would be cut short with it, or held in its queue.

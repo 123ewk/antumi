@@ -446,11 +446,16 @@ export class SourceInvestigationService {
 
   allowsTasks(provider: string, instance: string): boolean { return !!this.store.setting(provider, instance)?.config.autoFix?.enabled }
   fixCandidates(): InvestigationRun[] { return this.store.runs() }
-  // A task once opened goes on whatever becomes of the investigation, while the source still allows it.
-  fixAllowed(run: InvestigationRun): boolean {
+  // A task once opened goes on whatever becomes of the investigation, while the source still allows
+  // it. Null while the source cannot say: its last refresh failed, or none came yet since a restart.
+  fixAllowed(run: InvestigationRun): boolean | null {
     const setting = this.store.setting(run.provider, run.instance)
+    if (!setting?.config.enabled || !setting.config.autoFix?.enabled) return false
     const snapshot = this.deps.snapshot(run.provider, run.instance)
-    return !!setting?.config.enabled && !!setting.config.autoFix?.enabled && snapshot?.healthy === true && snapshot.binding === run.binding && snapshot.scope === run.scope
+    // None yet: the account and scope last seen say whether it is still the run's.
+    if (!snapshot) return setting.binding === run.binding && setting.scope === run.scope ? null : false
+    if (snapshot.binding !== run.binding || snapshot.scope !== run.scope) return false
+    return snapshot.healthy ? true : null
   }
   fixChanged(id: string, fix: SourceFixInfo): void {
     const run = this.store.run(id)

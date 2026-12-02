@@ -27,7 +27,8 @@ let tasks: TaskStore
 let store: SourceFixStore
 let service: SourceFixService
 let candidates: InvestigationRun[]
-let allowed: boolean
+// null: the source cannot say for now, as after a failed refresh.
+let allowed: boolean | null
 let facts: SourceTransitions | null
 let proposal: SourceTaskProposal
 let report: SourceReport | null
@@ -231,6 +232,22 @@ it('checks before opening a PR and enters review only after delivery', async () 
   expect(sequence).toEqual(['check', 'pr', 'review'])
   expect(store.get(id)).toMatchObject({ state: 'ready', urls: ['https://github.com/demo/repo/pull/1'] })
   await service.tick(); expect(delivered).toBe(1)
+})
+
+it('waits a round rather than hands a task over while the source cannot be read, and goes on once it can', async () => {
+  await open(); allowed = null; turn = 'idle'; await service.tick()
+  expect(store.get(id)?.state).toBe('working'); expect(delivered).toBe(0)
+  allowed = true; await service.tick()
+  expect(store.get(id)?.state).toBe('ready')
+})
+
+it('holds the push, still opening the PR, where the source cannot be read just before it', async () => {
+  await open()
+  duringPrepare = () => { allowed = null }
+  turn = 'idle'; await service.tick()
+  expect(store.get(id)?.state).toBe('opening-pr'); expect(delivered).toBe(0)
+  duringPrepare = null; allowed = true; await service.tick()
+  expect(store.get(id)?.state).toBe('ready'); expect(delivered).toBe(1)
 })
 
 it('runs another pass for one asked for while a pass runs, however late', async () => {
@@ -678,6 +695,26 @@ describe('asking on the issue', () => {
     turn = 'idle'
     await settle()
     expect(store.get(id)?.state).toBe('ready')
+  })
+
+  it('keeps waiting, its question open, while the source cannot be read for now', async () => {
+    await asks()
+    allowed = null
+    issueComments.push(reply('c-1'))
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true, question: { state: 'asked' } })
+    expect(delivered).toEqual([])
+    allowed = true
+    await settle()
+    expect(delivered).toHaveLength(1)
+    expect(store.get(id)?.state).toBe('working')
+  })
+
+  it('stops waiting once the source turns automation off', async () => {
+    await asks()
+    allowed = false
+    await settle()
+    expect(store.get(id)).toMatchObject({ state: 'handed-over', question: { state: 'cancelled' } })
   })
 
   it('waits on the user as before where the source does not ask', async () => {

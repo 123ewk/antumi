@@ -396,6 +396,23 @@ describe('automatic source investigations', () => {
     expect(createTask).not.toHaveBeenCalled()
   })
 
+  it('lets a task go on while its source allows it, and cannot say while a refresh fails', async () => {
+    await service.save('demo', 'default', { ...enabled, autoFix: { enabled: true } })
+    await discover('D-1', 'D-2')
+    const run = store.run(launched[0]!.id)!
+    expect(service.fixAllowed(run)).toBe(true)
+    snapshots.set('demo/default', { ...snapshot(), healthy: false })
+    expect(service.fixAllowed(run)).toBeNull()
+    snapshots.delete('demo/default')
+    expect(service.fixAllowed(run)).toBeNull()
+    const known = { provider: 'demo', instance: 'default', binding: run.binding, scope: run.scope, issues: [], handled: new Set<string>(), healthy: true, refreshedAt: clock }
+    snapshots.set('demo/default', { ...known, binding: 'other-account', healthy: false })
+    expect(service.fixAllowed(run)).toBe(false)
+    snapshots.set('demo/default', known)
+    await service.save('demo', 'default', { ...enabled, autoFix: { enabled: false } })
+    expect(service.fixAllowed(run)).toBe(false)
+  })
+
   it('baselines raw existing issues, discovers once, and never recreates a deleted conversation', async () => {
     await service.save('demo', 'default', enabled)
     expect(store.seen('demo-account', 'D-1')).toBe(true)
