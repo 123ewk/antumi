@@ -196,15 +196,9 @@ describe('ZCode on a model provider', () => {
 
   it('leaves a folder a process may still use when the conversation goes, until none does', async () => {
     const { id: providerId } = await providers.save(glm())
-    const request = daemon.request
-    daemon.request = async (method, params) => {
-      if (method === 'spawnPipe') throw new Rejection('daemon-unavailable', 'daemon disconnected')
-      return request(method, params)
-    }
     const created = await service.create('zcode', [root], undefined, { deferStart: true, modelProvider: providerId })
-    await expect(service.continue(created.id)).rejects.toThrow('daemon disconnected')
-    daemon.request = request
-    // The daemon started it after all: the process names the folder.
+    // A surviving process still names a launch folder that neither core nor the daemon tracks.
+    mkdirSync(launchOf(created.id, 'stage-gone'), { recursive: true })
     service.inspectLaunches = async (dirs) => new Set(dirs)
     await service.delete(created.id)
     expect(readLaunches(created.id)).toHaveLength(1)
