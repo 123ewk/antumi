@@ -20,6 +20,11 @@ export type DanmakuStageHandle = {
   push(item: DanmakuRenderItem): boolean
   clear(): void
   visibleCount(): number
+  // Nothing on screen, scrolling or pinned.
+  idle(): boolean
+  // Fits the stage around the built-in browser and notes a menu or dialog; called by whoever
+  // drives the stage, on the timer it already runs, rather than on one of the stage's own.
+  measure(): void
   reskin(mode: DanmakuSkinMode): void
 }
 
@@ -209,6 +214,7 @@ export function DanmakuStage({
   paused = false,
   reduced = false,
   contained = false,
+  suspended = false,
   onJump,
   ref
 }: {
@@ -221,6 +227,8 @@ export function DanmakuStage({
   paused?: boolean
   reduced?: boolean
   contained?: boolean
+  // Out of sight while the app cannot show it (settings), kept mounted so nothing is lost.
+  suspended?: boolean
   onJump?(target: DanmakuJumpTarget): void
   ref?: Ref<DanmakuStageHandle>
 }) {
@@ -273,11 +281,7 @@ export function DanmakuStage({
         observer?.disconnect()
       }
     }
-    const interval = setInterval(measure, 450)
-    return () => {
-      window.removeEventListener('resize', onResize)
-      clearInterval(interval)
-    }
+    return () => window.removeEventListener('resize', onResize)
   }, [contained, measure])
 
   const remove = useCallback((id: string) => {
@@ -317,6 +321,10 @@ export function DanmakuStage({
     visibleCount() {
       return itemsRef.current.filter((each) => each.pinned === null).length
     },
+    idle() {
+      return itemsRef.current.length === 0
+    },
+    measure,
     reskin(mode: DanmakuSkinMode) {
       let last: DanmakuItemSkin | null = null
       setItems((prev) => prev.map((each) => {
@@ -325,9 +333,10 @@ export function DanmakuStage({
         return { ...each, skin }
       }))
     }
-  }), [])
+  }), [measure])
 
-  const effectivePaused = paused || (!contained && (resting || hidden))
+  const shownHidden = !contained && (hidden || suspended)
+  const effectivePaused = paused || (!contained && (resting || shownHidden))
   const scrolling = items.filter((item) => item.pinned === null && !reduced)
   const pinnedTop = items.filter((item) => item.pinned === 'top' || (item.pinned === null && reduced))
   const pinnedBottom = items.filter((item) => item.pinned === 'bottom')
@@ -350,7 +359,7 @@ export function DanmakuStage({
       ref={stageRef}
       className="danmaku-stage"
       data-contained={contained ? 'true' : undefined}
-      data-hidden={!contained && hidden ? 'true' : undefined}
+      data-hidden={shownHidden ? 'true' : undefined}
       data-clipped-right={!contained && bounds.clippedRight ? 'true' : undefined}
       style={stageStyle}
       aria-live="off"

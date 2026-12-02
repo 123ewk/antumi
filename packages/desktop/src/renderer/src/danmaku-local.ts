@@ -1,19 +1,29 @@
-import type {
-  DanmakuCorpusEntry,
-  DanmakuEventKind,
-  DanmakuMode,
-  DanmakuTone,
-  DanmakuVariant,
-  UiLocale
+import {
+  DANMAKU_PLACEHOLDERS,
+  danmakuTemplateOk,
+  fillDanmakuTemplate,
+  MAX_DANMAKU_CORPUS_LINES,
+  type DanmakuCorpusEntry,
+  type DanmakuEventKind,
+  type DanmakuMode,
+  type DanmakuPlaceholder,
+  type DanmakuTone,
+  type DanmakuVariant,
+  type UiLocale
 } from '@antumi/protocol'
-import type { DanmakuActivity } from './danmaku-events'
+import { isSettledDanmakuKind, type DanmakuActivity } from './danmaku-events'
+import { t } from './i18n'
 
-export type LocalDanmakuDraft = {
-  text: string
+// A line still holding its placeholders: filled only when it is shown, from the work it is shown over.
+export type DanmakuDraft = {
+  template: string
   variant: DanmakuVariant
   badge?: string
   spark?: boolean
 }
+
+// Which saved lines may speak: a custom line only for the persona it was written for.
+export type DanmakuVoice = { tone: DanmakuTone; persona: string }
 
 export type PersonaPreset = {
   id: string
@@ -56,26 +66,7 @@ export const CUSTOM_PERSONA_PRESETS: readonly PersonaPreset[] = [
   }
 ] as const
 
-type Vars = {
-  title: string
-  actor: string
-  step: string
-  done: string
-  min: string
-  extra: string
-}
-
 type LineSpec = { template: string; variant: DanmakuVariant; badge?: string; spark?: boolean }
-
-function fill(template: string, vars: Vars): string {
-  return template
-    .replaceAll('{title}', vars.title)
-    .replaceAll('{actor}', vars.actor)
-    .replaceAll('{step}', vars.step)
-    .replaceAll('{done}', vars.done)
-    .replaceAll('{min}', vars.min)
-    .replaceAll('{extra}', vars.extra)
-}
 
 function short(text: string | null | undefined, limit: number, fallback: string): string {
   const cleaned = (text ?? '').replace(/\s+/g, ' ').trim()
@@ -84,7 +75,7 @@ function short(text: string | null | undefined, limit: number, fallback: string)
   return chars.length > limit ? `${chars.slice(0, limit - 1).join('')}…` : cleaned
 }
 
-function varsOf(activity: DanmakuActivity, recentDone: readonly string[], locale: UiLocale): Vars {
+export function danmakuTemplateValues(activity: DanmakuActivity, recentDone: readonly string[], locale: UiLocale): Record<DanmakuPlaceholder, string> {
   const en = locale === 'en'
   const mins = Math.max(1, Math.round(activity.elapsedSec / 60))
   return {
@@ -95,6 +86,15 @@ function varsOf(activity: DanmakuActivity, recentDone: readonly string[], locale
     min: String(mins),
     extra: short(activity.extra, 14, '')
   }
+}
+
+export function fillDanmakuLine(template: string, activity: DanmakuActivity, recentDone: readonly string[], locale: UiLocale): string {
+  return fillDanmakuTemplate(template, danmakuTemplateValues(activity, recentDone, locale))
+}
+
+// A placeholder the work has nothing for would leave a hole in the line, as 「」 or "round ".
+function fits(template: string, values: Readonly<Record<DanmakuPlaceholder, string>>): boolean {
+  return danmakuTemplateOk(template) && DANMAKU_PLACEHOLDERS.every((name) => values[name] !== '' || !template.includes(`{${name}}`))
 }
 
 // Rich surreal + witty roast lines grounded in real progress.
@@ -301,19 +301,17 @@ const ENCOURAGE_EN: Record<DanmakuEventKind, readonly LineSpec[]> = {
   ]
 }
 
-function squadHint(mode: DanmakuMode, locale: UiLocale, badge?: string): string | undefined {
+function modeBadge(mode: DanmakuMode, badge?: string): string | undefined {
   if (badge) return badge
-  if (mode === 'squad') return locale === 'en' ? 'SQUAD' : '团队'
-  if (mode === 'delegation') return locale === 'en' ? 'DELEGATE' : '委派'
-  if (mode === 'discussion') return locale === 'en' ? 'GROUP' : '群聊'
+  if (mode === 'squad') return t('Danmaku.badgeSquad')
+  if (mode === 'delegation') return t('Danmaku.badgeDelegation')
+  if (mode === 'discussion') return t('Danmaku.badgeGroup')
   return undefined
 }
 
 const RECENT_WINDOW = 28
-const MAX_SAVED_PER_TONE = 400
 
-// Combines rich built-in templates with persisted AI-generated corpus lines so local playback
-// grows richer over time and stays fresh even at zero token spend.
+// Built-in templates and the lines a model wrote earlier, played at no cost.
 export class LocalDanmakuBank {
   private readonly recent: string[] = []
   private readonly saved: Record<DanmakuTone, DanmakuCorpusEntry[]> = {
@@ -331,7 +329,7 @@ export class LocalDanmakuBank {
       const key = entry.text.trim().toLowerCase()
       if (!key || list.some((each) => each.text.trim().toLowerCase() === key)) continue
       list.unshift(entry)
-      if (list.length > MAX_SAVED_PER_TONE) list.pop()
+      if (list.length > MAX_DANMAKU_CORPUS_LINES) list.pop()
     }
   }
 
@@ -351,32 +349,40 @@ export class LocalDanmakuBank {
     return this.saved.roast.length + this.saved.encourage.length + this.saved.custom.length
   }
 
-  pick(tone: DanmakuTone, kind: DanmakuEventKind, activity: DanmakuActivity, recentDone: readonly string[], locale: UiLocale): LocalDanmakuDraft {
+  // The saved lines that may be played for this kind of moment over this activity. Once something
+  // has settled, only a line written for that very moment fits, never one for a step in between.
+  savedFor(voice: DanmakuVoice, kind: DanmakuEventKind, activity: DanmakuActivity, locale: UiLocale): DanmakuCorpusEntry[] {
+    if (voice.tone === 'custom' && !voice.persona) return []
+    const settled = isSettledDanmakuKind(kind)
+    const values = danmakuTemplateValues(activity, [], locale)
+    return this.saved[voice.tone].filter((entry) =>
+      entry.locale === locale
+      && (voice.tone !== 'custom' || entry.persona === voice.persona)
+      && (entry.kind === kind || (!settled && entry.kind === undefined))
+      && fits(entry.text, values))
+  }
+
+  pick(voice: DanmakuVoice, kind: DanmakuEventKind, activity: DanmakuActivity, locale: UiLocale): DanmakuDraft {
     this.pickCounter += 1
 
-    // For non-pinned scrolling events, blend saved AI corpus lines (~50%) with built-in templates.
-    const canUseSaved = kind !== 'completed' && kind !== 'awaiting' && kind !== 'failed'
-    if (canUseSaved && this.pickCounter % 2 === 0) {
-      const savedPool = this.saved[tone].filter((entry) => entry.locale === locale)
-      if (savedPool.length > 0) {
-        const picked = this.pickFromSaved(savedPool)
-        if (picked) {
-          return {
-            text: picked.text,
-            variant: picked.variant,
-            badge: squadHint(activity.mode, locale, picked.badge),
-            spark: picked.variant === 'spotlight'
-          }
+    // Every other line is a saved one when any fits, so they mix with the built-in ones.
+    if (this.pickCounter % 2 === 0) {
+      const picked = this.pickFromSaved(this.savedFor(voice, kind, activity, locale))
+      if (picked) {
+        return {
+          template: picked.text,
+          variant: picked.variant,
+          badge: modeBadge(activity.mode, picked.badge),
+          spark: picked.variant === 'spotlight'
         }
       }
     }
 
-    // Custom tone falls back to roast's expressive templates when no custom AI lines are saved yet.
-    const table = tone === 'encourage'
+    // Custom tone falls back to roast's expressive templates when no custom lines are saved yet.
+    const table = voice.tone === 'encourage'
       ? (locale === 'en' ? ENCOURAGE_EN : ENCOURAGE_ZH)
       : (locale === 'en' ? ROAST_EN : ROAST_ZH)
     const pool = table[kind]
-    const vars = varsOf(activity, recentDone, locale)
 
     let chosen: LineSpec = pool[this.cursor % pool.length] ?? { template: '{title}', variant: 'chatter' }
     for (let i = 0; i < pool.length; i++) {
@@ -390,14 +396,15 @@ export class LocalDanmakuBank {
     this.remember(chosen.template)
 
     return {
-      text: fill(chosen.template, vars),
+      template: chosen.template,
       variant: chosen.variant,
-      badge: squadHint(activity.mode, locale, chosen.badge),
+      badge: modeBadge(activity.mode, chosen.badge),
       spark: chosen.spark
     }
   }
 
   private pickFromSaved(pool: readonly DanmakuCorpusEntry[]): DanmakuCorpusEntry | null {
+    if (pool.length === 0) return null
     for (let i = 0; i < pool.length; i++) {
       const candidate = pool[(this.savedCursor + i) % pool.length]
       if (candidate && !this.recent.includes(candidate.text)) {
@@ -407,7 +414,7 @@ export class LocalDanmakuBank {
       }
     }
     const fallback = pool[this.savedCursor % pool.length] ?? null
-    this.savedCursor = (this.savedCursor + 1) % Math.max(1, pool.length)
+    this.savedCursor = (this.savedCursor + 1) % pool.length
     return fallback
   }
 

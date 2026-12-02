@@ -1,92 +1,50 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import {
-  AGENT_KINDS,
-  MAX_DANMAKU_CUSTOM_PROMPT,
-  agentDescriptor,
-  agentReadiness,
-  quickModel,
-  type AgentKind,
-  type DanmakuCorpusInfo,
-  type DanmakuCorpusPolicy,
-  type DanmakuStatus,
-  type DanmakuVariant
-} from '@antumi/protocol'
-import { useProviderCatalog } from '../agent-models'
-import { clearDanmakuCorpus, loadDanmakuCorpus, loadDanmakuStatus, useCore, useDanmakuSupported } from '../core-store'
-import { CUSTOM_PERSONA_PRESETS, LocalDanmakuBank } from '../danmaku-local'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { MAX_DANMAKU_CUSTOM_PROMPT, type DanmakuCorpusInfo, type DanmakuEventKind, type DanmakuVariant } from '@antumi/protocol'
+import { clearDanmakuCorpus, loadDanmakuCorpus, useDanmakuSupported } from '../core-store'
+import type { DanmakuActivity } from '../danmaku-events'
 import { pickDanmakuSkin } from '../danmaku-lanes'
-import {
-  DEFAULT_DANMAKU_PREFERENCES,
-  type DanmakuDensity,
-  type DanmakuItemSkin,
-  type DanmakuPreferences,
-  type DanmakuScope,
-  type DanmakuSizePreset,
-  type DanmakuSkinMode,
-  type DanmakuSource
-} from '../danmaku-preferences'
-import { hourlyAiUsage, type DanmakuRenderItem } from '../danmaku-scheduler'
+import { CUSTOM_PERSONA_PRESETS, fillDanmakuLine, LocalDanmakuBank } from '../danmaku-local'
+import { DEFAULT_DANMAKU_PREFERENCES, type DanmakuItemSkin, type DanmakuPreferences, type DanmakuScope } from '../danmaku-preferences'
+import { danmakuVoice, type DanmakuRenderItem } from '../danmaku-scheduler'
 import { t, useLocale } from '../i18n'
-import { detectedAgents } from '../installed-agents'
-import { agentLabel } from '../labels'
-import { dollars } from '../model-cost-format'
 import { setPreference, usePreferences } from '../preferences'
 import { useReducedMotion } from '../reduced-motion'
-import { tokens } from '../stat-format'
-import { formatBytes } from '../wire-entries'
-import { ChatPicker, type PickerOption } from './ChatPicker'
+import { DanmakuAiSettings } from './DanmakuAiSettings'
+import { DanmakuDisplaySettings } from './DanmakuDisplaySettings'
+import { DanmakuSavedLines } from './DanmakuSavedLines'
 import { DanmakuStage, type DanmakuStageHandle } from './DanmakuStage'
-import { AgentIcon, DanmakuIcon, SparkIcon } from './icons'
-import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
+import { DanmakuIcon } from './icons'
+import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import './danmaku-settings.css'
 
-const SAMPLE_ACTIVITY = {
-  key: 'preview:task',
-  mode: 'task' as const,
-  title: '登录重构',
-  agent: 'claude' as const,
-  actor: 'Claude',
-  action: 'danmaku-lanes.ts · vitest',
-  state: 'running' as const,
-  elapsedSec: 220,
-  extra: '2/4',
-  target: { kind: 'task' as const, id: 'preview' },
-  isCurrent: false
+export type DanmakuPatch = (next: Partial<DanmakuPreferences>) => void
+
+// Enough of the newest saved lines for the preview to mix some in.
+const PREVIEW_CORPUS_LINES = 120
+
+const SAMPLE_KIND: Record<DanmakuVariant, DanmakuEventKind> = {
+  chatter: 'nudge',
+  progress: 'progress',
+  highlight: 'progress',
+  spotlight: 'progress',
+  milestone: 'completed',
+  alert: 'awaiting'
 }
 
-const SAMPLE_ACTIVITY_EN = {
-  ...SAMPLE_ACTIVITY,
-  title: 'Auth refactor',
-  action: 'danmaku-lanes.ts · vitest'
-}
-
-const CORPUS_CAP_PRESETS_KB = [128, 256, 512, 1024, 2048, 5120] as const
-
-const CHEAP_MODEL_PATTERNS: readonly RegExp[] = [
-  /flash[-_\s]?lite/i,
-  /\bflash\b/i,
-  /\bhaiku\b/i,
-  /\bnano\b/i,
-  /\bmini\b/i,
-  /\bturbo\b/i,
-  /\blite\b/i,
-  /\bfast\b/i,
-  /\bair\b/i,
-  /\bsmall\b/i
-]
-
-const MODEL_ALIAS_LABELS: Readonly<Record<string, string>> = {
-  haiku: 'Claude Haiku',
-  sonnet: 'Claude Sonnet',
-  opus: 'Claude Opus'
-}
-
-function readableAlias(id: string | null | undefined, label: string | null | undefined): string | null {
-  if (!id) return label ?? null
-  const lower = id.toLowerCase()
-  const alias = MODEL_ALIAS_LABELS[lower]
-  if (alias && (!label || label.toLowerCase() === lower)) return alias
-  return label ?? id
+function sampleActivity(): DanmakuActivity {
+  return {
+    key: 'preview:task',
+    mode: 'task',
+    title: t('Danmaku.previewSampleTitle'),
+    agent: 'claude',
+    actor: 'Claude',
+    action: 'danmaku-lanes.ts · vitest',
+    state: 'running',
+    elapsedSec: 220,
+    extra: '2/4',
+    target: { kind: 'task', id: 'preview' },
+    isCurrent: false
+  }
 }
 
 export function DanmakuSettings() {
@@ -94,46 +52,21 @@ export function DanmakuSettings() {
   const locale = useLocale((s) => s.locale)
   const reduced = useReducedMotion()
   const aiSupported = useDanmakuSupported()
-  const modelProviders = useCore((s) => s.modelProviders)
-  const environment = useCore((s) => s.environment)
-  const activeConversationId = useCore((s) =>
-    s.selectedConversationId ?? (s.selectedId ? s.tasks[s.selectedId]?.conversationId ?? null : null)
-  )
-  const skinLabelId = useId()
   const previewRef = useRef<DanmakuStageHandle>(null)
   const bankRef = useRef(new LocalDanmakuBank())
   const lastSkinRef = useRef<DanmakuItemSkin | null>(null)
   const seqRef = useRef(0)
-  const [usedThisHour, setUsedThisHour] = useState(() => hourlyAiUsage())
   const [corpus, setCorpus] = useState<DanmakuCorpusInfo | null>(null)
   const [corpusBusy, setCorpusBusy] = useState(false)
-  const [status, setStatus] = useState<DanmakuStatus | null>(null)
-  const [statusBusy, setStatusBusy] = useState(false)
 
-  const patch = useCallback((next: Partial<DanmakuPreferences>) => {
-    const current = usePreferences.getState().danmaku
-    setPreference('danmaku', { ...current, ...next })
+  const patch = useCallback<DanmakuPatch>((next) => {
+    setPreference('danmaku', { ...usePreferences.getState().danmaku, ...next })
   }, [])
-
-  const refreshStatus = useCallback(async () => {
-    if (!aiSupported) return
-    setStatusBusy(true)
-    const current = usePreferences.getState().danmaku
-    const info = await loadDanmakuStatus({
-      ...(current.providerId ? { providerId: current.providerId } : {}),
-      ...(current.agent ? { agent: current.agent } : {}),
-      ...(current.model.trim() ? { model: current.model.trim() } : {}),
-      ...(!current.providerId && !current.agent && activeConversationId ? { conversationId: activeConversationId } : {})
-    })
-    if (info) setStatus(info)
-    setUsedThisHour(hourlyAiUsage())
-    setStatusBusy(false)
-  }, [activeConversationId, aiSupported])
 
   const refreshCorpus = useCallback(async () => {
     if (!aiSupported) return
     setCorpusBusy(true)
-    const info = await loadDanmakuCorpus({ limit: 80 })
+    const info = await loadDanmakuCorpus({ limit: PREVIEW_CORPUS_LINES })
     if (info) {
       setCorpus(info)
       bankRef.current.replaceSavedCorpus(info.entries)
@@ -141,7 +74,7 @@ export function DanmakuSettings() {
     setCorpusBusy(false)
   }, [aiSupported])
 
-  const handleClearCorpus = useCallback(async () => {
+  const clearCorpus = useCallback(async () => {
     if (!aiSupported) return
     setCorpusBusy(true)
     const info = await clearDanmakuCorpus({})
@@ -156,38 +89,25 @@ export function DanmakuSettings() {
     const stage = previewRef.current
     if (!stage) return
     const current = usePreferences.getState().danmaku
-    const activity = locale === 'en' ? SAMPLE_ACTIVITY_EN : SAMPLE_ACTIVITY
-    const eventKind = variant === 'milestone'
-      ? 'completed'
-      : variant === 'alert'
-        ? 'awaiting'
-        : variant === 'progress' || variant === 'highlight' || variant === 'spotlight'
-          ? 'progress'
-          : 'nudge'
-    const draft = bankRef.current.pick(current.tone, eventKind, activity, [locale === 'en' ? 'lane allocator' : '防撞轨道算法'], locale)
+    const activity = sampleActivity()
+    const draft = bankRef.current.pick(danmakuVoice(current), SAMPLE_KIND[variant], activity, locale)
     const skin = pickDanmakuSkin(current.skin, lastSkinRef.current)
     lastSkinRef.current = skin
-    const id = `preview-${++seqRef.current}-${Date.now()}`
-    const pop = variant === 'chatter' ? ((seqRef.current % 3) + 1) : 0
-    const popAccent: 0 | 1 | 2 | 3 = pop === 1 ? 1 : pop === 2 ? 2 : pop === 3 ? 3 : 0
+    const seq = ++seqRef.current
+    const popAccent: 0 | 1 | 2 | 3 = variant !== 'chatter' ? 0 : seq % 3 === 0 ? 1 : seq % 3 === 1 ? 2 : 3
+    const banner = variant === 'milestone' || variant === 'alert'
     const item: DanmakuRenderItem = {
-      id,
-      text: draft.text,
+      id: `preview-${seq}-${Date.now()}`,
+      text: fillDanmakuLine(draft.template, activity, [t('Danmaku.previewSampleDone')], locale),
       variant,
       tone: current.tone,
       skin,
       popAccent,
-      spark: variant === 'spotlight' || (variant === 'chatter' && popAccent === 2),
-      badge: variant === 'spotlight'
-        ? (current.tone === 'encourage' ? (locale === 'en' ? '🌟 SHINE' : '🌟 超级高光') : (locale === 'en' ? '⚡ WILD' : '⚡ 全场暴击'))
-        : variant === 'milestone'
-          ? (locale === 'en' ? '🏆 BG DONE' : '🏆 后台完工')
-          : variant === 'alert'
-            ? (locale === 'en' ? '⚠️ APPROVAL' : '⚠️ 等你点头')
-            : draft.badge,
-      agent: variant === 'progress' || variant === 'milestone' || variant === 'alert' ? 'claude' : undefined,
-      sourceLabel: variant === 'milestone' || variant === 'alert' ? activity.title : undefined,
-      jumpTarget: variant === 'milestone' || variant === 'alert' ? activity.target : undefined,
+      spark: variant === 'spotlight' || banner || (variant === 'chatter' && popAccent === 2),
+      badge: variant === 'milestone' ? t('Danmaku.badgeBackgroundDone') : draft.badge,
+      agent: variant === 'progress' || banner ? activity.agent : undefined,
+      sourceLabel: banner ? activity.title : undefined,
+      jumpTarget: banner ? activity.target : undefined,
       pinned: variant === 'milestone' ? 'top' : variant === 'alert' ? 'bottom' : null,
       createdAt: Date.now()
     }
@@ -195,15 +115,16 @@ export function DanmakuSettings() {
   }, [locale])
 
   useEffect(() => {
-    setUsedThisHour(hourlyAiUsage())
     void refreshCorpus()
+  }, [refreshCorpus])
+
+  useEffect(() => {
     const t1 = setTimeout(() => fireSample('progress'), 160)
     const t2 = setTimeout(() => fireSample('chatter'), 620)
     const t3 = setTimeout(() => fireSample('spotlight'), 1200)
     const interval = setInterval(() => {
       const variants: readonly DanmakuVariant[] = ['chatter', 'progress', 'highlight', 'spotlight']
-      const next = variants[seqRef.current % variants.length] ?? 'chatter'
-      fireSample(next)
+      fireSample(variants[seqRef.current % variants.length] ?? 'chatter')
     }, 1850)
     return () => {
       clearTimeout(t1)
@@ -211,160 +132,15 @@ export function DanmakuSettings() {
       clearTimeout(t3)
       clearInterval(interval)
     }
-  }, [fireSample, refreshCorpus])
-
-  useEffect(() => {
-    void refreshStatus()
-  }, [refreshStatus, prefs.providerId, prefs.agent, prefs.model, modelProviders, environment])
+  }, [fireSample])
 
   useEffect(() => {
     previewRef.current?.reskin(prefs.skin)
   }, [prefs.skin])
 
-  const skinCards: readonly { id: DanmakuSkinMode; name: string; desc: string; chips: readonly DanmakuItemSkin[] }[] = [
-    { id: 'mixed', name: t('Danmaku.skinMixed'), desc: t('Danmaku.skinMixedDesc'), chips: ['glass', 'neon', 'sticker'] },
-    { id: 'glass', name: t('Danmaku.skinGlass'), desc: t('Danmaku.skinGlassDesc'), chips: ['glass'] },
-    { id: 'neon', name: t('Danmaku.skinNeon'), desc: t('Danmaku.skinNeonDesc'), chips: ['neon'] },
-    { id: 'cinema', name: t('Danmaku.skinCinema'), desc: t('Danmaku.skinCinemaDesc'), chips: ['cinema'] },
-    { id: 'sticker', name: t('Danmaku.skinSticker'), desc: t('Danmaku.skinStickerDesc'), chips: ['sticker'] }
-  ]
-
-  const disabledAgents = usePreferences((s) => s.disabledAgents)
-  const selectedProvider = useMemo(
-    () => (prefs.providerId ? modelProviders.find((item) => item.id === prefs.providerId) ?? null : null),
-    [modelProviders, prefs.providerId]
-  )
-  const catalogAgent = prefs.agent ?? selectedProvider?.agents[0] ?? null
-  const modelCatalog = useProviderCatalog(catalogAgent, prefs.providerId, Boolean(prefs.agent || prefs.providerId))
-
-  const routeOptions = useMemo<PickerOption[]>(() => {
-    const installed = environment ? detectedAgents(environment) : [...AGENT_KINDS]
-    const visibleAgents = installed.filter((agent) => !disabledAgents.includes(agent))
-    const list: PickerOption[] = [
-      { value: 'auto', label: t('Danmaku.routeAuto') }
-    ]
-    for (const provider of modelProviders) {
-      const smallLabel = provider.models.find((entry) => entry.id === provider.smallModel)?.label ?? provider.smallModel
-      list.push({
-        value: `provider:${provider.id}`,
-        label: t('Danmaku.providerOption', { name: provider.name }),
-        description: smallLabel
-      })
-    }
-    const agentEntries = visibleAgents.map((agent) => {
-      const readiness = agentReadiness(agent, environment, disabledAgents, modelProviders)
-      const ready = readiness.state === 'ready' || readiness.state === 'authorize-on-use' || readiness.state === 'unknown-auth'
-      return { agent, ready }
-    })
-    agentEntries.sort((a, b) => Number(b.ready) - Number(a.ready))
-    for (const { agent, ready } of agentEntries) {
-      list.push({
-        value: `agent:${agent}`,
-        label: agentLabel(agent),
-        description: ready ? t('Danmaku.routeAgentReady') : t('Danmaku.routeAgentNeedsSignIn'),
-        icon: <AgentIcon agent={agent} />
-      })
-    }
-    return list
-  }, [disabledAgents, environment, modelProviders, locale])
-
-  const modelOptions = useMemo<PickerOption[]>(() => {
-    if (!prefs.agent && !selectedProvider) return []
-    const catalogModels = modelCatalog?.models ?? []
-    const providerModels = selectedProvider?.models ?? []
-    let cheapestId: string | null = selectedProvider
-      ? selectedProvider.smallModel
-      : prefs.agent
-        ? quickModel(agentDescriptor(prefs.agent).quickModels, modelCatalog ?? null)
-        : null
-    if (!cheapestId && catalogModels.length > 0) {
-      for (const pattern of CHEAP_MODEL_PATTERNS) {
-        const found = catalogModels.find((entry) => pattern.test(entry.id) || pattern.test(entry.label))
-        if (found) {
-          cheapestId = found.id
-          break
-        }
-      }
-      cheapestId ??= catalogModels.find((entry) => entry.isDefault)?.id ?? catalogModels[0]?.id ?? null
-    }
-    const rawCheapestLabel =
-      catalogModels.find((entry) => entry.id === cheapestId)?.label
-      ?? providerModels.find((entry) => entry.id === cheapestId)?.label
-      ?? null
-    const cheapestLabel = readableAlias(cheapestId, rawCheapestLabel) ?? t('ChatPicker.defaultModel')
-
-    const seen = new Set<string>()
-    const list: PickerOption[] = [
-      { value: '', label: t('Danmaku.routeModelAuto', { model: cheapestLabel }) }
-    ]
-    for (const entry of catalogModels) {
-      if (seen.has(entry.id)) continue
-      seen.add(entry.id)
-      list.push({
-        value: entry.id,
-        label: readableAlias(entry.id, entry.label) ?? entry.id,
-        description: entry.description ?? undefined
-      })
-    }
-    for (const entry of providerModels) {
-      if (seen.has(entry.id)) continue
-      seen.add(entry.id)
-      list.push({ value: entry.id, label: entry.label ?? entry.id })
-    }
-    if (prefs.model && !seen.has(prefs.model)) {
-      list.push({ value: prefs.model, label: readableAlias(prefs.model, null) ?? prefs.model })
-    }
-    return list
-  }, [locale, modelCatalog, prefs.agent, prefs.model, selectedProvider])
-
-  const routeValue = prefs.providerId
-    ? `provider:${prefs.providerId}`
-    : prefs.agent
-      ? `agent:${prefs.agent}`
-      : 'auto'
-
-  const onRouteChange = (value: string) => {
-    if (value === 'auto') {
-      patch({ providerId: null, agent: null, model: '' })
-    } else if (value.startsWith('provider:')) {
-      patch({ providerId: value.slice('provider:'.length), agent: null, model: '' })
-    } else if (value.startsWith('agent:')) {
-      const picked = AGENT_KINDS.find((kind): kind is AgentKind => kind === value.slice('agent:'.length)) ?? null
-      patch({ agent: picked, providerId: null, model: '' })
-    }
-  }
-
   const areaLabel = prefs.areaPercent === 33
     ? t('Danmaku.areaThird')
     : t('Danmaku.areaValue', { percent: prefs.areaPercent })
-
-  const corpusCapBytes = prefs.corpusMaxKb * 1024
-  const corpusUsedBytes = corpus?.totalBytes ?? 0
-  const corpusRatio = Math.min(100, Math.round((corpusUsedBytes / Math.max(1, corpusCapBytes)) * 100))
-  const corpusAtCap = corpusUsedBytes >= corpusCapBytes
-
-  const resolvedRoute = status?.route ?? null
-  const resolvedTargetName = resolvedRoute
-    ? (resolvedRoute.providerName ?? agentLabel(resolvedRoute.agent))
-    : null
-  const resolvedModelDisplay = resolvedRoute?.modelLabel ?? resolvedRoute?.model ?? null
-  const routeBadgeText = resolvedRoute && resolvedTargetName
-    ? routeValue === 'auto'
-      ? resolvedModelDisplay
-        ? t('Danmaku.routeMatchedAuto', { target: resolvedTargetName, model: resolvedModelDisplay })
-        : t('Danmaku.routeMatchedAutoDefault', { target: resolvedTargetName })
-      : resolvedModelDisplay
-        ? t('Danmaku.routeMatchedSelected', { target: resolvedTargetName, model: resolvedModelDisplay })
-        : t('Danmaku.routeMatchedAutoDefault', { target: resolvedTargetName })
-    : status !== null
-      ? t('Danmaku.routeMatchedUnavailable')
-      : null
-
-  const usage = status?.usage ?? null
-  const lastModelName = usage?.lastModelLabel ?? usage?.lastModel ?? null
-  const lastModelLabel = lastModelName
-    ? (usage?.lastAgent ? `${agentLabel(usage.lastAgent)} · ${lastModelName}` : lastModelName)
-    : null
 
   return (
     <>
@@ -481,375 +257,11 @@ export function DanmakuSettings() {
         )}
       </SettingsGroup>
 
-      <section className="settings-subsection" aria-labelledby={skinLabelId}>
-        <h3 id={skinLabelId} className="settings-subsection-title">
-          <SparkIcon />
-          {t('Danmaku.skinTitle')}
-        </h3>
-        <div className="danmaku-skin-grid" role="radiogroup" aria-labelledby={skinLabelId}>
-          {skinCards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              role="radio"
-              aria-checked={prefs.skin === card.id}
-              className="danmaku-skin-card"
-              onClick={() => patch({ skin: card.id })}
-            >
-              <span className="danmaku-skin-swatch" aria-hidden="true">
-                {card.chips.map((chip) => (
-                  <span key={chip} className="danmaku-swatch-chip" data-chip={chip}>
-                    {chip === 'glass' ? 'Glass' : chip === 'neon' ? 'NEON' : chip === 'cinema' ? 'Aa 炫' : 'POP!'}
-                  </span>
-                ))}
-              </span>
-              <span className="danmaku-skin-name">
-                <span>{card.name}</span>
-                <span className="danmaku-skin-check" aria-hidden="true">{prefs.skin === card.id ? '✓' : ''}</span>
-              </span>
-              <span className="danmaku-skin-desc">{card.desc}</span>
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <SettingsGroup title={t('Danmaku.layoutGroup')}>
-        <SettingsRow
-          label={t('Danmaku.areaPercent')}
-          description={t('Danmaku.areaDescription')}
-          control={(labelId) => (
-            <span className="danmaku-slider-control">
-              <input
-                type="range"
-                min={20}
-                max={90}
-                step={1}
-                value={prefs.areaPercent}
-                aria-labelledby={labelId}
-                onChange={(e) => patch({ areaPercent: Number(e.target.value) })}
-              />
-              <output>{areaLabel}</output>
-            </span>
-          )}
-        />
-        <SettingsRow
-          label={t('Danmaku.maxVisible')}
-          description={t('Danmaku.maxVisibleDescription')}
-          control={(labelId) => (
-            <span className="danmaku-slider-control">
-              <input
-                type="range"
-                min={2}
-                max={24}
-                step={1}
-                value={prefs.maxVisible}
-                aria-labelledby={labelId}
-                onChange={(e) => patch({ maxVisible: Number(e.target.value) })}
-              />
-              <output>{t('Danmaku.maxVisibleUnit', { count: prefs.maxVisible })}</output>
-            </span>
-          )}
-        />
-        <SettingsRow
-          label={t('Danmaku.density')}
-          description={t('Danmaku.densityDescription')}
-          control={(labelId) => (
-            <Segmented<DanmakuDensity>
-              labelId={labelId}
-              value={prefs.density}
-              options={[
-                { value: 'quiet', label: t('Danmaku.densityQuiet') },
-                { value: 'medium', label: t('Danmaku.densityMedium') },
-                { value: 'lively', label: t('Danmaku.densityLively') },
-                { value: 'flood', label: t('Danmaku.densityFlood') }
-              ]}
-              onChange={(density) => patch({ density })}
-            />
-          )}
-        />
-        <SettingsRow
-          label={t('Danmaku.sizePreset')}
-          description={t('Danmaku.sizePresetDescription')}
-          control={(labelId) => (
-            <Segmented<DanmakuSizePreset>
-              labelId={labelId}
-              value={prefs.sizePreset}
-              options={[
-                { value: 'mixed', label: t('Danmaku.sizeMixed') },
-                { value: 'sm', label: t('Danmaku.sizeSm') },
-                { value: 'md', label: t('Danmaku.sizeMd') },
-                { value: 'lg', label: t('Danmaku.sizeLg') },
-                { value: 'xl', label: t('Danmaku.sizeXl') }
-              ]}
-              onChange={(sizePreset) => patch({ sizePreset })}
-            />
-          )}
-        />
-        <SettingsRow
-          label={t('Danmaku.fontSize')}
-          control={(labelId) => (
-            <span className="danmaku-slider-control">
-              <input
-                type="range"
-                min={12}
-                max={28}
-                step={1}
-                value={prefs.fontSize}
-                aria-labelledby={labelId}
-                onChange={(e) => patch({ fontSize: Number(e.target.value) })}
-              />
-              <output>{prefs.fontSize} px</output>
-            </span>
-          )}
-        />
-        <SettingsRow
-          label={t('Danmaku.opacity')}
-          control={(labelId) => (
-            <span className="danmaku-slider-control">
-              <input
-                type="range"
-                min={40}
-                max={100}
-                step={2}
-                value={prefs.opacity}
-                aria-labelledby={labelId}
-                onChange={(e) => patch({ opacity: Number(e.target.value) })}
-              />
-              <output>{prefs.opacity}%</output>
-            </span>
-          )}
-        />
-        <SettingsRow
-          label={t('Danmaku.speed')}
-          control={(labelId) => (
-            <span className="danmaku-slider-control">
-              <input
-                type="range"
-                min={60}
-                max={170}
-                step={10}
-                value={prefs.speed}
-                aria-labelledby={labelId}
-                onChange={(e) => patch({ speed: Number(e.target.value) })}
-              />
-              <output>{(prefs.speed / 100).toFixed(1)}×</output>
-            </span>
-          )}
-        />
-      </SettingsGroup>
-
-      <SettingsGroup title={t('Danmaku.aiGroup')}>
-        <SettingsRow
-          label={t('Danmaku.source')}
-          description={aiSupported ? t('Danmaku.sourceDescription') : t('Danmaku.aiUnavailable')}
-          control={(labelId) => (
-            <Segmented<DanmakuSource>
-              labelId={labelId}
-              value={aiSupported ? prefs.source : 'local'}
-              options={[
-                { value: 'local', label: t('Danmaku.sourceLocal') },
-                { value: 'hybrid', label: t('Danmaku.sourceHybrid') },
-                { value: 'ai', label: t('Danmaku.sourceAi') }
-              ]}
-              onChange={(source) => patch({ source })}
-            />
-          )}
-        />
-        {aiSupported && prefs.source !== 'local' && (
-          <>
-            <SettingsRow
-              label={t('Danmaku.route')}
-              description={
-                <>
-                  <span>{t('Danmaku.routeDescription')}</span>
-                  {routeBadgeText && (
-                    <div>
-                      <span className="danmaku-route-resolved" data-missing={!resolvedRoute ? 'true' : undefined}>
-                        {resolvedRoute && <AgentIcon agent={resolvedRoute.agent} />}
-                        <span className="danmaku-route-resolved-text">{routeBadgeText}</span>
-                      </span>
-                    </div>
-                  )}
-                </>
-              }
-              control={(labelId) => (
-                <span className="danmaku-route-controls">
-                  <ChatPicker
-                    id={labelId}
-                    label={t('Danmaku.route')}
-                    value={routeValue}
-                    placeholder={t('Danmaku.routeAuto')}
-                    options={routeOptions}
-                    placement="below"
-                    align="end"
-                    onChange={onRouteChange}
-                  />
-                  {modelOptions.length > 0 && (
-                    <ChatPicker
-                      label={t('Danmaku.routeModelLabel')}
-                      value={prefs.model}
-                      placeholder={modelOptions[0]?.label ?? t('ChatPicker.defaultModel')}
-                      options={modelOptions}
-                      placement="below"
-                      align="end"
-                      onChange={(model) => patch({ model })}
-                    />
-                  )}
-                </span>
-              )}
-            />
-            <SettingsRow
-              label={t('Danmaku.hourlyLimit')}
-              description={t('Danmaku.hourlyLimitDescription', { used: usedThisHour, limit: prefs.hourlyAiLimit })}
-              control={(labelId) => (
-                <Stepper
-                  labelId={labelId}
-                  value={prefs.hourlyAiLimit}
-                  min={5}
-                  max={60}
-                  step={5}
-                  unit="/h"
-                  onChange={(hourlyAiLimit) => patch({ hourlyAiLimit })}
-                />
-              )}
-            />
-          </>
-        )}
-        {aiSupported && (
-          <>
-            <SettingsRow
-              label={t('Danmaku.tokenUsage')}
-              description={
-                <>
-                  <span>
-                    {!usage || (usage.requests === 0 && usage.failedRequests === 0)
-                      ? t('Danmaku.tokenUsageEmpty')
-                      : usage.requests === 0
-                        ? t('Danmaku.tokenUsageFailedOnly', { failed: usage.failedRequests })
-                        : usage.measuredRequests > 0
-                          ? t('Danmaku.tokenUsageSummary', {
-                            total: tokens(usage.totalTokens),
-                            input: tokens(usage.inputTokens),
-                            output: tokens(usage.outputTokens),
-                            requests: usage.requests,
-                            today: tokens(usage.todayTokens),
-                            todayRequests: usage.todayRequests
-                          })
-                          : t('Danmaku.tokenUsageUnmeasured', {
-                            requests: usage.requests,
-                            todayRequests: usage.todayRequests
-                          })}
-                  </span>
-                  {usage && (usage.costUsd !== null || lastModelLabel || (usage.requests > 0 && usage.failedRequests > 0)) && (
-                    <div className="danmaku-usage-meta">
-                      {usage.requests > 0 && usage.failedRequests > 0 && (
-                        <span>{t('Danmaku.tokenUsageFailedCount', { failed: usage.failedRequests })}</span>
-                      )}
-                      {usage.costUsd !== null && (
-                        <span>{t('Danmaku.tokenUsageCost', { cost: dollars(usage.costUsd) })}</span>
-                      )}
-                      {lastModelLabel && (
-                        <span>{t('Danmaku.tokenUsageLastModel', { model: lastModelLabel })}</span>
-                      )}
-                    </div>
-                  )}
-                </>
-              }
-              control={() => (
-                <span className="danmaku-corpus-actions">
-                  <span className="danmaku-usage-badge">
-                    {t('Danmaku.tokenUsageBadge', { tokens: tokens(usage?.totalTokens ?? 0) })}
-                  </span>
-                  <button type="button" className="button ghost" disabled={statusBusy} onClick={() => void refreshStatus()}>
-                    {t('Danmaku.corpusRefresh')}
-                  </button>
-                </span>
-              )}
-            />
-            <SettingsRow
-              label={t('Danmaku.corpusSize')}
-              description={
-                <>
-                  <span>
-                    {corpus && corpus.totalLines > 0
-                      ? t('Danmaku.corpusSummary', {
-                        size: formatBytes(corpusUsedBytes),
-                        limit: formatBytes(corpusCapBytes),
-                        count: corpus.totalLines,
-                        roast: corpus.byTone.roast,
-                        encourage: corpus.byTone.encourage,
-                        custom: corpus.byTone.custom
-                      })
-                      : t('Danmaku.corpusEmpty', {
-                        size: formatBytes(corpusUsedBytes),
-                        limit: formatBytes(corpusCapBytes)
-                      })}
-                  </span>
-                  <div className="danmaku-corpus-meter" aria-hidden="true">
-                    <div
-                      className="danmaku-corpus-meter-fill"
-                      data-full={corpusAtCap ? 'true' : undefined}
-                      style={{ width: `${corpusRatio}%` }}
-                    />
-                  </div>
-                  {corpus?.dir && <p className="danmaku-corpus-path">{corpus.dir}</p>}
-                  {corpusAtCap && prefs.corpusPolicy === 'stop-ai' && (
-                    <p className="danmaku-corpus-notice">{t('Danmaku.corpusStoppedNotice')}</p>
-                  )}
-                </>
-              }
-              control={() => (
-                <span className="danmaku-corpus-actions">
-                  <button type="button" className="button ghost" disabled={corpusBusy} onClick={() => void refreshCorpus()}>
-                    {t('Danmaku.corpusRefresh')}
-                  </button>
-                  <button
-                    type="button"
-                    className="button ghost"
-                    disabled={corpusBusy || !corpus || corpus.totalLines === 0}
-                    onClick={() => void handleClearCorpus()}
-                  >
-                    {t('Danmaku.corpusClear')}
-                  </button>
-                </span>
-              )}
-            />
-            <SettingsRow
-              label={t('Danmaku.corpusCap')}
-              description={t('Danmaku.corpusCapDescription')}
-              control={(labelId) => (
-                <select
-                  aria-labelledby={labelId}
-                  className="input"
-                  value={String(prefs.corpusMaxKb)}
-                  onChange={(e) => patch({ corpusMaxKb: Number(e.target.value) })}
-                >
-                  {CORPUS_CAP_PRESETS_KB.map((kb) => (
-                    <option key={kb} value={String(kb)}>
-                      {formatBytes(kb * 1024)}
-                    </option>
-                  ))}
-                </select>
-              )}
-            />
-            <SettingsRow
-              label={t('Danmaku.corpusPolicy')}
-              description={t('Danmaku.corpusPolicyDescription')}
-              control={(labelId) => (
-                <Segmented<DanmakuCorpusPolicy>
-                  labelId={labelId}
-                  value={prefs.corpusPolicy}
-                  options={[
-                    { value: 'auto-clean', label: t('Danmaku.corpusPolicyAutoClean') },
-                    { value: 'stop-ai', label: t('Danmaku.corpusPolicyStopAi') }
-                  ]}
-                  onChange={(corpusPolicy) => patch({ corpusPolicy })}
-                />
-              )}
-            />
-          </>
-        )}
-      </SettingsGroup>
+      <DanmakuDisplaySettings prefs={prefs} patch={patch} areaLabel={areaLabel} />
+      <DanmakuAiSettings prefs={prefs} patch={patch} />
+      {aiSupported && (
+        <DanmakuSavedLines corpus={corpus} busy={corpusBusy} onRefresh={() => void refreshCorpus()} onClear={() => void clearCorpus()} />
+      )}
 
       <div className="danmaku-footer-actions">
         <button

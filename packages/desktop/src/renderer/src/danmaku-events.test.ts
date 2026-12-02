@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Conversation, Discussion, SquadRun, Task } from '@antumi/protocol'
-import { DanmakuActivityTracker, type DanmakuCoreSlice } from './danmaku-events'
+import { DanmakuActivityTracker, latestSquadRuns, type DanmakuCoreSlice } from './danmaku-events'
 
 const CONV_1 = '11111111-1111-4111-8111-111111111111'
 const CONV_2 = '22222222-2222-4222-8222-222222222222'
@@ -217,5 +217,40 @@ describe('DanmakuActivityTracker', () => {
     expect(done?.activity.mode).toBe('squad')
     expect(done?.activity.title).toBe('多端同步改造')
     expect(done?.activity.target).toEqual({ kind: 'task', id: 'task-squad' })
+  })
+
+  it('indexes the latest squad run of each task in one pass', () => {
+    const base = {
+      squad: {
+        id: SQUAD_ID,
+        name: 's',
+        description: '',
+        instructions: '',
+        leaderId: MEM_1,
+        members: [
+          { id: MEM_1, name: 'lead', agent: 'claude', model: null, effort: null, role: 'lead', capability: 'readOnly' },
+          { id: MEM_2, name: 'dev', agent: 'codex', model: null, effort: null, role: 'dev', capability: 'develop' }
+        ],
+        archivedAt: null,
+        createdAt: 1,
+        updatedAt: 1
+      },
+      leaderConversationId: null,
+      state: 'running',
+      permissionMode: 'acceptEdits',
+      allowBypass: false,
+      summary: null,
+      works: [],
+      updatedAt: 1
+    }
+    const runs = {
+      old: SquadRun.parse({ ...base, id: RUN_ID, taskId: 'a', createdAt: 1 }),
+      newer: SquadRun.parse({ ...base, id: WORK_ID, taskId: 'a', createdAt: 5 }),
+      other: SquadRun.parse({ ...base, id: MEM_2, taskId: 'b', createdAt: 3 })
+    }
+    const index = latestSquadRuns(runs)
+    expect(index.get('a')?.id).toBe(WORK_ID)
+    expect(index.get('b')?.id).toBe(MEM_2)
+    expect(index.size).toBe(2)
   })
 })

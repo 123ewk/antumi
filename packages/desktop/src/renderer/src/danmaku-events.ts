@@ -38,6 +38,11 @@ export type DanmakuEvent = {
   at: number
 }
 
+// Something finished or now waits on the user: worth telling them even after they were away.
+export const SETTLED_DANMAKU_KINDS = ['awaiting', 'failed', 'completed'] as const satisfies readonly DanmakuEventKind[]
+export type SettledDanmakuKind = (typeof SETTLED_DANMAKU_KINDS)[number]
+export const isSettledDanmakuKind = (kind: DanmakuEventKind): kind is SettledDanmakuKind => SETTLED_DANMAKU_KINDS.some((each) => each === kind)
+
 export type DanmakuCoreSlice = {
   section: Section
   selectedId: string | null
@@ -82,11 +87,12 @@ function elapsedSince(startedAt: number | null | undefined, now: number): number
   return Math.min(86_400, Math.floor((now - startedAt) / 1000))
 }
 
-function latestSquadRunFor(taskId: string, runs: Readonly<Record<string, SquadRun>>): SquadRun | null {
-  let latest: SquadRun | null = null
+// Each task's latest squad run, found in one pass over the runs rather than one per task.
+export function latestSquadRuns(runs: Readonly<Record<string, SquadRun>>): Map<string, SquadRun> {
+  const latest = new Map<string, SquadRun>()
   for (const run of Object.values(runs)) {
-    if (run.taskId !== taskId) continue
-    if (!latest || run.createdAt > latest.createdAt) latest = run
+    const before = latest.get(run.taskId)
+    if (!before || run.createdAt > before.createdAt) latest.set(run.taskId, run)
   }
   return latest
 }
@@ -162,9 +168,10 @@ export function collectActivities(slice: DanmakuCoreSlice, scope: DanmakuScope, 
   }
 
   // 2. Tasks (Single-agent tasks & Squad tasks)
+  const runs = latestSquadRuns(slice.squadRuns)
   for (const task of Object.values(slice.tasks)) {
     if (task.conversationId) claimedConversations.add(task.conversationId)
-    const run = task.squadId ? latestSquadRunFor(task.id, slice.squadRuns) : null
+    const run = task.squadId ? runs.get(task.id) ?? null : null
     if (run) {
       if (run.leaderConversationId) claimedConversations.add(run.leaderConversationId)
       for (const work of run.works) {
@@ -369,6 +376,10 @@ export class DanmakuActivityTracker {
     }
 
     return { events, running }
+  }
+
+  stateOf(key: string): DanmakuActivity['state'] | null {
+    return this.prev.get(key)?.state ?? null
   }
 
   recentDoneFor(key: string): string[] {

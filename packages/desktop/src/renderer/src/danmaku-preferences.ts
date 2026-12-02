@@ -1,9 +1,11 @@
 import { z } from 'zod'
 import {
   AgentKind,
-  DanmakuCorpusPolicy,
   DanmakuTone,
+  DEFAULT_DANMAKU_HOURLY_REQUESTS,
   MAX_DANMAKU_CUSTOM_PROMPT,
+  MAX_DANMAKU_HOURLY_REQUESTS,
+  MIN_DANMAKU_HOURLY_REQUESTS,
   ModelProviderId
 } from '@antumi/protocol'
 
@@ -49,13 +51,9 @@ const DanmakuPreferencesShape = z.object({
   fontSize: z.number().int().min(12).max(28).catch(16),
   opacity: z.number().int().min(40).max(100).catch(94),
   speed: z.number().int().min(60).max(170).catch(100),
-  // Default hybrid keeps AI commentary on for live relevance while saving tokens.
-  source: z.enum(DANMAKU_SOURCES).catch('hybrid'),
-  hourlyAiLimit: z.number().int().min(5).max(60).catch(20),
-  // Local AI corpus folder cap in KB (default 512 KB, ~5,000+ saved lines).
-  corpusMaxKb: z.number().int().min(64).max(10_240).catch(512),
-  // auto-clean keeps live AI flowing by pruning oldest lines; stop-ai freezes AI at cap.
-  corpusPolicy: DanmakuCorpusPolicy.catch('auto-clean'),
+  // Turning danmaku on spends nothing: a model writes lines only once the user picks it to.
+  source: z.enum(DANMAKU_SOURCES).catch('local'),
+  hourlyAiLimit: z.number().int().min(MIN_DANMAKU_HOURLY_REQUESTS).max(MAX_DANMAKU_HOURLY_REQUESTS).catch(DEFAULT_DANMAKU_HOURLY_REQUESTS),
   agent: AgentKind.nullable().catch(null),
   providerId: ModelProviderId.nullable().catch(null),
   model: z.string().max(200).catch('')

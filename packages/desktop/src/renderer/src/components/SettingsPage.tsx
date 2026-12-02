@@ -1,7 +1,7 @@
 import { UsageSettings } from './UsageSettings'
 import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
-import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
 import { ProviderPicker } from './ProviderPicker'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, agentDescriptor, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
@@ -82,7 +82,6 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { UpdateSettings } from './UpdateNotice'
 import { SettingsUpdateCount } from './SettingsUpdateCount'
 import { PetSettings } from './PetSettings'
-import { DanmakuSettings } from './DanmakuSettings'
 import { AppearanceSettings } from './AppearanceSettings'
 import { KeyboardShortcutSettings } from './KeyboardShortcutSettings'
 import './settings-page.css'
@@ -651,6 +650,16 @@ type Section = {
   Body: () => ReactElement
   // Its body is titled cards of its own (SettingsGroup), not rows for the page to put in one.
   grouped?: true
+}
+
+// Off for most, and its settings bring the stage, the lines and their styles: loaded when opened.
+const LazyDanmakuSettings = lazy(() => import('./DanmakuSettings').then((module) => ({ default: module.DanmakuSettings })))
+function DanmakuSettings() {
+  return (
+    <Suspense fallback={null}>
+      <LazyDanmakuSettings />
+    </Suspense>
+  )
 }
 
 const SECTIONS: readonly Section[] = localized(() => ([

@@ -1,23 +1,19 @@
-/* Danmaku overlay stage: click-through except explicit jump actions on pinned reminders. */
+/* Danmaku overlay stage: click-through except explicit jump actions on pinned reminders.
+   Every colour is a palette token, so the overlay follows the user's palette and theme. Lines move
+   all the time, up to 24 at once: nothing that moves blurs what is behind it, and only pinned
+   banners and spotlight lines loop. */
 .danmaku-stage {
   position: fixed;
   overflow: hidden;
   pointer-events: none;
   z-index: 48;
   transition: opacity 0.22s ease;
-  --dm-glass-bg: light-dark(rgb(255 255 255 / 84%), rgb(18 21 30 / 78%));
-  --dm-glass-border: light-dark(rgb(15 23 42 / 14%), rgb(255 255 255 / 18%));
-  --dm-glass-text: light-dark(#0f172a, #f8fafc);
-  --dm-glass-shadow: light-dark(0 5px 16px rgb(15 23 42 / 12%), 0 6px 20px rgb(0 0 0 / 44%));
-  --dm-cinema-stroke: light-dark(rgb(255 255 255 / 98%), rgb(0 0 0 / 94%));
-  --dm-cinema-text: light-dark(#111827, #f8fafc);
-  --dm-cinema-c1: light-dark(#0284c7, #38bdf8);
-  --dm-cinema-c2: light-dark(#db2777, #f472b6);
-  --dm-cinema-c3: light-dark(#059669, #34d399);
-  --dm-cinema-c4: light-dark(#d97706, #fbbf24);
-  --dm-cinema-c5: light-dark(#7c3aed, #c084fc);
-  --dm-sticker-border: light-dark(#18181b, #0f172a);
-  --dm-sticker-shadow: light-dark(#18181b, #000000);
+  /* A see-through surface stands in for a backdrop blur, which would re-blur every frame. */
+  --dm-glass: color-mix(in oklab, var(--surface) 86%, transparent);
+  --dm-glass-line: color-mix(in oklab, var(--text) 14%, transparent);
+  /* Dark in both themes: --text turns white in dark. */
+  --dm-shade: light-dark(color-mix(in oklab, var(--text) 16%, transparent), color-mix(in oklab, var(--bg) 72%, transparent));
+  --dm-sheen: light-dark(color-mix(in oklab, var(--surface) 60%, transparent), color-mix(in oklab, var(--text) 20%, transparent));
 }
 
 .danmaku-stage[data-contained='true'] {
@@ -42,10 +38,9 @@
   100% { transform: translateX(280%) skewX(-24deg); }
 }
 
-@keyframes danmaku-gradient-flow {
-  0% { background-position: 0% 50%; }
-  50% { background-position: 100% 50%; }
-  100% { background-position: 0% 50%; }
+@keyframes danmaku-breathe {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @keyframes danmaku-sparkle {
@@ -54,79 +49,44 @@
 }
 
 .danmaku-item {
+  /* --dm-hue is what marks a line; skins read it, so a variant sets it once for all four. */
+  --dm-hue: var(--accent);
+  --dm-ink: color-mix(in oklab, var(--dm-hue) 62%, var(--text));
+  --dm-boost: 1;
   position: absolute;
   left: 0;
   top: 0;
   display: inline-flex;
   align-items: center;
   gap: 0.45em;
+  padding: 0.25em 0.75em;
   white-space: nowrap;
   line-height: 1.32;
   font-family: var(--font);
   font-weight: 600;
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1));
+  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * var(--dm-boost));
+  color: var(--text);
   opacity: var(--dm-opacity, 0.94);
   will-change: transform, opacity;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
   overflow: hidden;
-  max-width: none;
 }
+
+.danmaku-item[data-pop='1'] { --dm-hue: var(--info); }
+.danmaku-item[data-pop='2'] { --dm-hue: var(--status-done); }
+.danmaku-item[data-pop='3'] { --dm-hue: var(--warning); }
+.danmaku-item[data-variant='progress'] { --dm-hue: var(--info); }
+.danmaku-item[data-tone='roast'] { --dm-tone: var(--danger); }
+.danmaku-item[data-tone='encourage'] { --dm-tone: var(--status-done); }
+.danmaku-item[data-tone='custom'] { --dm-tone: var(--accent); }
+.danmaku-item:is([data-variant='highlight'], [data-variant='spotlight']) { --dm-hue: var(--dm-tone, var(--accent)); }
+.danmaku-item[data-variant='milestone'] { --dm-hue: var(--status-done); }
+.danmaku-item[data-variant='alert'] { --dm-hue: var(--warning); }
 
 .danmaku-text {
   overflow: visible;
-}
-
-/* Prominent sizing & strong visual hierarchy for pinned top/bottom banners (completed / awaiting / failed). */
-.danmaku-item[data-variant='milestone'],
-.danmaku-item[data-variant='alert'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.28);
-  font-weight: 800;
-  gap: 0.52em;
-  max-width: min(860px, 90vw);
-  letter-spacing: 0.015em;
-}
-
-.danmaku-item[data-variant='milestone'] .danmaku-text,
-.danmaku-item[data-variant='alert'] .danmaku-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.danmaku-item[data-variant='milestone'] .danmaku-agent,
-.danmaku-item[data-variant='alert'] .danmaku-agent {
-  width: 1.35em;
-  height: 1.35em;
-}
-
-.danmaku-item[data-variant='milestone'] .danmaku-agent svg,
-.danmaku-item[data-variant='alert'] .danmaku-agent svg {
-  width: 0.95em;
-  height: 0.95em;
-}
-
-.danmaku-item[data-variant='milestone'] .danmaku-jump,
-.danmaku-item[data-variant='alert'] .danmaku-jump {
-  padding: 0.18em 0.72em;
-  font-size: 0.8em;
-}
-
-.danmaku-item[data-spark='true']::after,
-.danmaku-item[data-variant='highlight']::after,
-.danmaku-item[data-variant='spotlight']::after,
-.danmaku-item[data-variant='milestone']::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  width: 44%;
-  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 42%), transparent);
-  animation: danmaku-shimmer 2.6s ease-in-out infinite;
-  pointer-events: none;
-}
-
-.danmaku-item[data-skin='cinema']::after {
-  display: none;
 }
 
 .danmaku-agent {
@@ -135,8 +95,8 @@
   justify-content: center;
   width: 1.25em;
   height: 1.25em;
-  border-radius: 0.35em;
-  background: light-dark(rgb(0 0 0 / 7%), rgb(255 255 255 / 14%));
+  border-radius: var(--radius-xs);
+  background: var(--fill-2);
   flex-shrink: 0;
 }
 
@@ -155,19 +115,20 @@
 .danmaku-badge {
   font-size: 0.76em;
   font-weight: 800;
-  padding: 1.5px 7px;
+  padding: 0.1em 0.5em;
   border-radius: 999px;
   letter-spacing: 0.02em;
   flex-shrink: 0;
+  background: color-mix(in oklab, var(--dm-hue) 18%, transparent);
+  color: var(--dm-ink);
 }
 
 .danmaku-source {
   font-size: 0.8em;
   opacity: 0.82;
   font-weight: 600;
-  padding-right: 5px;
+  padding-right: 4px;
   border-right: 1px solid currentColor;
-  margin-right: 1px;
   max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -178,21 +139,20 @@
   pointer-events: auto;
   cursor: pointer;
   margin-left: 4px;
-  padding: 1.5px 8px;
+  padding: 0.1em 0.6em;
   border-radius: 999px;
   font-family: var(--font);
   font-size: 0.78em;
   font-weight: 700;
   border: 1px solid currentColor;
-  background: rgb(255 255 255 / 18%);
+  background: color-mix(in oklab, currentColor 10%, transparent);
   color: inherit;
   flex-shrink: 0;
-  transition: transform 0.12s ease, background 0.12s ease;
+  transition: background 0.12s ease;
 }
 
 .danmaku-jump:hover {
-  background: rgb(255 255 255 / 34%);
-  transform: translateY(-0.5px);
+  background: color-mix(in oklab, currentColor 20%, transparent);
 }
 
 .danmaku-jump:focus-visible {
@@ -200,508 +160,260 @@
   outline-offset: 2px;
 }
 
-/* ================= SKIN 1: IRIDESCENT GLASS ================= */
+/* ================= SKIN 1: GLASS, a quiet translucent chip ================= */
 .danmaku-item[data-skin='glass'] {
-  padding: 5px 13px;
   border-radius: 999px;
-  background: var(--dm-glass-bg);
-  color: var(--dm-glass-text);
-  border: 1.2px solid var(--dm-glass-border);
-  backdrop-filter: blur(12px) saturate(165%);
-  -webkit-backdrop-filter: blur(12px) saturate(165%);
-  box-shadow: var(--dm-glass-shadow), inset 0 1px 0 rgb(255 255 255 / 22%);
+  background: var(--dm-glass);
+  border: 1px solid var(--dm-glass-line);
+  box-shadow: 0 4px 12px var(--dm-shade);
 }
 
-.danmaku-item[data-skin='glass'][data-pop='1'] {
-  border-color: rgb(56 189 248 / 46%);
-  background: linear-gradient(120deg, rgb(56 189 248 / 15%), rgb(168 85 247 / 12%)), var(--dm-glass-bg);
-}
-
-.danmaku-item[data-skin='glass'][data-pop='2'] {
-  border-color: rgb(244 114 182 / 46%);
-  background: linear-gradient(120deg, rgb(244 114 182 / 16%), rgb(251 146 60 / 12%)), var(--dm-glass-bg);
+.danmaku-item[data-skin='glass'][data-pop] {
+  border-color: color-mix(in oklab, var(--dm-hue) 50%, transparent);
 }
 
 .danmaku-item[data-skin='glass'][data-variant='progress'] {
-  border-color: rgb(56 189 248 / 55%);
-  border-left: 3.5px solid var(--info);
-  padding-left: 10px;
-  background: linear-gradient(90deg, rgb(56 189 248 / 18%), transparent 65%), var(--dm-glass-bg);
+  border-left: 3px solid var(--dm-hue);
+  background: linear-gradient(90deg, color-mix(in oklab, var(--dm-hue) 16%, transparent), transparent 65%), var(--dm-glass);
 }
 
-.danmaku-item[data-skin='glass'][data-variant='progress'] .danmaku-badge {
-  background: linear-gradient(90deg, #0284c7, #38bdf8);
-  color: #ffffff;
+.danmaku-item[data-skin='glass']:is([data-variant='highlight'], [data-variant='milestone'], [data-variant='alert']) {
+  border-color: color-mix(in oklab, var(--dm-hue) 70%, transparent);
+  background: color-mix(in oklab, var(--dm-hue) 16%, var(--dm-glass));
+  box-shadow: 0 4px 16px color-mix(in oklab, var(--dm-hue) 26%, transparent);
 }
 
-.danmaku-item[data-skin='glass'][data-variant='highlight'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.15);
-  font-weight: 800;
-  padding: 0.42em 1.05em;
+/* A pinned banner stands still, so it can afford a light blur. */
+.danmaku-item[data-skin='glass']:is([data-variant='milestone'], [data-variant='alert']) {
+  border-width: 2px;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
 }
 
-.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='roast'] {
-  border: 1.5px solid rgb(249 115 22 / 78%);
-  background: linear-gradient(120deg, rgb(239 68 68 / 30%), rgb(249 115 22 / 24%), rgb(236 72 153 / 22%)), var(--dm-glass-bg);
-  box-shadow: 0 6px 22px rgb(239 68 68 / 34%), inset 0 1px 0 rgb(255 255 255 / 32%);
-}
-
-.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
-  background: linear-gradient(90deg, #ef4444, #f97316);
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='encourage'] {
-  border: 1.5px solid rgb(251 191 36 / 82%);
-  background: linear-gradient(120deg, rgb(245 158 11 / 30%), rgb(16 185 129 / 24%), rgb(56 189 248 / 20%)), var(--dm-glass-bg);
-  box-shadow: 0 6px 22px rgb(245 158 11 / 32%), inset 0 1px 0 rgb(255 255 255 / 36%);
-}
-
-.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
-  background: linear-gradient(90deg, #f59e0b, #10b981);
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='custom'] {
-  border: 1.5px solid rgb(192 132 252 / 82%);
-  background: linear-gradient(120deg, rgb(168 85 247 / 30%), rgb(59 130 246 / 24%)), var(--dm-glass-bg);
-  box-shadow: 0 6px 22px rgb(168 85 247 / 32%);
-}
-
-.danmaku-item[data-skin='glass'][data-variant='highlight'][data-tone='custom'] .danmaku-badge {
-  background: linear-gradient(90deg, #9333ea, #3b82f6);
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='glass'][data-variant='milestone'] {
-  padding: 0.52em 1.2em;
-  font-weight: 800;
-  border: 1.8px solid rgb(52 211 153 / 88%);
-  background: linear-gradient(90deg, rgb(16 185 129 / 34%), rgb(14 165 233 / 28%), rgb(168 85 247 / 24%)), var(--dm-glass-bg);
-  box-shadow: 0 10px 32px rgb(16 185 129 / 40%), inset 0 1px 0 rgb(255 255 255 / 38%);
-}
-
-.danmaku-item[data-skin='glass'][data-variant='milestone'] .danmaku-badge {
-  background: linear-gradient(90deg, #10b981, #06b6d4);
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='glass'][data-variant='alert'] {
-  padding: 0.52em 1.2em;
-  font-weight: 800;
-  border: 2px solid rgb(251 191 36 / 92%);
-  background: linear-gradient(90deg, rgb(245 158 11 / 36%), rgb(239 68 68 / 26%)), var(--dm-glass-bg);
-  box-shadow: 0 10px 30px rgb(245 158 11 / 42%);
-}
-
-.danmaku-item[data-skin='glass'][data-variant='alert'] .danmaku-badge {
-  background: #f59e0b;
-  color: #111111;
-}
-
-/* ================= SKIN 2: CYBER NEON ================= */
+/* ================= SKIN 2: NEON, a slanted chip glowing in the line's hue ================= */
 .danmaku-item[data-skin='neon'] {
-  padding: 5px 14px;
-  border-radius: 5px;
-  clip-path: polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%);
-  background: linear-gradient(110deg, rgb(12 16 30 / 92%), rgb(22 28 52 / 90%));
-  color: #e0f7ff;
-  border: 1.4px solid #38bdf8;
-  box-shadow: 0 0 16px rgb(56 189 248 / 38%), inset 0 0 14px rgb(56 189 248 / 14%);
-  text-shadow: 0 0 9px rgb(56 189 248 / 55%);
+  padding-inline: 0.9em;
+  border-radius: var(--radius-xs);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+  border: 1px solid var(--dm-hue);
+  background: linear-gradient(110deg, color-mix(in oklab, var(--dm-hue) 20%, var(--surface)), var(--surface) 70%);
+  color: var(--dm-ink);
+  /* The clip-path would cut an outer glow, so it glows inside; on dark text a glow only smudges. */
+  box-shadow: inset 0 0 12px color-mix(in oklab, var(--dm-hue) 28%, transparent);
+  text-shadow: 0 0 8px light-dark(transparent, color-mix(in oklab, var(--dm-hue) 55%, transparent));
 }
 
-.danmaku-item[data-skin='neon'][data-pop='1'] {
-  border-color: #f472b6;
-  color: #fdf2f8;
-  background: linear-gradient(110deg, rgb(38 12 42 / 92%), rgb(18 20 48 / 92%));
-  box-shadow: 0 0 18px rgb(244 114 182 / 45%);
-  text-shadow: 0 0 9px rgb(244 114 182 / 60%);
-}
-
-.danmaku-item[data-skin='neon'][data-pop='2'] {
-  border-color: #34d399;
-  color: #ecfdf5;
-  background: linear-gradient(110deg, rgb(6 40 36 / 92%), rgb(14 26 46 / 92%));
-  box-shadow: 0 0 18px rgb(52 211 153 / 42%);
+.danmaku-item[data-skin='neon']:is([data-variant='highlight'], [data-variant='milestone'], [data-variant='alert']) {
+  border-width: 1.5px;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--dm-hue) 36%, var(--surface)), color-mix(in oklab, var(--dm-hue) 12%, var(--surface)));
+  box-shadow: inset 0 0 16px color-mix(in oklab, var(--dm-hue) 40%, transparent);
 }
 
 .danmaku-item[data-skin='neon'] .danmaku-badge {
   font-family: var(--mono);
-  border-radius: 2px;
-  background: rgb(56 189 248 / 26%);
-  color: #7dd3fc;
-  border: 1px solid rgb(56 189 248 / 65%);
+  border-radius: var(--radius-xs);
+  border: 1px solid color-mix(in oklab, var(--dm-hue) 60%, transparent);
+  text-shadow: none;
 }
 
-.danmaku-item[data-skin='neon'][data-variant='progress'] {
-  border-color: #22d3ee;
-  box-shadow: 0 0 20px rgb(34 211 238 / 45%);
-}
-
-.danmaku-item[data-skin='neon'][data-variant='highlight'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.16);
-  font-weight: 800;
-  padding: 0.42em 1.15em;
-  background-size: 200% 200%;
-  animation: danmaku-gradient-flow 3s ease infinite;
-}
-
-.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='roast'] {
-  border-color: #fb7185;
-  color: #fff1f2;
-  background-image: linear-gradient(90deg, #9f1239, #ea580c, #be185d);
-  box-shadow: 0 0 24px rgb(244 63 94 / 65%);
-}
-
-.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
-  background: #fff1f2;
-  color: #be123c;
-  border-color: #ffffff;
-}
-
-.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='encourage'] {
-  border-color: #5eead4;
-  color: #f0fdfa;
-  background-image: linear-gradient(90deg, #047857, #0284c7, #7c3aed);
-  box-shadow: 0 0 24px rgb(45 212 191 / 60%);
-}
-
-.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
-  background: #fef08a;
-  color: #064e3b;
-  border-color: #fef08a;
-}
-
-.danmaku-item[data-skin='neon'][data-variant='highlight'][data-tone='custom'] {
-  border-color: #e879f9;
-  color: #fdf4ff;
-  background-image: linear-gradient(90deg, #6b21a8, #2563eb, #db2777);
-  box-shadow: 0 0 24px rgb(192 132 252 / 62%);
-}
-
-.danmaku-item[data-skin='neon'][data-variant='milestone'] {
-  padding: 0.54em 1.3em;
-  font-weight: 800;
-  border-color: #5eead4;
-  background-image: linear-gradient(90deg, #0f172a, #0f766e, #4f46e5, #0f172a);
-  background-size: 240% 240%;
-  animation: danmaku-gradient-flow 3.6s ease infinite;
-  box-shadow: 0 0 32px rgb(45 212 191 / 72%);
-  color: #f0fdfa;
-}
-
-.danmaku-item[data-skin='neon'][data-variant='milestone'] .danmaku-badge {
-  background: #2dd4bf;
-  color: #042f2e;
-  border-color: #ccfbf1;
-}
-
-.danmaku-item[data-skin='neon'][data-variant='alert'] {
-  padding: 0.54em 1.3em;
-  font-weight: 800;
-  border-color: #fde047;
-  background-image: linear-gradient(90deg, #92400e, #b91c1c, #a16207);
-  background-size: 200% 200%;
-  animation: danmaku-gradient-flow 2.8s ease infinite;
-  box-shadow: 0 0 30px rgb(251 191 36 / 72%);
-  color: #fef9c3;
-}
-
-.danmaku-item[data-skin='neon'][data-variant='alert'] .danmaku-badge {
-  background: #fde047;
-  color: #1c1917;
-  border-color: #ffffff;
-}
-
-/* ================= SKIN 3: CINEMA FLOW ================= */
+/* ================= SKIN 3: CINEMA, outlined text with no chip ================= */
 .danmaku-item[data-skin='cinema'] {
-  padding: 2px 5px;
-  background: transparent;
-  border: none;
-  color: var(--dm-cinema-text);
   font-weight: 800;
   letter-spacing: 0.02em;
   overflow: visible;
-  text-shadow:
-    -1.2px -1.2px 0 var(--dm-cinema-stroke),
-     1.2px -1.2px 0 var(--dm-cinema-stroke),
-    -1.2px  1.2px 0 var(--dm-cinema-stroke),
-     1.2px  1.2px 0 var(--dm-cinema-stroke),
-     0px    2px   8px rgb(0 0 0 / 42%);
+  /* Stroke painted under the fill: the classic outline in one effect instead of stacked shadows. */
+  -webkit-text-stroke: 0.15em var(--bg);
+  paint-order: stroke fill;
+  text-shadow: 0 1px 4px var(--dm-shade);
 }
 
-.danmaku-item[data-skin='cinema'][data-pop='1'] { color: var(--dm-cinema-c2); }
-.danmaku-item[data-skin='cinema'][data-pop='2'] { color: var(--dm-cinema-c3); }
-.danmaku-item[data-skin='cinema'][data-pop='3'] { color: var(--dm-cinema-c4); }
-.danmaku-item[data-skin='cinema'][data-variant='progress'] { color: var(--dm-cinema-c1); }
+.danmaku-item[data-skin='cinema']:not([data-variant='milestone'], [data-variant='alert'], [data-variant='spotlight']) {
+  padding: 0.1em 0.3em;
+}
 
-.danmaku-item[data-skin='cinema'][data-variant='progress'] .danmaku-badge {
-  background: linear-gradient(90deg, #0284c7, #38bdf8);
-  color: #ffffff;
-  text-shadow: none;
+/* Rotating colours: chatter pops and progress take the palette's status hues, highlights their tone. */
+.danmaku-item[data-skin='cinema']:is([data-pop], [data-variant='progress'], [data-variant='highlight']) {
+  color: color-mix(in oklab, var(--dm-hue) 88%, var(--text));
 }
 
 .danmaku-item[data-skin='cinema'][data-variant='highlight'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.24);
+  --dm-boost: 1.24;
   font-weight: 900;
 }
 
-.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='roast'] {
-  color: light-dark(#dc2626, #ff5b37);
-  filter: drop-shadow(0 0 8px rgb(255 91 55 / 55%));
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
-  background: linear-gradient(90deg, #ef4444, #f97316);
-  color: #ffffff;
-  text-shadow: none;
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='encourage'] {
-  color: var(--dm-cinema-c4);
-  filter: drop-shadow(0 0 8px rgb(251 191 36 / 58%));
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
-  background: linear-gradient(90deg, #f59e0b, #eab308);
-  color: #111111;
-  text-shadow: none;
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='custom'] {
-  color: var(--dm-cinema-c5);
-  filter: drop-shadow(0 0 8px rgb(192 132 252 / 55%));
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='highlight'][data-tone='custom'] .danmaku-badge {
-  background: linear-gradient(90deg, #9333ea, #ec4899);
-  color: #ffffff;
-  text-shadow: none;
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='milestone'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.32);
-  color: var(--dm-cinema-c3);
-  padding: 0.45em 1.15em;
+.danmaku-item[data-skin='cinema']:is([data-variant='milestone'], [data-variant='alert']) {
+  overflow: hidden;
   border-radius: 999px;
-  background: light-dark(rgb(255 255 255 / 92%), rgb(5 12 18 / 72%));
-  filter: drop-shadow(0 4px 14px rgb(52 211 153 / 48%));
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='milestone'] .danmaku-badge {
-  background: linear-gradient(90deg, #10b981, #06b6d4);
-  color: #ffffff;
+  color: var(--dm-ink);
+  background: color-mix(in oklab, var(--dm-hue) 12%, var(--surface));
+  box-shadow: 0 4px 14px color-mix(in oklab, var(--dm-hue) 30%, transparent);
+  -webkit-text-stroke: 0;
   text-shadow: none;
 }
 
-.danmaku-item[data-skin='cinema'][data-variant='alert'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.30);
-  color: var(--dm-cinema-c4);
-  padding: 0.45em 1.15em;
-  border-radius: 999px;
-  background: light-dark(rgb(255 251 235 / 96%), rgb(20 12 4 / 76%));
-  filter: drop-shadow(0 4px 14px rgb(245 158 11 / 48%));
-}
-
-.danmaku-item[data-skin='cinema'][data-variant='alert'] .danmaku-badge {
-  background: #f59e0b;
-  color: #111111;
+.danmaku-item[data-skin='cinema'] .danmaku-badge {
+  -webkit-text-stroke: 0;
   text-shadow: none;
 }
 
-/* ================= SKIN 4: DOPAMINE STICKER ================= */
+/* ================= SKIN 4: STICKER, a solid chip with a hard edge ================= */
 .danmaku-item[data-skin='sticker'] {
-  padding: 5px 13px;
-  border-radius: 10px;
-  background: #fef9c3;
-  color: #1c1917;
-  border: 1.8px solid var(--dm-sticker-border);
-  box-shadow: 3px 3px 0 var(--dm-sticker-shadow);
+  --dm-edge: color-mix(in oklab, var(--dm-hue) 50%, var(--text));
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--dm-hue) 16%, var(--surface));
+  color: var(--dm-ink);
+  border: 2px solid var(--dm-edge);
+  box-shadow: 3px 3px 0 var(--dm-edge);
   font-weight: 700;
 }
 
-.danmaku-item[data-skin='sticker'][data-pop='1'] {
-  background: #fce7f3;
-  color: #831843;
-  border-color: #db2777;
-  box-shadow: 3px 3px 0 #db2777;
-}
-
-.danmaku-item[data-skin='sticker'][data-pop='2'] {
-  background: #ccfbf1;
-  color: #134e4a;
-  border-color: #0d9488;
-  box-shadow: 3px 3px 0 #0d9488;
-}
-
-.danmaku-item[data-skin='sticker'][data-pop='3'] {
-  background: #ede9fe;
-  color: #4c1d95;
-  border-color: #7c3aed;
-  box-shadow: 3px 3px 0 #7c3aed;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='progress'] {
-  background: #dbeafe;
-  color: #1e3a8a;
-  border-color: #2563eb;
-  box-shadow: 3.5px 3.5px 0 #2563eb;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='progress'] .danmaku-badge {
-  background: #2563eb;
-  color: #ffffff;
-}
-
 .danmaku-item[data-skin='sticker'][data-variant='highlight'] {
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.16);
   font-weight: 900;
-  padding: 0.44em 1.08em;
+  background: color-mix(in oklab, var(--dm-hue) 26%, var(--surface));
+  box-shadow: 4px 4px 0 var(--dm-edge);
 }
 
-.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='roast'] {
-  background: linear-gradient(135deg, #ffe4e6, #fed7aa);
-  color: #881337;
-  border-color: #e11d48;
-  box-shadow: 4px 4px 0 #e11d48;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='roast'] .danmaku-badge {
-  background: #e11d48;
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='encourage'] {
-  background: linear-gradient(135deg, #fef08a, #bbf7d0);
-  color: #713f12;
-  border-color: #ca8a04;
-  box-shadow: 4px 4px 0 #ca8a04;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='encourage'] .danmaku-badge {
-  background: #ca8a04;
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='custom'] {
-  background: linear-gradient(135deg, #f3e8ff, #dbeafe);
-  color: #4c1d95;
-  border-color: #7e22ce;
-  box-shadow: 4px 4px 0 #7e22ce;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='highlight'][data-tone='custom'] .danmaku-badge {
-  background: #7e22ce;
-  color: #ffffff;
-}
-
-.danmaku-item[data-skin='sticker'][data-variant='milestone'] {
-  padding: 0.54em 1.25em;
+.danmaku-item[data-skin='sticker']:is([data-variant='milestone'], [data-variant='alert']) {
   font-weight: 900;
-  background: linear-gradient(135deg, #bbf7d0, #a5f3fc);
-  color: #064e3b;
-  border: 2.2px solid #059669;
-  box-shadow: 5px 5px 0 #059669;
+  background: color-mix(in oklab, var(--dm-hue) 28%, var(--surface));
+  box-shadow: 5px 5px 0 var(--dm-edge);
 }
 
-.danmaku-item[data-skin='sticker'][data-variant='milestone'] .danmaku-badge {
-  background: #059669;
-  color: #ffffff;
+/* ================= Variant sizes, shared by every skin ================= */
+.danmaku-item[data-variant='highlight'] {
+  --dm-boost: 1.16;
+  font-weight: 800;
+  padding: 0.4em 1em;
 }
 
-.danmaku-item[data-skin='sticker'][data-variant='alert'] {
-  padding: 0.54em 1.25em;
-  font-weight: 900;
-  background: linear-gradient(135deg, #fde68a, #fecaca);
-  color: #7c2d12;
-  border: 2.2px solid #ea580c;
-  box-shadow: 5px 5px 0 #ea580c;
+/* Pinned top/bottom banners (completed / awaiting / failed) are the strongest lines. */
+.danmaku-item:is([data-variant='milestone'], [data-variant='alert']) {
+  --dm-boost: 1.28;
+  font-weight: 800;
+  gap: 0.5em;
+  padding: 0.5em 1.2em;
+  max-width: min(860px, 90vw);
+  letter-spacing: 0.015em;
 }
 
-.danmaku-item[data-skin='sticker'][data-variant='alert'] .danmaku-badge {
-  background: #ea580c;
-  color: #ffffff;
+.danmaku-item:is([data-variant='milestone'], [data-variant='alert']) .danmaku-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* ================= SPOTLIGHT: SUPER BRIGHT STREAMING ACCENT ================= */
+.danmaku-item:is([data-variant='milestone'], [data-variant='alert']) .danmaku-agent {
+  width: 1.35em;
+  height: 1.35em;
+}
+
+.danmaku-item:is([data-variant='milestone'], [data-variant='alert']) .danmaku-agent svg {
+  width: 0.95em;
+  height: 0.95em;
+}
+
+.danmaku-item:is([data-variant='milestone'], [data-variant='alert']) .danmaku-badge {
+  background: color-mix(in oklab, var(--dm-hue) 28%, transparent);
+}
+
+.danmaku-item:is([data-variant='milestone'], [data-variant='alert']) .danmaku-jump {
+  padding: 0.18em 0.72em;
+  font-size: 0.8em;
+}
+
+/* ================= SPOTLIGHT: the one bright scrolling line, same in every skin ================= */
 .danmaku-item[data-variant='spotlight'] {
-  padding: 0.45em 1.15em;
+  --dm-boost: 1.22;
+  padding: 0.4em 1em;
   border-radius: 999px;
   clip-path: none;
-  font-size: calc(var(--dm-size, 16px) * var(--dm-scale, 1) * 1.22);
+  overflow: hidden;
   font-weight: 800;
-  color: #ffffff;
-  border: 1.8px solid rgb(255 255 255 / 74%);
-  text-shadow: 0 1px 4px rgb(0 0 0 / 35%);
-  background-size: 240% 240%;
-  animation: danmaku-gradient-flow 2.8s ease infinite;
-}
-
-.danmaku-item[data-variant='spotlight'][data-tone='roast'] {
-  background-image: linear-gradient(105deg, #ff2e63, #ff7b00, #d946ef, #ff2e63);
-  box-shadow: 0 6px 26px rgb(255 46 99 / 56%), 0 0 14px rgb(255 123 0 / 45%);
-}
-
-.danmaku-item[data-variant='spotlight'][data-tone='encourage'] {
-  background-image: linear-gradient(105deg, #06b6d4, #10b981, #f59e0b, #ec4899);
-  box-shadow: 0 6px 26px rgb(16 185 129 / 52%), 0 0 14px rgb(245 158 11 / 45%);
-}
-
-.danmaku-item[data-variant='spotlight'][data-tone='custom'] {
-  background-image: linear-gradient(105deg, #6366f1, #ec4899, #f59e0b, #6366f1);
-  box-shadow: 0 6px 26px rgb(236 72 153 / 52%), 0 0 14px rgb(99 102 241 / 45%);
+  color: var(--dm-ink);
+  border: 1.5px solid var(--dm-hue);
+  background: linear-gradient(105deg, color-mix(in oklab, var(--dm-hue) 30%, var(--surface)), color-mix(in oklab, var(--accent) 18%, var(--surface)));
+  box-shadow: 0 4px 16px color-mix(in oklab, var(--dm-hue) 36%, transparent);
+  text-shadow: none;
+  -webkit-text-stroke: 0;
 }
 
 .danmaku-item[data-variant='spotlight'] .danmaku-badge {
-  background: rgb(255 255 255 / 94%);
-  color: #111827;
-  border: none;
-  text-shadow: none;
+  background: var(--surface);
+}
+
+/* Sheen: spotlight sweeps on a loop; done sweeps once and then stands still. */
+.danmaku-item:is([data-variant='spotlight'], [data-variant='milestone'])::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 44%;
+  background: linear-gradient(90deg, transparent, var(--dm-sheen), transparent);
+  pointer-events: none;
+}
+
+.danmaku-item[data-variant='spotlight']::after {
+  animation: danmaku-shimmer 2.6s ease-in-out infinite;
+}
+
+.danmaku-item[data-variant='milestone']::after {
+  animation: danmaku-shimmer 1.6s ease-out 0.4s both;
+}
+
+/* Waiting or failed breathes, like a chat waiting in the session list; behind the text. */
+.danmaku-item[data-variant='alert']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--dm-hue) 22%, transparent);
+  pointer-events: none;
+  animation: danmaku-breathe 2.4s ease-in-out infinite alternate;
 }
 
 /* Pinned top/bottom centered reminders */
 .danmaku-pinned-top,
 .danmaku-pinned-bottom {
   position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 16px;
+  right: 16px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
   z-index: 4;
   pointer-events: none;
-  max-width: calc(100% - 32px);
 }
 
-.danmaku-pinned-top { top: 14px; }
+.danmaku-pinned-top { top: 12px; }
 .danmaku-pinned-bottom { bottom: 64px; }
-.danmaku-stage[data-contained='true'] .danmaku-pinned-bottom { bottom: 18px; }
+.danmaku-stage[data-contained='true'] .danmaku-pinned-bottom { bottom: 16px; }
 
 .danmaku-pinned-top .danmaku-item,
 .danmaku-pinned-bottom .danmaku-item {
   position: relative;
   left: auto;
   top: auto;
+  /* Of the stage, not the window: the settings preview is far narrower. */
+  max-width: min(860px, 100%);
 }
 
 /* Reduced motion & background rest */
 :root[data-resting] .danmaku-item::after,
-:root[data-resting] .danmaku-item,
 :root[data-resting] .danmaku-spark-icon {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .danmaku-stage,
-  .danmaku-item,
+  .danmaku-jump {
+    transition: none;
+  }
   .danmaku-item::after,
   .danmaku-spark-icon {
     animation: none;
-    transition: none;
   }
-  .danmaku-item::after {
+  /* The alert's tint stays as a still hint; a sheen standing still would just be a smudge. */
+  .danmaku-item:is([data-variant='spotlight'], [data-variant='milestone'])::after {
     display: none;
   }
 }
