@@ -1137,8 +1137,16 @@ describe('automatic source investigations', () => {
       issueComments.push(reply('c-1'))
       await settle()
       expect(delivered).toEqual([])
-      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', stop: { cause: 'done' }, interrupted: false })
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'issue-changed', stop: { cause: 'done' }, interrupted: false, question: { state: 'held' } })
       expect(stoppedTurns).toEqual([])
+      // The user saw the change and goes on: the reply that came goes to the agent, once.
+      await service.proceed(id)
+      expect(store.run(id)).toMatchObject({ status: 'waiting-user', reason: 'tracker-reply', message: '事项上的回复正在交给 Agent' })
+      await settle()
+      expect(delivered).toHaveLength(1)
+      expect(sends).toEqual([])
+      expect(store.run(id)).toMatchObject({ status: 'running', question: { state: 'answered' } })
+      expect(events.list(id).map((event) => event.kind)).toEqual(['start-facts', 'question-asked', 'question-held', 'reconcile-stopped', 'user-continued', 'question-answered'])
     })
 
     it('starts the agent again where it exited while waiting, then delivers', async () => {

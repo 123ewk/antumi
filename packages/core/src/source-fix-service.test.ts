@@ -814,8 +814,28 @@ describe('asking on the issue', () => {
     issueComments.push(reply('c-1'))
     await settle()
     expect(delivered).toEqual([])
-    expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' }, interrupted: false })
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', stop: { cause: 'done' }, interrupted: false, question: { state: 'held' } })
     expect(store.get(id)?.awaitsReply).toBeUndefined()
+    expect(events.list(id).at(-2)).toMatchObject({ kind: 'question-held', detail: { commentId: 'c-1' } })
+    // The user saw the change and goes on: the reply that came goes to the agent, once.
+    await service.proceed(id)
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', awaitsReply: true, message: '事项上的回复正在交给 Agent' })
+    await settle()
+    expect(delivered).toHaveLength(1)
+    expect(sent).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'working', question: { state: 'answered', answeredBy: 'PM' } })
+    await settle()
+    expect(delivered).toHaveLength(1)
+  })
+
+  it('drops a reply held for going on once the user takes the stopped task over', async () => {
+    await asks()
+    facts = { ...facts!, status: 'Closed', statusCategory: 'done' }
+    issueComments.push(reply('c-1'))
+    await settle()
+    service.takeover(id)
+    expect(store.get(id)?.state).toBe('handed-over')
+    expect(events.list(id).at(-1)).toMatchObject({ kind: 'question-cancelled', detail: { reason: 'user-took-over' } })
   })
 
   it('starts the agent again where it exited while waiting, then delivers', async () => {

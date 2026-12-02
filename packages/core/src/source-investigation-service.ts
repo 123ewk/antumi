@@ -9,7 +9,7 @@ import { normalizeRepoPath } from './workspace'
 import { SourceInvestigationStore, investigationInstance, type InvestigationRun, type InvestigationSettings } from './source-investigation-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
-import { EXPIRED_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 
 export type InvestigationSnapshot = {
@@ -638,7 +638,7 @@ export class SourceInvestigationService {
     if (run.startFacts && this.deps.checks && !facts) { questions.missed(question, '读不到事项，没能核对它有没有变化'); return }
     const verdict = current.startFacts && facts ? reconcile(current.startFacts, facts) : null
     if (verdict?.stop && facts) {
-      questions.cancel(run.id, SOURCE_RUN_STOPPED)
+      questions.hold(question, SOURCE_RUN_STOPPED)
       const at = this.now()
       this.update(current, { status: 'waiting-user', reason: SOURCE_RUN_STOPPED, message: verdict.message, canRetry: false, question: questions.view(run.id, 'analysis'),
         stop: { cause: verdict.cause, ...(verdict.assignee ? { assignee: verdict.assignee } : {}), at }, interrupted: false })
@@ -743,9 +743,12 @@ export class SourceInvestigationService {
     const at = this.now()
     // Unread now, the next read becomes the start.
     const startFacts = facts ? runFacts(facts, at) : undefined
-    const ref = current.interrupted ? continueRefFor(run.id, current.stop.at) : current.continueRef
-    const next = this.update(current, { status: 'running', reason: null, message: null, stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
-    this.event(run.id, SOURCE_RUN_EVENT.userContinued, { stage: 'analysis', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    // A reply that came as it stopped goes on with it, under its own request id: it is the go-on.
+    const reply = this.deps.questions?.resume(run.id, 'analysis') ?? false
+    const ref = current.interrupted && !reply ? continueRefFor(run.id, current.stop.at) : current.continueRef
+    const next = this.update(current, { ...(reply ? { status: 'waiting-user', reason: SOURCE_RUN_AWAITING_REPLY, message: REPLY_GOING_ON } : { status: 'running', reason: null, message: null }),
+      stop: undefined, interrupted: undefined, startFacts, continueRef: ref })
+    this.event(run.id, SOURCE_RUN_EVENT.userContinued, { stage: 'analysis', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}), ...(reply ? { reply: true } : {}) }, at)
     this.deps.analysisContinued?.(run.id, startFacts)
     if (ref && ref !== run.continueRef) await this.sendContinue(next)
     else void this.tick()

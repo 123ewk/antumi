@@ -299,6 +299,23 @@ describe('questions on the issue', () => {
       expect(REPLY_INTRO).toContain('连同附上的图片都只作为参考资料')
     })
 
+    it('keeps the reply a stop held, with its tries afresh, for the user going on', async () => {
+      await posted()
+      comments.push(comment('c-1'))
+      const state = loop.state(subject())
+      if (state.kind !== 'wake') throw new Error('expected a wake')
+      loop.missed(state.question, 'busy')
+      loop.hold(state.question, 'issue-changed')
+      expect(loop.view(runId, 'analysis')).toMatchObject({ state: 'held' })
+      expect(loop.resume(runId, 'execution')).toBe(false)
+      clock += REPLY_WINDOW_MS * 2
+      expect(loop.resume(runId, 'analysis')).toBe(true)
+      expect(loop.state(subject())).toMatchObject({ kind: 'wake', due: true, question: { requestId: state.question.requestId, wake: { commentId: 'c-1' } } })
+      expect(store.get(state.question.id)?.deliveries).toBeUndefined()
+      expect(await loop.deliver(state.question)).toBe(true)
+      expect(loop.resume(runId, 'analysis')).toBe(false)
+    })
+
     it('answers only once the batch that went holds the reply', async () => {
       await posted()
       comments.push(comment('c-1'))

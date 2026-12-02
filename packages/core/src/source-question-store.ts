@@ -4,8 +4,9 @@ import { SourceUpdateTarget, SourceUser, TaskSource } from '@antumi/protocol'
 
 // The states a question goes through. A plain string on disk: one a later core adds reads as
 // neither open nor settled here, so it is left alone.
-// undelivered: a reply woke it, but it could not be handed to the agent in its tries.
-export const QUESTION_STATE = { asked: 'asked', answered: 'answered', expired: 'expired', cancelled: 'cancelled', undelivered: 'undelivered' } as const
+// undelivered: a reply woke it, but it could not be handed to the agent in its tries. held: a reply
+// woke it as the run stopped for the issue's change, kept for the user going on.
+export const QUESTION_STATE = { asked: 'asked', answered: 'answered', expired: 'expired', cancelled: 'cancelled', undelivered: 'undelivered', held: 'held' } as const
 
 export const SourceQuestion = z.object({
   id: z.string().uuid(),

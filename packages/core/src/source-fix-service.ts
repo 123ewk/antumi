@@ -5,7 +5,7 @@ import type { TaskCreationLink } from './task-store'
 import { SourceFixStore, type FixRecord } from './source-fix-store'
 import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerdict, type SourceRunChecks, type SourceRunFacts } from './source-run-reconcile'
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
-import { EXPIRED_MESSAGE, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
+import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
 
 export type Delivery = { urls: string[]; local: string[] }
@@ -400,7 +400,7 @@ export class SourceFixService {
     if (record.startFacts && this.deps.checks && !facts) { questions.missed(question, '读不到事项，没能核对它有没有变化'); return }
     const verdict = current.startFacts && facts ? reconcile(current.startFacts, facts) : null
     if (verdict?.stop && facts) {
-      questions.cancel(record.id, 'issue-changed')
+      questions.hold(question, 'issue-changed')
       await this.halt({ ...current, question: questions.view(record.id, 'execution') }, verdict, facts)
       return
     }
@@ -442,9 +442,12 @@ export class SourceFixService {
     if (this.closed || !current?.stop || !stopped(current)) return
     const at = Date.now()
     const startFacts = facts ? runFacts(facts, at) : undefined
-    const ref = current.interrupted ? continueRefFor(id, current.stop.at) : current.continueRef
-    this.update(current, { state: 'working', message: null, revision: null, stop: undefined, interrupted: undefined, startFacts, startPending: startFacts ? undefined : true, continueRef: ref })
-    this.event(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}) }, at)
+    // A reply that came as it stopped goes on with it, under its own request id: it is the go-on.
+    const reply = this.deps.questions?.resume(id, 'execution') ?? false
+    const ref = current.interrupted && !reply ? continueRefFor(id, current.stop.at) : current.continueRef
+    this.update(current, { ...(reply ? { state: 'waiting-user', awaitsReply: true, message: REPLY_GOING_ON } : { state: 'working', message: null }),
+      revision: null, stop: undefined, interrupted: undefined, startFacts, startPending: startFacts ? undefined : true, continueRef: ref })
+    this.event(id, SOURCE_RUN_EVENT.userContinued, { stage: 'execution', ...(startFacts ? { startFacts } : {}), ...(ref ? { ref } : {}), ...(reply ? { reply: true } : {}) }, at)
     void this.tick()
   }
   // The analysis going on from its issue's change: a task it already opened starts from the same

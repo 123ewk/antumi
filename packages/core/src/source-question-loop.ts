@@ -68,6 +68,7 @@ export function waitingMessage(question: SourceQuestion): string {
   return question.unattributed ? `${waiting}；有新回复但看不出是谁写的，请在「来源更新」里查看` : waiting
 }
 export const unaskedMessage = (reason: string) => `Agent 需要你补充信息：${reason}`
+export const REPLY_GOING_ON = '事项上的回复正在交给 Agent'
 export const EXPIRED_MESSAGE = '事项上的提问 72 小时没有能接着做的回复，需要你处理'
 export const undeliveredMessage = (question: SourceQuestion) => `事项上有回复但没能送达 Agent，请在「来源更新」里发送${question.reason ? `（${question.reason}）` : ''}`
 // A reply that woke the run, waiting for its next try at being delivered.
@@ -199,11 +200,31 @@ export class SourceQuestionLoop {
     this.undeliver(current, failure)
   }
 
-  // The user took the run over, or it ended: its open questions are no longer waited on. A reply
-  // that comes still syncs, and goes to the agent only as the user sends it.
+  // The run stopped for the issue's change just as a reply woke it: the reply is kept, to go to the
+  // agent once the user, who saw the change, goes on (resume).
+  hold(question: SourceQuestion, reason: string): void {
+    const current = this.store.get(question.id)
+    if (current?.state !== QUESTION_STATE.asked || !current.wake) return
+    const held = this.save({ ...current, state: QUESTION_STATE.held, reason })
+    this.event(held, SOURCE_RUN_EVENT.questionHeld, { reason, commentId: current.wake.commentId })
+  }
+
+  // The user went on from that stop: the held reply is waited on again, to be delivered under its
+  // request id with its tries afresh. True where there was one.
+  resume(runId: string, stage: QuestionStage): boolean {
+    const held = this.store.forRun(runId).filter((question) => question.stage === stage && question.state === QUESTION_STATE.held && question.wake)
+    for (const question of held) {
+      this.save({ ...question, state: QUESTION_STATE.asked, reason: null, deliveries: undefined, retryAt: undefined, failure: undefined,
+        deadline: Math.max(question.deadline, this.now() + DELIVERY_WINDOW_MS) })
+    }
+    return held.length > 0
+  }
+
+  // The user took the run over, or it ended: its open questions, and a reply held for going on, are
+  // no longer waited on. A reply that comes still syncs, and goes to the agent only as the user sends it.
   cancel(runId: string, reason: string): void {
     for (const question of this.store.forRun(runId)) {
-      if (question.state !== QUESTION_STATE.asked) continue
+      if (question.state !== QUESTION_STATE.asked && question.state !== QUESTION_STATE.held) continue
       this.save({ ...question, state: QUESTION_STATE.cancelled, reason })
       this.event(question, SOURCE_RUN_EVENT.questionCancelled, { reason })
     }
@@ -351,4 +372,4 @@ export class SourceQuestionLoop {
 }
 
 // What a service asks of the loop.
-export type QuestionDesk = Pick<SourceQuestionLoop, 'wanted' | 'handled' | 'state' | 'deliver' | 'missed' | 'cancel' | 'view'>
+export type QuestionDesk = Pick<SourceQuestionLoop, 'wanted' | 'handled' | 'state' | 'deliver' | 'missed' | 'hold' | 'resume' | 'cancel' | 'view'>
