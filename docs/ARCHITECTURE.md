@@ -119,6 +119,8 @@
 
 **交回 Agent**（`pullRequests.handoff`）：勾选失败的检查或评审意见，照 `checkFailedPrompt` 的办法发进任务的聊天，包在 `<untrusted-source>` 里；要求 Agent 判断失败是否本分支引起、只处理选中的意见、提交但不 push 也不在 GitHub 上回复。待验收或已完成的任务先 `resumeChat` 回到执行中；执行中的只在回合之间接受（`chat-busy`）。超过 12k 字符走附件文件。失败的 GitHub Actions 检查由 core 用这个仓库选定的账号取日志（`jobLogTail`）：接口返回的一次重定向手动跟随，只放行 `*.blob.core.windows.net` 和 `*.actions.githubusercontent.com`，不带 token；取到最后一个 `##[error]` 为止的 150 行放进 prompt。取不到时才让 Agent 用 `gh run view <id> -R owner/repo --log-failed`，它的 gh 可能登录的是看不到仓库的账号。
 
+事项自动化交付的任务在待验收时，core 也会自己交回（`SourceFixService`，见 SOURCE-AUTO-INVESTIGATION.md 的「交接之后」）：评审结论是要求修改，或当前 head 上的检查全部跑完、有失败的，经同一个 `handoff` 发出，多带 `automatic` 和引用 `ref`。`automatic` 让提示先要求 Agent 判断失败或意见是不是这个分支的改动造成的，不是就只说明、不改无关的代码，做完用 `source_report` 交新的 `delivered` 总结；`ref` 经 `sendSourceRunMessage` 发，重启不重发。这条路径不经过 RPC，不算用户接手；用户在面板上点「交回」仍是接手。同一条评审只交回一次，同一项检查按 head 只交回一次，每个 PR 最多 3 次。交回之后 core 重新检查、推送到这个 PR 的分支（`PullRequestService.push`）、回到待验收。
+
 **合并与验收**（`pullRequests.merge`）：可选 squash、merge、rebase，带 `expectedHeadSha`，PR 有新提交就拒绝；不删远端分支，worktree 还占着它。每个仓库的 PR 都合并后（`checkAcceptOnMerge`，规则在 protocol），任务卡片和头部直接给「接受」；设置里「PR 合并后自动接受任务」（`ChatSettings.pullRequestAutoAccept`，默认关）让 core 在刷新发现合并时自己 `move` 到已完成。worktree 清理页用 `ManagedWorktree.pullRequest` 标出「PR 已合并」，squash 合并后 `unmerged` 仍会计数，清理规则本身不变。
 
 **Agent 的工具**：`antumi_pull_request_status`（只读）和 `antumi_pull_request_create`（`repoPath` 可以是项目路径或它的 worktree，按真实路径比较；创建时的推送不等 Agent 空闲，因为发起的正是这一轮的 Agent）；创建走 `pullRequests.agentCreate`，不自己询问 MCP 权限的 Agent（`mcpApproval === 'antumi'`）由 Antumi 在聊天里先问（`AgentPullRequests`，和终端命令的确认一样，20 秒没答复返回「等待用户确认」，之后再调一次即可）。
