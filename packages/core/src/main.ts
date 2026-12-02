@@ -1153,6 +1153,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   questions: sourceQuestions,
   writebackSettled: (task) => writeback.settled(task.id),
   pulls: (task) => pullRequestStore.list(task.id),
+  accept: (task) => { service.acceptFinished(task.id) },
   trackable: (run) => !!sources.writer({ provider: run.provider, instance: run.instance, key: run.key, url: run.url, name: sourceName(run.provider) }),
   writebackOptions: (run) => {
     const { dryRun, sharedCounts } = sources.writebackFor(run.provider, run.instance, {}).options

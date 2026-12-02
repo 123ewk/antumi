@@ -28,6 +28,8 @@ export const SOURCE_RUN_EVENT = {
   statusMoved: 'status-moved',
   // A pull request's failed checks or requested changes handed back to the agent (which, how often).
   pullHandedBack: 'pull-request-handed-back',
+  // Accepted by core: the issue finished by someone else, or every pull request merged.
+  autoAccepted: 'auto-accepted',
   // No longer followed, and why.
   observationEnded: 'observation-ended'
 } as const

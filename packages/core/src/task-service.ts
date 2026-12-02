@@ -592,6 +592,18 @@ export class TaskService {
     return this.changed(this.save(task.id, { status }))
   }
 
+  // Core accepting a task in review whose work was finished elsewhere (its issue closed by someone
+  // else, its pull requests merged): not the user's say-so, so nothing that follows the user
+  // accepting a task (a source's rule for it) is noted to write back.
+  acceptFinished(id: string): Task {
+    const task = this.get(id)
+    if (task.status !== 'review') throw new Rejection('invalid-transition', `cannot accept a task that is ${task.status}`)
+    if (this.isLaunching(task.id)) throw new Rejection('run-in-progress')
+    if (this.squads?.busy(task.id)) throw new Rejection('squad-busy')
+    if (task.conversationId && this.delegationBusy?.(task.conversationId)) throw new Rejection('agent-call-writing', '请先等待委派工作结束')
+    return this.changed(this.save(task.id, { status: 'done' }, false))
+  }
+
   // For "wrong approach, start over", in place: the agent stops, the work so far goes on a branch of
   // its own (see restartBranches), and the task is pending again, its plan with the attempt. Its
   // chat stays, and the next start begins there afresh, told why and where the last go is.
@@ -1120,9 +1132,11 @@ export class TaskService {
 
   // Every status change goes through here, so a run is counted however the task moved. Keeping
   // the record is secondary: failing to never fails the move itself.
-  private save(id: string, patch: TaskPatch): Task {
+  // journal: whether the change is noted for what follows a status change (false only for core's
+  // own acceptance, acceptFinished).
+  private save(id: string, patch: TaskPatch, journal = true): Task {
     const before = this.store.get(id)
-    const link = before && patch.status && patch.status !== before.status ? this.statusJournal?.(before, patch.status) ?? undefined : undefined
+    const link = journal && before && patch.status && patch.status !== before.status ? this.statusJournal?.(before, patch.status) ?? undefined : undefined
     const after = this.store.update(id, patch.status && patch.status !== 'pending' ? { ...patch, autoRun: false } : patch, link)
     if (this.runs && before) {
       try {

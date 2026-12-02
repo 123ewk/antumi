@@ -58,6 +58,9 @@ type Deps = {
   pulls?(task: Task): PullRequestLink[]
   // Whether the source can say what its issues are now (it writes back, and is connected).
   trackable?(run: InvestigationRun): boolean
+  // Core accepting the task for the user, its work finished elsewhere: no rule for the user's
+  // acceptance writes back for it (TaskService.acceptFinished).
+  accept?(task: Task): void
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
@@ -514,7 +517,21 @@ export class SourceFixService {
       case 'rework': return this.rework(record, verdict, observed, at)
       case 'hand-back': return this.handBack(record, verdict, observed, at)
       case 'escalate': return this.settle(record, { cause: verdict.cause, at, attention: true }, verdict.message, seen)
-      default: return
+      case 'accept': {
+        if (!this.deps.accept) return
+        // Busy just then (launching, a delegation writing): the next round tries again.
+        try { this.deps.accept(task) } catch (error) {
+          console.error('[antumi-core] accepting a task finished elsewhere failed:', error instanceof Error ? error.message : error)
+          return
+        }
+        const message = verdict.cause === 'done'
+          ? `事项已在平台上变为「${statusName(verdict.status)}」${verdict.assignee ? `（处理人 ${verdict.assignee}）` : ''}，任务已自动验收`
+          : '任务的 PR 已全部合并，任务已自动验收'
+        const settled = verdict.cause === 'done' ? { cause: 'done', at, status: verdict.status, ...(verdict.assignee ? { assignee: verdict.assignee } : {}) } : { cause: 'merged', at }
+        this.event(record.id, SOURCE_RUN_EVENT.autoAccepted, { stage: 'execution', ...settled }, at)
+        return this.settle(this.store.get(record.id) ?? record, settled, message, seen, 'accepted')
+      }
+      case 'end': return this.settle(record, { cause: verdict.cause, at, assignee: verdict.assignee }, `事项已改派给 ${verdict.assignee}，不再跟进，任务留在待验收`, seen)
     }
   }
   // Sent back to the user's account: the task goes round again in its own chat, from the issue as
@@ -556,8 +573,8 @@ export class SourceFixService {
     void this.tick()
   }
   // No longer followed: the task stays where it is, and the user hears why when it is theirs.
-  private settle(record: FixRecord, settled: NonNullable<FixRecord['settled']>, message: string, patch: Partial<FixRecord> = {}): void {
-    this.update(record, { ...patch, settled, message, notice: { kind: 'settled', at: settled.at, message } })
+  private settle(record: FixRecord, settled: NonNullable<FixRecord['settled']>, message: string, patch: Partial<FixRecord> = {}, notice = 'settled'): void {
+    this.update(record, { ...patch, settled, message, notice: { kind: notice, at: settled.at, message } })
     this.event(record.id, SOURCE_RUN_EVENT.observationEnded, { stage: 'execution', cause: settled.cause, message }, settled.at)
   }
   // Sends what core owes the agent; a try that fails is made again next pass, a few times at most.

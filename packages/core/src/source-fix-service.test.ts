@@ -64,6 +64,9 @@ let reopening: boolean | Error
 // The task's pull requests as core last polled them, and whether the source says what the issue is.
 let pullLinks: PullRequestLink[]
 let tracked: boolean
+// Tasks core accepted on its own, and whether the next try at it fails.
+let accepted: string[]
+let acceptFails: boolean
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -106,7 +109,12 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
     return reopening
   },
   pulls: () => pullLinks,
-  trackable: () => tracked
+  trackable: () => tracked,
+  accept: (task) => {
+    if (acceptFails) throw new Error('run-in-progress')
+    accepted.push(task.id)
+    tasks.update(task.id, { status: 'done' })
+  }
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -125,7 +133,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
+  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; accepted = []; acceptFails = false; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -1112,6 +1120,43 @@ describe('after the handover', () => {
     await service.tick()
     expect(reopened).toEqual([])
     error.mockRestore()
+  })
+
+  it('accepts a task whose issue someone else closed, and follows it no further', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handedToQa()
+    const task = tasks.list()[0]!
+    acceptFails = true
+    await issue('Closed', 'done', [qa])
+    expect(accepted).toEqual([])
+    expect(store.get(id)?.settled).toBeUndefined()
+    acceptFails = false
+    await issue('Closed', 'done', [qa])
+    expect(accepted).toEqual([task.id])
+    expect(tasks.get(task.id)?.status).toBe('done')
+    expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'done', status: 'Closed', assignee: 'QA' }, notice: { kind: 'accepted' }, message: '事项已在平台上变为「Closed」（处理人 QA），任务已自动验收' })
+    expect(kinds()).toEqual(expect.arrayContaining(['auto-accepted', 'observation-ended']))
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([])
+    error.mockRestore()
+  })
+
+  it('accepts a task once every pull request of it is merged', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest([], [], 'merged')]
+    await service.tick()
+    expect(accepted).toHaveLength(1)
+    expect(store.get(id)).toMatchObject({ settled: { cause: 'merged' }, message: '任务的 PR 已全部合并，任务已自动验收' })
+  })
+
+  it('stops following a task handed to someone else, leaving it in review', async () => {
+    await handed()
+    expect(store.get(id)?.handoff).toMatchObject({ ownership: 'sole' })
+    await issue('Open', 'todo', [qa])
+    expect(accepted).toEqual([])
+    expect(tasks.list()[0]?.status).toBe('review')
+    expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'reassigned', assignee: 'QA' }, message: '事项已改派给 QA，不再跟进，任务留在待验收' })
+    expect(store.get(id)?.settled?.attention).toBeUndefined()
   })
 
   it('takes no handover facts from an issue it cannot read, and reads again later', async () => {
