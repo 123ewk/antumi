@@ -13,7 +13,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatItem, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -36,6 +36,7 @@ import type { SourceUpdates } from './source-updates'
 import type { SourceService } from './source-service'
 import type { Connection, RpcHandlers } from './rpc-server'
 import { holdToChannelTools, ownsChannelTools } from './rpc-server'
+import { fitMobileChatPage } from './mobile-chat-page'
 import { conversationOwnsProcess } from './agent-process-check'
 import type { TaskService } from './task-service'
 import type { UsageLimitResumes } from './usage-limit-resume'
@@ -299,7 +300,11 @@ export function createRpcHandlers(
     (id, command, cwd) => conversations.askTerminal(id, command, cwd)
   )
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
-  const page = (result: { items: ChatItem[]; before: string | null; truncated?: boolean }) => ({ ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) })
+  const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection) => {
+    const result = conversations.chatPage(id, before, limit)
+    const decorated = { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
+    return connection.mobile ? fitMobileChatPage(decorated) : decorated
+  }
   // The user going on with a conversation themselves: core no longer continues it after a limit.
   const userTask = <T>(id: string, act: () => T): T => {
     sources.automatic?.takeover(id)
@@ -930,11 +935,11 @@ export function createRpcHandlers(
     // Read after subscribing, so an item that changes in between reaches the client either way.
     'conversations.watchChat': ({ id, limit, delivery }, connection) => {
       connection.watching.add(id)
-      const result = page(conversations.chatPage(id, undefined, limit))
+      const result = page(id, undefined, limit, connection)
       return delivery ? { ...result, deliveryStatus: conversations.sendDeliveryStatus(id, delivery.ref, delivery.attempt) } : result
     },
     'conversations.unwatchChat': ({ id }, connection) => { connection.watching.delete(id); return OK },
-    'conversations.chatItems': ({ id, before, limit }) => page(conversations.chatPage(id, before, limit)),
+    'conversations.chatItems': ({ id, before, limit }, connection) => page(id, before, limit, connection),
     // Any idle time will do: Infinity is past every agent's last activity.
     'conversations.releaseIdle': async () => ({ released: await conversations.releaseIdle(Infinity) }),
     'conversations.stop': async ({ id }) => {
