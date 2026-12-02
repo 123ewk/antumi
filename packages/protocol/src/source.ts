@@ -163,7 +163,9 @@ export const SourceFixInfo = z.object({
   message: z.string().nullable(),
   stop: SourceRunStop.optional(),
   // The task's latest question on the issue; with waiting-user, it waits on the reply.
-  question: SourceRunQuestion.optional()
+  question: SourceRunQuestion.optional(),
+  // The round the task is in, from 1: sent back on its issue, it goes round again. Older cores leave it out.
+  cycle: z.number().int().positive().optional()
 })
 export type SourceFixInfo = z.infer<typeof SourceFixInfo>
 

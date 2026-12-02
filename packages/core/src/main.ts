@@ -1149,6 +1149,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   sent: (task, ref) => !!task.conversationId && sourceRunDelivered(task.conversationId, ref),
   resume: async (task) => { await service.resumeChat(task.id) },
   questions: sourceQuestions,
+  writebackSettled: (task) => writeback.settled(task.id),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
       title: proposal.title, agent: proposal.agent, squadId: null,

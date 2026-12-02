@@ -79,9 +79,10 @@ export class SourceRunChecks {
   constructor(private readonly read: (issue: RunIssue) => Promise<SourceTransitions | null>, private readonly now: () => number = Date.now) {}
 
   // undefined: not due, or the instance has its reads out. null: the source cannot say, or failed.
-  async due(key: string, issue: RunIssue): Promise<SourceTransitions | null | undefined> {
+  // interval: how long a run goes between reads, five minutes unless a stage reads less often.
+  async due(key: string, issue: RunIssue, interval = RECONCILE_INTERVAL_MS): Promise<SourceTransitions | null | undefined> {
     const last = this.last.get(key)
-    if (last !== undefined && this.now() - last < RECONCILE_INTERVAL_MS) return undefined
+    if (last !== undefined && this.now() - last < interval) return undefined
     const instance = `${issue.provider}/${issue.instance}`
     const reading = this.reading.get(instance) ?? 0
     if (reading >= READS_PER_INSTANCE) return undefined

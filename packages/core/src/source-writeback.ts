@@ -248,6 +248,11 @@ export class SourceWriteback {
     return trigger ? this.store.intentLink(before.id, trigger, this.now()) : null
   }
 
+  // Whether what the task's status changes asked to write back is done with, sent or given up on.
+  settled(taskId: string): boolean {
+    return !this.store.pendingIntent(taskId)
+  }
+
   // A task's status changed and its intent is saved: deliver what is due, in the background. The
   // result, failure included, is only recorded; the task's move never waits on the tracker.
   taskMoved(): void {

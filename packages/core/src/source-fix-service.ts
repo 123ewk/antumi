@@ -7,6 +7,7 @@ import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerd
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
+import { handoffFacts } from './source-rework'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -44,13 +45,19 @@ type Deps = {
   resume?(task: Task): Promise<void>
   // Asking on the issue when the task's agent needs input, by the report it saved.
   questions?: QuestionDesk
+  // After the handover: whether the writes its status change asked for are done with, so the issue
+  // is read as they left it.
+  writebackSettled?(task: Task): boolean
 }
 const TERMINAL = new Set(['ready', 'failed', 'skipped', 'handed-over', 'waiting-user'])
 // Where the issue changing under the task stops it: from its first message until it is delivered.
 const RECONCILED = new Set(['working', 'checking', 'opening-pr'])
 // Stopped for the issue's change: only the user going on (proceed) lifts it.
 const stopped = (record: FixRecord) => record.state === 'waiting-user' && !!record.stop
-const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}), ...(record.question ? { question: record.question } : {}) })
+const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, state: record.state, urls: record.urls, message: record.message, ...(record.stop ? { stop: record.stop } : {}), ...(record.question ? { question: record.question } : {}),
+  ...(record.cycle ? { cycle: record.cycle } : {}) })
+// How long a handed-over task goes between reads of its issue.
+export const OBSERVE_INTERVAL_MS = 15 * 60_000
 // A pull request is reviewed in the investigation itself: a task would open a second one beside it.
 const PULL_REQUEST_TYPE = 'pull-request'
 // What a task starts from: the analysis's start where the issue has since left it (so the task stops
@@ -70,6 +77,8 @@ export class SourceFixService {
   private readonly stopping = new Map<string, Promise<void>>()
   // Records whose question is being looked at, so a reply is not delivered twice.
   private readonly replying = new Set<string>()
+  // Handed-over records being looked at, so one round acts on what it read once.
+  private readonly observing = new Set<string>()
   constructor(private readonly store: SourceFixStore, private readonly deps: Deps) {}
   start(): void { if (this.timer || this.closed) return; this.timer = setInterval(() => void this.tick(), 60_000); this.timer.unref(); void this.tick() }
   async close(): Promise<void> { this.closed = true; clearInterval(this.timer); await this.running; this.store.close() }
@@ -180,6 +189,7 @@ export class SourceFixService {
     for (const record of records) {
       if (record.state === 'waiting-user' && record.awaitsReply) work.push(this.awaitReply(record.id))
       if (stopped(record)) this.restop(record)
+      if (record.state === 'ready' && record.taskId) work.push(this.watch(record.id))
       if (TERMINAL.has(record.state) || this.creating.has(record.id)) continue
       // Core stopped between the record and its task: the investigation may open it again.
       if (!record.taskId) { this.update(record, { state: 'failed', message: '任务没有建成，可以让分析会话重新新建' }); continue }
@@ -421,6 +431,33 @@ export class SourceFixService {
     if (!(await questions.deliver(question)) || this.closed) return
     current = this.store.get(record.id)
     if (current?.state === 'waiting-user' && current.awaitsReply) this.update(current, { state: 'working', awaitsReply: undefined, message: null, question: questions.view(record.id, 'execution') })
+  }
+  // A task handed over, looked at once a round: what its issue and pull requests became since.
+  private async watch(id: string): Promise<void> {
+    if (this.observing.has(id) || this.closed) return
+    this.observing.add(id)
+    try { await this.observe(id) }
+    catch (error) { console.error('[antumi-core] looking at a handed-over task failed:', error) }
+    finally { this.observing.delete(id) }
+  }
+  private async observe(id: string): Promise<void> {
+    const record = this.store.get(id)
+    const run = this.deps.candidates().find((each) => each.id === id)
+    const task = record?.taskId ? this.deps.task(record.taskId) : null
+    if (record?.state !== 'ready' || !run || !task || task.status !== 'review') return
+    // The source unread for now, or no longer the run's: nothing is judged on it this round.
+    if (this.deps.allowed(run) !== true) return
+    if (!record.handoff) {
+      // Read as the handover's writes left it, which may have moved it on or handed it to QA.
+      if (!(this.deps.writebackSettled?.(task) ?? true)) return
+      const facts = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
+      const current = this.store.get(id)
+      if (!facts || this.closed || current?.state !== 'ready' || current.handoff) return
+      const handoff = handoffFacts(facts, Date.now())
+      const cycle = current.cycle ?? 1
+      this.update(current, { handoff, observed: handoff, cycle })
+      this.event(id, SOURCE_RUN_EVENT.handoffFacts, { stage: 'execution', cycle, ...handoff }, handoff.at)
+    }
   }
   // The user going on from a stop for the issue's change: the issue as it is now becomes the start,
   // and the agent, started again if the stop ended it, is told to go on where its turn was cut short.

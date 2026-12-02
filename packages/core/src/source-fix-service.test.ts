@@ -54,6 +54,8 @@ let session: string | null
 let onStop: (() => Promise<void>) | null
 let resumed: string[]
 let resumeFails: boolean
+// Whether the handover's writes are done with.
+let writesSettled: boolean
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -85,7 +87,8 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   checks: new SourceRunChecks(async () => { if (unreadable) throw new Error('rate limited'); return facts }, () => clock),
   stopTurn: async (task) => { stoppedTurns.push(task.id); if (onStop) await onStop(); else turn = 'idle' },
   sent: (_task, ref) => sent.includes(ref),
-  resume: async (task) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(task.id); session = 'session'; turn = 'idle' }
+  resume: async (task) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(task.id); session = 'session'; turn = 'idle' },
+  writebackSettled: () => writesSettled
 })
 const make = () => new SourceFixService(store, testDependencies())
 // The investigation opening its task, then core taking it from there.
@@ -104,7 +107,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
+  clock = 0; unreadable = false; writesSettled = true; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -865,5 +868,44 @@ describe('asking on the issue', () => {
     await settle()
     expect(posted).toEqual([])
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 遇到阻碍：No access to staging' })
+  })
+})
+
+describe('after the handover', () => {
+  // The task delivered and in review, its handover read where it should be.
+  async function handed() {
+    await open(); turn = 'idle'; await service.tick()
+    expect(store.get(id)?.state).toBe('ready')
+    await service.tick()
+  }
+
+  it('reads the issue as handed over once its writes are done with, and keeps it over a restart', async () => {
+    writesSettled = false
+    await handed()
+    expect(store.get(id)?.handoff).toBeUndefined()
+    writesSettled = true
+    facts = { ...facts!, status: 'Resolved', statusCategory: 'done', assignees: [{ id: 'qa', name: 'QA' }] }
+    clock = 1000
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'ready', cycle: 1, handoff: { status: 'Resolved', statusCategory: 'done', ownership: 'other', assigneeIds: ['qa'] } })
+    expect(events.list(id).filter((event) => event.kind === 'handoff-facts')).toHaveLength(1)
+    service = make()
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ cycle: 1, handoff: { status: 'Resolved' } })
+    expect(events.list(id).filter((event) => event.kind === 'handoff-facts')).toHaveLength(1)
+  })
+
+  it('takes no handover facts from an issue it cannot read, and reads again later', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    unreadable = true
+    await handed()
+    expect(store.get(id)?.handoff).toBeUndefined()
+    unreadable = false
+    await service.tick()
+    expect(store.get(id)?.handoff).toBeUndefined()
+    clock += 15 * 60_000
+    await service.tick()
+    expect(store.get(id)?.handoff).toMatchObject({ status: 'Open' })
+    error.mockRestore()
   })
 })

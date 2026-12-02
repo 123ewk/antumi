@@ -17,7 +17,9 @@ export const SOURCE_RUN_EVENT = {
   questionExpired: 'question-expired',
   questionUndelivered: 'question-undelivered',
   questionHeld: 'question-held',
-  questionCancelled: 'question-cancelled'
+  questionCancelled: 'question-cancelled',
+  // After the handover: the issue as it was handed over, then what became of it.
+  handoffFacts: 'handoff-facts'
 } as const
 
 export type SourceRunEvent = { id: number; runId: string; at: number; kind: string; detail: Record<string, unknown> }
