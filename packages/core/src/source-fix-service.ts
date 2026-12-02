@@ -631,6 +631,8 @@ export class SourceFixService {
       returned: { from: verdict.from, to: verdict.to, at },
       notice: { kind: 'returned', at, message: `事项被打回（「${statusName(verdict.from)}」→「${statusName(verdict.to)}」），开始第 ${cycle} 轮返工` },
       reopen: { kind: 'rework', ref: reworkRef(record.id, cycle), requestId: randomUUID(), from: verdict.from, to: verdict.to, at, tries: 0 } })
+    // The new handover is read as soon as it is made, not after the interval the return was read in.
+    this.deps.checks?.forget(`handoff:${record.id}`)
     this.event(record.id, SOURCE_RUN_EVENT.reworkStarted, { stage: 'execution', cycle }, at)
     void this.tick()
   }

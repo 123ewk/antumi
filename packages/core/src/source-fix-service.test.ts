@@ -982,6 +982,21 @@ describe('after the handover', () => {
     expect(store.get(id)).toMatchObject({ state: 'ready', cycle: 2, handoff: { status: 'Resolved' } })
   })
 
+  it('records the new handover right after a rework, without waiting out the read interval', async () => {
+    await handedToQa()
+    await issue('Reopened', 'doing')
+    expect(store.get(id)?.handoff).toBeUndefined()
+    report = { text: 'Fixed the redirect again.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    turn = 'idle'
+    // Minutes later, well inside the interval the return itself was read in.
+    clock += 2 * 60_000
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'ready', cycle: 2 })
+    facts = { ...facts!, status: 'Resolved', statusCategory: 'done', assignees: [qa] }
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ cycle: 2, handoff: { status: 'Resolved', ownership: 'other' } })
+  })
+
   it('only tells of a task sent back to someone else, once', async () => {
     await handedToQa()
     await issue('Reopened', 'doing', [qa])
