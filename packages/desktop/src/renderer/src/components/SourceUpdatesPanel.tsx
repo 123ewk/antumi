@@ -33,13 +33,13 @@ export function AllowReplies({ source, comment }: { source: Pick<TaskSource, 'pr
   const [busy, setBusy] = useState(false)
   const authorId = comment.authorId
   if (!supported || !options?.askOnIssue || !authorId || comment.bot) return null
-  if (options.responders?.some((person) => person.id === authorId)) return <span className="muted">{t('SourceUpdates.repliesAllowed')}</span>
+  if (options.responders?.some((person) => person.id === authorId)) return <span className="source-update-allow">{t('SourceUpdates.repliesAllowed')}</span>
   const allow = async () => {
     setBusy(true)
     try { await allowReplies(source, { id: authorId, name: comment.author }) }
     finally { setBusy(false) }
   }
-  return <button type="button" className="link-button" disabled={busy} onClick={() => void allow()}>{t('SourceUpdates.allowReplies')}</button>
+  return <button type="button" className="link-button source-update-allow" disabled={busy} onClick={() => void allow()}>{t('SourceUpdates.allowReplies')}</button>
 }
 
 export function SourceUpdatesButton({ target }: { target: SourceUpdateTarget }) {
@@ -147,7 +147,7 @@ export function SourceUpdatesPanel({ target, inspector = false }: { target: Sour
       {page?.next !== null && page?.next !== undefined && <button type="button" className="button ghost" disabled={busy} onClick={() => void older()}>{t('SourceUpdates.older')}</button>}
       {page?.comments.length === 0 && <p className="muted">{t('SourceUpdates.empty')}</p>}
       {page?.comments.map((comment) => <article className="source-update-comment" key={comment.id}>
-        <div className="source-updates-toolbar"><strong>{comment.author || t('SourceUpdates.unknownAuthor')}</strong><span className="muted">{dayAndTime(comment.createdAt)}</span><a href={comment.url} target="_blank" rel="noreferrer">{t('SourceUpdates.original')}</a>{source && <AllowReplies source={source} comment={comment} />}</div>
+        <div className="source-updates-toolbar"><strong>{comment.author || t('SourceUpdates.unknownAuthor')}</strong><span className="muted">{dayAndTime(comment.createdAt)}</span><a className="link-button" href={comment.url} target="_blank" rel="noreferrer">{t('SourceUpdates.original')}</a>{source && <AllowReplies source={source} comment={comment} />}</div>
         {inspector && comment.pending && <span className="source-update-pending">{t('SourceUpdates.pendingComment')}</span>}
         <MarkdownEditor key={comment.updatedAt ?? comment.createdAt} value={comment.markdown} onSave={ignore} label={t('SourceUpdates.comment')} hint="" readOnly />
         {comment.truncated && <p className="muted">{t('SourceUpdates.truncated')}</p>}

@@ -170,11 +170,11 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
             <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.dryRun} onChange={(event) => setOption('dryRun', event.target.checked)} />{t('SourceWriteback.dryRun')}</label>
             <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.sharedCounts} onChange={(event) => setOption('sharedCounts', event.target.checked)} />{t('SourceWriteback.sharedCounts')}</label>
             <p className="settings-field-hint">{t('SourceWriteback.ownershipHint')}</p>
-            {questions && comments && <>
+            {questions && comments && <div className="source-writeback-question">
               <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.askOnIssue ?? false} onChange={(event) => setOption('askOnIssue', event.target.checked)} />{t('SourceWriteback.askOnIssue')}</label>
               <p className="settings-field-hint">{t('SourceWriteback.askOnIssueHint')}</p>
               <Responders people={draft.options.responders ?? []} onChange={setResponders} />
-            </>}
+            </div>}
             {comments && <div className="settings-field">
               <label className="settings-field-label" htmlFor={`${id}-guidance`}>{t('SourceWriteback.guidance')}</label>
               <textarea id={`${id}-guidance`} className="input settings-textarea" rows={2} maxLength={1000} value={draft.rules.guidance} placeholder={t('SourceWriteback.guidancePlaceholder')}
@@ -203,7 +203,7 @@ function Responders({ people, onChange }: { people: readonly WritebackPerson[]; 
     <span className="settings-field-label" id={`${id}-label`}>{t('SourceWriteback.responders')}</span>
     {people.length > 0 && <ul aria-labelledby={`${id}-label`}>
       {people.map((each) => <li key={each.id}>
-        <span>{each.name || each.id}</span>{each.name && <span className="muted">{each.id}</span>}
+        <span>{each.name || each.id}</span>{each.name && <span className="source-writeback-responder-id">{each.id}</span>}
         <button type="button" className="icon-button" aria-label={t('SourceWriteback.removeResponder', { name: each.name || each.id })} data-tooltip={t('SourceWriteback.removeResponder', { name: each.name || each.id })}
           onClick={() => onChange(people.filter((other) => other.id !== each.id))}><CloseIcon /></button>
       </li>)}
@@ -214,7 +214,7 @@ function Responders({ people, onChange }: { people: readonly WritebackPerson[]; 
       <input className="input" value={person.name} maxLength={200} placeholder={t('SourceWriteback.responderName')} aria-label={t('SourceWriteback.responderName')} autoComplete="off" spellCheck={false}
         onChange={(event) => { const value = event.target.value; setPerson((known) => ({ ...known, name: value })) }}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
-      <button type="button" className="button ghost" disabled={!person.id.trim()} onClick={add}>{t('SourceWriteback.addResponder')}</button>
+      <button type="button" className="button" disabled={!person.id.trim()} onClick={add}>{t('SourceWriteback.addResponder')}</button>
     </div>}
     <p className="settings-field-hint">{t('SourceWriteback.respondersHint')}</p>
   </div>
