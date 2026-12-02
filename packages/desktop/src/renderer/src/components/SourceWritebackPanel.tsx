@@ -128,7 +128,7 @@ export function SourceWritebackPanel({ target }: { target: SourceUpdateTarget })
     </div>}
     {report && <div className="source-writeback-report">
       <button type="button" className="link-button" aria-expanded={showReport} onClick={() => setShowReport(!showReport)}>{t('SourceWriteback.report', { time: dayAndTime(report.updatedAt) })}</button>
-      {report.outcome && <span className="muted">{t(`SourceWriteback.outcome.${report.outcome}`)}</span>}
+      {report.outcome && <span className="muted">{' · '}{t(`SourceWriteback.outcome.${report.outcome}`)}</span>}
       {showReport && <p className="source-writeback-report-text">{[report.text, report.verification, report.question, report.blocker].filter(Boolean).join('\n\n')}</p>}
     </div>}
     {view.writes.length > 0 && <ul className="source-writeback-log">

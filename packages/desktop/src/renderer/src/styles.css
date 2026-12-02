@@ -5965,7 +5965,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 /* Being looked into in a conversation: a fact about the issue, not a state it moves through. */
 .inbox-investigating {
+  flex-shrink: 0;
   padding: 0 5px;
+  white-space: nowrap;
   border-radius: 4px;
   background: color-mix(in srgb, var(--info) 12%, transparent);
   color: var(--info);
@@ -6303,6 +6305,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .inbox-row-automation .source-run-stop { flex-basis: 100%; }
 .source-question { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
 .inbox-row-automation .source-question { flex-basis: 100%; }
+.source-question .link-button { margin-left: 0; text-decoration: none; }
+.source-question .link-button:hover { text-decoration: underline; }
 .settings-card:has(> .source-settings) { padding-top: 0; }
 .source-settings { display: flex; flex-direction: column; gap: 24px; min-width: 0; container-type: inline-size; }
 .source-settings .input { min-height: 36px; font-size: 14px; }

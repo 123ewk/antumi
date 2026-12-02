@@ -6,7 +6,7 @@ export function SourceQuestionNotice({ question }: { question: SourceRunQuestion
   const names = question.mentions.map((user) => user.name || user.id).join('、')
   return <div className="source-question" role="status">
     <span>{names ? t('SourceQuestion.waiting', { names }) : t('SourceQuestion.waitingAnyone')}</span>
-    {question.url && <a href={question.url} target="_blank" rel="noreferrer">{t('SourceQuestion.view')}</a>}
+    {question.url && <a className="link-button" href={question.url} target="_blank" rel="noreferrer">{t('SourceQuestion.view')}</a>}
     {question.unattributed && <span className="muted">{t('SourceQuestion.unattributed')}</span>}
   </div>
 }

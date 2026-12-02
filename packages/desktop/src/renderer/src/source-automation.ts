@@ -1,15 +1,25 @@
-import { SOURCE_RUN_AWAITING_REPLY, type AutoInvestigationRun, type SourceFixInfo, type SourceFixSettled } from '@antumi/protocol'
+import { SOURCE_RUN_AWAITING_REPLY, type AutoInvestigationRun, type SourceFixInfo, type SourceFixSettled, type Task } from '@antumi/protocol'
 import { t } from './i18n'
 
 // The inbox's view of automatic runs by where they stand (docs/SOURCE-AUTO-INVESTIGATION.md):
 // at work, waiting on a reply on the issue, waiting on the user, and handed over. A run the user
-// took over, or one that never became anything, is no longer automatic and is left out.
+// took over, one that never became anything, or an analysis that only gave its conclusion (no task
+// was handed over) is no longer automatic and is left out.
 export const AUTOMATION_GROUPS = ['working', 'awaiting', 'attention', 'handed'] as const
 export type AutomationGroup = typeof AUTOMATION_GROUPS[number]
 
 const FIX_WORKING = new Set(['queued', 'preparing', 'working', 'checking', 'opening-pr'])
 const RUN_WORKING = new Set(['queued', 'preparing', 'running', 'retry-wait'])
 const awaitsReply = (fix: SourceFixInfo) => fix.state === 'waiting-user' && !fix.stop && fix.question?.state === 'asked'
+
+export type TaskAlertKind = 'reply' | 'attention' | 'awaiting-reply'
+// What a task's waiting agent badge says: a task stopped by reconcile waits on the user to go on,
+// one that asked on its issue waits on someone else, any other waits on the user's reply.
+export function taskAlertKind(task: Pick<Task, 'awaitingInput'>, fix?: SourceFixInfo | null): TaskAlertKind | null {
+  if (!task.awaitingInput) return null
+  if (fix?.state === 'waiting-user' && fix.stop) return 'attention'
+  return fix && awaitsReply(fix) ? 'awaiting-reply' : 'reply'
+}
 
 export function automationGroup(run: AutoInvestigationRun): AutomationGroup | null {
   const fix = run.fix
@@ -23,8 +33,7 @@ export function automationGroup(run: AutoInvestigationRun): AutomationGroup | nu
   }
   if (RUN_WORKING.has(run.status)) return 'working'
   if (run.status === 'waiting-user') return run.reason === SOURCE_RUN_AWAITING_REPLY ? 'awaiting' : 'attention'
-  if (run.status === 'failed') return 'attention'
-  return run.status === 'completed' ? 'handed' : null
+  return run.status === 'failed' ? 'attention' : null
 }
 
 // Each group's runs, the latest change first.

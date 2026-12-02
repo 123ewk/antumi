@@ -10045,6 +10045,22 @@ export const MESSAGES = {
     "zh": "Agent 这一轮做完了，等你回复或确认",
     "en": "Agent finished this turn and awaits your reply or approval"
   },
+  "TaskAlerts.needsYourAttention": {
+    "zh": "等你处理",
+    "en": "Needs your input"
+  },
+  "TaskAlerts.automationStoppedAwaitsYou": {
+    "zh": "自动处理停下了，看过原因后点「继续」",
+    "en": "Automation stopped; check why, then choose Continue"
+  },
+  "TaskAlerts.awaitingIssueReply": {
+    "zh": "等回复",
+    "en": "Awaiting a reply"
+  },
+  "TaskAlerts.askedOnIssueAwaitsReply": {
+    "zh": "已在事项上提问，等对方回复",
+    "en": "Asked on the issue; waiting for a reply"
+  },
   "TaskBoard.backToTaskBoardEsc": {
     "zh": "回到任务看板 Esc",
     "en": "Back to task board Esc"

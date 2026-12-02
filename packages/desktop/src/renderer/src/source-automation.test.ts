@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AutoInvestigationRun, SourceFixInfo } from '@antumi/protocol'
-import { automationGroup, automationGroups, fixStateText, reworkFacts, reworkNotice, settledText, untoldReworkNotices } from './source-automation'
+import { automationGroup, automationGroups, fixStateText, reworkFacts, reworkNotice, settledText, taskAlertKind, untoldReworkNotices } from './source-automation'
 import { runNotice } from './source-run-stop'
 
 const taskId = '20000000-0000-4000-8000-000000000001'
@@ -21,7 +21,7 @@ describe('the automation view', () => {
     ['an analysis waiting on a reply on the issue', run({ status: 'waiting-user', reason: 'tracker-reply' }), 'awaiting'],
     ['an analysis stopped for its issue', run({ status: 'waiting-user', reason: 'issue-changed' }), 'attention'],
     ['an analysis that failed', run({ status: 'failed' }), 'attention'],
-    ['an analysis that answered', run({ status: 'completed' }), 'handed'],
+    ['an analysis that only answered', run({ status: 'completed' }), null],
     ['an analysis taken over', run({ status: 'handed-over' }), null],
     ['an analysis cancelled', run({ status: 'cancelled' }), null],
     ['a task at work, its analysis done', run({ fix: fix({ state: 'checking' }) }), 'working'],
@@ -33,7 +33,7 @@ describe('the automation view', () => {
     ['a task accepted for the user', run({ fix: fix({ state: 'ready', settled: { cause: 'done', at: 1 } }) }), 'handed'],
     ['a task sent back too often', run({ fix: fix({ state: 'ready', settled: { cause: 'cycle-limit', at: 1, attention: true } }) }), 'attention'],
     ['a task the user took over', run({ fix: fix({ state: 'handed-over' }) }), null],
-    ['no task opened after all: the analysis says', run({ status: 'completed', fix: fix({ state: 'skipped' }) }), 'handed']
+    ['no task opened after all: the analysis says', run({ status: 'completed', fix: fix({ state: 'skipped' }) }), null]
   ])('puts %s where it stands', (_name, entry, group) => {
     expect(automationGroup(entry)).toBe(group)
   })
@@ -80,5 +80,20 @@ describe('after the handover', () => {
     const runs = [accepted('10000000-0000-4000-8000-000000000002', 5), accepted('10000000-0000-4000-8000-000000000003', 20), accepted('10000000-0000-4000-8000-000000000004', 30), run({})]
     expect(untoldReworkNotices(runs, { since: 10, keys: ['10000000-0000-4000-8000-000000000003:rework:20'] }).map((notice) => notice.key))
       .toEqual(['10000000-0000-4000-8000-000000000004:rework:30'])
+  })
+})
+
+describe('the badge of a task waiting on its agent', () => {
+  const waiting = { awaitingInput: true }
+  it.each<[string, Parameters<typeof taskAlertKind>[0], SourceFixInfo | null | undefined, ReturnType<typeof taskAlertKind>]>([
+    ['a task nothing waits on', { awaitingInput: false }, fix({ state: 'waiting-user', stop: { cause: 'done', at: 1 } }), null],
+    ['a task by hand', waiting, undefined, 'reply'],
+    ['an automatic task at work', waiting, fix({ state: 'working' }), 'reply'],
+    ['an automatic task stopped by reconcile', waiting, fix({ state: 'waiting-user', stop: { cause: 'done', at: 1 } }), 'attention'],
+    ['one stopped with a question still open', waiting, fix({ state: 'waiting-user', question, stop: { cause: 'done', at: 1 } }), 'attention'],
+    ['an automatic task waiting on a reply on the issue', waiting, fix({ state: 'waiting-user', question }), 'awaiting-reply'],
+    ['one whose question was answered', waiting, fix({ state: 'waiting-user', question: { ...question, state: 'answered' } }), 'reply']
+  ])('reads %s as %s', (_name, task, info, kind) => {
+    expect(taskAlertKind(task, info)).toBe(kind)
   })
 })
