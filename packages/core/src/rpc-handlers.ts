@@ -73,6 +73,9 @@ import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit
 import { QuickRequests } from './quick-request'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
+import { DanmakuService } from './danmaku-service'
+import { DanmakuRoutes } from './danmaku-route'
+import type { DanmakuCorpusStore } from './danmaku-corpus'
 import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
@@ -145,7 +148,8 @@ export function createRpcHandlers(
   writeback?: SourceWriteback,
   agentProxy?: AgentProxyService,
   wechat?: WechatRemoteService,
-  memories?: AgentMemoryService
+  memories?: AgentMemoryService,
+  danmakuCorpus?: DanmakuCorpusStore
 ): RpcHandlers {
   const writer = (): SourceWriteback => {
     if (!writeback) throw new Rejection('source-writeback-unavailable')
@@ -258,7 +262,11 @@ export function createRpcHandlers(
     accounting: smallModels,
     account: async (agent) => {
       const launch = await accounts?.launch(agent)
-      return launch ? { ...launch, identity: accounts?.list().accounts.find((entry) => entry.agent === agent && entry.id === launch.id)?.email ?? null } : null
+      return launch ? {
+        ...launch,
+        home: accounts?.home(agent, launch.id),
+        identity: accounts?.list().accounts.find((entry) => entry.agent === agent && entry.id === launch.id)?.email ?? null
+      } : null
     },
     observe: (facts) => analytics?.quick(facts)
   })
@@ -277,6 +285,24 @@ export function createRpcHandlers(
     failed: (error) => console.error('[antumi-core] memory review failed', error)
   }) : null
   const formatSuggestions = new FormatSuggestions(quick)
+  const danmaku = danmakuCorpus ? new DanmakuService({
+    quick,
+    corpus: danmakuCorpus,
+    smallModels,
+    routes: new DanmakuRoutes({
+      environment: () => environment.current(),
+      disabledAgents: () => chatSettings.current().disabledAgents ?? [],
+      providers: () => modelProviders?.list() ?? [],
+      providerFor: (id, agent) => conversations.quickProviderFor(id, agent),
+      conversation: (id) => conversations.get(id),
+      conversationProvider: (id) => conversations.quickProvider(id),
+      smallJobModel: (agent) => chatSettings.current().titleModels[agent]
+    })
+  }) : null
+  const danmakuService = (): DanmakuService => {
+    if (!danmaku) throw new Rejection('danmaku-unavailable')
+    return danmaku
+  }
   conversations.setTitleGenerator(async (conversation, prompt) => (await quick.ask(conversation.agent, prompt,
     chatSettings.current().titleModels[conversation.agent], {
       kind: 'title', conversationId: conversation.id, baseline: () => conversations.costBaseline(conversation.id)
@@ -1297,6 +1323,10 @@ export function createRpcHandlers(
     },
     'sources.taskDraft': ({ id }) => sources.automatic?.taskDraft(id) ?? null,
     'sources.createTaskFromDraft': ({ id, draftId, task }) => createFromSourceDraft(id, draftId, task),
-    'sources.startRepair': ({ id, draftId, permissionMode }) => startRepair(id, draftId, permissionMode)
+    'sources.startRepair': ({ id, draftId, permissionMode }) => startRepair(id, draftId, permissionMode),
+    'danmaku.generate': (params) => danmakuService().generate(params),
+    'danmaku.status': (params) => danmakuService().status(params),
+    'danmaku.corpus': (params) => danmakuService().corpus(params),
+    'danmaku.clearCorpus': ({ tone }) => danmakuService().clearCorpus(tone)
   }
 }
