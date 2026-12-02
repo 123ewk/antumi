@@ -1037,6 +1037,7 @@ export function createRpcHandlers(
       conversations.get(conversationId)
       return { path: await attachments.uploads.commitText(connection, uploadId, conversationId) }
     },
+    'attachments.commitDiscussionText': ({ uploadId, name }, connection) => attachments.uploads.commitDiscussionText(connection, uploadId, name),
     'attachments.stat': async ({ id }) => {
       const info = await attachments.store.info(id)
       if (!info) {
@@ -1199,8 +1200,11 @@ export function createRpcHandlers(
     'discussions.create': (fields) => discussions.create(fields),
     'discussions.suggestFormat': (ask) => formatSuggestions.suggest(ask),
     'discussions.posts': ({ id }) => discussions.posts(id),
-    'discussions.post': ({ id, text, mentions }) => discussions.post(id, text, mentions),
-    'discussions.newTopic': ({ id, text }) => discussions.newTopic(id, text),
+    'discussions.post': ({ id, text, mentions, images, files }) => discussions.post(id, text, mentions, { images, files }),
+    'discussions.newTopic': ({ id, text, images, files }) => discussions.newTopic(id, text, { images, files }),
+    'discussions.readText': async ({ id, postId, fileId, offset, length }) => ({
+      data: Buffer.from(await discussions.readText(id, postId, fileId, offset, length)).toString('base64')
+    }),
     'discussions.control': ({ id, action }) => discussions.control(id, action),
     'discussions.rename': ({ id, title }) => discussions.rename(id, title),
     'discussions.addMember': ({ id, member }) => discussions.addMember(id, member),

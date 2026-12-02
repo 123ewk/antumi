@@ -686,6 +686,8 @@ const routines = new RoutineService(paths.database, {
 // Group chats run their members as conversations; built after them, called only once one changes.
 const discussions = new DiscussionService(paths.database, {
   conversations,
+  attachments,
+  sweeper: attachmentSweeper,
   events: {
     changed: (discussion) => server?.broadcast('discussions.changed', { discussion }),
     deleted: (id) => server?.broadcast('discussions.deleted', { id }),

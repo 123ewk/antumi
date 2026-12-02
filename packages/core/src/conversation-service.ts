@@ -1875,6 +1875,8 @@ export class ConversationService {
     // Running as an agent (a profile's, a squad's member or its leader, a chat platform's asker),
     // it starts without its CLI's own memory, which is the user's; a conversation of the user's own
     // keeps it.
+    const pastedText = this.attachments.pastedTextDir(id)
+    const referencePaths = [...current.referencePaths ?? [], ...(current.discussionId ? [pastedText] : [])]
     const nativeMemory = locked || current.profile || current.squadRunId || this.squadLeader?.(current) ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
@@ -1904,8 +1906,8 @@ export class ConversationService {
       planOnly: options.planOnly ? { dirs: [options.cwd, ...options.extraDirs] } : undefined,
       readOnly: options.readOnly ? { dirs: [options.cwd, ...options.extraDirs] } : undefined,
       // What the user pasted as files into this conversation, which the agent reads without asking.
-      readable: [...readable, `${this.attachments.pastedTextDir(id)}/**`],
-      ...(current.referencePaths?.length ? { references: current.referencePaths } : {}),
+      readable: [...readable, `${pastedText}/**`],
+      ...(referencePaths.length ? { references: referencePaths } : {}),
       forkAt,
       // As its adapter starts it, for an agent that takes it on its command (OpenCode's config).
       ...(this.mcp ? { mcp: launch ? launch.mcp(this.mcp(id), agentStage) : this.mcp(id) } : {}),
@@ -2788,6 +2790,13 @@ export class ConversationService {
   chatStageRefs(): ChatStageRef[] {
     return this.store.list().flatMap((conversation) => this.store.stages(conversation.id)
       .map((stage) => ({ conversationId: conversation.id, taskId: conversation.taskId ?? null, stageId: stage.id, agent: stage.agent, ended: stage.endedAt !== null })))
+  }
+
+  supportsImageInput(id: string): boolean {
+    const conversation = this.get(id)
+    const route = this.store.activeStage(id)?.route
+    const model = route?.models.find((model) => model.id === (conversation.chatOptions?.model ?? route.defaultModel))
+    return model?.images !== false && this.chats.supportsImageInput(id)
   }
 
   // Each image once, checked to be in the store before the agent is asked to look at it.
