@@ -252,11 +252,12 @@ export const MESSAGES = {
   "SourceQuestion.waiting": {"zh": "已在事项上提问，等 {names} 回复", "en": "Asked on the issue; waiting for {names} to reply"},
   "SourceQuestion.waitingAnyone": {"zh": "已在事项上提问，等回复", "en": "Asked on the issue; waiting for a reply"},
   "SourceQuestion.view": {"zh": "查看提问", "en": "View question"},
-  "SourceQuestion.unattributed": {"zh": "有新回复，但看不出是谁写的，请在「来源更新」里查看并手动交给 Agent", "en": "A reply came that cannot be attributed. Check source updates and send it on yourself."},
+  "SourceQuestion.unattributed": {"zh": "有新回复，但看不出是谁写的，不会自动交给 Agent，需要你来转交", "en": "A reply came that cannot be attributed, so it does not reach the Agent on its own; send it on yourself"},
+  "SourceQuestion.openUpdates": {"zh": "打开评论更新", "en": "Open comment updates"},
   "SourceQuestion.notice": {"zh": "事项上的提问没有回复", "en": "No reply to the question on the issue"},
   "SourceQuestion.expired": {"zh": "72 小时没有能接着做的回复，需要你处理", "en": "No reply to carry on with in 72 hours; needs you"},
   "SourceQuestion.undeliveredNotice": {"zh": "事项上的回复没能送达 Agent", "en": "A reply on the issue did not reach the Agent"},
-  "SourceQuestion.undelivered": {"zh": "有回复但没能送达，请在「来源更新」里发送", "en": "A reply came but could not be delivered; send it from source updates"},
+  "SourceQuestion.undelivered": {"zh": "有回复但没能送达，请在「评论更新」里发送", "en": "A reply came but could not be delivered; send it from comment updates"},
   "AutoInvestigation.failed": {"zh": "分析失败", "en": "Analysis failed"},
   "AutoInvestigation.skipped": {"zh": "已跳过", "en": "Skipped"},
   "AutoInvestigation.cancelled": {"zh": "已取消", "en": "Cancelled"},
@@ -355,7 +356,7 @@ export const MESSAGES = {
   "SourceWriteback.askOnIssueHint": {"zh": "事项自动化的 Agent 缺信息时，Antumi 在事项上提问并 @报告人；报告人、被 @ 的人或下面列出的人回复后，原会话接着做。每轮最多问 3 次，72 小时没有回复就转给你。", "en": "When an automated Agent is missing information, Antumi asks on the issue and mentions its reporter. Once the reporter, someone mentioned, or someone listed below replies, the conversation carries on. At most 3 questions a round; after 72 hours without a reply it comes to you."},
   "SourceWriteback.asking": {"zh": "在事项上提问", "en": "Asks on the issue"},
   "SourceWriteback.responders": {"zh": "回复也能唤醒 Agent 的人", "en": "Others whose replies wake the Agent"},
-  "SourceWriteback.respondersHint": {"zh": "按平台上的用户 ID 认人，和插件报告的处理人 ID 是同一种。也可以在「来源更新」的评论上添加。", "en": "Matched by the tracker’s user ID, the same kind the plugin reports for assignees. You can also add someone from a comment in source updates."},
+  "SourceWriteback.respondersHint": {"zh": "按平台上的用户 ID 认人，和插件报告的处理人 ID 是同一种。也可以在「评论更新」的评论上添加。", "en": "Matched by the tracker’s user ID, the same kind the plugin reports for assignees. You can also add someone from a comment in comment updates."},
   "SourceWriteback.responderId": {"zh": "用户 ID", "en": "User ID"},
   "SourceWriteback.responderName": {"zh": "名字", "en": "Name"},
   "SourceWriteback.addResponder": {"zh": "添加", "en": "Add"},
@@ -10052,6 +10053,10 @@ export const MESSAGES = {
   "TaskAlerts.automationStoppedAwaitsYou": {
     "zh": "自动处理停下了，看过原因后点「继续」",
     "en": "Automation stopped; check why, then choose Continue"
+  },
+  "TaskAlerts.unattributedReplyAwaitsYou": {
+    "zh": "事项上有新回复，但看不出是谁写的，需要你在「评论更新」里交给 Agent",
+    "en": "A reply on the issue cannot be attributed; send it to the Agent from source updates"
   },
   "TaskAlerts.awaitingIssueReply": {
     "zh": "等回复",

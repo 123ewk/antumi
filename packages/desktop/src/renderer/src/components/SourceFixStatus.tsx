@@ -34,7 +34,7 @@ export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued 
   </>
   return <AutomationStatus tone={tone} state={fixStateText(info)} facts={reworkFacts(info)}>
     {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued}>{links}</SourceRunStopNotice>
-      : asked ? <SourceQuestionNotice question={asked}>{links}</SourceQuestionNotice>
+      : asked ? <SourceQuestionNotice question={asked} updates={info.taskId ? { kind: 'task', id: info.taskId } : undefined}>{links}</SourceQuestionNotice>
       : <>
         {settled ? <p className="source-fix-reason" data-attention={settled.attention || undefined}>{settledText(settled, info.message)}</p>
           : info.message && <p className="source-fix-reason" data-attention={tone === 'attention' || undefined} title={info.message}>{info.message}</p>}
@@ -54,7 +54,9 @@ export function AnalysisStatus({ run, onContinued }: { run: AutoInvestigationRun
   const tone = automationGroup(run) ?? 'idle'
   const waiting = run.status === 'waiting-user' && (run.reason === SOURCE_RUN_STOPPED || run.reason === SOURCE_RUN_AWAITING_REPLY)
   const reason = !waiting && tone === 'attention' ? autoInvestigationReason(run.reason, run.message, run) : null
-  return <AutomationStatus tone={tone} state={autoInvestigationStatus(run.status, run.reason)}>
+  // A reply nobody can be told the author of is on the user, so the state says so, not 「等回复」.
+  const state = tone === 'attention' && run.reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.waiting-user') : autoInvestigationStatus(run.status, run.reason)
+  return <AutomationStatus tone={tone} state={state}>
     <AnalysisStop run={run} onContinued={onContinued} />
     <AnalysisQuestion run={run} />
     {reason && <p className="source-fix-reason" data-attention title={reason}>{reason}</p>}
