@@ -2,6 +2,7 @@ import { WechatRemoteService } from './wechat-remote'
 import { WechatRemoteStore } from './wechat-remote-store'
 import { AgentProxyService, setActiveAgentProxy } from './agent-proxy'
 import { SourceFixService } from './source-fix-service'
+import { deliverSourceFix } from './source-fix-delivery'
 import { SourceFixStore } from './source-fix-store'
 import { SourceRunChecks, sendSourceRunMessage, sourceRunSent } from './source-run-reconcile'
 import { stopTurn } from './turn-stop'
@@ -1178,35 +1179,17 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   deliver: async (task) => {
     const prs = pullRequests.current
     if (!prs) throw new Error('PR 服务尚未连接')
-    const checks = await prs.check(task.id)
     const report = writeback.view({ kind: 'task', id: task.id }).report
     const roots = task.repos.flatMap((repo) => [repo.path, ...(repo.worktreePath ? [repo.worktreePath] : [])]).map((root) => ({ name: path.basename(root), root }))
     const body = redact(withoutMachinePaths([report?.text ?? task.title, report?.verification, task.source ? `来源：${task.source.url}` : ''].filter(Boolean).join('\n\n'), os.homedir(), roots)).text
-    const verify = async () => {
-      const expected = sourceFixes?.deliveryRevision(task.id)
-      if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '任务已被接手或检查后的代码发生变化')
-    }
-    await verify()
-    const urls: string[] = []
-    const local: string[] = []
-    // Validate every repository before the first external write.
-    for (const check of checks) if (check.blocker && !['existing-pr', 'no-commits', 'not-github'].includes(check.blocker)) throw new Error(`无法自动创建 PR：${check.blocker}`)
-    for (const check of checks) {
-      if (check.existing) { urls.push(check.existing.url); continue }
-      if (check.blocker === 'no-commits') continue
-      // No pull request where it is not on GitHub: the commits stay on the task's branch for the user.
-      if (check.blocker === 'not-github') {
-        const repo = task.repos.find((each) => each.path === check.repoPath)
-        const since = repo?.worktreePath && repo.start?.commit ? await gitOrNull(repo.worktreePath, ['rev-list', '--count', `${repo.start.commit}..HEAD`]) : null
-        if (repo?.branch && (since === null || Number(since) > 0)) local.push(`${path.basename(repo.path)} 的 ${repo.branch}`)
-        continue
-      }
-      if (!check.base || !check.headBranch) throw new Error('PR 的目标分支或任务分支缺失')
-      const link = await prs.create({ taskId: task.id, repoPath: check.repoPath, base: check.base, from: check.headBranch, title: task.title.slice(0, 256), body, draft: check.draftDefault ?? false }, { verify })
-      urls.push(link.url)
-    }
-    if (!urls.length && !local.length) throw new Error('任务没有可交付的提交')
-    return { urls, local }
+    return deliverSourceFix(task, {
+      prs, body,
+      verify: async () => {
+        const expected = sourceFixes?.deliveryRevision(task.id)
+        if (!expected || await sourceFixRevision(task) !== expected) throw new Rejection('source-fix-changed', '任务已被接手或检查后的代码发生变化')
+      },
+      since: async (repo) => repo.worktreePath && repo.start?.commit ? gitOrNull(repo.worktreePath, ['rev-list', '--count', `${repo.start.commit}..HEAD`]) : null
+    })
   },
   finish: (task, { urls, local }) => {
     const report = writeback.view({ kind: 'task', id: task.id }).report

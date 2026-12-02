@@ -220,6 +220,30 @@ describe('PullRequestService', () => {
     expect((await service.check(task.id))[0]).toMatchObject({ blocker: 'existing-pr', existing: expect.objectContaining({ number: 9 }) })
   })
 
+  it('pushes new commits to the pull request a task already has, and nothing where nothing is new', async () => {
+    reply = (call) => call.method === 'POST' ? Response.json(pull({ number: 9, html_url: 'https://github.com/flyhero/antumi/pull/9' })) : Response.json([])
+    await service.create({ taskId: task.id, repoPath: repo, base: 'main', title: 'Add PRs', body: '', draft: false, from: 'antumi/abc' })
+    const execute = vi.spyOn(GitService.prototype, 'execute')
+    expect((await service.push(task.id, repo)).number).toBe(9)
+    expect(execute).not.toHaveBeenCalled()
+    const reworked = commit(worktree, 'rework.txt', 'rework')
+    const verify = vi.fn(async () => {})
+    expect((await service.push(task.id, repo, { verify })).number).toBe(9)
+    expect(verify).toHaveBeenCalledOnce()
+    expect(git(remote, 'rev-parse', 'refs/heads/antumi/abc')).toBe(reworked)
+    execute.mockRestore()
+  })
+
+  it('pushes nothing to a merged pull request, nor where there is none', async () => {
+    await expect(service.push(task.id, repo)).rejects.toMatchObject({ reason: 'pull-request-not-found' })
+    reply = (call) => call.method === 'POST' ? Response.json(pull({ number: 9 })) : Response.json([])
+    const link = await service.create({ taskId: task.id, repoPath: repo, base: 'main', title: 'Add PRs', body: '', draft: false, from: 'antumi/abc' })
+    store.put({ ...link, status: link.status ? { ...link.status, state: 'merged' } : null })
+    commit(worktree, 'rework.txt', 'rework')
+    await expect(service.push(task.id, repo)).rejects.toMatchObject({ reason: 'pull-request-merged' })
+    expect(git(remote, 'rev-parse', 'refs/heads/antumi/abc')).not.toBe(git(worktree, 'rev-parse', 'HEAD'))
+  })
+
   it('knows the project by its worktree, as an agent names the folder it works in', async () => {
     expect((await service.check(task.id, worktree))[0]?.repoPath).toBe(repo)
     // The real path, as the agent sees it, of a worktree core knows by another.

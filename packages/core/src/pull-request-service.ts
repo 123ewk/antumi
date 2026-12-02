@@ -270,6 +270,23 @@ export class PullRequestService {
     return this.keep({ taskId: task.id, repoPath: repo.path, repo: eligibility.repo, number: pull.number, url: pull.url, headBranch: pull.headRef, base: pull.base, status: statusOf(pull, EMPTY_PARTS), problem: null, fetchedAt: this.now(), refreshing: false })
   }
 
+  // Pushes the task's branch to the pull request it has, as a reworked task's new commits go for
+  // review where its first ones did. Nothing to push, nothing is done; one merged takes no more.
+  async push(taskId: string, repoPath: string, { verify }: { verify?: () => Promise<void> } = {}): Promise<PullRequestLink> {
+    const task = this.tasks.get(taskId)
+    const repo = this.writableRepos(task, repoPath)[0]
+    if (!repo) throw new Rejection('repo-not-found')
+    const eligibility = await this.checkRepo(task, repo)
+    const existing = eligibility.existing
+    if (eligibility.blocker !== 'existing-pr' || !existing) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
+    if (eligibility.headBranch !== existing.headBranch) throw new Rejection('git-branch-changed', `当前分支是 ${eligibility.headBranch ?? '（无）'}，不是 PR #${existing.number} 的 ${existing.headBranch}。`)
+    if (!eligibility.needsPush) return existing
+    if (existing.status?.state === 'merged') throw new Rejection('pull-request-merged', `PR #${existing.number} 已经合并，新的提交需要另开 PR。`)
+    await verify?.()
+    await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: existing.headBranch })
+    return this.refreshLink(existing, true)
+  }
+
   // Asks the host about the task's pull requests again. One asked about a moment ago is given as
   // is unless forced; a fetch that fails keeps the status it had and says why.
   async refresh(taskId: string, repoPath?: string, force = false): Promise<PullRequestLink[]> {
