@@ -25,7 +25,9 @@ const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number(
   // After the handover (docs/SOURCE-AUTO-INVESTIGATION.md, 交接之后): the round the task is in (1 when
   // absent), the issue as it was handed over, and as last seen. Unreadable, they read as not there.
   cycle: z.number().int().positive().optional().catch(undefined), handoff: HandoffFacts.optional().catch(undefined), observed: HandoffFacts.optional().catch(undefined),
-  reopen: Reopen.optional().catch(undefined), handbacks: Handbacks.optional().catch(undefined), returned: SourceFixReturn.optional().catch(undefined), settled: SourceFixSettled.optional().catch(undefined), notice: SourceFixNotice.optional().catch(undefined) })
+  reopen: Reopen.optional().catch(undefined), handbacks: Handbacks.optional().catch(undefined), returned: SourceFixReturn.optional().catch(undefined), settled: SourceFixSettled.optional().catch(undefined), notice: SourceFixNotice.optional().catch(undefined),
+  // When it was last handed over, and an acceptance begun but not yet recorded as done.
+  readyAt: z.number().optional().catch(undefined), accepting: z.object({ settled: SourceFixSettled, message: z.string().max(2000) }).optional().catch(undefined) })
 export type FixRecord = z.infer<typeof Record>
 const Row = z.object({ data: z.string() })
 

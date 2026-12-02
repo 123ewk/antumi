@@ -75,8 +75,11 @@ const info = (record: FixRecord): SourceFixInfo => ({ taskId: record.taskId, sta
   ...(record.cycle ? { cycle: record.cycle } : {}), ...(record.returned ? { returned: record.returned } : {}),
   ...(record.handbacks ? { handbacks: Object.values(record.handbacks.counts).reduce((sum, count) => sum + count, 0) } : {}),
   ...(record.settled ? { settled: record.settled } : {}), ...(record.notice ? { notice: record.notice } : {}) })
-// How long a handed-over task goes between reads of its issue.
+// How long a handed-over task goes between reads of its issue, and how long after its latest
+// handover it is followed at all.
 export const OBSERVE_INTERVAL_MS = 15 * 60_000
+const DAY_MS = 24 * 60 * 60_000
+export const OBSERVE_LIMIT_MS = 30 * DAY_MS
 // How long after each failed try at sending what core owes the agent after the handover the next is
 // made; one more failing hands it to the user. An agent at capacity or starting is waited out uncounted.
 const REOPEN_BACKOFF_MS = [60_000, 5 * 60_000, 15 * 60_000]
@@ -104,6 +107,8 @@ export class SourceFixService {
   private readonly replying = new Set<string>()
   // Handed-over records being looked at, so one round acts on what it read once.
   private readonly observing = new Set<string>()
+  // Records whose acceptance failed since it was last told of, so a busy task is logged once.
+  private readonly unaccepted = new Set<string>()
   constructor(private readonly store: SourceFixStore, private readonly deps: Deps) {}
   start(): void { if (this.timer || this.closed) return; this.timer = setInterval(() => void this.tick(), 60_000); this.timer.unref(); void this.tick() }
   async close(): Promise<void> { this.closed = true; clearInterval(this.timer); await this.running; this.store.close() }
@@ -337,7 +342,7 @@ export class SourceFixService {
       const delivery = await this.deps.deliver(task)
       this.live(id)
       this.deps.finish(task, delivery)
-      this.update(record, { state: 'ready', urls: delivery.urls, message: null })
+      this.update(record, { state: 'ready', urls: delivery.urls, message: null, readyAt: this.now() })
     } catch (error) {
       const record = this.store.get(id)
       if (record && record.state !== 'handed-over' && !stopped(record) && !this.closed) {
@@ -484,9 +489,24 @@ export class SourceFixService {
     let record = this.store.get(id)
     const run = this.deps.candidates().find((each) => each.id === id)
     const task = record?.taskId ? this.deps.task(record.taskId) : null
+    // Accepted, but core stopped before it was recorded: finished now. Moved on otherwise, it is judged afresh.
+    if (record?.state === 'ready' && record.accepting && task && task.status !== 'review') {
+      if (task.status === 'done') this.accepted(record)
+      else this.update(record, { accepting: undefined })
+      return
+    }
     if (record?.state !== 'ready' || !run || !task || task.status !== 'review') return
     // The source unread for now, or no longer the run's: nothing is judged on it this round.
     if (this.deps.allowed(run) !== true || record.settled) return
+    // An acceptance that did not go through is judged afresh.
+    if (record.accepting) record = this.update(record, { accepting: undefined })
+    // Followed for a while after the handover, not for ever: a task long in review is the user's.
+    if (record.readyAt === undefined) record = this.update(record, { readyAt: this.now() })
+    if (this.now() - (record.readyAt ?? 0) >= OBSERVE_LIMIT_MS) {
+      const at = this.now()
+      this.settle(record, { cause: 'expired', at }, `交接后已跟进 ${OBSERVE_LIMIT_MS / DAY_MS} 天，不再跟进，任务留在待验收`)
+      return
+    }
     // A source that cannot write back says nothing of the issue: its pull requests are all to go by.
     const tracked = this.deps.trackable?.(run) ?? true
     const write = this.deps.statusWrite?.(task) ?? null
@@ -575,19 +595,29 @@ export class SourceFixService {
       case 'escalate': return this.settle(record, { cause: verdict.cause, at, attention: true }, verdict.message, seen)
       case 'accept': {
         if (!this.deps.accept) return
-        // Busy just then (launching, a delegation writing): the next round tries again.
-        try { this.deps.accept(task) } catch (error) {
-          console.error('[antumi-core] accepting a task finished elsewhere failed:', error instanceof Error ? error.message : error)
-          return
-        }
         const message = verdict.cause === 'done'
           ? `事项已在平台上变为「${statusName(verdict.status)}」${verdict.assignee ? `（处理人 ${verdict.assignee}）` : ''}，任务已自动验收`
           : '任务的 PR 已全部合并，任务已自动验收'
         const settled = verdict.cause === 'done' ? { cause: 'done', at, status: verdict.status, ...(verdict.assignee ? { assignee: verdict.assignee } : {}) } : { cause: 'merged', at }
-        this.event(record.id, SOURCE_RUN_EVENT.autoAccepted, { stage: 'execution', ...settled }, at)
-        return this.settle(this.store.get(record.id) ?? record, settled, message, seen, 'accepted')
+        // Kept before the task moves, so a restart between the two finishes what was begun.
+        const accepting = this.update(record, { ...seen, accepting: { settled, message } })
+        // Busy just then (launching, a delegation writing): the next round tries again, said once.
+        try { this.deps.accept(task) } catch (error) {
+          if (!this.unaccepted.has(record.id)) console.error('[antumi-core] accepting a task finished elsewhere failed:', error instanceof Error ? error.message : error)
+          this.unaccepted.add(record.id)
+          return
+        }
+        this.unaccepted.delete(record.id)
+        return this.accepted(accepting)
       }
     }
+  }
+  // The acceptance begun, done with: told, and followed no further.
+  private accepted(record: FixRecord): void {
+    const step = record.accepting
+    if (!step) return
+    this.event(record.id, SOURCE_RUN_EVENT.autoAccepted, { stage: 'execution', ...step.settled }, step.settled.at)
+    this.settle(record, step.settled, step.message, { accepting: undefined }, 'accepted')
   }
   // Sent back to the user's account: the task goes round again in its own chat, from the issue as
   // it is now, and its agent is told why with what was said on the issue since the handover.

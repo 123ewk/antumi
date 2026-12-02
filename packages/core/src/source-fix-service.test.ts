@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIONS, SourceSnapshot, type PullRequestCheck, type PullRequestLink, type PullRequestReview, type SourceDelivery, type SourceReport, type SourceTaskProposal, type SourceTransitions, type SourceWrite, type Task, type WritebackOptions } from '@antumi/protocol'
 import { InvestigationRun } from './source-investigation-store'
-import { SourceFixService, type FixContext } from './source-fix-service'
+import { OBSERVE_LIMIT_MS, SourceFixService, type FixContext } from './source-fix-service'
 import { SourceFixStore, type Reopen } from './source-fix-store'
 import { Rejection } from './rejection'
 import { TaskStore } from './task-store'
@@ -1171,6 +1171,45 @@ describe('after the handover', () => {
     await issue('Reopened', 'doing')
     expect(reopened).toEqual([])
     error.mockRestore()
+  })
+
+  it('says once that a busy task could not be accepted, however often it tries', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handedToQa()
+    acceptFails = true
+    await issue('Closed', 'done', [qa])
+    await issue('Closed', 'done', [qa])
+    await issue('Closed', 'done', [qa])
+    expect(error.mock.calls.filter(([text]) => String(text).includes('accepting a task finished elsewhere failed'))).toHaveLength(1)
+    acceptFails = false
+    await issue('Closed', 'done', [qa])
+    expect(accepted).toHaveLength(1)
+    error.mockRestore()
+  })
+
+  it('finishes an acceptance core stopped in the middle of', async () => {
+    await handedToQa()
+    const task = tasks.list()[0]!
+    // Core went down once the task moved, before the record said so.
+    store.save({ ...store.get(id)!, accepting: { settled: { cause: 'done', at: 5, status: 'Closed', assignee: 'QA' }, message: '事项已在平台上变为「Closed」（处理人 QA），任务已自动验收' } })
+    tasks.update(task.id, { status: 'done' })
+    service = make()
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ settled: { cause: 'done', status: 'Closed' }, notice: { kind: 'accepted' } })
+    expect(store.get(id)?.accepting).toBeUndefined()
+    expect(kinds()).toEqual(expect.arrayContaining(['auto-accepted', 'observation-ended']))
+  })
+
+  it('stops following a task 30 days after its handover, leaving it in review', async () => {
+    await handedToQa()
+    clock += OBSERVE_LIMIT_MS - 1
+    await service.tick()
+    expect(store.get(id)?.settled).toBeUndefined()
+    clock += 1
+    await issue('Reopened', 'doing')
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'expired' }, notice: { kind: 'settled' }, message: '交接后已跟进 30 天，不再跟进，任务留在待验收' })
+    expect(tasks.list()[0]?.status).toBe('review')
   })
 
   it('accepts a task once every pull request of it is merged, where the issue says nothing', async () => {
