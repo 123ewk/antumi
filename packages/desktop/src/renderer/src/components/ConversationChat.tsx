@@ -16,7 +16,7 @@ import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
 import { parseQuotes, withoutQuoteMarkers } from '../chat-quotes'
 import { formatTokens, isSubagent, thoughtFor, workedFor } from '../chat-tools'
 import { perform, useCore } from '../core-store'
-import { SourceTaskDraftButton } from './SourceTaskDraftButton'
+import { SourceTaskDraftButton, useSourceRepair } from './SourceTaskDraftButton'
 import { shownAccountName } from '../agent-accounts'
 import { ChatSurfaceContext, conversationSurface, useChatSurface, type ChatSurface } from './chat-surface'
 import { forkConversation } from './ConversationActions'
@@ -1054,13 +1054,12 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const since = turnStartedAt === undefined ? items.findLast((item) => item.kind === 'user')?.at ?? null : turnStartedAt
   const followSentMessage = useCallback(() => { pinned.current = true }, [])
   const lastUserKey = blocks.findLast((block) => userItem(block) !== null)?.key
-  const source = variant === 'full' && conversation.autoInvestigationId && conversation.archivedAt == null ? conversation.source : null
+  const source = variant === 'full' && conversation.autoInvestigationId && conversation.archivedAt == null ? conversation.source ?? null : null
   const repairOpening = source && conversation.taskId ? blocks.find((block) => userItem(block)?.id === `u:source-draft-start:${conversation.taskId}`)?.key : undefined
   const repairPending = useCore((state) => Boolean(conversation.taskId && state.tasks[conversation.taskId]?.status === 'pending'))
-  const repairActions = source && (!conversation.taskId || repairOpening || repairPending) ? <SourceTaskDraftButton
-    key={id} id={id} source={source} inline started={Boolean(repairOpening)}
-    blocked={Boolean(conversation.preparing || conversation.starting || turn === 'running' || turn === 'awaiting')}
-  /> : null
+  const repair = useSourceRepair(id, !conversation.taskId || repairOpening || repairPending ? source : null, Boolean(repairOpening),
+    Boolean(conversation.preparing || conversation.starting || turn === 'running' || turn === 'awaiting'))
+  const repairActions = repair ? <SourceTaskDraftButton key={id} id={id} repair={repair} /> : null
   const fileScope = useMemo(() => ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, getLocale()])
   const contextMenu = useChatContextMenu(list, fileScope)
   const stopBackground = useCallback(async (tool: { id: string }) => (await perform((rpc) => rpc.call('conversations.stopBackground', { id, itemId: tool.id }))) !== null, [id])
@@ -1156,7 +1155,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
         )}
       </div>
       <ProjectRunNotice conversationId={conversation.id} />
-      <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} sent={sent} onJump={jump} onSendNow={followSentMessage} waiting={<DelegationRequests conversation={conversation} />} />
+      <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} sent={sent} onJump={jump} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={<DelegationRequests conversation={conversation} />} />
       {variant !== 'compact' && <SelectionComment
         conversationId={id}
         container={list}

@@ -13,7 +13,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -472,7 +472,7 @@ export function createRpcHandlers(
     return created
   }
 
-  const startRepair = async (id: string, draftId: string) => {
+  const startRepair = async (id: string, draftId: string, requestedMode?: ChatPermissionMode) => {
     const reserved = service.taskForInvestigation(id)
     const existing = reserved?.sourceInvestigationOnly ? null : reserved
     const isSameRepair = (task: NonNullable<typeof existing>) => task.id === draftId || service.sourceRepairDraftId(task.id) === draftId
@@ -483,7 +483,11 @@ export function createRpcHandlers(
     if (!agent) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
     if (existing && existing.status !== 'pending' && existing.status !== 'running') return existing
     if (existing?.conversationId && conversations.sourceDeliveryReceipt(id, `source-draft-start:${existing.id}`, 'uncertain')?.state === 'submitted') return existing
-    const permissionMode = await conversations.interactiveRepairMode(agent)
+    const permissionMode = requestedMode ?? existing?.launch.permissionMode ?? await conversations.interactiveRepairMode(agent)
+    const launch = existing?.launch ?? proposal
+    if (launch && !existing?.squadId && (requestedMode || !existing)) {
+      await conversations.validateStartOptions(agent, { permissionMode, model: launch.model, effort: launch.effort, requirePermissionMode: requestedMode !== undefined }, launch.modelProvider ?? undefined)
+    }
     if (!existing && proposal) {
       const origin = conversations.get(id)
       const configured = sources.automatic?.pending(id)?.config?.projectPaths ?? []
@@ -492,7 +496,6 @@ export function createRpcHandlers(
         const project = await realpath(path).catch(() => null)
         if (!project || !registered.has(project)) throw new Rejection('source-project-unknown', '请在执行方案里选择已登记的项目')
       }
-      await conversations.validateStartOptions(agent, { permissionMode, model: proposal.model, effort: proposal.effort }, proposal.modelProvider ?? undefined)
     }
     const current = service.taskForInvestigation(id)
     const linked = current?.sourceInvestigationOnly ? null : current
@@ -503,7 +506,7 @@ export function createRpcHandlers(
     }))
     if (!task) throw new Rejection('source-draft-changed', '任务草稿已更新，请重新打开')
     sources.automatic?.takeover(id)
-    return service.start(task.id, false, undefined, { permissionMode })
+    return service.start(task.id, requestedMode === 'bypass', undefined, { permissionMode })
   }
   sources.automatic?.setRepairStarter(startRepair)
 
@@ -1294,6 +1297,6 @@ export function createRpcHandlers(
     },
     'sources.taskDraft': ({ id }) => sources.automatic?.taskDraft(id) ?? null,
     'sources.createTaskFromDraft': ({ id, draftId, task }) => createFromSourceDraft(id, draftId, task),
-    'sources.startRepair': ({ id, draftId }) => startRepair(id, draftId)
+    'sources.startRepair': ({ id, draftId, permissionMode }) => startRepair(id, draftId, permissionMode)
   }
 }

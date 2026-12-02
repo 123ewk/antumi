@@ -917,7 +917,7 @@ export class ConversationService {
     return this.store.chatOptions(id).allowBypass ?? false
   }
 
-  async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null }, providerId?: string): Promise<void> {
+  async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null; requirePermissionMode?: boolean }, providerId?: string): Promise<void> {
     const { permissionMode, model, effort } = options
     const adapter = adapterOf(agent)
     const backend = adapter.resolveBackend ? await adapter.resolveBackend() : undefined
@@ -925,7 +925,8 @@ export class ConversationService {
     if (permissionMode && !allowedModes.includes(permissionMode)) {
       throw new Rejection('chat-option-invalid', `${agent} has no permission mode ${permissionMode}`)
     }
-    if (model || effort) {
+    const checkAuto = options.requirePermissionMode && permissionMode === 'auto'
+    if (model || effort || checkAuto) {
       // An agent the provider does not serve runs on its own account (decideRoute).
       const provider = providerId === undefined ? null : this.providers?.get(providerId)
       const onProvider = Boolean(provider && providerEndpoint(provider, agent))
@@ -935,6 +936,9 @@ export class ConversationService {
         : models.find((each) => each.id === model) ?? (onProvider ? adapter.matchProviderModel?.(model, models) : undefined)
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
       if (effort && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
+      if (checkAuto && !startModes(agent, picked, backend).includes('auto')) {
+        throw new Rejection('chat-option-invalid', '当前模型不支持自动判断，请选择其他权限模式')
+      }
     }
   }
 
