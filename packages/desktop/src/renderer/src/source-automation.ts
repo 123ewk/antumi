@@ -10,14 +10,20 @@ export type AutomationGroup = typeof AUTOMATION_GROUPS[number]
 
 const FIX_WORKING = new Set(['queued', 'preparing', 'working', 'checking', 'opening-pr'])
 const RUN_WORKING = new Set(['queued', 'preparing', 'running', 'retry-wait'])
-const awaitsReply = (fix: SourceFixInfo) => fix.state === 'waiting-user' && !fix.stop && fix.question?.state === 'asked'
+// A reply whose author the plugin cannot tell does not wake the agent: the user has to send it on,
+// so the question no longer waits on anyone else.
+const asked = (fix: SourceFixInfo) => fix.state === 'waiting-user' && !fix.stop && fix.question?.state === 'asked'
+const awaitsReply = (fix: SourceFixInfo) => asked(fix) && !fix.question?.unattributed
+export const replyUnattributed = (fix: SourceFixInfo) => asked(fix) && !!fix.question?.unattributed
 
-export type TaskAlertKind = 'reply' | 'attention' | 'awaiting-reply'
-// What a task's waiting agent badge says: a task stopped by reconcile waits on the user to go on,
-// one that asked on its issue waits on someone else, any other waits on the user's reply.
+export type TaskAlertKind = 'reply' | 'attention' | 'unattributed' | 'awaiting-reply'
+// What a task's waiting agent badge says: a task stopped by reconcile, or holding a reply it cannot
+// tell the author of, waits on the user; one that asked on its issue waits on someone else; any
+// other waits on the user's reply.
 export function taskAlertKind(task: Pick<Task, 'awaitingInput'>, fix?: SourceFixInfo | null): TaskAlertKind | null {
   if (!task.awaitingInput) return null
   if (fix?.state === 'waiting-user' && fix.stop) return 'attention'
+  if (fix && replyUnattributed(fix)) return 'unattributed'
   return fix && awaitsReply(fix) ? 'awaiting-reply' : 'reply'
 }
 
@@ -34,7 +40,7 @@ export function automationGroup(run: AutoInvestigationRun): AutomationGroup | nu
   // Once a task is opened, it is what the run stands at.
   if (fix && fix.state !== 'skipped') return fixGroup(fix)
   if (RUN_WORKING.has(run.status)) return 'working'
-  if (run.status === 'waiting-user') return run.reason === SOURCE_RUN_AWAITING_REPLY ? 'awaiting' : 'attention'
+  if (run.status === 'waiting-user') return run.reason === SOURCE_RUN_AWAITING_REPLY && !run.question?.unattributed ? 'awaiting' : 'attention'
   return run.status === 'failed' ? 'attention' : null
 }
 

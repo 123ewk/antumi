@@ -124,8 +124,9 @@ describe('source inbox', () => {
     const html = render()
     expect(row(html, '1')).toMatch(/>等回复<.*class="source-question".*已在事项上提问，等 PM 回复.*href="https:\/\/github.com\/acme\/app\/issues\/1#issuecomment-9".*查看提问/)
     expect(row(html, '1')).not.toContain('等你处理')
-    expect(row(html, '2')).toMatch(/class="source-question".*已在事项上提问，等回复.*有新回复，但看不出是谁写的/)
-    expect(row(html, '2')).not.toContain('任务需要你处理')
+    // A reply nobody can tell the author of is on the user to send on.
+    expect(row(html, '2')).toMatch(/任务需要你处理.*class="source-question".*有新回复，但看不出是谁写的/)
+    expect(row(html, '2')).not.toContain('已在事项上提问')
   })
 
   it('treats an issue whose conversation is gone as not looked into, and offers nothing new to an older core', () => {

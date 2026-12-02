@@ -29,6 +29,7 @@ export function TaskAlertTag({ task, fix }: { task: Pick<Task, 'awaitingInput'>;
   const kind = taskAlertKind(task, fix)
   if (!kind) return null
   const [label, title] = kind === 'attention' ? [t('TaskAlerts.needsYourAttention'), t('TaskAlerts.automationStoppedAwaitsYou')]
+    : kind === 'unattributed' ? [t('TaskAlerts.needsYourAttention'), t('TaskAlerts.unattributedReplyAwaitsYou')]
     : kind === 'awaiting-reply' ? [t('TaskAlerts.awaitingIssueReply'), t('TaskAlerts.askedOnIssueAwaitsReply')]
     : [t('TaskAlerts.waitingForYourReply'), t('TaskAlerts.agentFinishedThisTurnAndAwaitsYourReply')]
   return <span className="task-tag task-tag-awaiting" data-alert={kind} title={title}>{label}</span>

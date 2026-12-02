@@ -55,7 +55,7 @@ it('offers asking on the issue, with who else may answer, only on a core and sou
   const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['source-writeback-per-type', 'source-tracker-questions'], close: () => {}, closed: new Promise(() => {}) }
   useCore.setState({ rpc })
   const html = settings(true)
-  expect(html).toContain('高级选项 · 在事项上提问')
+  expect(html).toContain('高级选项<span class="source-writeback-extra-note">在事项上提问</span>')
   expect(html).toMatch(/<input type="checkbox" checked=""\/>缺信息时在事项上提问/)
   expect(html).toContain('<span>Lead</span><span class="source-writeback-responder-id">u-42</span>')
   expect(html).toContain('aria-label="移除 Lead"')

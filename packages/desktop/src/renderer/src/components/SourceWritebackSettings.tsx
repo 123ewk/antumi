@@ -69,7 +69,7 @@ function StageFields({ rules, hints, comments, onChange }: { rules: Rules; hints
       <div className="source-writeback-stage">{stage('review', t('SourceWriteback.onReview'), t('SourceWriteback.trigger.review'))}</div>
     </div>
     <details className="source-writeback-extra">
-      <summary>{t('SourceWriteback.closingOptions')}{(rules.done.status || rules.done.comment) ? ` · ${t('SourceWriteback.configured')}` : ''}</summary>
+      <summary><ChevronRightIcon />{t('SourceWriteback.closingOptions')}{(rules.done.status || rules.done.comment) ? <span className="source-writeback-extra-note">{t('SourceWriteback.configured')}</span> : null}</summary>
       <div className="source-writeback-fields">{stage('done', t('SourceWriteback.onDone'), t('SourceWriteback.trigger.done'))}</div>
     </details>
   </>
@@ -165,12 +165,14 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
           </details>
         })}
         <details className="source-writeback-extra">
-          <summary>{t('SourceWriteback.advanced')}{draft.options.dryRun ? ` · ${t('SourceWriteback.planned')}` : ''}{questions && comments && draft.options.askOnIssue ? ` · ${t('SourceWriteback.asking')}` : ''}</summary>
+          <summary><ChevronRightIcon />{t('SourceWriteback.advanced')}{[draft.options.dryRun ? t('SourceWriteback.planned') : null, questions && comments && draft.options.askOnIssue ? t('SourceWriteback.asking') : null].filter((note) => note !== null).map((note) => <span key={note} className="source-writeback-extra-note">{note}</span>)}</summary>
           <div className="source-writeback-fields">
             <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.dryRun} onChange={(event) => setOption('dryRun', event.target.checked)} />{t('SourceWriteback.dryRun')}</label>
-            <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.sharedCounts} onChange={(event) => setOption('sharedCounts', event.target.checked)} />{t('SourceWriteback.sharedCounts')}</label>
-            <p className="settings-field-hint">{t('SourceWriteback.ownershipHint')}</p>
-            {questions && comments && <div className="source-writeback-question">
+            <div className="source-writeback-option">
+              <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.sharedCounts} onChange={(event) => setOption('sharedCounts', event.target.checked)} />{t('SourceWriteback.sharedCounts')}</label>
+              <p className="settings-field-hint">{t('SourceWriteback.ownershipHint')}</p>
+            </div>
+            {questions && comments && <div className="source-writeback-option">
               <label className="source-writeback-comment-toggle"><input type="checkbox" checked={draft.options.askOnIssue ?? false} onChange={(event) => setOption('askOnIssue', event.target.checked)} />{t('SourceWriteback.askOnIssue')}</label>
               <p className="settings-field-hint">{t('SourceWriteback.askOnIssueHint')}</p>
               <Responders people={draft.options.responders ?? []} onChange={setResponders} />

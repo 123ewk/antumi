@@ -19,6 +19,7 @@ describe('the automation view', () => {
     ['an analysis running', run({ status: 'running' }), 'working'],
     ['an analysis waiting to retry', run({ status: 'retry-wait' }), 'working'],
     ['an analysis waiting on a reply on the issue', run({ status: 'waiting-user', reason: 'tracker-reply' }), 'awaiting'],
+    ['an analysis holding a reply it cannot attribute', run({ status: 'waiting-user', reason: 'tracker-reply', question: { ...question, unattributed: true } }), 'attention'],
     ['an analysis stopped for its issue', run({ status: 'waiting-user', reason: 'issue-changed' }), 'attention'],
     ['an analysis that failed', run({ status: 'failed' }), 'attention'],
     ['an analysis that only answered', run({ status: 'completed' }), null],
@@ -26,6 +27,7 @@ describe('the automation view', () => {
     ['an analysis cancelled', run({ status: 'cancelled' }), null],
     ['a task at work, its analysis done', run({ fix: fix({ state: 'checking' }) }), 'working'],
     ['a task waiting on a reply', run({ fix: fix({ state: 'waiting-user', question }) }), 'awaiting'],
+    ['a task holding a reply it cannot attribute', run({ fix: fix({ state: 'waiting-user', question: { ...question, unattributed: true } }) }), 'attention'],
     ['a task stopped for its issue, a question open', run({ fix: fix({ state: 'waiting-user', question, stop: { cause: 'done', at: 1 } }) }), 'attention'],
     ['a task waiting on the user', run({ fix: fix({ state: 'waiting-user' }) }), 'attention'],
     ['a task that failed', run({ fix: fix({ state: 'failed' }) }), 'attention'],
@@ -59,6 +61,8 @@ describe('after the handover', () => {
     expect(fixStateText(fix({ state: 'ready', settled: { cause: 'merged', at: 1 } }))).toBe('已自动验收')
     expect(fixStateText(fix({ state: 'ready', settled: { cause: 'reassigned', at: 1 } }))).toBe('已交付，等待验收')
     expect(fixStateText(fix({ state: 'waiting-user', question: { state: 'asked', askedAt: 1, deadline: 2, mentions: [], url: null } }))).toBe('等回复')
+    expect(fixStateText(fix({ state: 'waiting-user', question: { ...question, unattributed: true } }))).toBe('任务需要你处理')
+    expect(fixTone(fix({ state: 'waiting-user', question: { ...question, unattributed: true } }))).toBe('attention')
     expect(fixTone(fix({ state: 'ready', settled: { cause: 'merged', at: 1 } }))).toBe('accepted')
     expect(fixTone(fix({ state: 'ready', settled: { cause: 'cycle-limit', at: 1, attention: true } }))).toBe('attention')
     expect(fixTone(fix({ state: 'handed-over' }))).toBe('idle')
@@ -100,6 +104,7 @@ describe('the badge of a task waiting on its agent', () => {
     ['an automatic task stopped by reconcile', waiting, fix({ state: 'waiting-user', stop: { cause: 'done', at: 1 } }), 'attention'],
     ['one stopped with a question still open', waiting, fix({ state: 'waiting-user', question, stop: { cause: 'done', at: 1 } }), 'attention'],
     ['an automatic task waiting on a reply on the issue', waiting, fix({ state: 'waiting-user', question }), 'awaiting-reply'],
+    ['one holding a reply it cannot attribute', waiting, fix({ state: 'waiting-user', question: { ...question, unattributed: true } }), 'unattributed'],
     ['one whose question was answered', waiting, fix({ state: 'waiting-user', question: { ...question, state: 'answered' } }), 'reply']
   ])('reads %s as %s', (_name, task, info, kind) => {
     expect(taskAlertKind(task, info)).toBe(kind)
