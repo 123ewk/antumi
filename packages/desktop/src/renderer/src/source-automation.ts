@@ -45,6 +45,7 @@ export function settledText(settled: SourceFixSettled, message: string | null): 
   if (settled.cause === 'reassigned') return t('SourceRework.reassigned', { assignee: settled.assignee ?? '' })
   if (settled.cause === 'cycle-limit') return t('SourceRework.cycleLimit')
   if (settled.cause === 'pull-limit') return t('SourceRework.pullLimit')
+  if (settled.cause === 'expired') return t('SourceRework.expired')
   return message || t('SourceRework.settled')
 }
 
@@ -65,15 +66,30 @@ export function reworkFacts(info: SourceFixInfo): string[] {
   ].filter((fact) => fact !== null)
 }
 
-// Told once, by its time: what core did on its own that the user should hear of. Rework starting
-// and feedback handed back are core getting on with it, and say nothing.
-const TOLD = new Set(['returned-elsewhere', 'accepted', 'settled'])
-export function reworkNotice(run: AutoInvestigationRun): { key: string; title: string; body: string } | null {
+// Told once, by its time: what core did on its own that the user should hear of, a task taken
+// back out of review to rework or to answer its pull request's feedback included.
+const TITLES: Record<string, () => string> = {
+  'returned': () => t('SourceRework.reworkNotice'), 'handed-back': () => t('SourceRework.handedBackNotice'), 'review-noted': () => t('SourceRework.reviewNotedNotice'),
+  'returned-elsewhere': () => t('SourceRework.returnedElsewhereNotice'), 'accepted': () => t('SourceRework.acceptedNotice')
+}
+export function reworkNotice(run: AutoInvestigationRun): { key: string; at: number; title: string; body: string } | null {
   const fix = run.fix
   const notice = fix?.notice
-  if (!fix || !notice || !TOLD.has(notice.kind)) return null
-  const text = notice.kind !== 'returned-elsewhere' && fix.settled ? settledText(fix.settled, notice.message) : notice.message
-  const title = notice.kind === 'accepted' ? t('SourceRework.acceptedNotice') : notice.kind === 'returned-elsewhere' ? t('SourceRework.returnedElsewhereNotice')
-    : fix.settled?.attention ? t('SourceRework.attentionNotice') : t('SourceRework.endedNotice')
-  return { key: `${run.id}:rework:${notice.at}`, title, body: `${run.key} ${run.title} · ${text}` }
+  if (!fix || !notice || (notice.kind !== 'settled' && !TITLES[notice.kind])) return null
+  const text = (notice.kind === 'accepted' || notice.kind === 'settled') && fix.settled ? settledText(fix.settled, notice.message) : notice.message
+  const title = TITLES[notice.kind]?.() ?? (fix.settled?.attention ? t('SourceRework.attentionNotice') : t('SourceRework.endedNotice'))
+  return { key: `${run.id}:rework:${notice.at}`, at: notice.at, title, body: `${run.key} ${run.title} · ${text}` }
+}
+
+// What of core's own moves the user has been told of, kept across launches (by key, and the time
+// before which nothing is told, so a first launch does not tell all that came before it).
+export type ReworkTold = { since: number; keys: readonly string[] }
+export const REWORK_TOLD_MAX = 500
+// The notices among these runs not told yet.
+export function untoldReworkNotices(runs: readonly AutoInvestigationRun[], told: ReworkTold): NonNullable<ReturnType<typeof reworkNotice>>[] {
+  const keys = new Set(told.keys)
+  return runs.flatMap((run) => {
+    const notice = reworkNotice(run)
+    return notice && notice.at >= told.since && !keys.has(notice.key) ? [notice] : []
+  })
 }

@@ -35,7 +35,7 @@ export function runNotice(run: AutoInvestigationRun): { key: string; notice: Not
     body: `${run.key} ${run.title} · ${t(undelivered ? 'SourceQuestion.undelivered' : 'SourceQuestion.expired')}`, target: noticeTarget(run) } }
 }
 
-const noticeTarget = (run: AutoInvestigationRun): Notice['target'] => run.fix?.taskId ? { kind: 'task' as const, id: run.fix.taskId }
+export const noticeTarget = (run: AutoInvestigationRun): Notice['target'] => run.fix?.taskId ? { kind: 'task' as const, id: run.fix.taskId }
   : run.conversationId ? { kind: 'conversation' as const, id: run.conversationId } : { kind: 'inbox' as const, key: inboxKey(run) }
 
 // The notification for a run waiting on the user after such a stop, with a key that is the same
