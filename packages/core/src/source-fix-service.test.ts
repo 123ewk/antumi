@@ -704,6 +704,19 @@ describe('asking on the issue', () => {
   })
   afterEach(() => { questionStore.close() })
 
+  it('asks in a round of rework as a round of its own, three times again', async () => {
+    for (const at of [10, 20, 30]) {
+      await asks(`Question ${at}?`, at)
+      store.save({ ...store.get(id)!, state: 'working', awaitsReply: undefined, message: null })
+    }
+    expect(posted).toHaveLength(3)
+    // Sent back: the next round, whose agent may ask once more.
+    store.save({ ...store.get(id)!, cycle: 2 })
+    await asks('Which Safari version?', 40)
+    expect(posted).toHaveLength(4)
+    expect(questionStore.forRun(id).find((question) => question.reportAt === 40)).toMatchObject({ cycle: 2, posted: true })
+  })
+
   it('asks on the issue and keeps waiting, a restart included', async () => {
     await asks()
     expect(posted).toEqual(['Which browser shows it?'])
