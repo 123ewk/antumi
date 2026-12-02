@@ -295,11 +295,16 @@ describe('ZCode on a model provider', () => {
     daemon.request = request
     const conversationId = store.list()[0]!.id
     const owner = `conversation:${conversationId}`
+    const { at: launchFailedAt } = store.pendingLaunch(conversationId)!
     service.inspectLaunches = async () => new Set()
     // A core started afresh knows the process by the owner the daemon reports, nothing else.
     const fresh = new ConversationService(store, daemon, sessions, () => {}, projects, new AttachmentStore(path.join(root, 'attachments')))
     fresh.inspectLaunches = async () => new Set()
-    await fresh.reconcile([{ sessionId: 'pipe-1', exited: false, exitCode: null, io: 'pipe', agent: 'zcode', owner }])
+    const listed = [{ sessionId: 'pipe-1', exited: false, exitCode: null, io: 'pipe' as const, agent: 'zcode' as const, owner }]
+    // A list taken in the same millisecond cannot prove it was taken after the failed launch.
+    await fresh.reconcile(listed, launchFailedAt)
+    expect(daemon.killed).toEqual([])
+    await fresh.reconcile(listed, launchFailedAt + 1)
     expect(daemon.killed).toEqual([{ sessionId: 'pipe-1', force: true }])
     // Not one a conversation holds, nor one whose start is still under way, nor another's.
     daemon.killed.length = 0
