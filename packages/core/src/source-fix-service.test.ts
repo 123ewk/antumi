@@ -233,6 +233,27 @@ it('checks before opening a PR and enters review only after delivery', async () 
   await service.tick(); expect(delivered).toBe(1)
 })
 
+it('runs another pass for one asked for while a pass runs, however late', async () => {
+  await open()
+  const idle = async () => { for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
+  for (let hops = 0; hops < 10; hops++) {
+    await service.close()
+    store = new SourceFixStore(path.join(dir, 'core.db'))
+    let reads = 0
+    service = new SourceFixService(store, { ...testDependencies(), candidates: () => {
+      if (!reads++) {
+        let later = Promise.resolve()
+        for (let i = 0; i < hops; i++) later = later.then(() => {})
+        void later.then(() => service.tick())
+      }
+      return candidates
+    } })
+    void service.tick()
+    await idle()
+    expect(reads, `asked ${hops} hops after the pass read`).toBeGreaterThanOrEqual(2)
+  }
+})
+
 it('does not deliver without project checks or when the agent needs input', async () => {
   await open(); checks = null; turn = 'idle'; await service.tick()
   expect(store.get(id)?.state).toBe('waiting-user'); expect(delivered).toBe(0)

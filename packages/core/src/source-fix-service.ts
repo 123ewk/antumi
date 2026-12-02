@@ -60,6 +60,7 @@ const taskStart = (analysis: SourceRunFacts | undefined, now: SourceTransitions 
 // task advances on its own, without keeping the investigation's agent alive.
 export class SourceFixService {
   private running: Promise<void> | null = null
+  private rerun = false
   private timer: ReturnType<typeof setInterval> | undefined
   private closed = false
   private readonly creating = new Set<string>()
@@ -147,9 +148,17 @@ export class SourceFixService {
   }
   tick(): Promise<void> {
     if (this.closed) return Promise.resolve()
-    if (this.running) return this.running
-    this.running = this.pass().catch((error: unknown) => console.error('[antumi-core] automatic source task failed:', error))
-      .finally(() => { this.running = null })
+    // Asked for while a pass runs: it may have read past what changed, so another follows.
+    if (this.running) { this.rerun = true; return this.running }
+    const pass = async () => {
+      do { this.rerun = false; await this.pass() } while (this.rerun && !this.closed)
+    }
+    this.running = pass().catch((error: unknown) => console.error('[antumi-core] automatic source task failed:', error))
+      .finally(() => {
+        this.running = null
+        // Asked for between the last pass and here, after the loop stopped looking.
+        if (this.rerun && !this.closed) void this.tick()
+      })
     return this.running
   }
   private async pass(): Promise<void> {
