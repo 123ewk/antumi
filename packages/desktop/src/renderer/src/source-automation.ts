@@ -2,10 +2,10 @@ import { SOURCE_RUN_AWAITING_REPLY, type AutoInvestigationRun, type SourceFixInf
 import { t } from './i18n'
 
 // The inbox's view of automatic runs by where they stand (docs/SOURCE-AUTO-INVESTIGATION.md):
-// at work, waiting on a reply on the issue, waiting on the user, and handed over. A run the user
-// took over, one that never became anything, or an analysis that only gave its conclusion (no task
-// was handed over) is no longer automatic and is left out.
-export const AUTOMATION_GROUPS = ['working', 'awaiting', 'attention', 'handed'] as const
+// waiting on the user first, then at work, waiting on a reply on the issue, and handed over. A run
+// the user took over, one that never became anything, or an analysis that only gave its conclusion
+// (no task was handed over) is no longer automatic and is left out.
+export const AUTOMATION_GROUPS = ['attention', 'working', 'awaiting', 'handed'] as const
 export type AutomationGroup = typeof AUTOMATION_GROUPS[number]
 
 const FIX_WORKING = new Set(['queued', 'preparing', 'working', 'checking', 'opening-pr'])
@@ -21,16 +21,18 @@ export function taskAlertKind(task: Pick<Task, 'awaitingInput'>, fix?: SourceFix
   return fix && awaitsReply(fix) ? 'awaiting-reply' : 'reply'
 }
 
+function fixGroup(fix: SourceFixInfo): AutomationGroup | null {
+  if (fix.state === 'handed-over' || fix.state === 'skipped') return null
+  if (FIX_WORKING.has(fix.state)) return 'working'
+  if (awaitsReply(fix)) return 'awaiting'
+  if (fix.state === 'waiting-user' || fix.state === 'failed') return 'attention'
+  return fix.settled?.attention ? 'attention' : 'handed'
+}
+
 export function automationGroup(run: AutoInvestigationRun): AutomationGroup | null {
   const fix = run.fix
   // Once a task is opened, it is what the run stands at.
-  if (fix && fix.state !== 'skipped') {
-    if (fix.state === 'handed-over') return null
-    if (FIX_WORKING.has(fix.state)) return 'working'
-    if (awaitsReply(fix)) return 'awaiting'
-    if (fix.state === 'waiting-user' || fix.state === 'failed') return 'attention'
-    return fix.settled?.attention ? 'attention' : 'handed'
-  }
+  if (fix && fix.state !== 'skipped') return fixGroup(fix)
   if (RUN_WORKING.has(run.status)) return 'working'
   if (run.status === 'waiting-user') return run.reason === SOURCE_RUN_AWAITING_REPLY ? 'awaiting' : 'attention'
   return run.status === 'failed' ? 'attention' : null
@@ -38,7 +40,7 @@ export function automationGroup(run: AutoInvestigationRun): AutomationGroup | nu
 
 // Each group's runs, the latest change first.
 export function automationGroups(runs: readonly AutoInvestigationRun[]): Record<AutomationGroup, AutoInvestigationRun[]> {
-  const groups: Record<AutomationGroup, AutoInvestigationRun[]> = { working: [], awaiting: [], attention: [], handed: [] }
+  const groups: Record<AutomationGroup, AutoInvestigationRun[]> = { attention: [], working: [], awaiting: [], handed: [] }
   for (const run of [...runs].sort((a, b) => b.updatedAt - a.updatedAt)) {
     const group = automationGroup(run)
     if (group) groups[group].push(run)
@@ -59,10 +61,19 @@ export function settledText(settled: SourceFixSettled, message: string | null): 
 }
 
 const ACCEPTED = new Set(['done', 'merged'])
-// What a task's state reads as: one core accepted for the user is no longer awaiting acceptance.
+const accepted = (info: SourceFixInfo) => info.state === 'ready' && !!info.settled && ACCEPTED.has(info.settled.cause)
+// What a task's state reads as: one core accepted for the user is no longer awaiting acceptance,
+// and one waiting on a reply on its issue does not need the user.
 export function fixStateText(info: SourceFixInfo): string {
-  if (info.state === 'ready' && info.settled && ACCEPTED.has(info.settled.cause)) return t('SourceRework.accepted')
+  if (accepted(info)) return t('SourceRework.accepted')
+  if (awaitsReply(info)) return t('AutoInvestigation.awaitingReply')
   return t(`SourceFix.state.${info.state}`)
+}
+
+// How loud a task's state is: by the group it puts its run in, a task accepted for the user done.
+export type AutomationTone = AutomationGroup | 'accepted' | 'idle'
+export function fixTone(info: SourceFixInfo): AutomationTone {
+  return accepted(info) ? 'accepted' : fixGroup(info) ?? 'idle'
 }
 
 // What went on after the handover, beside the state: the round the task is in, the latest time it

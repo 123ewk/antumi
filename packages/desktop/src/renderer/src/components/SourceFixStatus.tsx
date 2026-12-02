@@ -1,10 +1,23 @@
-import { useEffect, useState } from 'react'
-import { SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixInfo } from '@antumi/protocol'
+import { useEffect, useState, type ReactNode } from 'react'
+import { SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, type AutoInvestigationRun, type SourceFixInfo } from '@antumi/protocol'
 import { selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { SourceRunStopNotice } from './SourceRunStop'
 import { AnalysisQuestion, SourceQuestionNotice } from './SourceQuestion'
-import { fixStateText, reworkFacts, settledText } from '../source-automation'
+import { autoInvestigationReason, autoInvestigationStatus } from './AutoInvestigationSettings'
+import { automationGroup, fixStateText, fixTone, reworkFacts, settledText, type AutomationTone } from '../source-automation'
+
+// Where an automatic run stands, read in one order wherever it shows: the state, what went on
+// after the handover beside it, why on the lines below, and the ways on last.
+export function AutomationStatus({ tone, state, facts = [], children }: { tone: AutomationTone; state: string; facts?: readonly string[]; children?: ReactNode }) {
+  return <div className="source-fix-status" data-tone={tone} role="status">
+    <div className="source-fix-head">
+      <span className="source-fix-state">{state}</span>
+      {facts.map((fact) => <span key={fact} className="source-fix-fact">{fact}</span>)}
+    </div>
+    {children}
+  </div>
+}
 
 // runId: the run the task belongs to, so a stop for the issue's change can be gone on from here.
 export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued }: { info: SourceFixInfo; showTaskLink?: boolean; runId?: string; onContinued?: (run: AutoInvestigationRun) => void }) {
@@ -13,22 +26,39 @@ export function SourceFixStatus({ info, showTaskLink = true, runId, onContinued 
   const asked = info.state === 'waiting-user' && !stop && info.question?.state === 'asked' ? info.question : undefined
   // No longer followed in review: why, in place of the message that said so.
   const settled = info.state === 'ready' && info.settled ? info.settled : undefined
-  return <div className="auto-investigation-summary source-fix-status" role="status">
-    {!asked && <span>{fixStateText(info)}</span>}
-    {reworkFacts(info).map((fact) => <span key={fact} className="source-fix-rework">{fact}</span>)}
-    {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued} />
-      : asked ? <SourceQuestionNotice question={asked} />
-      : settled ? <span className="source-fix-message" data-attention={settled.attention || undefined}>{settledText(settled, info.message)}</span>
-      : info.message && <span className="source-fix-message">{info.message}</span>}
-    {showTaskLink && info.taskId && <button type="button" className="link-button" onClick={() => selectTask(info.taskId)}>{t('SourceFix.openTask')}</button>}
-    {info.urls.map((url) => <a key={url} href={url} target="_blank" rel="noreferrer">{url}</a>)}
-  </div>
+  const tone = fixTone(info)
+  const taskLink = showTaskLink && info.taskId
+  const links = (taskLink || info.urls.length > 0) && <>
+    {taskLink && <button type="button" className="link-button" onClick={() => selectTask(info.taskId)}>{t('SourceFix.openTask')}</button>}
+    {info.urls.map((url) => <a key={url} className="link-button" href={url} target="_blank" rel="noreferrer">{url}</a>)}
+  </>
+  return <AutomationStatus tone={tone} state={fixStateText(info)} facts={reworkFacts(info)}>
+    {stop && runId ? <SourceRunStopNotice runId={runId} stop={stop} message={info.message} onContinued={onContinued}>{links}</SourceRunStopNotice>
+      : asked ? <SourceQuestionNotice question={asked}>{links}</SourceQuestionNotice>
+      : <>
+        {settled ? <p className="source-fix-reason" data-attention={settled.attention || undefined}>{settledText(settled, info.message)}</p>
+          : info.message && <p className="source-fix-reason" data-attention={tone === 'attention' || undefined} title={info.message}>{info.message}</p>}
+        {links && <div className="source-fix-actions">{links}</div>}
+      </>}
+  </AutomationStatus>
 }
 
 // An analysis stopped for the issue's change, with the way on; nothing for any other state.
 export function AnalysisStop({ run, onContinued }: { run: AutoInvestigationRun; onContinued?: (run: AutoInvestigationRun) => void }) {
   if (run.status !== 'waiting-user' || run.reason !== SOURCE_RUN_STOPPED || !run.stop) return null
   return <SourceRunStopNotice runId={run.id} stop={run.stop} message={run.message} onContinued={onContinued} />
+}
+
+// An analysis where it stands, with why when it waits on someone and the way on when it stopped.
+export function AnalysisStatus({ run, onContinued }: { run: AutoInvestigationRun; onContinued?: (run: AutoInvestigationRun) => void }) {
+  const tone = automationGroup(run) ?? 'idle'
+  const waiting = run.status === 'waiting-user' && (run.reason === SOURCE_RUN_STOPPED || run.reason === SOURCE_RUN_AWAITING_REPLY)
+  const reason = !waiting && tone === 'attention' ? autoInvestigationReason(run.reason, run.message, run) : null
+  return <AutomationStatus tone={tone} state={autoInvestigationStatus(run.status, run.reason)}>
+    <AnalysisStop run={run} onContinued={onContinued} />
+    <AnalysisQuestion run={run} />
+    {reason && <p className="source-fix-reason" data-attention title={reason}>{reason}</p>}
+  </AutomationStatus>
 }
 
 // The automatic run of a conversation or of the task it became: where its task is, and a stop for
@@ -52,9 +82,9 @@ export function ConversationSourceFix({ id, showTaskLink }: { id: string; showTa
     return () => { live = false; unsubscribe() }
   }, [rpc, id])
   const continued = (next: AutoInvestigationRun) => { setRun(next); if (next.fix) setInfo(next.fix) }
+  const waiting = run?.status === 'waiting-user' && (run.reason === SOURCE_RUN_STOPPED || run.reason === SOURCE_RUN_AWAITING_REPLY)
   return <>
-    {run && <AnalysisStop run={run} onContinued={continued} />}
-    {run && <AnalysisQuestion run={run} />}
+    {run && waiting && <AnalysisStatus run={run} onContinued={continued} />}
     {info && <SourceFixStatus info={info} showTaskLink={showTaskLink} runId={run ? id : undefined} onContinued={continued} />}
   </>
 }

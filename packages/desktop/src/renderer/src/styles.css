@@ -5990,16 +5990,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 12px;
 }
 
-.inbox-row-automation .source-fix-status {
-  flex: 1;
-  flex-direction: row;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  min-width: 0;
-}
-
-.inbox-row-automation .source-fix-message::before { content: '·'; margin-inline-end: 8px; }
+.inbox-row-automation .source-fix-status { flex: 1; }
 .inbox-row-automation .link-button { margin-left: 0; }
 
 .inbox-row-actions {
@@ -6155,13 +6146,18 @@ div.inspector-empty > p { margin: 0 0 8px; }
   gap: 10px;
 }
 
-/* Automatic runs by where they stand: one list a group, the page scrolling as a whole. */
+/* Automatic runs by where they stand: one list a group, the page scrolling as a whole. What waits
+   on the user leads and carries its count as a badge; the rest count quietly. */
 .inbox-view-switch { flex-shrink: 0; align-self: flex-start; margin-bottom: 12px; }
-.inbox-automation { flex: 1; min-height: 0; overflow-y: auto; gap: 20px; padding-bottom: 12px; }
+.inbox-automation { flex: 1; min-height: 0; overflow-y: auto; gap: 24px; padding-bottom: 12px; }
 .inbox-automation-group { display: flex; flex-direction: column; gap: 8px; }
 .inbox-automation-group .count { color: var(--text-3); font-size: 12px; }
-.source-fix-rework { color: var(--text-muted); }
-.source-fix-message[data-attention] { color: var(--warning); }
+.inbox-automation-group[data-group='attention'] .count { padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--warning); font-weight: 600; line-height: 18px; }
+.inbox-automation-group[data-group='attention'] .inbox-list { border-color: color-mix(in srgb, var(--warning) 35%, var(--border)); }
+.inbox-automation .inbox-row { align-items: flex-start; }
+.inbox-automation .inbox-row-automation { margin-top: 8px; }
+/* A long reason stays two lines in the list; the whole of it is on hover and in the task. */
+.inbox-automation .source-fix-reason[title] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 
 /* Keep the list mounted while an issue is read, including when its detail becomes a modal. */
 .inbox-page { display: flex; flex-direction: column; overflow: hidden; }
@@ -6300,13 +6296,33 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .auto-investigation-settings { border-top: 1px solid var(--border); padding-top: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .auto-investigation-summary { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
-/* A run stopped because its issue changed: the reason reads as text, the one way on beside it. */
-.source-run-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
-.inbox-row-automation .source-run-stop { flex-basis: 100%; }
-.source-question { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--text); font-size: 12px; overflow-wrap: anywhere; }
-.inbox-row-automation .source-question { flex-basis: 100%; }
-.source-question .link-button { margin-left: 0; text-decoration: none; }
-.source-question .link-button:hover { text-decoration: underline; }
+/* An automatic run where it stands: the state with a dot of its tone, the facts after the handover
+   beside it, why below in the muted tone (the warning tone when it is on the user), and the ways on
+   last, in the same place whatever the state. */
+.source-fix-status { --tone: var(--text-3); display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.source-fix-status[data-tone='attention'] { --tone: var(--warning); }
+.source-fix-status[data-tone='working'] { --tone: var(--status-running); }
+.source-fix-status[data-tone='accepted'] { --tone: var(--status-done); }
+.source-fix-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.source-fix-state { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 500; }
+.source-fix-state::before { content: ''; flex-shrink: 0; width: 6px; height: 6px; border-radius: 999px; background: var(--tone); }
+.source-fix-status[data-tone='awaiting'] .source-fix-state::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--tone); }
+.source-fix-fact::before { content: '·'; margin-inline-end: 8px; color: var(--text-3); }
+/* Under the dot's indent, so the state stays the line the eye lands on. */
+.source-fix-status > :not(.source-fix-head) { padding-inline-start: 14px; }
+.source-fix-reason { margin: 0; }
+.source-fix-reason[data-attention] { color: var(--warning); }
+.source-fix-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 4px; }
+.source-fix-actions .link-button { margin-left: 0; text-decoration: none; }
+.source-fix-actions .link-button:hover { text-decoration: underline; }
+.source-fix-actions .button { height: 28px; font-size: 12px; }
+.source-fix-status > :is(.source-run-stop, .source-question) { display: flex; flex-direction: column; gap: 4px; }
+/* Alone beside an analysis' state in the issue list, the notice takes a line of its own. */
+.source-run-stop, .source-question { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.inbox-row-automation > :is(.source-run-stop, .source-question) { flex-basis: 100%; }
+/* Above the write-back, in the source pane and a task's details, set apart from it. */
+.source-writeback > .source-fix-status { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.task-detail-heading > .source-fix-status { margin-top: 4px; }
 .settings-card:has(> .source-settings) { padding-top: 0; }
 .source-settings { display: flex; flex-direction: column; gap: 24px; min-width: 0; container-type: inline-size; }
 .source-settings .input { min-height: 36px; font-size: 14px; }

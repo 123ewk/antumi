@@ -4,9 +4,7 @@ import { selectConversation, selectTask, useCore } from '../core-store'
 import { t } from '../i18n'
 import { inboxKey, type ActiveInbox } from '../source-inboxes'
 import { AUTOMATION_GROUPS, automationGroups } from '../source-automation'
-import { autoInvestigationStatus } from './AutoInvestigationSettings'
-import { AnalysisStop, SourceFixStatus } from './SourceFixStatus'
-import { AnalysisQuestion } from './SourceQuestion'
+import { AnalysisStatus, SourceFixStatus } from './SourceFixStatus'
 import { SupportActions } from './ContactAuthor'
 
 // The latest runs of every source with automation on, grouped by where each stands, each a way
@@ -60,7 +58,7 @@ export function SourceAutomationView({ inboxes }: { inboxes: readonly ActiveInbo
       {loading && empty && <p className="inbox-empty" role="status">{t('AutoInvestigation.loading')}</p>}
       {!loading && !error && empty && <p className="inbox-empty">{t('SourceAutomation.empty')}</p>}
       {AUTOMATION_GROUPS.map((group) => groups[group].length > 0 && (
-        <section key={group} className="inbox-automation-group" aria-labelledby={`automation-${group}`}>
+        <section key={group} className="inbox-automation-group" data-group={group} aria-labelledby={`automation-${group}`}>
           <header className="inbox-section-header">
             <h3 id={`automation-${group}`}>{t(`SourceAutomation.group.${group}`)}</h3>
             <span className="count">{groups[group].length}</span>
@@ -80,11 +78,7 @@ export function SourceAutomationView({ inboxes }: { inboxes: readonly ActiveInbo
                     <div className="inbox-row-automation">
                       {run.fix && run.fix.state !== 'skipped'
                         ? <SourceFixStatus info={run.fix} runId={run.id} showTaskLink={false} onContinued={replace} />
-                        : <>
-                          <span className="inbox-investigating" data-auto-state={run.status}>{autoInvestigationStatus(run.status, run.reason)}</span>
-                          <AnalysisStop run={run} onContinued={replace} />
-                          <AnalysisQuestion run={run} />
-                        </>}
+                        : <AnalysisStatus run={run} onContinued={replace} />}
                     </div>
                   </div>
                   <div className="inbox-row-actions">

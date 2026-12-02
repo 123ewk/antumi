@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AutoInvestigationRun, SourceFixInfo } from '@antumi/protocol'
-import { automationGroup, automationGroups, fixStateText, reworkFacts, reworkNotice, settledText, taskAlertKind, untoldReworkNotices } from './source-automation'
+import { AUTOMATION_GROUPS, automationGroup, automationGroups, fixStateText, fixTone, reworkFacts, reworkNotice, settledText, taskAlertKind, untoldReworkNotices } from './source-automation'
 import { runNotice } from './source-run-stop'
 
 const taskId = '20000000-0000-4000-8000-000000000001'
@@ -44,6 +44,10 @@ describe('the automation view', () => {
     const gone = run({ id: '10000000-0000-4000-8000-000000000004', status: 'handed-over', updatedAt: 3 })
     expect(automationGroups([older, gone, newer])).toEqual({ working: [newer, older], awaiting: [], attention: [], handed: [] })
   })
+
+  it('puts what needs the user first', () => {
+    expect(AUTOMATION_GROUPS[0]).toBe('attention')
+  })
 })
 
 describe('after the handover', () => {
@@ -54,6 +58,10 @@ describe('after the handover', () => {
     expect(fixStateText(fix({ state: 'ready' }))).toBe('已交付，等待验收')
     expect(fixStateText(fix({ state: 'ready', settled: { cause: 'merged', at: 1 } }))).toBe('已自动验收')
     expect(fixStateText(fix({ state: 'ready', settled: { cause: 'reassigned', at: 1 } }))).toBe('已交付，等待验收')
+    expect(fixStateText(fix({ state: 'waiting-user', question: { state: 'asked', askedAt: 1, deadline: 2, mentions: [], url: null } }))).toBe('等回复')
+    expect(fixTone(fix({ state: 'ready', settled: { cause: 'merged', at: 1 } }))).toBe('accepted')
+    expect(fixTone(fix({ state: 'ready', settled: { cause: 'cycle-limit', at: 1, attention: true } }))).toBe('attention')
+    expect(fixTone(fix({ state: 'handed-over' }))).toBe('idle')
     expect(settledText({ cause: 'done', status: '已关闭', assignee: 'QA', at: 1 }, null)).toBe('事项已在平台上变为「已关闭」（处理人 QA），任务已自动验收')
     expect(settledText({ cause: 'reassigned', assignee: 'QA', at: 1 }, null)).toBe('事项已改派给 QA，不再跟进，任务留在待验收')
     expect(settledText({ cause: 'later', at: 1 }, 'core says why')).toBe('core says why')
