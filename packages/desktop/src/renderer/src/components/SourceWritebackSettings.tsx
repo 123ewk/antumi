@@ -211,10 +211,11 @@ function Responders({ people, onChange }: { people: readonly WritebackPerson[]; 
       </li>)}
     </ul>}
     {people.length < 50 && <div className="source-writeback-responder-add">
-      <input className="input" value={person.id} maxLength={500} placeholder={t('SourceWriteback.responderId')} aria-label={t('SourceWriteback.responderId')} autoComplete="off" spellCheck={false}
-        onChange={(event) => { const value = event.target.value; setPerson((known) => ({ ...known, id: value })) }} />
       <input className="input" value={person.name} maxLength={200} placeholder={t('SourceWriteback.responderName')} aria-label={t('SourceWriteback.responderName')} autoComplete="off" spellCheck={false}
         onChange={(event) => { const value = event.target.value; setPerson((known) => ({ ...known, name: value })) }}
+        onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
+      <input className="input" value={person.id} maxLength={500} placeholder={t('SourceWriteback.responderId')} aria-label={t('SourceWriteback.responderId')} autoComplete="off" spellCheck={false}
+        onChange={(event) => { const value = event.target.value; setPerson((known) => ({ ...known, id: value })) }}
         onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add() } }} />
       <button type="button" className="button" disabled={!person.id.trim()} onClick={add}>{t('SourceWriteback.addResponder')}</button>
     </div>}
