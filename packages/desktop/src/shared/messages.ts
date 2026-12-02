@@ -350,7 +350,7 @@ export const MESSAGES = {
   "SourceWriteback.doneHint": {"zh": "多数团队里关闭事项不是开发做的（缺陷由测试关闭）。不确定就留着不改。", "en": "In most teams closing is not the developer’s step (a tester closes a bug). Leave it alone when unsure."},
   "SourceWriteback.staleStatus": {"zh": "插件已不再提供这个选项，它可能替别人完成了操作（如关闭事项）。保存前请重新选择。", "en": "The plugin no longer offers this option; it may do someone else’s step, such as closing the issue. Pick again before saving."},
   "SourceWriteback.ownershipHint": {"zh": "只改归你的事项：处理人不是你时不改状态也不发评论，交给别人（如测试）之后就不再动它。", "en": "Only your own issues are written to: one assigned to someone else is neither moved nor commented on, so it is left alone once handed over, to QA for example."},
-  "SourceWriteback.dryRun": {"zh": "演练模式：只记录会写什么，不真的写到平台", "en": "Dry run: record what would be written without writing it"},
+  "SourceWriteback.dryRun": {"zh": "演练模式：照常分析，只记录会写到平台的内容，不真的写；期间不自动执行，也不跟进已交接的事项", "en": "Dry run: analyse as usual and record what would be written without writing it; work does not start automatically and handed-over issues are not followed"},
   "SourceWriteback.sharedCounts": {"zh": "事项同时分配给别人时，也算归我（否则只发评论、不改状态）", "en": "Count an issue assigned to me and others as mine (otherwise it is only commented on)"},
   "SourceWriteback.askOnIssue": {"zh": "缺信息时在事项上提问", "en": "Ask on the issue when information is missing"},
   "SourceWriteback.askOnIssueHint": {"zh": "事项自动化的 Agent 缺信息时，Antumi 在事项上提问并 @报告人；报告人、被 @ 的人或下面列出的人回复后，原会话接着做。每轮最多问 3 次，72 小时没有回复就转给你。", "en": "When an automated Agent is missing information, Antumi asks on the issue and mentions its reporter. Once the reporter, someone mentioned, or someone listed below replies, the conversation carries on. At most 3 questions a round; after 72 hours without a reply it comes to you."},
