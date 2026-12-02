@@ -685,6 +685,26 @@ describe('source writeback', () => {
       expect(await writeback.repostQuestion(other)).toMatchObject({ state: 'sent' })
       expect(comments).toHaveLength(1)
     })
+
+    it('posts a question again only as asking would now: not on someone else\'s issue, not in a dry run', async () => {
+      commentFailure = new Error('socket hang up')
+      const ids = ['7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c20', '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c21', '7a1d3a0e-5d0c-4c1f-8f3a-2f2b8f0b6c22'] as const
+      for (const id of ids) await ask('Which browser?', id)
+      commentFailure = null
+      transitions = { ...transitions, assignees: [{ id: 'qa', name: 'QA' }] }
+      expect(await writeback.repostQuestion(ids[0])).toMatchObject({ state: 'skipped', reason: '事项现在归 QA，不归你，没有在事项上提问', guard: 'other' })
+      transitions = { ...transitions, assignees: [me] }
+      options = { ...NO_WRITEBACK_OPTIONS, dryRun: true }
+      expect(await writeback.repostQuestion(ids[1])).toMatchObject({ state: 'skipped', planned: true, reason: '演练模式，没有在事项上提问' })
+      expect(comments).toEqual([])
+      // The issue unread for now: nothing tried, and still to be found out.
+      options = NO_WRITEBACK_OPTIONS
+      const unread = new SourceWriteback(store, { ...sources, writer: () => ({ ...writer, transitions: async () => { throw new Error('offline') } }) }, {
+        owner: (ref) => ({ target: ref, source, conversationId: 'chat-1' }), lastReply: () => reply, changed: () => {}
+      }, () => now++)
+      await expect(unread.repostQuestion(ids[2])).rejects.toThrow('offline')
+      expect(store.write(ids[2])).toMatchObject({ state: 'uncertain' })
+    })
   })
 })
 

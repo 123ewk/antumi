@@ -67,8 +67,25 @@ export function replies<C extends Reply>(comments: readonly C[], question: Asked
   return { wake, unattributed }
 }
 
-// A comment's words with nothing the tracker may add or change: spacing, Markdown marks, mentions.
-const plain = (text: string) => text.replace(/@\S+/g, '').replace(/[\s*_`>#~\-[\]()!|]/g, '').toLowerCase()
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
+const entity = (whole: string, name: string) => {
+  const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : name.startsWith('#') ? parseInt(name.slice(1), 10) : NaN
+  return Number.isNaN(code) ? ENTITIES[name.toLowerCase()] ?? whole : code > 0x10ffff ? whole : String.fromCodePoint(code)
+}
+// A comment's words with nothing the tracker may add or change when it gives the comment back:
+// HTML entities and tags, links made of bare addresses (or their text kept), backslash escapes,
+// spacing, Markdown marks, zero-width spaces and mentions.
+export const plain = (text: string) => text
+  .replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, entity)
+  .replace(/[\u200b-\u200d\u2060\ufeff]/g, '')
+  .replace(/<(https?:\/\/[^>\s]+)>/g, '$1')
+  .replace(/<\/?[a-z][^>]*>/gi, '')
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+  .replace(/https?:\/\/[^\s)\]>]+/g, '')
+  .replace(/\\(.)/g, '$1')
+  .replace(/@\S+/g, '')
+  .replace(/[\s*_`>#~\-[\]()!|\\]/g, '')
+  .toLowerCase()
 
 // Whether a comment synced from the issue is the question whose post had no answer: by the
 // account core writes as (where the plugin says who wrote it), with the question's words, written

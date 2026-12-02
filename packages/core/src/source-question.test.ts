@@ -69,4 +69,17 @@ describe('postedQuestion', () => {
   ])('%s', (_name, comment, expected) => {
     expect(postedQuestion(comment, asked)).toBe(expected)
   })
+
+  const rich = { text: '致 PM：Does `user_name` fail on https://app.test/a_b?q=1 & <b> too? cc @\u200balice', viewerId: 'me', sentAt: 100_000 }
+  it.each<[string, string, boolean]>([
+    ['as sent', rich.text, true],
+    ['with escaped Markdown', '致 PM：Does `user\\_name` fail on https://app.test/a\\_b?q=1 \\& \\<b\\> too? cc @alice', true],
+    ['with a bare address made a link', '致 PM：Does `user_name` fail on [https://app.test/a_b?q=1](https://app.test/a_b?q=1) & <b> too? cc @\u200balice', true],
+    ['with an address in angle brackets', '致 PM：Does `user_name` fail on <https://app.test/a_b?q=1> & <b> too? cc @alice', true],
+    ['as HTML with entities', '<p>致 PM：Does <code>user_name</code> fail on <a href="https://app.test/a_b?q=1">https://app.test/a_b?q=1</a> &amp; &lt;b&gt; too? cc <a href="/alice">@alice</a></p>', true],
+    ['with numeric entities and no zero-width space', '致 PM：Does `user&#95;name` fail on https://app.test/a_b?q=1 &#x26; <b> too? cc @alice', true],
+    ['not with words changed', '致 PM：Does `user_name` work on https://app.test/a_b?q=1 & <b> too?', false]
+  ])('finds a question the tracker gave back %s', (_name, markdown, expected) => {
+    expect(postedQuestion({ authorId: 'me', createdAt: 100_500, markdown }, rich)).toBe(expected)
+  })
 })

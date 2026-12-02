@@ -37,8 +37,10 @@ export const SourceQuestion = z.object({
   mentions: z.array(SourceUser).max(20).default([]),
   // The account core wrote as, to know the question among the issue's comments.
   viewerId: z.string().optional(),
-  // A post with no answer that was not found among the issue's comments goes once more, no more.
+  // A post with no answer that was not found among the issue's comments goes once more, no more:
+  // after misses syncs begun well after it (two) did not show it.
   resent: z.boolean().optional(),
+  misses: z.number().int().nonnegative().optional(),
   // The reply that takes the agent on, held until it is delivered.
   wake: z.object({ commentId: z.string(), sequence: z.number(), authorId: z.string(), author: z.string(), createdAt: z.number() }).optional(),
   unattributed: z.boolean().optional(),

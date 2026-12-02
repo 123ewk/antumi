@@ -149,26 +149,35 @@ export class SourceWriteback {
     return this.queued(owner.source, async () => {
       const existing = this.store.write(request.writeId)
       if (existing) return existing
-      const question = (fields: Parameters<SourceWriteback['record']>[5], detail = '') => this.record(owner, 'comment', 'manual', detail, 'report', { purpose: SOURCE_WRITE_QUESTION, ...fields }, request.writeId)
-      if (!writer.comments) return this.save(question({ state: 'skipped', reason: '这个来源不支持发评论，没有在事项上提问' }))
-      let facts: SourceTransitions
-      try {
-        facts = await writer.transitions()
-      } catch (error) {
-        if (refused(error)) return this.save(question({ state: 'failed', reason: reasonOf(error) }))
-        throw error
-      }
-      const { lane, options } = this.sources.writebackFor(owner.source.provider, owner.source.instance, facts)
-      const mark: Mark = { guard: sourceOwnership(facts), lane }
-      const verdict = askable({ ownership: mark.guard, reporter: facts.reporter, viewer: facts.viewer, assignees: facts.assignees, responders: options.responders ?? [] })
-      if (!verdict.ask) return this.save(question({ state: 'skipped', reason: verdict.reason, ...mark }))
+      const question = (fields: QuestionFields, detail = '') => this.record(owner, 'comment', 'manual', detail, 'report', { purpose: SOURCE_WRITE_QUESTION, ...fields }, request.writeId)
+      const vetted = await this.vet(owner, writer)
+      if ('fields' in vetted) return this.save(question(vetted.fields))
+      const { facts, mark, mentions } = vetted
       const body = withoutMentions((this.hooks.sanitize?.(owner, request.text) ?? request.text).trim())
       // A plugin that writes mentions itself gets them apart; otherwise the text names whom it is for.
-      const markdown = writer.mentions ? body : addressed(verdict.mentions, body)
-      if (options.dryRun) return this.save(question({ state: 'skipped', reason: '演练模式，没有在事项上提问', planned: true, ...mark }, markdown))
-      request.posting({ mentions: verdict.mentions, reporter: facts.reporter ?? null, viewer: facts.viewer ?? null })
-      return this.send(writer, this.save(question({ state: 'pending', ...mark, ...(writer.mentions && verdict.mentions.length ? { mentions: verdict.mentions } : {}) }, markdown)))
+      const markdown = writer.mentions ? body : addressed(mentions, body)
+      if (vetted.dryRun) return this.save(question({ state: 'skipped', reason: QUESTION_DRY_RUN, planned: true, ...mark }, markdown))
+      request.posting({ mentions, reporter: facts.reporter ?? null, viewer: facts.viewer ?? null })
+      return this.send(writer, this.save(question({ state: 'pending', ...mark, ...(writer.mentions && mentions.length ? { mentions } : {}) }, markdown)))
     })
+  }
+
+  // Whether a question may go on the issue as it is now: read afresh, held to whose it is and to
+  // whom it could be for. Rejects where the issue could not be read for a reason another try may mend.
+  private async vet(owner: WritebackOwner, writer: Writer): Promise<{ fields: QuestionFields } | { facts: SourceTransitions; mark: Mark; mentions: SourceUser[]; dryRun: boolean }> {
+    if (!writer.comments) return { fields: { state: 'skipped', reason: '这个来源不支持发评论，没有在事项上提问' } }
+    let facts: SourceTransitions
+    try {
+      facts = await writer.transitions()
+    } catch (error) {
+      if (refused(error)) return { fields: { state: 'failed', reason: reasonOf(error) } }
+      throw error
+    }
+    const { lane, options } = this.sources.writebackFor(owner.source.provider, owner.source.instance, facts)
+    const mark: Mark = { guard: sourceOwnership(facts), lane }
+    const verdict = askable({ ownership: mark.guard, reporter: facts.reporter, viewer: facts.viewer, assignees: facts.assignees, responders: options.responders ?? [] })
+    if (!verdict.ask) return { fields: { state: 'skipped', reason: verdict.reason, ...mark } }
+    return { facts, mark, mentions: verdict.mentions, dryRun: options.dryRun }
   }
 
   // A question's comment whose post had no answer, found among the issue's comments: it went.
@@ -180,6 +189,8 @@ export class SourceWriteback {
 
   // A question's comment the issue's comments show never went: posted again, under the same write
   // id, which a tracker that dedupes by it (Linear) also takes as the same comment.
+  // Held to the issue as it is now, as asking was: one gone to someone else, or a source now in dry
+  // run, does not get it again.
   async repostQuestion(writeId: string): Promise<SourceWrite | null> {
     const write = this.store.write(writeId)
     if (write?.state !== 'uncertain') return write ?? null
@@ -187,7 +198,10 @@ export class SourceWriteback {
     return this.queued(owner.source, async () => {
       const current = this.store.write(writeId)
       if (current?.state !== 'uncertain') return current ?? null
-      return this.send(writer, this.save({ ...current, state: 'pending', reason: null, updatedAt: this.now() }))
+      const vetted = await this.vet(owner, writer)
+      if ('fields' in vetted) return this.save({ ...current, ...vetted.fields, updatedAt: this.now() })
+      if (vetted.dryRun) return this.save({ ...current, state: 'skipped', reason: QUESTION_DRY_RUN, planned: true, ...vetted.mark, updatedAt: this.now() })
+      return this.send(writer, this.save({ ...current, state: 'pending', reason: null, ...vetted.mark, updatedAt: this.now() }))
     })
   }
 
@@ -516,6 +530,8 @@ export class SourceWriteback {
 }
 
 const DRY_RUN = '演练模式，没有写入'
+const QUESTION_DRY_RUN = '演练模式，没有在事项上提问'
+type QuestionFields = Pick<SourceWrite, 'state'> & Partial<Pick<SourceWrite, 'reason' | 'guard' | 'lane' | 'planned' | 'mentions'>>
 
 const refused = (error: unknown) => error instanceof Rejection && DEFINITE.has(error.reason)
 const unreachable = (names: string, transitions: SourceTransitions) => `没有可流转到的状态「${names}」，当前是「${transitions.status}」`

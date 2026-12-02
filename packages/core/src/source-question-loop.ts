@@ -55,6 +55,9 @@ const CYCLE = 1
 // long after each failed one the next is made.
 const ASK_TRIES = 3
 const RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000]
+// A post with no answer goes again only once syncs begun this long after it did not show it, twice.
+const REPOST_AFTER_MS = 2 * 60_000
+const REPOST_MISSES = 2
 // A reply found just before the deadline still has its tries at being delivered.
 const DELIVERY_WINDOW_MS = 30 * 60_000
 // What the agent is told the comments it gets are: replies on the issue, still not instructions.
@@ -131,8 +134,9 @@ export class SourceQuestionLoop {
   }
 
   // Never posted blind: by the account core writes as, with the question's words, from when it was
-  // tried. Found, it went. Not there in a sync begun after the post's answer was lost, it did not,
-  // and goes once more under the same write id; never a third time.
+  // tried. Found, it went. Not there in two whole syncs begun well after the post's answer was lost
+  // (a tracker may store a comment late), it did not, and goes once more under the same write id,
+  // held to the issue as asking was; never a third time.
   private verify(question: SourceQuestion, startedAt: number): void {
     const write = this.deps.write(question.writeId)
     if (write?.state !== 'uncertain') return
@@ -142,13 +146,20 @@ export class SourceQuestionLoop {
       this.save({ ...question, commentId: comment.id, url: comment.url, postedAt: comment.createdAt })
       return
     }
-    if (question.resent || startedAt <= write.updatedAt || this.asking.has(question.id)) return
+    if (question.resent || startedAt < write.updatedAt + REPOST_AFTER_MS || this.asking.has(question.id)) return
+    const misses = (question.misses ?? 0) + 1
+    if (misses < REPOST_MISSES) { this.save({ ...question, misses }); return }
     // Kept before it goes, so a restart halfway does not post a third.
-    const resent = this.save({ ...question, resent: true })
+    const resent = this.save({ ...question, misses, resent: true })
     this.asking.add(question.id)
-    void this.deps.repost(write.id).then((posted) => {
+    void Promise.resolve().then(() => this.deps.repost(write.id)).then((posted) => {
       const current = this.store.get(resent.id)
       if (posted && current) this.settle(current, posted)
+    }, (error: unknown) => {
+      // Not tried: the issue could not be read, or the source is away. A later sync looks again.
+      console.error('[antumi-core] posting a question again failed:', error instanceof Error ? error.message : error)
+      const current = this.store.get(resent.id)
+      if (current?.state === QUESTION_STATE.asked && this.deps.write(write.id)?.state === 'uncertain') this.save({ ...current, resent: undefined, misses: undefined })
     }).catch((error: unknown) => console.error('[antumi-core] posting a question again failed:', error))
       .finally(() => { this.asking.delete(question.id); this.deps.changed() })
   }

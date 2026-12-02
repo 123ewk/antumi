@@ -440,12 +440,22 @@ describe('questions on the issue', () => {
       expect(loop.state(subject())).toMatchObject({ kind: 'waiting', question: { commentId: null } })
     })
 
-    it('posts once more under the same id where a later sync shows it never went, and no more', async () => {
+    it('posts once more under the same id where two whole syncs begun well after show it never went, and no more', async () => {
       const writeId = await uncertain()
-      // A sync begun before the post's answer was lost proves nothing.
+      // Syncs begun before, or soon after, the post's answer was lost prove nothing: a tracker may
+      // store a comment late.
       loop.synced([{ kind: 'conversation', id: runId }], clock)
+      clock += 2 * 60_000 - 1
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      await settled()
       expect(reposts).toEqual([])
-      clock += 1000
+      clock += 1
+      loop.synced([{ kind: 'conversation', id: runId }], clock)
+      await settled()
+      expect(reposts).toEqual([])
+      expect(store.get(store.forRun(runId)[0]!.id)?.misses).toBe(1)
+      // The second whole sync that does not show it.
+      clock += 2 * 60_000
       loop.synced([{ kind: 'conversation', id: runId }], clock)
       await settled()
       expect(reposts).toEqual([writeId])
@@ -456,13 +466,9 @@ describe('questions on the issue', () => {
     it('posts no third time when the second also has no answer, a restart included', async () => {
       const writeId = await uncertain()
       repostState = 'uncertain'
-      clock += 1000
-      loop.synced([{ kind: 'conversation', id: runId }], clock)
-      await settled()
+      for (let i = 0; i < 2; i++) { clock += 2 * 60_000; loop.synced([{ kind: 'conversation', id: runId }], clock); await settled() }
       loop = make()
-      clock += 1000
-      loop.synced([{ kind: 'conversation', id: runId }], clock)
-      await settled()
+      for (let i = 0; i < 2; i++) { clock += 2 * 60_000; loop.synced([{ kind: 'conversation', id: runId }], clock); await settled() }
       expect(reposts).toEqual([writeId])
       expect(loop.state(subject())).toMatchObject({ kind: 'waiting' })
     })
@@ -470,11 +476,22 @@ describe('questions on the issue', () => {
     it('hands the run to the user where the second post is refused', async () => {
       await uncertain()
       repostState = 'failed'
-      clock += 1000
-      loop.synced([{ kind: 'conversation', id: runId }], clock)
-      await settled()
+      for (let i = 0; i < 2; i++) { clock += 2 * 60_000; loop.synced([{ kind: 'conversation', id: runId }], clock); await settled() }
       expect(loop.state(subject())).toEqual({ kind: 'unasked', reason: '没有写权限' })
       expect(store.posted(runId, 1)).toBe(0)
+    })
+
+    it('does not count a second post it could not try, and tries on a later sync', async () => {
+      const writeId = await uncertain()
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+      loop = new SourceQuestionLoop(store, { ...deps(), repost: () => { throw new Error('offline') } }, () => clock)
+      for (let i = 0; i < 2; i++) { clock += 2 * 60_000; loop.synced([{ kind: 'conversation', id: runId }], clock); await settled() }
+      expect(store.forRun(runId)[0]?.resent).toBeUndefined()
+      expect(store.forRun(runId)[0]?.misses).toBeUndefined()
+      loop = make()
+      for (let i = 0; i < 2; i++) { clock += 2 * 60_000; loop.synced([{ kind: 'conversation', id: runId }], clock); await settled() }
+      expect(reposts).toEqual([writeId])
+      error.mockRestore()
     })
   })
 })
