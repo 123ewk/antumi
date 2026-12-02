@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { SourceComment, SourceUpdateTarget, SourceUpdates, TaskSource } from '@antumi/protocol'
 import { perform, showSourceUpdates, useCore } from '../core-store'
+import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { dayAndTime } from '../labels'
 import { MarkdownEditor } from './MarkdownEditor'
@@ -17,6 +18,13 @@ export function SourceCommentBadge({ target }: { target: SourceUpdateTarget }) {
   return summary && summary.unread > 0 ? <span className="source-comment-badge" title={t('SourceUpdates.newComments', { count: summary.unread })}>{t('SourceUpdates.newComments', { count: summary.unread })}</span> : null
 }
 
+// Asked first: it holds for every issue of the source, until the user removes them in its settings.
+export async function allowReplies(source: Pick<TaskSource, 'provider' | 'instance'>, person: { id: string; name: string }): Promise<void> {
+  const name = person.name || person.id
+  if (!await askConfirm({ message: t('SourceUpdates.allowRepliesConfirm', { name }), confirm: t('SourceUpdates.allowRepliesButton') })) return
+  await perform((rpc) => rpc.call('sources.allowReplies', { provider: source.provider, instance: source.instance, person }))
+}
+
 // Lets the author of a comment wake a run waiting on a question on the issue, as its reporter's
 // reply does. Only where the source asks on issues and the plugin says who wrote the comment.
 export function AllowReplies({ source, comment }: { source: Pick<TaskSource, 'provider' | 'instance'>; comment: Pick<SourceComment, 'author' | 'authorId' | 'bot'> }) {
@@ -28,7 +36,7 @@ export function AllowReplies({ source, comment }: { source: Pick<TaskSource, 'pr
   if (options.responders?.some((person) => person.id === authorId)) return <span className="muted">{t('SourceUpdates.repliesAllowed')}</span>
   const allow = async () => {
     setBusy(true)
-    try { await perform((rpc) => rpc.call('sources.allowReplies', { provider: source.provider, instance: source.instance, person: { id: authorId, name: comment.author } })) }
+    try { await allowReplies(source, { id: authorId, name: comment.author }) }
     finally { setBusy(false) }
   }
   return <button type="button" className="link-button" disabled={busy} onClick={() => void allow()}>{t('SourceUpdates.allowReplies')}</button>

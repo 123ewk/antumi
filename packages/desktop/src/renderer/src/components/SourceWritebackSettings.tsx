@@ -3,12 +3,13 @@ import { applicableWriteback, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, translatedT
 import { perform, useCore } from '../core-store'
 import { getLocale, t } from '../i18n'
 import { ChatPicker } from './ChatPicker'
+import { rebaseWritebackDraft, type WritebackDraft } from '../source-writeback-draft'
 import { ChevronRightIcon, CloseIcon, ListIcon } from './icons'
 
 const CUSTOM = '\u0000custom'
 
 type Rules = Pick<SourceWritebackConfig, WritebackStage>
-type Saved = { rules: SourceWritebackConfig; lanes: WritebackLane[]; options: WritebackOptions }
+type Saved = WritebackDraft
 // A type a lane can be made for: one the plugin lists, or one seen in the inbox.
 export type LaneType = Pick<WritebackType, 'id' | 'label'> & Partial<Pick<WritebackType, 'mode' | 'rules' | 'translations'>>
 
@@ -85,9 +86,17 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
   const saved: Saved = { rules: { ...EMPTY_WRITEBACK, guidance: config?.guidance ?? '' }, lanes: [...(lanes ?? [])], options: options ?? NO_WRITEBACK_OPTIONS }
   const savedKey = JSON.stringify(saved)
   const [draft, setDraft] = useState(saved)
+  const [base, setBase] = useState(saved)
   const [busy, setBusy] = useState(false)
   const [generation, setGeneration] = useState(0)
-  useEffect(() => { setDraft(saved); setGeneration((known) => known + 1) }, [savedKey])
+  // Saved anew under an open draft (someone allowed from a comment, another window): kept, edits
+  // too; the types open afresh only where there were none.
+  useEffect(() => {
+    const clean = JSON.stringify(draft) === JSON.stringify(base)
+    setDraft(rebaseWritebackDraft(base, draft, saved))
+    setBase(saved)
+    if (clean) setGeneration((known) => known + 1)
+  }, [savedKey])
   const dirty = JSON.stringify(draft) !== savedKey
   const save = async () => {
     setBusy(true)

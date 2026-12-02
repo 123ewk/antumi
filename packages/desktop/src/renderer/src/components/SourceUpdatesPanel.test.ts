@@ -4,7 +4,8 @@ import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, Task, type Conversation, type RpcConnection, type SourceUpdateSummary } from '@antumi/protocol'
 import { showSourceUpdates, useCore } from '../core-store'
-import { AllowReplies, SourceCommentBadge, SourceUpdatesButton, SourceUpdatesPanel } from './SourceUpdatesPanel'
+import { useConfirmDialog } from '../confirm-dialog'
+import { AllowReplies, allowReplies, SourceCommentBadge, SourceUpdatesButton, SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { ConversationInspector } from './ConversationInspector'
 import { TaskInspector } from './TaskInspector'
 import { useConversationPanel } from './ConversationView'
@@ -141,5 +142,21 @@ describe('letting a comment\'s author wake the agent', () => {
     connect(['source-comments-v1'])
     sources(true)
     expect(allow()).toBe('')
+  })
+
+  it('asks first, saying it holds for every issue of the source, and allows only once confirmed', async () => {
+    const frames: string[] = []
+    const rpc: RpcConnection = { ...createRpcClient((frame) => { frames.push(frame) }), features: ['source-tracker-questions'], close: () => {}, closed: new Promise(() => {}) }
+    useCore.setState({ rpc })
+    const declined = allowReplies(source, { id: 'u-42', name: 'Lead' })
+    expect(useConfirmDialog.getState().asking).toMatchObject({ confirm: '允许' })
+    expect(useConfirmDialog.getState().asking?.message).toContain('对这个来源的所有事项长期有效')
+    useConfirmDialog.getState().asking?.answer(false)
+    await declined
+    expect(frames).toEqual([])
+    void allowReplies(source, { id: 'u-42', name: 'Lead' })
+    useConfirmDialog.getState().asking?.answer(true)
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+    expect(frames.map((frame) => JSON.parse(frame))).toMatchObject([{ method: 'sources.allowReplies', params: { provider: 'github', instance: 'default', person: { id: 'u-42', name: 'Lead' } } }])
   })
 })

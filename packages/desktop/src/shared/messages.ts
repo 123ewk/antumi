@@ -282,6 +282,8 @@ export const MESSAGES = {
   "SourceUpdates.refresh": {"zh": "立即同步", "en": "Sync now"},
   "SourceUpdates.allowReplies": {"zh": "允许此人的回复唤醒 Agent", "en": "Let this person’s replies wake the Agent"},
   "SourceUpdates.repliesAllowed": {"zh": "此人的回复能唤醒 Agent", "en": "This person’s replies wake the Agent"},
+  "SourceUpdates.allowRepliesConfirm": {"zh": "允许 {name} 的回复唤醒 Agent？对这个来源的所有事项长期有效：之后 Agent 在任何事项上提问，{name} 的回复都会让它接着做。可以在来源设置的「回复也能唤醒 Agent 的人」里移除。", "en": "Let {name}’s replies wake the Agent? This holds for every issue from this source until you remove them: whenever the Agent asks on any issue, a reply from {name} carries it on. You can remove them under “Others whose replies wake the Agent” in the source’s settings."},
+  "SourceUpdates.allowRepliesButton": {"zh": "允许", "en": "Allow"},
   "SourceWriteback.title": {"zh": "回写到 {source}", "en": "Write back to {source}"},
   "SourceWriteback.current": {"zh": "当前：{status}", "en": "Now: {status}"},
   "SourceWriteback.changeStatus": {"zh": "改状态", "en": "Change status"},
