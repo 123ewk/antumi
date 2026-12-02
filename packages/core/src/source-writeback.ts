@@ -253,6 +253,14 @@ export class SourceWriteback {
     return !this.store.pendingIntent(taskId)
   }
 
+  // The task's latest write of the issue's status, by a rule or by hand (a dry run's is none): still
+  // under way, or landed, with a key that differs for each landing and the status it left when sent.
+  lastStatusWrite(taskId: string): { pending: boolean; key: string; result: string | null } | null {
+    const write = this.store.writes({ kind: 'task', id: taskId }).find((each) => each.kind === 'status' && !each.planned)
+    if (!write) return null
+    return { pending: write.state === 'pending', key: `${write.id}:${write.updatedAt}`, result: write.state === 'sent' ? write.result : null }
+  }
+
   // A task's status changed and its intent is saved: deliver what is due, in the background. The
   // result, failure included, is only recorded; the task's move never waits on the tracker.
   taskMoved(): void {

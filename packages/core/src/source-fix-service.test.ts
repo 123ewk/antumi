@@ -67,6 +67,8 @@ let tracked: boolean
 // Tasks core accepted on its own, and whether the next try at it fails.
 let accepted: string[]
 let acceptFails: boolean
+// Antumi's latest write of the issue's status.
+let statusWrite: { pending: boolean; key: string; result: string | null } | null
 
 const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] => ({
   candidates: () => candidates,
@@ -100,6 +102,7 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   sent: (_task, ref) => sent.includes(ref),
   resume: async (task) => { if (resumeFails) throw new Error('the agent would not start'); resumed.push(task.id); session = 'session'; turn = 'idle' },
   writebackSettled: () => writesSettled,
+  statusWrite: () => statusWrite,
   writebackOptions: () => ({ dryRun, sharedCounts }),
   reopen: async (task, step) => {
     reopened.push(step)
@@ -133,7 +136,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; accepted = []; acceptFails = false; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
+  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; accepted = []; acceptFails = false; statusWrite = null; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -994,7 +997,7 @@ describe('after the handover', () => {
     await issue('Reopened', 'doing')
     expect(reopened).toEqual([])
     expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'cycle-limit', attention: true }, notice: { kind: 'settled' } })
-    expect(store.get(id)?.message).toContain('已返工 3 轮')
+    expect(store.get(id)?.message).toContain('已到第 3 个周期')
     await issue('Reopened', 'doing')
     expect(kinds().filter((kind) => kind === 'observation-ended')).toHaveLength(1)
   })
@@ -1067,7 +1070,7 @@ describe('after the handover', () => {
     taskId: tasks.list()[0]?.id ?? '', repoPath: '/repo', repo: { host: 'github', owner: 'demo', name: 'repo' }, number: 1, url: 'https://github.com/demo/repo/pull/1', headBranch: 'antumi/fix', base: 'main',
     status: { state, draft: false, title: 'Fix', headSha, base: 'main', mergeable: 'mergeable', checks, reviews, comments: [], mergedAt: null, updatedAt: 1 }, problem: null, fetchedAt: 1, refreshing: false
   })
-  const changesRequested = (reviewId = 'r1'): PullRequestReview => ({ id: reviewId, author: 'ann', state: 'changes_requested', body: 'Add a test', submittedAt: 1 })
+  const changesRequested = (reviewId = 'r1', association = 'MEMBER'): PullRequestReview => ({ id: reviewId, author: 'ann', state: 'changes_requested', body: 'Add a test', submittedAt: 1, association })
   const failing: PullRequestCheck = { id: 'ci', name: 'ci', state: 'failure', url: null, completedAt: 1 }
   // The agent answers what it was handed, and core delivers again.
   async function redelivered() {
@@ -1154,22 +1157,131 @@ describe('after the handover', () => {
     error.mockRestore()
   })
 
-  it('accepts a task once every pull request of it is merged', async () => {
-    await handedToQa()
+  it('accepts a task once every pull request of it is merged, where the issue says nothing', async () => {
+    tracked = false
+    await handed()
     pullLinks = [pullRequest([], [], 'merged')]
     await service.tick()
     expect(accepted).toHaveLength(1)
     expect(store.get(id)).toMatchObject({ settled: { cause: 'merged' }, message: '任务的 PR 已全部合并，任务已自动验收' })
   })
 
-  it('stops following a task handed to someone else, leaving it in review', async () => {
+  it('only notes a merge while the issue is not finished, and reworks it sent back after', async () => {
+    await handed(() => { facts = { ...facts!, status: 'In Test', statusCategory: 'doing', assignees: [qa] } })
+    pullLinks = [pullRequest([], [], 'merged')]
+    await service.tick()
+    expect(accepted).toEqual([])
+    expect(kinds().filter((kind) => kind === 'pull-request-merged')).toHaveLength(1)
+    expect(store.get(id)).toMatchObject({ state: 'ready', handbacks: { merged: ['/repo#1'] } })
+    expect(store.get(id)?.settled).toBeUndefined()
+    await service.tick()
+    expect(kinds().filter((kind) => kind === 'pull-request-merged')).toHaveLength(1)
+    await issue('Reopened', 'todo')
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework' })])
+  })
+
+  it('takes nothing from pull requests before the issue is read again', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handedToQa()
+    // Not yet due: the issue is read anyway, and sent back it is rework rather than a check to hand back.
+    facts = { ...facts!, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    pullLinks = [pullRequest([failing])]
+    await service.tick()
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework', from: 'Resolved', to: 'Reopened' })])
+    error.mockRestore()
+  })
+
+  it('does not accept on a merge it cannot check against the issue', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await handed(() => { facts = { ...facts!, status: 'In Test', statusCategory: 'doing', assignees: [qa] } })
+    unreadable = true
+    pullLinks = [pullRequest([], [], 'merged')]
+    await service.tick()
+    expect(accepted).toEqual([])
+    expect(kinds()).not.toContain('pull-request-merged')
+    error.mockRestore()
+  })
+
+  it('reworks rather than hands over again an issue sent back during a round of pull request feedback', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest([], [changesRequested()])]
+    await service.tick()
+    expect(reopened).toHaveLength(1)
+    // QA sends it back and to the user while the agent works on the review.
+    facts = { ...facts!, status: 'Reopened', statusCategory: 'doing', assignees: [me] }
+    turn = 'idle'
+    report = { text: 'Addressed the review.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    await service.tick()
+    expect(delivered).toBe(1)
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'pull' }), expect.objectContaining({ kind: 'rework', from: 'Resolved', to: 'Reopened' })])
+    expect(store.get(id)).toMatchObject({ state: 'working', cycle: 2 })
+  })
+
+  it('tells of changes asked for by someone the repo does not trust, and hands them back to nobody', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest([], [changesRequested('r9', 'NONE')])]
+    await service.tick()
+    expect(reopened).toEqual([])
+    expect(store.get(id)).toMatchObject({ state: 'ready', notice: { kind: 'review-noted' } })
+    expect(store.get(id)?.message).toContain('不是仓库的协作者')
+    await service.tick()
+    expect(kinds().filter((kind) => kind === 'pull-request-review-noted')).toHaveLength(1)
+  })
+
+  it('follows a task handed to someone else after the handover, and reworks it handed back', async () => {
     await handed()
     expect(store.get(id)?.handoff).toMatchObject({ ownership: 'sole' })
     await issue('Open', 'todo', [qa])
     expect(accepted).toEqual([])
-    expect(tasks.list()[0]?.status).toBe('review')
-    expect(store.get(id)).toMatchObject({ state: 'ready', settled: { cause: 'reassigned', assignee: 'QA' }, message: '事项已改派给 QA，不再跟进，任务留在待验收' })
-    expect(store.get(id)?.settled?.attention).toBeUndefined()
+    expect(store.get(id)?.settled).toBeUndefined()
+    expect(store.get(id)).toMatchObject({ state: 'ready', handoff: { status: 'Open', ownership: 'other', assigneeIds: ['qa'] } })
+    await issue('Open', 'todo')
+    expect(reopened).toEqual([expect.objectContaining({ kind: 'rework', from: 'Open', to: 'Open' })])
+  })
+
+  it('does not rework an issue given to the user from no one', async () => {
+    await handed(() => { facts = { ...facts!, status: 'In Test', statusCategory: 'doing', assignees: [] } })
+    await issue('In Test', 'doing')
+    expect(reopened).toEqual([])
+    expect(store.get(id)?.settled).toBeUndefined()
+  })
+
+  // A rule given up on and tried again, or a move by hand in Antumi: both are a write of its status.
+  it('reads the issue as handed over again once Antumi writes its status, and accepts it only once someone else finishes it', async () => {
+    // The handover's rule gave up: the issue stays the user's, in progress.
+    statusWrite = { pending: false, key: 'w1:1', result: null }
+    await handed(() => { facts = { ...facts!, status: 'In Progress', statusCategory: 'doing', assignees: [me] } })
+    expect(store.get(id)?.handoff).toMatchObject({ status: 'In Progress', write: 'w1:1' })
+    // Antumi writes it on, and the tracker hands it to QA as it does.
+    statusWrite = { pending: true, key: 'w2:2', result: null }
+    await issue('Resolved', 'done', [qa])
+    expect(accepted).toEqual([])
+    statusWrite = { pending: false, key: 'w2:3', result: 'Resolved' }
+    await service.tick()
+    expect(accepted).toEqual([])
+    expect(store.get(id)?.handoff).toMatchObject({ status: 'Resolved', ownership: 'other', write: 'w2:3' })
+    await issue('Closed', 'done', [qa])
+    expect(accepted).toHaveLength(1)
+  })
+
+  it('takes the issue finished by Antumi\'s own write as no one else\'s doing', async () => {
+    statusWrite = { pending: false, key: 'w1:1', result: null }
+    await handed(() => { facts = { ...facts!, status: 'In Progress', statusCategory: 'doing', assignees: [me] } })
+    // Read before the write's key is seen: still not someone else finishing it.
+    statusWrite = { pending: false, key: 'w1:1', result: 'Resolved' }
+    await issue('Resolved', 'done', [qa])
+    expect(accepted).toEqual([])
+    expect(store.get(id)?.handoff).toMatchObject({ status: 'Resolved' })
+  })
+
+  it('takes the user finishing the issue on the tracker as a handover, and accepts once someone else closes it', async () => {
+    await handed(() => { facts = { ...facts!, status: 'In Progress', statusCategory: 'doing', assignees: [me] } })
+    await issue('Resolved', 'done', [me])
+    expect(accepted).toEqual([])
+    expect(store.get(id)?.handoff).toMatchObject({ status: 'Resolved', ownership: 'sole' })
+    expect(kinds().filter((kind) => kind === 'handoff-facts')).toHaveLength(2)
+    await issue('Closed', 'done', [qa])
+    expect(accepted).toHaveLength(1)
   })
 
   it('takes no handover facts from an issue it cannot read, and reads again later', async () => {

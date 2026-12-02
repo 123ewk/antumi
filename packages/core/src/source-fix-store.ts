@@ -15,7 +15,8 @@ const Reopen = z.discriminatedUnion('kind', [
 ])
 export type Reopen = z.infer<typeof Reopen>
 // What of pull requests went back to the agent (PullHandbacks), kept so the same failure goes once.
-const Handbacks = z.object({ counts: z.record(z.string(), z.number().int().nonnegative()), checks: z.array(z.string()).max(500), reviews: z.array(z.string()).max(500) })
+const Handbacks = z.object({ counts: z.record(z.string(), z.number().int().nonnegative()), checks: z.array(z.string()).max(500), reviews: z.array(z.string()).max(500),
+  merged: z.array(z.string()).max(100).optional().catch(undefined), noted: z.array(z.string()).max(500).optional().catch(undefined) })
 
 const Record = SourceFixInfo.extend({ id: z.string().uuid(), attempts: z.number().int().nonnegative(), revision: z.string().nullable(), transferred: z.boolean().optional(), reportAt: z.number().optional(), awaitsAnswer: z.boolean().optional(), awaitsReply: z.boolean().optional(), proposal: SourceTaskProposal.optional(), startFacts: SourceRunFacts.optional().catch(undefined), startPending: z.boolean().optional(), interrupted: z.boolean().optional(), continueRef: z.string().optional(),
   // After the handover (docs/SOURCE-AUTO-INVESTIGATION.md, 交接之后): the round the task is in (1 when

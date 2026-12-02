@@ -18,7 +18,8 @@ export const SOURCE_RUN_EVENT = {
   questionUndelivered: 'question-undelivered',
   questionHeld: 'question-held',
   questionCancelled: 'question-cancelled',
-  // After the handover: the issue as it was handed over, then what became of it.
+  // After the handover: the issue as it was handed over (again, with a reason, when Antumi wrote its
+  // status, it was finished by no one else, or handed on), then what became of it.
   handoffFacts: 'handoff-facts',
   // Sent back to the user (from and to which status), and the round of rework that starts; sent
   // back to someone else, only told; moved within the same kind of status, only recorded.
@@ -28,6 +29,10 @@ export const SOURCE_RUN_EVENT = {
   statusMoved: 'status-moved',
   // A pull request's failed checks or requested changes handed back to the agent (which, how often).
   pullHandedBack: 'pull-request-handed-back',
+  // Pull requests merged while the issue is not finished, and changes asked for by someone the repo
+  // does not trust: both only told.
+  pullMerged: 'pull-request-merged',
+  pullReviewNoted: 'pull-request-review-noted',
   // Accepted by core: the issue finished by someone else, or every pull request merged.
   autoAccepted: 'auto-accepted',
   // No longer followed, and why.

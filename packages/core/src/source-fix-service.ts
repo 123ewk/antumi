@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { type Conversation, type PullRequestLink, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
+import { checkAcceptOnMerge, type Conversation, type PullRequestLink, type SourceFixInfo, type SourceReport, type SourceSnapshot, type SourceTaskProposal, type SourceTransitions, type Task, type TaskSource } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { InvestigationRun } from './source-investigation-store'
 import type { TaskCreationLink } from './task-store'
@@ -8,7 +8,7 @@ import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerd
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
-import { decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
+import { PULL_VERDICTS, decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -49,8 +49,12 @@ type Deps = {
   // After the handover: whether the writes its status change asked for are done with, so the issue
   // is read as they left it.
   writebackSettled?(task: Task): boolean
+  // Antumi's latest write of the issue's status for the task, by a rule or by hand: whether it is
+  // still under way, a key that changes each time one lands, and the status it left (when sent).
+  statusWrite?(task: Task): { pending: boolean; key: string; result: string | null } | null
   // The source's dry run and whether an issue shared with others counts as the user's.
   writebackOptions?(run: InvestigationRun): { dryRun: boolean; sharedCounts: boolean }
+  now?(): number
   // Sends the agent what core owes it after the handover, the task going on from review (or its
   // agent starting again) first: not the user taking over. True once it went or is on its way.
   reopen?(task: Task, step: Reopen): Promise<boolean>
@@ -315,6 +319,17 @@ export class SourceFixService {
       }
       const verdict = record.startFacts ? reconcile(record.startFacts, context.facts) : null
       if (verdict?.stop && context.facts) { await this.halt(record, verdict, context.facts); return }
+      // A round of pull request feedback keeps the handover as its baseline: sent back meanwhile, the
+      // issue is a rework (or the user's), never handed over again with what was said on it unread.
+      if (record.handoff && context.facts) {
+        const at = this.now()
+        const back = decide({ handoff: record.handoff, now: context.facts, last: record.observed, pulls: [], merged: false, cycle: record.cycle ?? 1, handbacks: NO_HANDBACKS,
+          sharedCounts: this.deps.writebackOptions?.(run).sharedCounts ?? false })
+        if (back.kind === 'rework') { this.rework(record, back, handoffFacts(context.facts, at), at); return }
+        if (back.kind === 'escalate' || back.kind === 'noted') {
+          this.update(record, { state: 'waiting-user', message: back.kind === 'escalate' ? back.message : `事项被打回到「${statusName(back.to)}」，未自动推送，请查看` }); return
+        }
+      }
       if ((await this.deps.revision(task)) !== record.revision || this.deps.conversation(task)?.chat?.turn !== 'idle') throw new Rejection('source-fix-changed', '交付前代码或会话发生变化，请人工确认')
       const delivery = await this.deps.deliver(task)
       this.live(id)
@@ -461,7 +476,7 @@ export class SourceFixService {
     finally { this.observing.delete(id) }
   }
   private async observe(id: string): Promise<void> {
-    const record = this.store.get(id)
+    let record = this.store.get(id)
     const run = this.deps.candidates().find((each) => each.id === id)
     const task = record?.taskId ? this.deps.task(record.taskId) : null
     if (record?.state !== 'ready' || !run || !task || task.status !== 'review') return
@@ -469,17 +484,20 @@ export class SourceFixService {
     if (this.deps.allowed(run) !== true || record.settled) return
     // A source that cannot write back says nothing of the issue: its pull requests are all to go by.
     const tracked = this.deps.trackable?.(run) ?? true
-    let now: SourceTransitions | null | undefined
-    if (!record.handoff && tracked) {
+    const write = this.deps.statusWrite?.(task) ?? null
+    if (tracked) {
       // Read as the handover's writes left it, which may have moved it on or handed it to QA.
-      if (!(this.deps.writebackSettled?.(task) ?? true)) return
-      const facts = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
-      const current = this.store.get(id)
-      if (this.closed || current?.state !== 'ready' || current.handoff) return
-      // Unread this round is nothing to go by, pull requests included.
-      if (facts === null) return
-      if (facts) {
-        const handoff = handoffFacts(facts, Date.now())
+      if (!(this.deps.writebackSettled?.(task) ?? true) || write?.pending) return
+      // Antumi wrote the status since (a rule tried again, a move by hand): that is a handover too.
+      if (record.handoff && write && record.handoff.write !== write.key) {
+        record = this.update(record, record.handoff.write === undefined ? { handoff: { ...record.handoff, write: write.key } } : { handoff: undefined, observed: undefined })
+        this.deps.checks?.forget(`handoff:${id}`)
+      }
+      if (!record.handoff) {
+        const facts = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
+        const current = this.store.get(id)
+        if (this.closed || current?.state !== 'ready' || current.handoff || !facts) return
+        const handoff = { ...handoffFacts(facts, this.now()), ...(write ? { write: write.key } : {}) }
         const cycle = current.cycle ?? 1
         this.update(current, { handoff, observed: handoff, cycle })
         this.event(id, SOURCE_RUN_EVENT.handoffFacts, { stage: 'execution', cycle, ...handoff }, handoff.at)
@@ -489,17 +507,31 @@ export class SourceFixService {
     const options = this.deps.writebackOptions?.(run) ?? { dryRun: false, sharedCounts: false }
     // A dry run writes nothing, and nothing is reworked or accepted for it either.
     if (options.dryRun) return
-    if (record.handoff && tracked) now = await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS)
-    const current = this.store.get(id)
-    if (this.closed || current?.state !== 'ready' || current.settled) return
-    const at = Date.now()
-    const observed = now ? handoffFacts(now, at) : undefined
-    const verdict = decide({ handoff: current.handoff, now, last: current.observed, pulls: this.deps.pulls?.(task) ?? [], cycle: current.cycle ?? 1, handbacks: current.handbacks ?? NO_HANDBACKS, sharedCounts: options.sharedCounts })
-    await this.act(current, task, verdict, observed, at)
+    let now: SourceTransitions | null | undefined = tracked ? await this.deps.checks?.due(`handoff:${id}`, run, OBSERVE_INTERVAL_MS) : undefined
+    const judge = () => {
+      const current = this.store.get(id)
+      if (this.closed || current?.state !== 'ready' || current.settled) return null
+      const pulls = this.deps.pulls?.(task) ?? []
+      const verdict = decide({ handoff: current.handoff, now, last: current.observed, pulls, merged: checkAcceptOnMerge(task, pulls) === null, cycle: current.cycle ?? 1,
+        handbacks: current.handbacks ?? NO_HANDBACKS, sharedCounts: options.sharedCounts, own: write?.result })
+      return { current, verdict }
+    }
+    let judged = judge()
+    // Pull requests are acted on against the issue as it is now: one sent back meanwhile is rework,
+    // not feedback to hand back nor work to accept. Unread, nothing is done this round.
+    if (judged && tracked && now === undefined && PULL_VERDICTS.has(judged.verdict.kind)) {
+      now = await this.deps.checks?.facts(run, `handoff:${id}`) ?? null
+      if (!now) return
+      judged = judge()
+    }
+    if (!judged) return
+    const at = this.now()
+    await this.act(judged.current, task, judged.verdict, now ? handoffFacts(now, at) : undefined, at)
   }
   // What the round decided, done: core's own moves, none of them the user taking over.
   private async act(record: FixRecord, task: Task, verdict: ReworkVerdict, observed: HandoffFacts | undefined, at: number): Promise<void> {
     const seen = observed ? { observed } : {}
+    const handbacks = record.handbacks ?? { counts: {}, checks: [], reviews: [] }
     switch (verdict.kind) {
       case 'none':
         if (observed && JSON.stringify(observed) !== JSON.stringify(record.observed)) this.update(record, seen)
@@ -509,9 +541,28 @@ export class SourceFixService {
         this.update(record, seen)
         return
       case 'noted': {
-        const message = `事项被打回到「${statusName(verdict.to)}」，但现在归 ${verdict.assignee}，没有返工`
+        const message = verdict.assignee ? `事项被打回到「${statusName(verdict.to)}」，但现在归 ${verdict.assignee}，没有返工` : `事项被打回到「${statusName(verdict.to)}」，但现在无人处理，没有返工`
         this.event(record.id, SOURCE_RUN_EVENT.returnedElsewhere, { stage: 'execution', from: verdict.from, to: verdict.to, assignee: verdict.assignee }, at)
         this.update(record, { ...seen, message, notice: { kind: 'returned-elsewhere', at, message } })
+        return
+      }
+      case 'rebase': {
+        if (!observed || !record.handoff) return
+        // Handed on: whose it is now is what a later return is judged by; the rest stays as handed over.
+        const handoff = verdict.cause === 'reassigned' ? { ...record.handoff, ownership: observed.ownership, assigneeIds: observed.assigneeIds }
+          : { ...observed, ...(record.handoff.write ? { write: record.handoff.write } : {}) }
+        this.update(record, { handoff, observed })
+        this.event(record.id, SOURCE_RUN_EVENT.handoffFacts, { stage: 'execution', cycle: record.cycle ?? 1, reason: verdict.cause, ...handoff }, at)
+        return
+      }
+      case 'merged':
+        this.event(record.id, SOURCE_RUN_EVENT.pullMerged, { stage: 'execution', pulls: verdict.keys }, at)
+        this.update(record, { ...seen, handbacks: { ...handbacks, merged: [...(handbacks.merged ?? []), ...verdict.keys].slice(-100) } })
+        return
+      case 'review-noted': {
+        const message = `PR #${verdict.number} 有 ${verdict.authors.join('、')} 要求修改，对方不是仓库的协作者，没有自动交回；需要的话请在 PR 面板上手动交回`
+        this.event(record.id, SOURCE_RUN_EVENT.pullReviewNoted, { stage: 'execution', repoPath: verdict.repoPath, number: verdict.number, ids: verdict.ids, authors: verdict.authors }, at)
+        this.update(record, { ...seen, message, notice: { kind: 'review-noted', at, message }, handbacks: { ...handbacks, noted: [...(handbacks.noted ?? []), ...verdict.ids].slice(-500) } })
         return
       }
       case 'rework': return this.rework(record, verdict, observed, at)
@@ -531,7 +582,6 @@ export class SourceFixService {
         this.event(record.id, SOURCE_RUN_EVENT.autoAccepted, { stage: 'execution', ...settled }, at)
         return this.settle(this.store.get(record.id) ?? record, settled, message, seen, 'accepted')
       }
-      case 'end': return this.settle(record, { cause: verdict.cause, at, assignee: verdict.assignee }, `事项已改派给 ${verdict.assignee}，不再跟进，任务留在待验收`, seen)
     }
   }
   // Sent back to the user's account: the task goes round again in its own chat, from the issue as
@@ -635,6 +685,7 @@ export class SourceFixService {
     this.update(record, { startFacts, startPending: startFacts ? undefined : true })
     if (startFacts) this.event(id, SOURCE_RUN_EVENT.startFacts, { stage: 'execution', ...startFacts }, startFacts.at)
   }
+  private now(): number { return this.deps.now?.() ?? Date.now() }
   // The history beside the record: failing to write it never holds up what it records.
   private event(id: string, kind: string, detail: Record<string, unknown>, at?: number): void {
     try { this.deps.events?.append(id, kind, detail, at) }
