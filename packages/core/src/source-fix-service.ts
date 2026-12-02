@@ -8,7 +8,7 @@ import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type RunVerd
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
-import { PULL_VERDICTS, decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
+import { HANDBACK_IDS, PULL_VERDICTS, decide, handoffFacts, pullKey, reworkRef, statusName, type HandoffFacts, type PullHandbacks, type ReworkVerdict } from './source-rework'
 
 export type Delivery = { urls: string[]; local: string[] }
 export type FixContext = { source: TaskSource; snapshot: SourceSnapshot; facts: SourceTransitions | null; dryRun?: boolean }
@@ -289,7 +289,8 @@ export class SourceFixService {
         await this.awaitReply(id)
         return
       }
-      if (fresh && questions && report.outcome === 'blocked') { this.update(record, { state: 'waiting-user', reportAt: report.updatedAt, message: blockedMessage(report.blocker ?? report.text) }); return }
+      // Stuck, or feedback handed back that is not the branch's to fix: the user hears why.
+      if (fresh && report.outcome === 'blocked') { this.update(record, { state: 'waiting-user', reportAt: report.updatedAt, message: blockedMessage(report.blocker ?? report.text) }); return }
       if (report?.outcome !== 'delivered' || (record.reportAt !== undefined && report.updatedAt <= record.reportAt)) { this.update(record, { state: 'waiting-user', message: 'Agent 没有交付可验证的改动，请查看任务总结' }); return }
       const revision = await this.deps.revision(task)
       record = this.live(id)
@@ -616,11 +617,14 @@ export class SourceFixService {
     const start = observed ?? record.handoff
     const startFacts = start ? { statusCategory: start.statusCategory, ownership: start.ownership, assigneeIds: start.assigneeIds, at } : undefined
     const what = verdict.handoff === 'checks' ? '失败的检查' : '要求修改的评审'
-    const message = `PR #${verdict.number} ${what}已交回 Agent（这个 PR 第 ${count} 次）`
+    // What the step can hold goes; the rest is counted for the agent, and handed back with these.
+    const ids = verdict.ids.slice(0, HANDBACK_IDS)
+    const more = verdict.ids.length - ids.length
+    const message = `PR #${verdict.number} ${what}已交回 Agent（这个 PR 第 ${count} 次${more ? `，另有 ${more} 项没有列出` : ''}）`
     this.update(record, { state: 'working', handbacks, ...(observed ? { observed } : {}), reportAt: at, attempts: 0, revision: null,
       startFacts, startPending: startFacts ? undefined : true, continueRef: undefined, message,
       notice: { kind: 'handed-back', at, message },
-      reopen: { kind: 'pull', ref: `source-pull-request:${record.id}:${total}`, repoPath: verdict.repoPath, number: verdict.number, handoff: verdict.handoff, ids: verdict.ids, tries: 0 } })
+      reopen: { kind: 'pull', ref: `source-pull-request:${record.id}:${total}`, repoPath: verdict.repoPath, number: verdict.number, handoff: verdict.handoff, ids, ...(more ? { more } : {}), tries: 0 } })
     this.event(record.id, SOURCE_RUN_EVENT.pullHandedBack, { stage: 'execution', repoPath: verdict.repoPath, number: verdict.number, kind: verdict.handoff, ids: verdict.ids, keys: verdict.keys, count }, at)
     void this.tick()
   }

@@ -11,7 +11,8 @@ import { HandoffFacts } from './source-rework'
 // restart neither loses nor repeats it: the rework's go-ahead, or a pull request's feedback.
 const Reopen = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('rework'), ref: z.string(), requestId: z.string().uuid(), from: z.string(), to: z.string(), tries: z.number().int().nonnegative() }),
-  z.object({ kind: z.literal('pull'), ref: z.string(), repoPath: z.string(), number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), tries: z.number().int().nonnegative() })
+  // more: how many failed checks or reviews there were past the ids named.
+  z.object({ kind: z.literal('pull'), ref: z.string(), repoPath: z.string(), number: z.number().int().positive(), handoff: z.enum(['checks', 'reviews']), ids: z.array(z.string()).max(100), more: z.number().int().nonnegative().optional(), tries: z.number().int().nonnegative() })
 ])
 export type Reopen = z.infer<typeof Reopen>
 // What of pull requests went back to the agent (PullHandbacks), kept so the same failure goes once.

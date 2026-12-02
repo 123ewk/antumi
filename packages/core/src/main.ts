@@ -1169,7 +1169,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
     if (step.kind === 'pull') {
       const prs = pullRequests.current
       if (!prs) throw new Error('PR 服务尚未连接')
-      await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref })
+      await prs.handoff(task.id, step.repoPath, step.handoff, step.ids, { automatic: true, ref: step.ref, ...(step.more ? { more: step.more } : {}) })
       return sourceRunDelivered(conversationId, step.ref)
     }
     if (!sourceUpdates) throw new Rejection('source-comments-unavailable')

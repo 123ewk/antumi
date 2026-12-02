@@ -1244,6 +1244,28 @@ describe('after the handover', () => {
     expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'PR #1 已经合并，返工的提交没能另开 PR：Validation Failed' })
   })
 
+  it('hands back as many failed checks as a step holds, counting the rest', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest(Array.from({ length: 120 }, (_, index) => ({ ...failing, id: `ci-${index}`, name: `ci-${index}` })))]
+    await service.tick()
+    expect(reopened).toHaveLength(1)
+    expect(reopened[0]).toMatchObject({ kind: 'pull', more: 20 })
+    expect(reopened[0]?.kind === 'pull' ? reopened[0].ids : []).toHaveLength(100)
+    expect(store.get(id)?.message).toContain('另有 20 项没有列出')
+    expect(store.get(id)?.reopen).toBeUndefined()
+  })
+
+  it('hands the user feedback the agent found beside its branch, with its reason', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest([failing])]
+    await service.tick()
+    turn = 'idle'
+    report = { text: 'Nothing to change here.', updatedAt: Date.now() + 1000, outcome: 'blocked', blocker: 'ci 失败在依赖下载，与这个分支无关' }
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'Agent 遇到阻碍：ci 失败在依赖下载，与这个分支无关' })
+    expect(delivered).toBe(1)
+  })
+
   it('tells of changes asked for by someone the repo does not trust, and hands them back to nobody', async () => {
     await handedToQa()
     pullLinks = [pullRequest([], [changesRequested('r9', 'NONE')])]

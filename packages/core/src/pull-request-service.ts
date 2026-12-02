@@ -8,7 +8,7 @@ import { GitHubClient, GitHubError, pullRequestProblem, type GitHubPull } from '
 import { githubRemote } from './github-remote'
 import { readProjectConfig } from './project-config'
 import { pullRequestContext, type PullRequestContext } from './pull-request-draft'
-import { actionsJob, checksPrompt, reviewsPrompt } from './pull-request-handoff'
+import { MAX_FEEDBACK, actionsJob, checksPrompt, chosenFeedback, reviewsPrompt } from './pull-request-handoff'
 import type { PullRequestStore } from './pull-request-store'
 import { Rejection } from './rejection'
 import type { TaskService } from './task-service'
@@ -142,8 +142,9 @@ export class PullRequestService {
 
   // Sends the failed checks or review comments named into the task's chat. A task handed in or
   // accepted goes on first, as any message to it does; a running one takes it only between turns.
-  // automatic: core handing them back on its own from an automatic task (SourceFixService), under ref.
-  async handoff(taskId: string, repoPath: string, kind: PullRequestHandoffKind, ids: readonly string[], { automatic = false, ref }: { automatic?: boolean; ref?: string } = {}): Promise<Task> {
+  // automatic: core handing them back on its own from an automatic task (SourceFixService), under
+  // ref; more: how many it left out of ids.
+  async handoff(taskId: string, repoPath: string, kind: PullRequestHandoffKind, ids: readonly string[], { automatic = false, ref, more = 0 }: { automatic?: boolean; ref?: string; more?: number } = {}): Promise<Task> {
     if (!this.chat) throw new Rejection('pull-requests-unavailable')
     const task = this.tasks.get(taskId)
     const link = this.store.get(task.id, repoPath)
@@ -157,10 +158,11 @@ export class PullRequestService {
         return { ...check, log: job ? await this.client.jobLogTail(link.repo, job).catch(() => null) : null }
       }))
       : []
+    const feedback = kind === 'reviews' ? chosenFeedback(link.status, wanted, automatic) : []
     const text = kind === 'checks'
-      ? checksPrompt(link, failed, automatic)
-      : reviewsPrompt(link, [...link.status.reviews, ...link.status.comments].filter((item) => wanted.has(item.id)), automatic)
-    const chosen = kind === 'checks' ? link.status.checks.filter((check) => wanted.has(check.id)).length : [...link.status.reviews, ...link.status.comments].filter((item) => wanted.has(item.id)).length
+      ? checksPrompt(link, failed, automatic, more)
+      : reviewsPrompt(link, feedback.slice(0, MAX_FEEDBACK), automatic, more + Math.max(0, feedback.length - MAX_FEEDBACK))
+    const chosen = kind === 'checks' ? failed.length : feedback.length
     if (chosen === 0) throw new Rejection('pull-request-nothing-chosen', '选中的检查或意见已经不在 PR 上了，请刷新。')
     if (task.status === 'pending' || task.status === 'abandoned' || !task.conversationId) throw new Rejection('not-done', '任务还没有执行过。')
     if (task.status === 'running' && !this.chat.turnOver(task.conversationId)) throw new Rejection('chat-busy', 'Agent 正在处理，请等这一轮结束。')
