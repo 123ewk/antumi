@@ -5,7 +5,7 @@ import type { Delivery } from './source-fix-service'
 type PullRequests = {
   check(taskId: string): Promise<PullRequestEligibility[]>
   create(fields: { taskId: string; repoPath: string; base: string; from: string; title: string; body: string; draft: boolean }, options: { verify: () => Promise<void> }): Promise<PullRequestLink>
-  push(taskId: string, repoPath: string, options: { verify: () => Promise<void> }): Promise<PullRequestLink>
+  push(taskId: string, repoPath: string, options: { verify: () => Promise<void>; opening: { title: string; body: string; draft: boolean } }): Promise<PullRequestLink>
 }
 type Deps = {
   prs: PullRequests
@@ -17,8 +17,8 @@ type Deps = {
 }
 
 // An automatic task's work, out where whoever checks it can see it: each repo's branch pushed to
-// the pull request it has (a reworked task's new commits go where its first ones did), or one
-// opened for it; with no GitHub, the commits stay on the task's branch, named for the summary.
+// the pull request it has (a reworked task's new commits go where its first ones did, or to a new
+// one where that was merged or closed since), or one opened for it; with no GitHub, the commits stay on the task's branch, named for the summary.
 export async function deliverSourceFix(task: Task, { prs, body, verify, since }: Deps): Promise<Delivery> {
   const checks = await prs.check(task.id)
   await verify()
@@ -28,7 +28,9 @@ export async function deliverSourceFix(task: Task, { prs, body, verify, since }:
   for (const check of checks) if (check.blocker && !['existing-pr', 'no-commits', 'not-github'].includes(check.blocker)) throw new Error(`无法自动创建 PR：${check.blocker}`)
   for (const check of checks) {
     if (check.existing) {
-      const link = check.blocker === 'existing-pr' && check.needsPush ? await prs.push(task.id, check.repoPath, { verify }) : check.existing
+      const link = check.blocker === 'existing-pr' && check.needsPush
+        ? await prs.push(task.id, check.repoPath, { verify, opening: { title: task.title.slice(0, 256), body, draft: check.draftDefault ?? false } })
+        : check.existing
       urls.push(link.url)
       continue
     }

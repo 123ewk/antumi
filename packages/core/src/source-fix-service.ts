@@ -338,10 +338,12 @@ export class SourceFixService {
     } catch (error) {
       const record = this.store.get(id)
       if (record && record.state !== 'handed-over' && !stopped(record) && !this.closed) {
+        // A pull request whose state cannot be read just now: the push is tried again next pass.
         const state = error instanceof Rejection && error.reason === 'source-fix-taken-over' ? 'handed-over'
           : error instanceof Rejection && error.reason === 'source-already-imported' ? 'skipped'
           : error instanceof Rejection && ['agent-capacity', 'dependencies-unfinished', 'source-investigation-busy', 'run-in-progress'].includes(error.reason) ? 'preparing'
-            : error instanceof Rejection && ['delivery-uncertain', 'chat-stop-timeout', 'source-setup-interrupted'].includes(error.reason) ? 'waiting-user' : 'failed'
+          : error instanceof Rejection && error.reason === 'pull-request-status-unknown' && record.state === 'opening-pr' ? 'opening-pr'
+            : error instanceof Rejection && ['delivery-uncertain', 'chat-stop-timeout', 'source-setup-interrupted', 'pull-request-merged', 'pull-request-not-open'].includes(error.reason) ? 'waiting-user' : 'failed'
         this.update(record, { state, message: error instanceof Error ? error.message : String(error) })
       }
     }

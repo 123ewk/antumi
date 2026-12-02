@@ -31,7 +31,7 @@ describe('deliverSourceFix', () => {
       eligible('/web')
     ])
     expect(await run()).toEqual({ urls: ['https://github.com/o/r/pull/7', 'https://github.com/o/r/pull/9'], local: [] })
-    expect(prs.push).toHaveBeenCalledWith(task.id, '/api', { verify })
+    expect(prs.push).toHaveBeenCalledWith(task.id, '/api', { verify, opening: { title: task.title, body: 'Why.', draft: false } })
     expect(prs.create).toHaveBeenCalledOnce()
     expect(prs.create.mock.calls[0]?.[0]).toMatchObject({ repoPath: '/web', from: 'antumi/fix', base: 'main', body: 'Why.' })
   })

@@ -273,8 +273,11 @@ export class PullRequestService {
   }
 
   // Pushes the task's branch to the pull request it has, as a reworked task's new commits go for
-  // review where its first ones did. Nothing to push, nothing is done; one merged takes no more.
-  async push(taskId: string, repoPath: string, { verify }: { verify?: () => Promise<void> } = {}): Promise<PullRequestLink> {
+  // review where its first ones did. Nothing to push, nothing is done. The pull request is asked
+  // about first, not taken as last polled: one closed or merged since takes no more, and the
+  // commits go up in a new one, opened with `opening` (a closed one's way, or from the same branch
+  // after a merge). Unknown for now, nothing is pushed.
+  async push(taskId: string, repoPath: string, { verify, opening }: { verify?: () => Promise<void>; opening?: { title: string; body: string; draft: boolean } } = {}): Promise<PullRequestLink> {
     const task = this.tasks.get(taskId)
     const repo = this.writableRepos(task, repoPath)[0]
     if (!repo) throw new Rejection('repo-not-found')
@@ -283,10 +286,37 @@ export class PullRequestService {
     if (eligibility.blocker !== 'existing-pr' || !existing) throw new Rejection('pull-request-not-found', '任务在这个项目里没有 PR。')
     if (eligibility.headBranch !== existing.headBranch) throw new Rejection('git-branch-changed', `当前分支是 ${eligibility.headBranch ?? '（无）'}，不是 PR #${existing.number} 的 ${existing.headBranch}。`)
     if (!eligibility.needsPush) return existing
-    if (existing.status?.state === 'merged') throw new Rejection('pull-request-merged', `PR #${existing.number} 已经合并，新的提交需要另开 PR。`)
+    const fresh = await this.refreshLink(existing, true)
+    if (fresh.problem || !fresh.status) throw new Rejection('pull-request-status-unknown', `读不到 PR #${existing.number} 现在的状态，稍后再推送：${fresh.problem?.message ?? '还没有读到'}`)
+    const state = fresh.status.state
+    if (state !== 'open') {
+      if (!opening) throw new Rejection(state === 'merged' ? 'pull-request-merged' : 'pull-request-not-open', `PR #${existing.number} 已经${state === 'merged' ? '合并' : '关闭'}，新的提交需要另开 PR。`)
+      return this.openAfter(task, repo, fresh, opening, verify)
+    }
     await verify?.()
     await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: existing.headBranch })
-    return this.refreshLink(existing, true)
+    return this.refreshLink(fresh, true)
+  }
+
+  // The branch's commits past a pull request merged or closed, in a new one into the same base.
+  private async openAfter(task: Task, repo: TaskRepo, gone: PullRequestLink, opening: { title: string; body: string; draft: boolean }, verify?: () => Promise<void>): Promise<PullRequestLink> {
+    const merged = gone.status?.state === 'merged'
+    const failed = (error: unknown) => new Rejection(merged ? 'pull-request-merged' : 'pull-request-not-open',
+      `PR #${gone.number} 已经${merged ? '合并' : '关闭'}，返工的提交没能另开 PR：${error instanceof Error ? error.message : String(error)}`)
+    // A closed one is left behind as before (create looks the branch up and opens anew).
+    if (!merged) return this.create({ taskId: task.id, repoPath: repo.path, base: gone.base, from: gone.headBranch, ...opening }, { verify }).catch((error: unknown) => { throw failed(error) })
+    await verify?.()
+    try {
+      await this.git.execute({ kind: 'task', id: task.id, project: repo.path }, { kind: 'push', from: gone.headBranch })
+      await verify?.()
+      const pull = await this.client.createPull(gone.repo, { title: opening.title, body: opening.body, head: gone.headBranch, base: gone.base, draft: opening.draft })
+      // The merged one is kept out of the task's way, as one the user cut loose is.
+      this.store.unlink(task.id, repo.path)
+      return this.keep({ taskId: task.id, repoPath: repo.path, repo: gone.repo, number: pull.number, url: pull.url, headBranch: pull.headRef, base: pull.base, status: statusOf(pull, EMPTY_PARTS), problem: null, fetchedAt: this.now(), refreshing: false })
+    } catch (error) {
+      if (error instanceof Rejection && error.reason === 'source-fix-changed') throw error
+      throw failed(error)
+    }
   }
 
   // Asks the host about the task's pull requests again. One asked about a moment ago is given as

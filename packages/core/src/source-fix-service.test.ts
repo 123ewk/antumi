@@ -67,6 +67,8 @@ let tracked: boolean
 // Tasks core accepted on its own, and whether the next try at it fails.
 let accepted: string[]
 let acceptFails: boolean
+// What the next delivery fails with, once.
+let delivering: Error | null
 // Antumi's latest write of the issue's status.
 let statusWrite: { pending: boolean; key: string; result: string | null } | null
 
@@ -92,7 +94,7 @@ const testDependencies = (): ConstructorParameters<typeof SourceFixService>[1] =
   revision: async () => revision,
   check: async () => { sequence.push('check'); duringCheck?.(); return checks },
   repair: async (_task, _text, ref) => { sent.push(ref); turn = 'running'; if (report) report = { ...report, updatedAt: report.updatedAt + 1 } },
-  deliver: async () => { sequence.push('pr'); delivered++; return { urls: ['https://github.com/demo/repo/pull/1'], local: [] } },
+  deliver: async () => { sequence.push('pr'); if (delivering) { const error = delivering; delivering = null; throw error } delivered++; return { urls: ['https://github.com/demo/repo/pull/1'], local: [] } },
   finish: (task: Task) => { sequence.push('review'); tasks.update(task.id, { status: 'review' }) },
   transferred: () => {},
   changed: () => {},
@@ -136,7 +138,7 @@ beforeEach(() => {
   proposal = { title: 'Fix redirect', details: 'Preserve the return URL and add a regression test.', agent: 'codex', repos: [{ path: '/repo' }] }
   report = { text: 'Fixed the redirect.', updatedAt: 3, outcome: 'delivered' }
   events = new SourceRunEvents(path.join(dir, 'core.db'))
-  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; accepted = []; acceptFails = false; statusWrite = null; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
+  clock = 0; unreadable = false; writesSettled = true; dryRun = false; sharedCounts = false; reopened = []; reopening = true; pullLinks = []; tracked = true; accepted = []; acceptFails = false; statusWrite = null; delivering = null; stoppedTurns = []; session = 'session'; onStop = null; resumed = []; resumeFails = false
   capacity = true; turn = 'running'; receipt = null; revision = 'commit-1'; checks = []; delivered = 0; started = []; sent = []; sequence = []; duringCheck = null; duringPrepare = null
   service = make()
 })
@@ -1215,6 +1217,31 @@ describe('after the handover', () => {
     expect(delivered).toBe(1)
     expect(reopened).toEqual([expect.objectContaining({ kind: 'pull' }), expect.objectContaining({ kind: 'rework', from: 'Resolved', to: 'Reopened' })])
     expect(store.get(id)).toMatchObject({ state: 'working', cycle: 2 })
+  })
+
+  it('pushes a reworked branch again next pass when its pull request cannot be read, and hands over one merged that takes no new one', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest([], [changesRequested()])]
+    await service.tick()
+    delivering = new Rejection('pull-request-status-unknown', '读不到 PR #1 现在的状态，稍后再推送')
+    turn = 'idle'
+    report = { text: 'Addressed the review.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'opening-pr', message: '读不到 PR #1 现在的状态，稍后再推送' })
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'ready', message: null })
+    expect(delivered).toBe(2)
+  })
+
+  it('hands the user a rework whose merged pull request takes no new one', async () => {
+    await handedToQa()
+    pullLinks = [pullRequest([], [changesRequested()])]
+    await service.tick()
+    delivering = new Rejection('pull-request-merged', 'PR #1 已经合并，返工的提交没能另开 PR：Validation Failed')
+    turn = 'idle'
+    report = { text: 'Addressed the review.', updatedAt: Date.now() + 1000, outcome: 'delivered' }
+    await service.tick()
+    expect(store.get(id)).toMatchObject({ state: 'waiting-user', message: 'PR #1 已经合并，返工的提交没能另开 PR：Validation Failed' })
   })
 
   it('tells of changes asked for by someone the repo does not trust, and hands them back to nobody', async () => {
