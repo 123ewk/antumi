@@ -14164,6 +14164,7 @@ export const MESSAGES = {
   "Updates.checkFailed": {"zh": "检查更新失败", "en": "Could not check for updates"},
   "Updates.pluginVersion": {"zh": "可更新至 {version}", "en": "Update available: {version}"},
   "Updates.agentInUse": {"zh": "使用中，空闲后可升级", "en": "In use; upgrade when idle"},
+  "Updates.ignoreAgentVersion": {"zh": "忽略此版本", "en": "Skip this version"},
   "Updates.backendAgents": {"zh": "升级当前连接后端上的 Agent。", "en": "Updates agents on the connected backend."},
   "Updates.upgradeInstructions": {"zh": "查看升级方式", "en": "How to upgrade"},
   "Updates.updatedTo": {"zh": "已更新至 v{version}", "en": "Updated to v{version}"},

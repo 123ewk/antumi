@@ -28,6 +28,7 @@ let defaultIsland: z.infer<typeof IslandPreference> = 'requests'
 // not what a task is, so they stay on this client instead of going to core.
 const Preferences = z.object({
   releaseNotesVersion: z.string().nullable().catch(null),
+  ignoredAgentUpdates: z.record(z.string(), z.partialRecord(AgentKind, z.string().min(1))).catch({}),
   panelShortcuts: ShortcutSettings.catch({ version: 1 }),
   language: LanguagePreference.catch('system'),
   theme: z.enum(['system', 'light', 'dark']).catch('system'),

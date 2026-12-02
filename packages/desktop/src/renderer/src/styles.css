@@ -3981,8 +3981,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .maintenance-heading, .maintenance-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .maintenance-heading { color: var(--text); }
 .maintenance-group { display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--border); padding-top: 12px; }
-.maintenance-row > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.maintenance-row > div:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .maintenance-row > .button { flex-shrink: 0; }
+.maintenance-row > .update-actions { justify-content: flex-end; }
 .maintenance-heading .muted { font-size: 12px; }
 .settings-update-count { margin-left: auto; padding: 0 6px; border-radius: var(--radius-sm); background: var(--accent-bg); color: var(--accent); font-size: 12px; font-variant-numeric: tabular-nums; }
 .release-notes-dialog { width: min(560px, calc(100vw - 32px)); }
