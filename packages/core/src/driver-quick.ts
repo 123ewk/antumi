@@ -19,7 +19,7 @@ export type DriverQuickOutput = {
 }
 
 const DEFAULT_TIMEOUT_MS = 90_000
-const DENY_TOOLS_MESSAGE = 'Do not invoke tools; reply directly with the requested JSON text.'
+const DENY_TOOLS_MESSAGE = 'Do not invoke tools; reply directly with the requested text.'
 
 function extractMetering(
   turn: Extract<ReturnType<ChatDriver['items']['list']>[number], { kind: 'turn' }>,
@@ -45,9 +45,10 @@ function extractMetering(
   }
 }
 
-// Runs one read-only, tool-free turn over any agent's standard ChatDriver (ACP / RPC) so agents
-// without a dedicated one-off CLI command (such as Antigravity, Gemini, OpenCode, Kimi, ZCode, Pi)
-// can still power lightweight features like danmaku commentary on any model the user picks.
+// A one-off request as one turn over the chat driver, for an agent whose adapter declares
+// driverQuick: it has no quick command, and the session the turn leaves can be removed after. The
+// prompt carries text the user did not write, so the turn may use no tool: it runs read-only, any
+// approval or question is denied, and the first tool call ends it as failed.
 export async function runDriverQuick(params: {
   agent: AgentKind
   prompt: string
@@ -57,10 +58,11 @@ export async function runDriverQuick(params: {
   timeoutMs?: number
 }): Promise<DriverQuickOutput> {
   const adapter = adapterOf(params.agent)
+  const declared = adapter.driverQuick
+  if (!declared) return { text: '', model: params.model, failed: true, error: `${params.agent} takes no one-off requests` }
   const backend = await adapter.resolveBackend?.()
-  const readOnlyMode = agentDescriptor(params.agent).readOnlyMode ?? adapter.fallbackMode
   const preferred = {
-    ...(readOnlyMode ? { permissionMode: readOnlyMode } : {}),
+    permissionMode: agentDescriptor(params.agent).readOnlyMode,
     ...(params.model ? { model: params.model } : {})
   }
   const launch: AgentLaunch = {
@@ -111,14 +113,18 @@ export async function runDriverQuick(params: {
     })
   } finally {
     const sessionId = driver?.providerSessionId()
-    if (sessionId && adapter.cleanupScratchSession) {
-      await adapter.cleanupScratchSession(sessionId, {
-        backend,
-        home: params.account?.home
-      }).catch(() => {})
-    }
+    if (sessionId) await declared.cleanup(sessionId, { backend, home: params.account?.home }).catch(() => {})
     await removeLaunch(stage).catch(() => {})
   }
+}
+
+// The first tool the agent called or asked to, by name.
+function toolCall(items: ReturnType<ChatDriver['items']['list']>): string | null {
+  for (const item of items) {
+    if (item.kind === 'tool') return item.name
+    if (item.kind === 'approval') return item.tool
+  }
+  return null
 }
 
 export async function executeDriverTurn(params: {
@@ -224,7 +230,7 @@ export async function executeDriverTurn(params: {
 
       const items = driver.items.list()
 
-      // Never allow a background commentary turn to run tools or stall waiting for approval.
+      // Denied first, so the agent is not left to go ahead while its process is stopped.
       for (const item of items) {
         if ((item.kind === 'approval' || item.kind === 'question') && item.resolution === null && !handledRequests.has(item.requestId)) {
           handledRequests.add(item.requestId)
@@ -238,6 +244,12 @@ export async function executeDriverTurn(params: {
             // Ignore if request already resolved.
           }
         }
+      }
+      // A tool a read-only mode lets through unasked runs all the same.
+      const call = toolCall(items)
+      if (call) {
+        finish({ text: '', model, failed: true, error: `the agent called a tool: ${call}` })
+        return
       }
 
       if (sent) {
@@ -321,6 +333,11 @@ export async function executeDriverTurn(params: {
       closed = true
       if (settled) return
       const items = driver.items.list()
+      const call = toolCall(items)
+      if (call) {
+        finish({ text: '', model, failed: true, error: `the agent called a tool: ${call}` })
+        return
+      }
       const text = items
         .filter((item) => item.kind === 'assistant')
         .map((item) => item.text)

@@ -1,14 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ChatItems } from './chat-items'
 import type { ChatAnswer, ChatDriver, ChatOutgoing, ChatRecord } from './chat-driver'
 import { executeDriverTurn } from './driver-quick'
 
-function makeFakeDriver(options: { initialModel: string; requestToolOnce?: boolean }): ChatDriver {
+function makeFakeDriver(options: { initialModel: string }): ChatDriver {
   const items = new ChatItems('stage-1')
   const pendingOut: unknown[] = [{ type: 'init' }]
   let isReady = false
   let currentModel = options.initialModel
-  let toolAsked = false
 
   return {
     items,
@@ -84,8 +83,7 @@ function makeFakeDriver(options: { initialModel: string; requestToolOnce?: boole
           commands: [],
           steerable: false
         }, record.at)
-      } else if ('type' in frame && frame.type === 'ask_tool' && options.requestToolOnce && !toolAsked) {
-        toolAsked = true
+      } else if ('type' in frame && frame.type === 'ask_tool') {
         items.put({
           id: 'approval:req-1',
           kind: 'approval',
@@ -96,6 +94,17 @@ function makeFakeDriver(options: { initialModel: string; requestToolOnce?: boole
           toolItemId: null,
           decisions: ['allow', 'deny'],
           resolution: null
+        }, record.at)
+      } else if ('type' in frame && frame.type === 'read_file') {
+        items.put({
+          id: 'tool:1',
+          kind: 'tool',
+          name: 'read_file',
+          title: 'README.md',
+          input: null,
+          status: 'running',
+          output: null,
+          diffs: []
         }, record.at)
       } else if ('type' in frame && frame.type === 'done' && 'text' in frame && typeof frame.text === 'string') {
         items.put({
@@ -130,42 +139,51 @@ function makeFakeDriver(options: { initialModel: string; requestToolOnce?: boole
   }
 }
 
+// A fake agent: ready on init, takes a model switch, and answers a prompt as `reply` says.
+function agentScript(reply: string): string {
+  return [
+    'const rl = require("node:readline").createInterface({ input: process.stdin });',
+    'let switched = null;',
+    'rl.on("line", (line) => {',
+    '  const msg = JSON.parse(line);',
+    '  if (msg.type === "init") console.log(JSON.stringify({ type: "ready" }));',
+    '  else if (msg.type === "set_model") switched = msg.model;',
+    '  else if (msg.type === "respond") console.log(JSON.stringify({ type: "denied", decision: msg.decision }));',
+    `  else if (msg.type === "prompt") { ${reply} }`,
+    '});'
+  ].join('\n')
+}
+
+const turn = (reply: string, driver = makeFakeDriver({ initialModel: 'gemini-3-flash' })) => executeDriverTurn({
+  agent: 'antigravity',
+  driver,
+  command: { command: process.execPath, args: ['-e', agentScript(reply)] },
+  cwd: process.cwd(),
+  prompt: 'generate danmaku',
+  model: 'gemini-3-pro',
+  timeoutMs: 10_000
+})
+
 describe('executeDriverTurn', () => {
-  it('switches to any chosen model, denies unexpected tool approvals, and returns assistant text + metering', async () => {
-    const script = [
-      'const rl = require("node:readline").createInterface({ input: process.stdin });',
-      'let switched = null;',
-      'let denied = false;',
-      'rl.on("line", (line) => {',
-      '  const msg = JSON.parse(line);',
-      '  if (msg.type === "init") console.log(JSON.stringify({ type: "ready" }));',
-      '  else if (msg.type === "set_model") switched = msg.model;',
-      '  else if (msg.type === "prompt") console.log(JSON.stringify({ type: "ask_tool" }));',
-      '  else if (msg.type === "respond") {',
-      '    denied = msg.decision === "deny";',
-      '    console.log(JSON.stringify({ type: "done", text: JSON.stringify([{ t: `model=${switched},denied=${denied}`, v: "progress" }]) }));',
-      '  }',
-      '});'
-    ].join('\n')
+  it('switches to the chosen model and returns the answer with its metering', async () => {
+    const result = await turn('console.log(JSON.stringify({ type: "done", text: `model=${switched}` }));')
+    expect(result).toMatchObject({ failed: false, model: 'gemini-3-pro', text: 'model=gemini-3-pro' })
+    expect(result.metering?.models[0]).toMatchObject({ model: 'gemini-3-pro', input: 210, output: 95 })
+  })
 
-    const driver = makeFakeDriver({ initialModel: 'gemini-3-flash', requestToolOnce: true })
-    const result = await executeDriverTurn({
-      agent: 'antigravity',
-      driver,
-      command: { command: process.execPath, args: ['-e', script] },
-      cwd: process.cwd(),
-      prompt: 'generate danmaku',
-      model: 'gemini-3-pro',
-      timeoutMs: 10_000
-    })
+  it('denies a tool the agent asks for and ends the turn as failed', async () => {
+    const driver = makeFakeDriver({ initialModel: 'gemini-3-flash' })
+    const respond = vi.spyOn(driver, 'respond')
+    const result = await turn('console.log(JSON.stringify({ type: "ask_tool" }));', driver)
+    expect(respond).toHaveBeenCalledWith('req-1', expect.objectContaining({ decision: 'deny' }))
+    expect(result).toMatchObject({ failed: true, text: '', error: 'the agent called a tool: Bash' })
+  })
 
-    expect(result.failed).toBe(false)
-    expect(result.model).toBe('gemini-3-pro')
-    expect(result.text).toContain('model=gemini-3-pro,denied=true')
-    expect(result.metering?.models[0]).toMatchObject({
-      model: 'gemini-3-pro',
-      input: 210,
-      output: 95
-    })
+  it('ends the turn as failed on a tool it runs without asking', async () => {
+    const result = await turn([
+      'console.log(JSON.stringify({ type: "read_file" }));',
+      'setTimeout(() => console.log(JSON.stringify({ type: "done", text: "too late" })), 200);'
+    ].join(' '))
+    expect(result).toMatchObject({ failed: true, text: '', error: 'the agent called a tool: read_file' })
   })
 })

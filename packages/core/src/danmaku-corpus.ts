@@ -3,13 +3,11 @@ import path from 'node:path'
 import { z } from 'zod'
 import {
   DANMAKU_TONES,
-  DEFAULT_DANMAKU_CORPUS_BYTES,
   DanmakuCorpusEntry,
-  type DanmakuCorpusInfo,
-  type DanmakuCorpusPolicy,
-  type DanmakuGeneratedLine,
-  type DanmakuTone,
-  type UiLocale
+  DanmakuCorpusInfo,
+  MAX_DANMAKU_CORPUS_LINES,
+  type DanmakuCorpusParams,
+  type DanmakuTone
 } from '@antumi/protocol'
 
 const CorpusFile = z.object({
@@ -17,94 +15,50 @@ const CorpusFile = z.object({
   entries: z.array(DanmakuCorpusEntry)
 })
 
-const MAX_DEFAULT_RETURNED = 300
+export type DanmakuCorpusLine = Omit<DanmakuCorpusEntry, 'tone' | 'createdAt'>
 
 function toneFile(dir: string, tone: DanmakuTone): string {
   return path.join(dir, `${tone}.json`)
 }
 
-function dedupeKey(text: string): string {
-  return text.trim().toLowerCase()
+// The same line for another persona is another line.
+function sameLine(entry: Pick<DanmakuCorpusEntry, 'text' | 'persona'>): string {
+  return `${entry.persona ?? ''}\n${entry.text.trim().toLowerCase()}`
 }
 
-// Persists AI-generated danmaku lines under ~/.antumi/danmaku/<tone>.json so local playback grows
-// richer over time and can stop calling AI or auto-prune once the folder reaches its size budget.
+// Danmaku lines kept to play again at no cost, one file per tone under ~/.antumi/danmaku, each the
+// newest MAX_DANMAKU_CORPUS_LINES, oldest first. Changes run one at a time.
 export class DanmakuCorpusStore {
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(private readonly dir: string, private readonly now: () => number = Date.now) {}
 
-  directory(): string {
-    return this.dir
+  inspect(params: DanmakuCorpusParams = {}): Promise<DanmakuCorpusInfo> {
+    return this.serially(() => this.inspectUnlocked(params))
   }
 
-  inspect(options: { tone?: DanmakuTone; limit?: number } = {}): Promise<DanmakuCorpusInfo> {
-    return this.serially(() => this.inspectUnlocked(options))
-  }
-
-  append(
-    tone: DanmakuTone,
-    locale: UiLocale,
-    lines: readonly DanmakuGeneratedLine[],
-    options: { maxBytes?: number; policy?: DanmakuCorpusPolicy } = {}
-  ): Promise<{ totalBytes: number; totalLines: number; added: number }> {
+  append(tone: DanmakuTone, lines: readonly DanmakuCorpusLine[]): Promise<{ added: number; total: number }> {
     return this.serially(async () => {
-      const maxBytes = options.maxBytes ?? DEFAULT_DANMAKU_CORPUS_BYTES
-      const policy = options.policy ?? 'stop-ai'
-      await mkdir(this.dir, { recursive: true })
-
-      const all = await this.readAllUnlocked()
-      const existing = all[tone]
-      const seen = new Set(existing.map((entry) => dedupeKey(entry.text)))
-      const at = this.now()
+      const entries = await this.read(tone)
+      const seen = new Set(entries.map(sameLine))
+      const createdAt = this.now()
       let added = 0
       for (const line of lines) {
-        const key = dedupeKey(line.text)
-        if (!key || seen.has(key)) continue
-        seen.add(key)
-        existing.push({
-          text: line.text,
-          variant: line.variant,
-          ...(line.badge ? { badge: line.badge } : {}),
-          tone,
-          locale,
-          createdAt: at
-        })
-        added += 1
+        if (seen.has(sameLine(line))) continue
+        seen.add(sameLine(line))
+        entries.push({ ...line, tone, createdAt })
+        added++
       }
-
-      if (added > 0) {
-        await this.writeToneUnlocked(tone, existing)
-      }
-
-      let totalBytes = await this.measureBytesUnlocked()
-      if (policy === 'auto-clean' && totalBytes > maxBytes) {
-        const target = Math.floor(maxBytes * 0.75)
-        await this.pruneToTargetUnlocked(all, target)
-        totalBytes = await this.measureBytesUnlocked()
-      }
-
-      const totalLines = DANMAKU_TONES.reduce((sum, each) => sum + all[each].length, 0)
-      return { totalBytes, totalLines, added }
+      const kept = entries.slice(-MAX_DANMAKU_CORPUS_LINES)
+      if (added > 0) await this.write(tone, kept)
+      return { added, total: kept.length }
     })
   }
 
   clear(tone?: DanmakuTone): Promise<DanmakuCorpusInfo> {
     return this.serially(async () => {
-      const targets = tone ? [tone] : [...DANMAKU_TONES]
-      for (const each of targets) {
-        await unlink(toneFile(this.dir, each)).catch(() => {})
-      }
+      for (const each of tone ? [tone] : DANMAKU_TONES) await unlink(toneFile(this.dir, each)).catch(() => {})
       return this.inspectUnlocked({ tone })
-    })
-  }
-
-  async stats(): Promise<{ totalBytes: number; totalLines: number }> {
-    return this.serially(async () => {
-      const all = await this.readAllUnlocked()
-      const totalBytes = await this.measureBytesUnlocked()
-      const totalLines = DANMAKU_TONES.reduce((sum, each) => sum + all[each].length, 0)
-      return { totalBytes, totalLines }
     })
   }
 
@@ -114,90 +68,42 @@ export class DanmakuCorpusStore {
     return next
   }
 
-  private async inspectUnlocked(options: { tone?: DanmakuTone; limit?: number }): Promise<DanmakuCorpusInfo> {
-    const all = await this.readAllUnlocked()
-    const totalBytes = await this.measureBytesUnlocked()
-    const byTone = {
-      roast: all.roast.length,
-      encourage: all.encourage.length,
-      custom: all.custom.length
+  private async inspectUnlocked({ tone, persona, limit }: DanmakuCorpusParams): Promise<DanmakuCorpusInfo> {
+    const tones = await Promise.all(DANMAKU_TONES.map(async (each) => ({ tone: each, entries: await this.read(each), bytes: await this.size(each) })))
+    const byTone = DanmakuCorpusInfo.shape.byTone.parse(Object.fromEntries(tones.map((each) => [each.tone, each.entries.length])))
+    const pool = tones
+      .filter((each) => !tone || each.tone === tone)
+      .flatMap((each) => each.entries)
+      .filter((entry) => !persona || entry.tone !== 'custom' || entry.persona === persona)
+    // Files are oldest first: reversed, lines written together stay newest first too.
+    const entries = pool.reverse().sort((a, b) => b.createdAt - a.createdAt)
+    return {
+      dir: this.dir,
+      totalBytes: tones.reduce((sum, each) => sum + each.bytes, 0),
+      totalLines: tones.reduce((sum, each) => sum + each.entries.length, 0),
+      byTone,
+      entries: limit === undefined ? entries : entries.slice(0, limit)
     }
-    const totalLines = byTone.roast + byTone.encourage + byTone.custom
-    const limit = options.limit ?? MAX_DEFAULT_RETURNED
-    const pool = options.tone
-      ? all[options.tone]
-      : [...all.roast, ...all.encourage, ...all.custom]
-    const entries = limit === 0
-      ? []
-      : [...pool].sort((a, b) => b.createdAt - a.createdAt).slice(0, limit)
-    return { dir: this.dir, totalBytes, totalLines, byTone, entries }
   }
 
-  private async readToneUnlocked(tone: DanmakuTone): Promise<DanmakuCorpusEntry[]> {
+  private async read(tone: DanmakuTone): Promise<DanmakuCorpusEntry[]> {
     try {
-      const raw = await readFile(toneFile(this.dir, tone), 'utf8')
-      const parsed = CorpusFile.safeParse(JSON.parse(raw))
+      const parsed = CorpusFile.safeParse(JSON.parse(await readFile(toneFile(this.dir, tone), 'utf8')))
       return parsed.success ? parsed.data.entries : []
     } catch {
       return []
     }
   }
 
-  private async readAllUnlocked(): Promise<Record<DanmakuTone, DanmakuCorpusEntry[]>> {
-    const [roast, encourage, custom] = await Promise.all([
-      this.readToneUnlocked('roast'),
-      this.readToneUnlocked('encourage'),
-      this.readToneUnlocked('custom')
-    ])
-    return { roast, encourage, custom }
+  private async size(tone: DanmakuTone): Promise<number> {
+    return (await stat(toneFile(this.dir, tone)).catch(() => null))?.size ?? 0
   }
 
-  private async writeToneUnlocked(tone: DanmakuTone, entries: readonly DanmakuCorpusEntry[]): Promise<void> {
+  private async write(tone: DanmakuTone, entries: readonly DanmakuCorpusEntry[]): Promise<void> {
+    await mkdir(this.dir, { recursive: true })
     const file = toneFile(this.dir, tone)
-    if (entries.length === 0) {
-      await unlink(file).catch(() => {})
-      return
-    }
     const tmp = `${file}.tmp.${process.pid}.${this.now()}`
     await writeFile(tmp, JSON.stringify({ version: 1, entries }), 'utf8')
     await rename(tmp, file)
-  }
-
-  private async measureBytesUnlocked(): Promise<number> {
-    let total = 0
-    for (const tone of DANMAKU_TONES) {
-      try {
-        const info = await stat(toneFile(this.dir, tone))
-        if (info.isFile()) total += info.size
-      } catch {
-        // Missing tone file contributes 0 bytes.
-      }
-    }
-    return total
-  }
-
-  private async pruneToTargetUnlocked(all: Record<DanmakuTone, DanmakuCorpusEntry[]>, targetBytes: number): Promise<void> {
-    const dirty = new Set<DanmakuTone>()
-    for (let guard = 0; guard < 16; guard++) {
-      const current = await this.measureBytesUnlocked()
-      if (current <= targetBytes) break
-
-      // Drop oldest entries proportionally across tones so no single tone is wiped unfairly.
-      const total = DANMAKU_TONES.reduce((sum, tone) => sum + all[tone].length, 0)
-      if (total === 0) break
-      const dropRatio = Math.min(0.6, Math.max(0.2, 1 - targetBytes / Math.max(1, current)))
-      for (const tone of DANMAKU_TONES) {
-        const list = all[tone]
-        if (list.length === 0) continue
-        list.sort((a, b) => a.createdAt - b.createdAt)
-        const dropCount = Math.max(1, Math.ceil(list.length * dropRatio))
-        list.splice(0, dropCount)
-        dirty.add(tone)
-      }
-      for (const tone of dirty) {
-        await this.writeToneUnlocked(tone, all[tone])
-      }
-      dirty.clear()
-    }
   }
 }

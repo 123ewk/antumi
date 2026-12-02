@@ -11,7 +11,7 @@ import { antigravityAgyCliDialect, antigravityDialect, dialectForBackend } from 
 import { readAntigravityUsage } from './antigravity-usage'
 import { antigravityInstallation, antigravityServer, requireAntigravity } from './antigravity-runtime'
 import { antigravityBrowserEnv } from './antigravity-browser'
-import { type AntigravityBackend, AntigravityRuntimeMode, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, agyCliCommand, agyCliEnv, backendDataDir, detectAntigravityRuntime, ensureOAuthSettings, requireAgyCli, requireAgyCliInfo, setAntigravityRuntimeMode } from './antigravity-backend'
+import { AntigravityBackend, AntigravityRuntimeMode, ANTIGRAVITY_STRIPPED_ENV, activeAntigravityBackend, agyCliCommand, agyCliEnv, backendDataDir, detectAntigravityRuntime, ensureOAuthSettings, requireAgyCli, requireAgyCliInfo, setAntigravityRuntimeMode } from './antigravity-backend'
 import { syncForAntigravityBackendSwitch } from './antigravity-credentials'
 import { Rejection } from '../../rejection'
 
@@ -114,13 +114,13 @@ export const antigravity: AgentAdapter = {
   },
   turns: { serialized: true, stopAfterCancel: { cancelGraceMs: 3000, termGraceMs: 2000 }, retryByRestart: true, denialAsMessage: true },
   optionsFromState: true,
-  cleanupScratchSession: async (sessionId, options) => {
-    const backend: AntigravityBackend = options?.backend === 'agy-cli'
-      ? 'agy-cli'
-      : options?.backend === 'managed-acp'
-        ? 'managed-acp'
-        : await activeAntigravityBackend()
-    await removeAntigravitySession(sessionId, backend, options?.home)
+  // Both backends list its Flash models as gemini-<version>-flash, the agy CLI adding effort suffixes.
+  driverQuick: {
+    models: [/-flash$/, /flash/],
+    cleanup: async (sessionId, { backend, home }) => {
+      const parsed = AntigravityBackend.safeParse(backend)
+      await removeAntigravitySession(sessionId, parsed.success ? parsed.data : await activeAntigravityBackend(), home)
+    }
   },
   discovery: { commands: [], applications: { darwin: ['Antigravity.app'] } }
 }

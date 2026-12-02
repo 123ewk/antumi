@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process'
 import { mkdtemp, readFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { agentDescriptor, quickModel, type AgentKind, type ChatCatalog, type CostBaseline, type ModelMetering, type ProviderEndpoint } from '@antumi/protocol'
+import { agentDescriptor, quickModel, type AgentKind, type CostBaseline, type ChatCatalog, type ModelMetering, type ProviderEndpoint, type SmallModelKind } from '@antumi/protocol'
 import { planLaunch } from '@antumi/protocol/node'
 import type { QuickCommand } from './agents/agent-adapter'
 import { adapterOf } from './agents'
@@ -18,32 +18,17 @@ const TIMEOUT_MS = 120_000
 // Opening an old conversation with translation on asks for many at once; a few run, the rest wait.
 const AT_ONCE = 2
 
-// Fallback cheap-model heuristics for agents whose descriptor does not define quickModels
-// (such as Antigravity, Gemini, OpenCode, Kimi, ZCode, Pi), used only in automatic mode.
-const CHEAP_MODEL_PATTERNS: readonly RegExp[] = [
-  /flash[-_\s]?lite/i,
-  /\bflash\b/i,
-  /\bhaiku\b/i,
-  /\bnano\b/i,
-  /\bmini\b/i,
-  /\bturbo\b/i,
-  /\blite\b/i,
-  /\bfast\b/i,
-  /\bair\b/i,
-  /\bsmall\b/i
-]
-
-function pickCheapCatalogModel(catalog: ChatCatalog | null): string | null {
-  if (!catalog || catalog.models.length === 0) return null
-  for (const pattern of CHEAP_MODEL_PATTERNS) {
-    const matched = catalog.models.find((model) => pattern.test(model.id) || pattern.test(model.label))
-    if (matched) return matched.id
-  }
-  return catalog.models.find((model) => model.isDefault)?.id ?? catalog.models[0]?.id ?? null
+export type QuickTracking = { kind: Exclude<SmallModelKind, 'helper'>; conversationId: string | null; baseline(): CostBaseline }
+export type QuickAskOptions = {
+  // Caps the answer on a model provider; an agent's command answers at its own length.
+  maxTokens?: number
+  timeoutMs?: number
+  // Runs at once rather than in a shared slot, for a caller that never has two requests out and
+  // must not hold up translations, titles and commit messages.
+  ownLane?: boolean
+  // An agent with no quick command may answer over its chat driver, where its adapter declares driverQuick.
+  allowDriver?: boolean
 }
-
-export type QuickTracking = { kind: 'translation' | 'commitMessage' | 'title' | 'pullRequest' | 'memory' | 'danmaku'; conversationId: string | null; baseline(): CostBaseline }
-export type QuickAskOptions = { maxTokens?: number; allowDriverFallback?: boolean }
 type QuickOutput = { stdout: string; error: Rejection | null }
 
 // Where a small job for a conversation on a model provider goes: the provider, on its small model,
@@ -76,35 +61,32 @@ export class QuickRequests {
 
   constructor(private readonly deps: QuickDeps) {}
 
-  ask(agent: AgentKind, prompt: string, picked?: string, tracking?: QuickTracking, provider?: QuickProvider, options?: QuickAskOptions): Promise<{ text: string; model: string | null }> {
-    return this.queued(() => (provider ? this.requestProvider(agent, prompt, provider, tracking, options) : this.request(agent, prompt, picked, tracking, options)))
+  ask(agent: AgentKind, prompt: string, picked?: string, tracking?: QuickTracking, provider?: QuickProvider, options: QuickAskOptions = {}): Promise<{ text: string; model: string | null }> {
+    const work = () => (provider ? this.requestProvider(agent, prompt, provider, tracking, options) : this.request(agent, prompt, picked, tracking, options))
+    return options.ownLane ? work() : this.queued(work)
   }
 
-  async resolveModel(agent: AgentKind, picked?: string, options?: { preferCheapFallback?: boolean }): Promise<string | null> {
-    return (await this.resolveModelDetails(agent, picked, options)).model
-  }
-
-  async resolveModelDetails(agent: AgentKind, picked?: string, options?: { preferCheapFallback?: boolean }): Promise<{ model: string | null; label: string | null }> {
+  // The model a request to the agent runs on, and its label in the agent's catalog. A pick the
+  // agent no longer lists has gone: its cheapest stands in. Without a catalog to tell, the pick is
+  // tried as it is. null: the agent's default for a quick command; for one over the chat driver,
+  // nothing it may run on.
+  async modelFor(agent: AgentKind, picked?: string): Promise<{ model: string | null; label: string | null }> {
+    const adapter = adapterOf(agent)
     const catalog = await this.deps.catalog(agent).catch(() => null)
-    // A pick the agent no longer lists has gone: its cheapest stands in. Without a catalog to tell,
-    // the pick is tried as it is.
     const gone = picked !== undefined && catalog !== null && !catalog.models.some((each) => each.id === picked)
-    let model = picked !== undefined && !gone ? picked : quickModel(agentDescriptor(agent).quickModels, catalog)
-    if (!model && options?.preferCheapFallback) {
-      model = pickCheapCatalogModel(catalog)
-    }
-    const listed = model ? catalog?.models.find((each) => each.id === model) : undefined
-    return { model, label: listed?.label ?? null }
+    const cheapest = adapter.quick ? agentDescriptor(agent).quickModels : adapter.driverQuick?.models
+    const model = picked !== undefined && !gone ? picked : quickModel(cheapest, catalog)
+    return { model, label: (model && catalog?.models.find((each) => each.id === model)?.label) || null }
   }
 
   // One request straight to the provider, as testing it does: no agent CLI, which would need the
   // provider set up for it all over again.
-  private async requestProvider(agent: AgentKind, prompt: string, provider: QuickProvider, tracking?: QuickTracking, options?: QuickAskOptions): Promise<{ text: string; model: string | null }> {
+  private async requestProvider(agent: AgentKind, prompt: string, provider: QuickProvider, tracking: QuickTracking | undefined, options: QuickAskOptions): Promise<{ text: string; model: string | null }> {
     const startedAt = Date.now()
     const accounting = this.deps.accounting
     const job = tracking && accounting ? accounting.begin({ kind: tracking.kind, agent, model: provider.model, conversationId: tracking.conversationId, baseline: tracking.baseline(), unpriced: true }) : undefined
-    const maxTokens = options?.maxTokens && options.maxTokens > 0 ? Math.min(options.maxTokens, PROVIDER_MAX_TOKENS) : PROVIDER_MAX_TOKENS
-    const reply = await askProvider(provider, prompt, { maxTokens, timeoutMs: TIMEOUT_MS, ...(this.deps.fetch ? { fetchImpl: this.deps.fetch } : {}) })
+    const maxTokens = options.maxTokens ? Math.min(options.maxTokens, PROVIDER_MAX_TOKENS) : PROVIDER_MAX_TOKENS
+    const reply = await askProvider(provider, prompt, { maxTokens, timeoutMs: options.timeoutMs ?? TIMEOUT_MS, ...(this.deps.fetch ? { fetchImpl: this.deps.fetch } : {}) })
     const text = reply.ok ? reply.text.trim() : ''
     const metering: ModelMetering | undefined = reply.ok && reply.usage ? {
       models: [{ model: provider.model, input: reply.usage.input, output: reply.usage.output, cacheRead: null, cacheWrite: null, cacheWrite1h: null, costUsd: null }],
@@ -117,13 +99,14 @@ export class QuickRequests {
     return { text, model: provider.model }
   }
 
-  private async request(agent: AgentKind, prompt: string, picked: string | undefined, tracking?: QuickTracking, options?: QuickAskOptions): Promise<{ text: string; model: string | null }> {
-    const quick = adapterOf(agent).quick
+  private async request(agent: AgentKind, prompt: string, picked: string | undefined, tracking: QuickTracking | undefined, options: QuickAskOptions): Promise<{ text: string; model: string | null }> {
+    const adapter = adapterOf(agent)
+    const quick = adapter.quick
     if (!quick) {
-      if (options?.allowDriverFallback) return this.requestDriver(agent, prompt, picked, tracking)
+      if (options.allowDriver && adapter.driverQuick) return this.requestDriver(agent, prompt, picked, tracking, options)
       throw new Rejection('quick-unsupported', `${agent} takes no one-off requests`)
     }
-    const model = await this.resolveModel(agent, picked)
+    const { model } = await this.modelFor(agent, picked)
     const dir = await mkdtemp(path.join(os.tmpdir(), 'antumi-quick-'))
     const accounting = this.deps.accounting
     let job: string | undefined
@@ -135,7 +118,8 @@ export class QuickRequests {
       const base = await quick.command(prompt, model, outputFile)
       const command = { ...base, env: { ...base.env, ...env } }
       if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
-      const output = await agentCliAccess.use(agent, () => this.deps.run ? this.deps.run(command, dir) : runQuick(agent, command, dir))
+      const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
+      const output = await agentCliAccess.use(agent, () => this.deps.run ? this.deps.run(command, dir) : runQuick(agent, command, dir, timeoutMs))
       const printed = typeof output === 'string' ? output : output.stdout
       const answer = quick.parse(printed, model)
       if (answer.metering) this.deps.observe?.({ id: job, agent, account: account?.id ?? null, identity: account?.identity ?? null, startedAt, metering: answer.metering, unpriced: false })
@@ -154,44 +138,27 @@ export class QuickRequests {
     }
   }
 
-  // Fallback for agents without a dedicated one-off CLI command: runs a single read-only, tool-free
-  // turn through the agent's standard ChatDriver (ACP / RPC) and cleans up its scratch session.
-  private async requestDriver(agent: AgentKind, prompt: string, picked: string | undefined, tracking?: QuickTracking): Promise<{ text: string; model: string | null }> {
-    const model = await this.resolveModel(agent, picked, { preferCheapFallback: true })
+  // One turn over the agent's chat driver, for an agent with no quick command. Never on its default
+  // model, which may be its dearest: the pick, else one of driverQuick's.
+  private async requestDriver(agent: AgentKind, prompt: string, picked: string | undefined, tracking: QuickTracking | undefined, options: QuickAskOptions): Promise<{ text: string; model: string | null }> {
+    const { model } = await this.modelFor(agent, picked)
+    if (!model) throw new Rejection('quick-unsupported', `pick a model for ${agentDescriptor(agent).label} to answer with`)
     const dir = await mkdtemp(path.join(os.tmpdir(), 'antumi-quick-'))
     const accounting = this.deps.accounting
     let job: string | undefined
     try {
       const account = await this.deps.account?.(agent)
-      const env = account?.env ?? await this.deps.accountEnv?.(agent) ?? null
       const startedAt = Date.now()
-      if (tracking && accounting) {
-        job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
-      }
+      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const outcome = await agentCliAccess.use(agent, () => runDriverQuick({
-        agent,
-        prompt,
-        model,
-        cwd: dir,
-        ...(account && env ? { account: { id: account.id, home: account.home, env } } : account?.home ? { account: { id: account.id, home: account.home, env: {} } } : {}),
-        timeoutMs: TIMEOUT_MS
+        agent, prompt, model, cwd: dir, timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
+        ...(account ? { account: { id: account.id, home: account.home, env: account.env ?? {} } } : {})
       }))
-      const resolvedModel = outcome.model ?? model
-      if (outcome.metering) {
-        this.deps.observe?.({
-          id: job,
-          agent,
-          account: account?.id ?? null,
-          identity: account?.identity ?? null,
-          startedAt,
-          metering: outcome.metering,
-          unpriced: false
-        })
-      }
+      if (outcome.metering) this.deps.observe?.({ id: job, agent, account: account?.id ?? null, identity: account?.identity ?? null, startedAt, metering: outcome.metering, unpriced: false })
       const failed = outcome.failed || !outcome.text
       if (job) accounting?.finish(job, failed ? 'failed' : 'completed', outcome.metering)
       if (failed) throw new Rejection('quick-failed', outcome.error || 'the agent failed')
-      return { text: outcome.text, model: resolvedModel }
+      return { text: outcome.text, model: outcome.model ?? model }
     } catch (error) {
       if (job) accounting?.finish(job, 'failed')
       throw error
@@ -212,7 +179,7 @@ export class QuickRequests {
   }
 }
 
-async function runQuick(agent: AgentKind, command: QuickCommand, cwd: string): Promise<QuickOutput> {
+async function runQuick(agent: AgentKind, command: QuickCommand, cwd: string, timeoutMs: number): Promise<QuickOutput> {
   await refreshActiveAgentProxy()
   return new Promise((resolve, reject) => {
     let launch
@@ -230,7 +197,7 @@ async function runQuick(agent: AgentKind, command: QuickCommand, cwd: string): P
       timedOut = true
       child.kill()
       force = setTimeout(() => child.kill('SIGKILL'), 2000)
-    }, TIMEOUT_MS)
+    }, timeoutMs)
     child.stdout.setEncoding('utf8').on('data', (chunk: string) => { out += chunk })
     child.stderr.setEncoding('utf8').on('data', (chunk: string) => { err = (err + chunk).slice(-2000) })
     child.on('error', (error) => {
