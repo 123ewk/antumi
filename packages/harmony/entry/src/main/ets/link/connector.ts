@@ -82,6 +82,8 @@ export class MobileConnection {
   readonly closed: Promise<string>
   onFrame: (frame: string) => void = () => {}
   private readonly link: MobileLink
+  private startupFrames: string[] | null = []
+  private starting: boolean = false
 
   constructor(welcome: Welcome, url: string, link: MobileLink, closed: Promise<string>) {
     this.welcome = welcome
@@ -90,12 +92,38 @@ export class MobileConnection {
     this.closed = closed
   }
 
+  // Once the initial notification listeners are installed. The first RPC also starts delivery.
+  startReceiving(): void {
+    const frames = this.startupFrames
+    if (this.starting || frames === null) return
+    this.starting = true
+    for (const frame of frames) this.deliver(frame)
+    this.startupFrames = null
+  }
+
+  receive(frame: string): void {
+    const frames = this.startupFrames
+    if (frames === null) this.deliver(frame)
+    else frames.push(frame)
+  }
+
   send(frame: string): void {
+    this.startReceiving()
     this.link.send(frame)
   }
 
   close(): void {
+    const frames = this.startupFrames
+    if (frames !== null) frames.length = 0
     this.link.close()
+  }
+
+  private deliver(frame: string): void {
+    try {
+      this.onFrame(frame)
+    } catch (error) {
+      console.error(`[antumi] a frame handler failed: ${String(error)}`)
+    }
   }
 }
 
@@ -301,7 +329,7 @@ async function secure(opened: Opened, options: ConnectOptions): Promise<MobileCo
       } catch {
         // Out of order, forged or too big: the link cannot go on.
         incoming.stop()
-        socket.close()
+        connection.close()
         return
       }
       if (frame === null) return
@@ -310,11 +338,7 @@ async function secure(opened: Opened, options: ConnectOptions): Promise<MobileCo
         if (control.type === 'closing') reason = control.reason
         return
       }
-      try {
-        connection.onFrame(frame)
-      } catch (error) {
-        console.error(`[antumi] a frame handler failed: ${String(error)}`)
-      }
+      connection.receive(frame)
     })
     if (incoming.isEnded) markClosed(reason)
     unhook()

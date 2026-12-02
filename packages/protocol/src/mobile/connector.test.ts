@@ -20,6 +20,7 @@ interface FakeServerControls {
   captureChunks: () => () => Uint8Array[]
   pushRaw: (data: Uint8Array | string) => void
   close: () => void
+  fail: () => void
 }
 
 interface FakeServerHooks {
@@ -123,7 +124,12 @@ function makeWebSocketImpl(computerKey: NoiseKeyPair, hooks: FakeServerHooks): t
             }
           },
           pushRaw: (raw) => this.pushRaw(raw),
-          close: () => this.serverClose()
+          close: () => this.serverClose(),
+          fail: () => {
+            this.readyState = FakeSocket.CLOSED
+            this.onerror?.call(this, new Event('error'))
+            this.onclose?.call(this, new CloseEvent('close', { code: 1006 }))
+          }
         }
         queueMicrotask(() => hooks.onWelcome(link, controls))
         return
@@ -155,18 +161,25 @@ const WELCOME = JSON.stringify({
 })
 
 describe('connectMobile buffered frames after welcome', () => {
-  it('drains encrypted frames arriving alongside welcome so subsequent RPC stays in sync', async () => {
+  it('delivers buffered and live notifications in order once listeners are ready', async () => {
+    const firstId = '00000000-0000-4000-8000-000000000001'
+    const secondId = '00000000-0000-4000-8000-000000000002'
+    const thirdId = '00000000-0000-4000-8000-000000000003'
+    const pending: { send: () => void } = { send: () => {} }
     const computer = generateKeyPair()
     const phone = generateKeyPair()
     const WebSocketImpl = makeWebSocketImpl(computer, {
       onWelcome: (link) => {
         link.send(WELCOME)
         // Sent in the same synchronous burst as welcome, before connectMobile sets afterWelcome.
-        link.send(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.deleted', params: { id: '00000000-0000-4000-8000-000000000001' } }))
+        const notify = (id: string) => link.send(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.deleted', params: { id } }))
+        notify(firstId)
+        pending.send = () => notify(secondId)
       },
       onFrame: (frame, link) => {
         const request: unknown = JSON.parse(frame)
         if (request && typeof request === 'object' && 'id' in request && typeof request.id === 'number') {
+          link.send(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.deleted', params: { id: thirdId } }))
           link.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: [] }))
         }
       }
@@ -181,20 +194,29 @@ describe('connectMobile buffered frames after welcome', () => {
       WebSocketImpl
     })
     try {
+      const received: string[] = []
+      connection.on('conversations.deleted', ({ id }) => received.push(id))
+      pending.send()
+      expect(received).toEqual([])
+      connection.startReceiving()
+      connection.startReceiving()
       expect(await connection.call('conversations.list', {})).toEqual([])
+      expect(received).toEqual([firstId, secondId, thirdId])
     } finally {
       connection.close()
     }
+    await connection.closed
+    await expect(connection.call('conversations.list', {})).rejects.toThrow('connection closed')
   })
 
-  it('preserves a closing reason delivered in the same burst as welcome even if the socket closes at once', async () => {
+  it.each(['close', 'fail'] as const)('preserves a closing reason buffered alongside welcome on %s', async (end) => {
     const computer = generateKeyPair()
     const phone = generateKeyPair()
     const WebSocketImpl = makeWebSocketImpl(computer, {
       onWelcome: (link, controls) => {
         link.send(WELCOME)
         link.send(JSON.stringify({ mobile: { type: 'closing', reason: 'revoked' } }))
-        controls.close()
+        controls[end]()
       }
     })
 
@@ -253,6 +275,7 @@ describe('connectMobile buffered frames after welcome', () => {
         if (first && first.kind === 'assistant') received.push(first.text)
       })
       expect(pending.send).not.toBeNull()
+      connection.startReceiving()
       pending.send?.()
       expect(received).toEqual([largeText])
     } finally {

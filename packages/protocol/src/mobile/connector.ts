@@ -13,6 +13,8 @@ export type MobileConnection = RpcClient & {
   welcome: MobileWelcome
   url: string
   close(): void
+  // Once the initial notification listeners are installed. The first RPC also starts delivery.
+  startReceiving(): void
   // Why the link ended: a closing reason from the gateway, or 'lost'.
   closed: Promise<string>
 }
@@ -222,11 +224,16 @@ async function secure({ url, socket }: Opened, options: MobileConnectOptions): P
   let link: MobileLink | null = null
   let afterWelcome: ((text: string) => void) | null = null
   let stopped = false
-  const close = () => {
-    stopped = true
+  let startupFrames: string[] | null = []
+  const endSocket = () => {
     socket.onmessage = null
     markClosed()
     socket.close()
+  }
+  const close = () => {
+    stopped = true
+    if (startupFrames) startupFrames.length = 0
+    endSocket()
   }
   const deliver = (message: Uint8Array | string, handler: (text: string) => void) => {
     if (stopped || !link) return
@@ -238,17 +245,11 @@ async function secure({ url, socket }: Opened, options: MobileConnectOptions): P
       close()
       return
     }
-    // A listener's own error is not the link's.
-    if (text !== null) {
-      try {
-        handler(text)
-      } catch (error) {
-        console.error('[antumi-mobile] a message handler failed:', error)
-      }
-    }
+    if (text !== null) handler(text)
   }
   socket.onclose = () => markClosed()
-  socket.onerror = close
+  // A transport error can follow a closing frame already queued for decryption.
+  socket.onerror = endSocket
   socket.onmessage = (event: MessageEvent) => {
     const data: unknown = event.data
     const message = typeof data === 'string' ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : null
@@ -302,6 +303,20 @@ async function secure({ url, socket }: Opened, options: MobileConnectOptions): P
     const placeholder = options.unsupportedItemText ?? 'Open this on the computer to see it.'
     const client = createRpcClient((frame) => secured.send(frame))
     let reason = 'lost'
+    const receive = (text: string) => {
+      try {
+        client.receive(withUnsupportedItems(text, placeholder))
+      } catch (error) {
+        console.error('[antumi-mobile] a message handler failed:', error)
+      }
+    }
+    let starting = false
+    const startReceiving = () => {
+      if (starting || !startupFrames) return
+      starting = true
+      for (const frame of startupFrames) receive(frame)
+      startupFrames = null
+    }
     const handleFrame = (text: string) => {
       const control = (() => {
         try {
@@ -314,7 +329,8 @@ async function secure({ url, socket }: Opened, options: MobileConnectOptions): P
         if (control.data.type === 'closing') reason = control.data.reason
         return
       }
-      client.receive(withUnsupportedItems(text, placeholder))
+      if (startupFrames) startupFrames.push(text)
+      else receive(text)
     }
     // Drain frames buffered alongside welcome before attaching the live handler so any re-entrant
     // push still queues behind them, keeping Noise sequence numbers aligned and closing reasons intact.
@@ -324,13 +340,15 @@ async function secure({ url, socket }: Opened, options: MobileConnectOptions): P
       buffered = incoming.shiftHeld()
     }
     if (!stopped) afterWelcome = handleFrame
-    const call: RpcClient['call'] = (method, params) =>
-      linkClosed ? Promise.reject(new Error('connection closed')) : client.call(method, params)
+    const call: RpcClient['call'] = (method, params) => {
+      startReceiving()
+      return linkClosed ? Promise.reject(new Error('connection closed')) : client.call(method, params)
+    }
     const ended = closed.then(() => {
       client.failAll(new Error('connection closed'))
       return reason
     })
-    return { ...client, call, welcome, url, close, closed: ended }
+    return { ...client, call, welcome, url, close, startReceiving, closed: ended }
   } catch (error) {
     close()
     if (options.signal?.aborted) throw cancelled()

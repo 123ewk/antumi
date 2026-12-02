@@ -113,17 +113,24 @@ const WELCOME = JSON.stringify({
 })
 
 describe('HarmonyOS connectMobile buffered frames after welcome', () => {
-  it('drains encrypted frames arriving alongside welcome so subsequent RPC stays in sync', async () => {
+  it('delivers buffered and live notifications in order once listeners are ready', async () => {
+    const firstId = '00000000-0000-4000-8000-000000000001'
+    const secondId = '00000000-0000-4000-8000-000000000002'
+    const thirdId = '00000000-0000-4000-8000-000000000003'
+    const pending: { send: () => void } = { send: () => {} }
     const computer = keyPairFromPrivate(random(32))
     const phone = keyPairFromPrivate(random(32))
     const socket = makeSocketFactory(computer, {
       onWelcome: (link) => {
         link.send(WELCOME)
-        link.send(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.deleted', params: { id: '00000000-0000-4000-8000-000000000001' } }))
+        const notify = (id: string) => link.send(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.deleted', params: { id } }))
+        notify(firstId)
+        pending.send = () => notify(secondId)
       },
       onFrame: (frame, link) => {
         const request: unknown = JSON.parse(frame)
         if (request && typeof request === 'object' && 'id' in request && typeof request.id === 'number') {
+          link.send(JSON.stringify({ jsonrpc: '2.0', method: 'conversations.deleted', params: { id: thirdId } }))
           link.send(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: [] }))
         }
       }
@@ -140,7 +147,16 @@ describe('HarmonyOS connectMobile buffered frames after welcome', () => {
     })
     try {
       const rpc = new RpcClient(connection)
+      const received: string[] = []
+      rpc.on('conversations.deleted', (params) => {
+        if (params && typeof params === 'object' && 'id' in params && typeof params.id === 'string') received.push(params.id)
+      })
+      pending.send()
+      expect(received).toEqual([])
+      connection.startReceiving()
+      connection.startReceiving()
       expect(await rpc.call('conversations.list', {})).toEqual([])
+      expect(received).toEqual([firstId, secondId, thirdId])
     } finally {
       connection.close()
     }
@@ -207,6 +223,7 @@ describe('HarmonyOS connectMobile buffered frames after welcome', () => {
         if (params && typeof params === 'object' && 'id' in params && typeof params.id === 'string') received.push(params.id)
       })
       expect(pending.send).not.toBeNull()
+      connection.startReceiving()
       pending.send?.()
       expect(received).toEqual([payload])
     } finally {
