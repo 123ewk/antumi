@@ -87,6 +87,8 @@ import type { UsageAnalytics } from './usage-analytics'
 import type { UsageAutomation } from './usage-automation'
 import type { ProjectStar } from './project-star'
 import { GitHubClient } from './github-client'
+import { GitLabClient } from './gitlab-client'
+import { eligibilityFor, hostsRead, linkFor, linksFor } from './pull-request-readers'
 import { AgentPullRequests } from './agent-pull-requests'
 import { parsePullRequestDraft, pullRequestPrompt } from './pull-request-draft'
 import { PullRequestService } from './pull-request-service'
@@ -210,6 +212,7 @@ export function createRpcHandlers(
   }
   const git = new GitService(service, conversations, gitFavorites, gitChanged)
   const pullRequests = pullRequestStore ? new PullRequestService(service, git, pullRequestStore.store, new GitHubClient(sources), {
+    gitlab: new GitLabClient(sources),
     changed: pullRequestStore.changed,
     chat: {
       turnOver: (id) => conversations.turnOver(id),
@@ -544,7 +547,8 @@ export function createRpcHandlers(
   return {
     'support.starStatus': () => projectStar?.check() ?? { state: 'unavailable' },
     'support.star': ({ identity }) => projectStar?.star(identity) ?? { ok: false, problem: 'unavailable' },
-    'pullRequests.check': ({ taskId, repoPath }) => requirePullRequests().check(taskId, repoPath),
+    // A client that does not read GitLab links is sent none (pull-request-readers).
+    'pullRequests.check': async ({ taskId, repoPath }, connection) => eligibilityFor(connection, await requirePullRequests().check(taskId, repoPath)),
     'pullRequests.baseBranches': ({ taskId, repoPath }) => requirePullRequests().baseBranches(taskId, repoPath),
     'pullRequests.draft': async ({ taskId, repoPath, base }) => {
       const task = service.get(taskId)
@@ -556,13 +560,13 @@ export function createRpcHandlers(
       }, conversationId ? conversations.quickProvider(conversationId) : undefined)
       return { ...parsePullRequestDraft(answer.text, context), model: answer.model }
     },
-    'pullRequests.create': (fields) => requirePullRequests().create(fields),
-    'pullRequests.list': ({ taskId }) => requirePullRequests().list(taskId),
-    'pullRequests.listAll': () => requirePullRequests().listAll(),
-    'pullRequests.refresh': ({ taskId, repoPath }) => requirePullRequests().refresh(taskId, repoPath, true),
+    'pullRequests.create': async (fields, connection) => linkFor(connection, await requirePullRequests().create(fields, { hosts: hostsRead(connection) })),
+    'pullRequests.list': ({ taskId }, connection) => linksFor(connection, requirePullRequests().list(taskId)),
+    'pullRequests.listAll': (_, connection) => linksFor(connection, requirePullRequests().listAll()),
+    'pullRequests.refresh': async ({ taskId, repoPath }, connection) => linksFor(connection, await requirePullRequests().refresh(taskId, repoPath, true)),
     'pullRequests.unlink': ({ taskId, repoPath }) => { requirePullRequests().unlink(taskId, repoPath); return OK },
     'pullRequests.watch': ({ taskId, open }, connection) => { requirePullRequests().watch(taskId, open, connection); return OK },
-    'pullRequests.merge': ({ taskId, repoPath, method, expectedHeadSha }) => requirePullRequests().merge(taskId, repoPath, method, expectedHeadSha),
+    'pullRequests.merge': async ({ taskId, repoPath, method, expectedHeadSha }, connection) => linkFor(connection, await requirePullRequests().merge(taskId, repoPath, method, expectedHeadSha)),
     'pullRequests.agentCreate': ({ conversationId, ...fields }) => requireAgentPullRequests().run(conversationId, fields),
     'pullRequests.handoff': ({ taskId, repoPath, kind, ids }) => {
       const { conversationId } = service.get(taskId)
@@ -655,7 +659,8 @@ export function createRpcHandlers(
     'pets.cancel': ({ id }) => { petLibrary().cancel(id); return OK },
     'pets.remove': ({ id }) => petLibrary().remove(id),
     'pets.read': ({ id }) => petLibrary().read(id),
-    'system.hello': ({ client }, connection) => {
+    'system.hello': ({ client, reads }, connection) => {
+      connection.reads = new Set(reads ?? [])
       if (client?.kind === 'mobile') mobileService().authorize(connection, client.deviceId)
       // From here on the connection may only run that conversation's tools.
       if (client?.kind === 'channel-tools') {

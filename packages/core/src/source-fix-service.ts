@@ -32,7 +32,7 @@ type Deps = {
   revision(task: Task): Promise<string>
   check(task: Task): Promise<string[] | null>
   repair(task: Task, text: string, ref: string): Promise<void>
-  // urls: the pull requests; local: the task branches left unpushed where there is no GitHub.
+  // urls: the pull requests; local: the task branches left unpushed where there is no host to open one on.
   deliver(task: Task): Promise<Delivery>
   finish(task: Task, delivery: Delivery): void
   transferred(run: InvestigationRun, task: Task): void
