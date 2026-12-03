@@ -140,7 +140,7 @@ function forkTakeover(agent: AgentKind, fork: ForkPoint, decision: RouteDecision
   if (nativeFork === 'latest' && fork.latest) return 'whole'
   return nativeFork === 'any' && fork.at !== null ? 'at' : null
 }
-type OpeningChat = { sessionId: string; stop: Promise<void> | null }
+type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
 type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void> }
 
 // A chat page stops adding older stages once it holds this many items.
@@ -1851,7 +1851,8 @@ export class ConversationService {
     provider?: ProviderLaunch,
     // The agent account it runs on otherwise; the stage's account says which.
     account?: AccountLaunch | null,
-    beforeStart?: () => void
+    beforeStart?: () => void,
+    recoveryFailure?: Rejection
   ): Promise<Conversation> {
     const { id } = current
     const { agent } = stage
@@ -1882,6 +1883,7 @@ export class ConversationService {
     }
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
     const { launch } = adapterOf(agent)
+    const recovery = locked ? undefined : launch?.recovery
     const agentStage = this.agentStage(id, stage)
     // Running as an agent (a profile's, a squad's member or its leader, a chat platform's asker),
     // it starts without its CLI's own memory, which is the user's; a conversation of the user's own
@@ -1940,7 +1942,9 @@ export class ConversationService {
       let env = command.env ?? {}
       let unsetEnv = [...(command.unsetEnv ?? [])]
       if (launch) {
-        const prepared = await launch.prepare(agentStage, options.mcp, agentLaunch)
+        const prepared = recovery && recoveryFailure
+          ? await recovery.prepare(agentStage, agentLaunch, recoveryFailure)
+          : await launch.prepare(agentStage, options.mcp, agentLaunch)
         if (prepared.command) command.command = prepared.command
         if (prepared.args) command.args = [...command.args, ...prepared.args]
         if (prepared.env) env = { ...env, ...prepared.env }
@@ -1976,6 +1980,10 @@ export class ConversationService {
         ? new Rejection('daemon-outdated', 'the running daemon predates chat mode; restart it')
         : error
     }
+    const pending = this.launching.get(id)
+    const opening: OpeningChat = { sessionId, stop: null, abort: new AbortController() }
+    let retry: Rejection | undefined
+    let checkingReady = false
     try {
       this.store.attachStage(stage.id, sessionId)
       this.changed(this.store.update(id, { agent, sessionId }))
@@ -1986,22 +1994,23 @@ export class ConversationService {
         }])
       }
       const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
-      const pending = this.launching.get(id)
-      const opening: OpeningChat = { sessionId, stop: null }
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)
+        checkingReady = true
+        await launch?.ready(agentStage, opening.abort.signal)
+        checkingReady = false
       } finally {
         // Authentication can finish just as stop arrives. Honour a confirmed stop before any
         // handoff or first message, and keep the launch reserved until its cleanup is done.
         if (opening.stop && await opening.stop.then(() => true, () => false)) {
           throw new Rejection('chat-start-cancelled', '智能体启动已取消')
         }
-        if (pending) pending.opening = null
       }
+      if (pending) pending.opening = null
       const retired = this.rememberedOnProvider(this.store.chatOptions(id)[agent], opened.options.providerModels, adapterOf(agent))
       if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
-      await launch?.ready(agentStage)
+      if (recoveryFailure && recovery) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', text: recovery.notice })
       this.store.markLaunchPending(stage.id, null)
       if (handoff && !handoff.deferred) {
         const message = handoffMessage(handoff.path, handoff.note)
@@ -2009,13 +2018,24 @@ export class ConversationService {
       }
     } catch (error) {
       if (current.autoInvestigationId && handoff?.ref && this.sourceDeliveryReceipt(id, handoff.ref, 'uncertain')) throw error
+      const retryFailure = checkingReady && !recoveryFailure && recovery && error instanceof Rejection && error.reason === recovery.reason ? error : undefined
       try {
         this.store.markLaunchPending(stage.id, Date.now())
       } finally {
         this.chats.forget(sessionId, stage.id)
+        // The daemon acknowledges a kill before the process exits. Wait for the exit before starting a replacement.
+        if (retryFailure) await this.stopAgent(sessionId).catch((failure: unknown) => this.failedLaunchRecovery(id, failure))
         await this.stopFailedLaunch(stage, sessionId).catch((failure: unknown) => this.failedLaunchRecovery(id, failure))
       }
-      throw error
+      if (opening.stop && await opening.stop.then(() => true, () => false)) throw new Rejection('chat-start-cancelled', '智能体启动已取消')
+      if (!retryFailure || this.store.stage(stage.id) || this.store.pendingLaunch(id) || this.store.get(id)?.sessionId) throw error
+      retry = retryFailure
+    } finally {
+      if (pending) pending.opening = null
+    }
+    if (retry) {
+      const replacement = this.store.startStage(id, agent, stage.providerSessionId, stage.receivedSequence, randomUUID(), stage.planOnly, stage.route, stage.account, stage.backend, stage.workspacePath)
+      return this.startChat(current, replacement, resume, handoff, readable, forkAt, provider, account, beforeStart, retry)
     }
     // Only move queued messages after startup can no longer delete the new stage on rollback.
     const previous = this.store.stages(id).filter((candidate) => candidate.id !== stage.id).at(-1)
@@ -3191,7 +3211,7 @@ export class ConversationService {
     if (pending) {
       const { opening } = pending
       if (!opening) throw new Rejection('conversation-running')
-      opening.stop ??= this.stopAgent(opening.sessionId).catch((error: unknown) => {
+      opening.stop ??= this.stopAgent(opening.sessionId).then(() => opening.abort.abort()).catch((error: unknown) => {
         opening.stop = null
         throw error
       })
