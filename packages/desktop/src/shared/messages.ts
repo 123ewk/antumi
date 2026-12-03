@@ -3532,6 +3532,10 @@ export const MESSAGES = {
     "zh": "对这段引用的说明",
     "en": "Comment on this quote"
   },
+  "ChatQuoteCards.addNote": {
+    "zh": "加备注",
+    "en": "Add note"
+  },
   "ChatQuoteCards.removeQuote": {
     "zh": "移除这段引用",
     "en": "Remove quote"
