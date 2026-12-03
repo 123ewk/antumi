@@ -165,4 +165,15 @@ describe('ModelProviderStore', () => {
     const saved = await store.save(custom())
     expect(saved).toMatchObject({ preset: 'custom', anthropic: { baseUrl: 'http://127.0.0.1:4000' }, agents: ['claude'] })
   })
+  it('persists Gemini endpoints and never reuses a kept key for a changed Gemini address', async () => {
+    const input = custom({ anthropic: null, openai: null, gemini: { baseUrl: 'http://127.0.0.1:4000' }, agents: ['antigravity'] })
+    const saved = await store.save(input)
+    expect(saved.gemini).toEqual(input.gemini)
+    expect(saved.agents).toEqual(['antigravity'])
+    await store.load()
+    expect(store.resolve(saved.id)?.apiKey).toBe(KEY)
+    expect(store.get(saved.id)?.gemini).toEqual(input.gemini)
+    await expect(store.save({ ...input, id: saved.id, apiKey: null, gemini: { baseUrl: 'http://127.0.0.1:4001' } })).rejects.toThrow('重新填 API Key')
+  })
+
 })
