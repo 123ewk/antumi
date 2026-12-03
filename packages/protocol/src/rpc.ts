@@ -727,8 +727,8 @@ export const rpcMethods = {
   'conversations.stopInterruptedTurn': { params: ConversationRef.extend(InterruptTarget.shape), result: Conversation },
   // Stops one piece of background work, apart from the turn: a tool item marked stoppable.
   'conversations.stopBackground': { params: ConversationRef.extend({ itemId: z.string().min(1).max(200) }), result: Ok },
-  // Answers an approval or question item. answers maps a question id to option ids, or labels
-  // when the provider supplies none.
+  // Answers an approval or question item. answers maps question ids to options or text, with
+  // separate free-text fields for forms that supply them.
   'conversations.respond': {
     params: ConversationRef.extend({
       requestId: z.string().min(1).max(200),
