@@ -178,7 +178,8 @@ const AGENT_NAMES: Record<string, string> = {
   codebuddy: 'CodeBuddy',
   codearts: 'CodeArts',
   trae: 'TRAE CLI',
-  omp: 'omp'
+  omp: 'omp',
+  hermes: 'Hermes Agent'
 }
 
 // An agent a newer core added shows by its id.
