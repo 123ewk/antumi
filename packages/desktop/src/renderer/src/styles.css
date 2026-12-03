@@ -12005,8 +12005,8 @@ button.squad-member-main { cursor: pointer; }
 .contact-author-report textarea { width: 100%; resize: vertical; font-family: var(--mono); font-size: 12px; }
 .contact-author-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .contact-author-actions > span { flex: 1 1 160px; font-size: 12px; }
-.error-toast { pointer-events: auto; flex-wrap: wrap; }
-.error-toast .toast-message { flex: 1 1 160px; }
+.error-toast { pointer-events: auto; }
+.error-toast .toast-message { flex: 1 1 auto; }
 
 /* One wallpaper stage per window; region shells never repaint the wallpaper. */
 :root[data-backdrop]:not([data-window='request-popup'], [data-window='desktop-pet']) .app {
