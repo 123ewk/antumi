@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import type { DanmakuDensity, DanmakuItemSkin, DanmakuPreferences, DanmakuPresentation, DanmakuSizePreset, DanmakuSkinMode } from '../danmaku-preferences'
 import { t } from '../i18n'
+import { useReducedMotion } from '../reduced-motion'
 import type { DanmakuPatch } from './DanmakuSettings'
 import { SparkIcon } from './icons'
 import { Segmented, SettingsGroup, SettingsRow } from './SettingsControls'
@@ -47,6 +48,7 @@ function SliderRow({ label, description, min, max, step, value, output, onChange
 // How the lines look and where they run: skin, area, how many, how often, how big.
 export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: DanmakuPreferences; patch: DanmakuPatch; areaLabel: string }) {
   const skinLabelId = useId()
+  const reduced = useReducedMotion()
   const skinCards: readonly { id: DanmakuSkinMode; name: string; desc: string; chips: readonly DanmakuItemSkin[] }[] = [
     { id: 'mixed', name: t('Danmaku.skinMixed'), desc: t('Danmaku.skinMixedDesc'), chips: ['glass', 'neon', 'sticker'] },
     { id: 'glass', name: t('Danmaku.skinGlass'), desc: t('Danmaku.skinGlassDesc'), chips: ['glass'] },
@@ -90,7 +92,7 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
       <SettingsGroup title={t('Danmaku.layoutGroup')}>
         <SettingsRow
           label={t('Danmaku.presentation')}
-          description={t('Danmaku.presentationDescription')}
+          description={reduced && prefs.presentation === 'mixed' ? t('Danmaku.presentationReducedMotion') : t('Danmaku.presentationDescription')}
           control={(labelId) => (
             <Segmented<DanmakuPresentation>
               labelId={labelId}

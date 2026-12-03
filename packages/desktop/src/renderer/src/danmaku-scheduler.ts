@@ -85,10 +85,12 @@ export function pickDanmakuPresentation(
   mode: DanmakuPresentation,
   variant: DanmakuVariant,
   seq: number,
-  currentSettled = false
+  currentSettled = false,
+  reduced = false
 ): DanmakuItemPresentation {
   if (mode === 'scroll') return 'scroll'
-  if (mode === 'popup') return 'popup'
+  // Less motion asked of the system: nothing glides unless the user picked gliding themselves.
+  if (mode === 'popup' || reduced) return 'popup'
   if (currentSettled) return 'scroll'
   if (variant === 'spotlight' || variant === 'highlight') return 'popup'
   if (variant === 'progress' && seq % 3 === 0) return 'popup'
@@ -189,6 +191,7 @@ export class DanmakuScheduler {
             tone: prefs.tone,
             skinMode: prefs.skin,
             presentationMode: prefs.presentation,
+            reduced: ctx.reduced,
             currentSettled: !banner,
             badge: banner && event.kind === 'completed' ? t('Danmaku.badgeBackgroundDone') : draft.badge,
             spark: banner,
@@ -212,6 +215,7 @@ export class DanmakuScheduler {
             tone: prefs.tone,
             skinMode: prefs.skin,
             presentationMode: prefs.presentation,
+            reduced: ctx.reduced,
             badge: draft.badge,
             spark: Boolean(draft.spark),
             agent: event.activity.agent,
@@ -254,6 +258,7 @@ export class DanmakuScheduler {
         tone: ctx.prefs.tone,
         skinMode: ctx.prefs.skin,
         presentationMode: ctx.prefs.presentation,
+        reduced: ctx.reduced,
         spark: true,
         pinned: edge,
         now: this.now()
@@ -315,6 +320,7 @@ export class DanmakuScheduler {
             tone: prefs.tone,
             skinMode: prefs.skin,
             presentationMode: prefs.presentation,
+            reduced: ctx.reduced,
             badge: draft.badge,
             spark: Boolean(draft.spark),
             agent: picked.agent,
@@ -388,6 +394,7 @@ export class DanmakuScheduler {
           tone: ctx.prefs.tone,
           skinMode: ctx.prefs.skin,
           presentationMode: ctx.prefs.presentation,
+          reduced: ctx.reduced,
           badge: draft.badge,
           spark: true,
           agent: event.activity.agent,
@@ -519,6 +526,7 @@ export class DanmakuScheduler {
             tone: prefs.tone,
             skinMode: prefs.skin,
             presentationMode: prefs.presentation,
+            reduced: ctx.reduced,
             badge: line.badge,
             spark: line.variant === 'spotlight',
             agent: line.variant === 'progress' ? linked?.agent : undefined,
@@ -581,6 +589,7 @@ export class DanmakuScheduler {
     tone: DanmakuTone
     skinMode: DanmakuPreferences['skin']
     presentationMode: DanmakuPresentation
+    reduced: boolean
     currentSettled?: boolean
     badge?: string
     spark: boolean
@@ -601,7 +610,7 @@ export class DanmakuScheduler {
     const seq = ++this.seq
     const presentation = input.pinned !== null
       ? 'popup'
-      : pickDanmakuPresentation(input.presentationMode, input.variant, seq, input.currentSettled)
+      : pickDanmakuPresentation(input.presentationMode, input.variant, seq, input.currentSettled, input.reduced)
 
     return {
       id: `dm-${seq}-${input.now}`,

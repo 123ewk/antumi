@@ -314,8 +314,6 @@ export function DanmakuStage({
   areaPercentRef.current = areaPercent
   const maxVisibleRef = useRef(maxVisible)
   maxVisibleRef.current = maxVisible
-  const containedRef = useRef(contained)
-  containedRef.current = contained
 
   const measure = useCallback(() => {
     const el = stageRef.current
@@ -359,6 +357,14 @@ export function DanmakuStage({
     setItems((prev) => prev.filter((item) => item.id !== id))
   }, [])
 
+  // A confirmation that fades unanswered makes way for the next: left as the one in turn, it would
+  // keep every later one off the screen.
+  const handleFaded = useCallback((id: string) => {
+    const awaitingKey = itemsRef.current.find((item) => item.id === id)?.awaitingKey
+    remove(id)
+    if (awaitingKey) onDismiss?.(awaitingKey)
+  }, [onDismiss, remove])
+
   const handleJump = useCallback((target: DanmakuJumpTarget, itemId: string, awaitingKey?: string) => {
     remove(itemId)
     onJump?.(target, awaitingKey)
@@ -373,31 +379,21 @@ export function DanmakuStage({
     push(item: DanmakuRenderItem): boolean {
       const current = itemsRef.current
       const isPopupItem = item.pinned === null && item.presentation === 'popup'
-      if (!item.pinned) {
-        const activeNonPinned = current.filter((each) => each.pinned === null).length
-        if (activeNonPinned >= maxVisibleRef.current) return false
-        if (isPopupItem) {
-          const usableHeight = Math.max(80, Math.floor((boundsRef.current.height * areaPercentRef.current) / 100) - 24)
-          const maxPopups = Math.max(1, Math.min(maxVisibleRef.current, Math.floor(usableHeight / 46), MAX_POPUP_VISIBLE))
-          const currentPopups = current.filter((each) => each.pinned === null && each.presentation === 'popup')
-          if (currentPopups.length >= maxPopups && !containedRef.current) return false
-        }
-      }
+      if (!item.pinned && current.filter((each) => each.pinned === null).length >= maxVisibleRef.current) return false
       const tiltDeg = Number(((Math.random() * 2.8) - 1.4).toFixed(2))
       const pickedSize = pickItemScale(sizePresetRef.current, lastSizeRef.current)
       lastSizeRef.current = pickedSize.size
       const mounted: MountedItem = { ...item, tiltDeg, itemScale: pickedSize.scale, y: null }
       setItems((prev) => {
         if (!item.pinned) {
-          if (isPopupItem && containedRef.current) {
-            const usableHeight = Math.max(80, Math.floor((boundsRef.current.height * areaPercentRef.current) / 100) - 24)
-            const maxPopups = Math.max(1, Math.min(maxVisibleRef.current, Math.floor(usableHeight / 46), MAX_POPUP_VISIBLE))
-            const currentPopups = prev.filter((each) => each.pinned === null && each.presentation === 'popup')
-            if (currentPopups.length >= maxPopups) {
-              return [...prev.filter((each) => each.id !== currentPopups[0]?.id), mounted]
-            }
-          }
-          return [...prev, mounted]
+          if (!isPopupItem) return [...prev, mounted]
+          // A full stack lets its oldest card go: a line refused here is one nobody ever sees.
+          const usableHeight = Math.max(80, Math.floor((boundsRef.current.height * areaPercentRef.current) / 100) - 24)
+          const maxPopups = Math.max(1, Math.min(maxVisibleRef.current, Math.floor(usableHeight / 46), MAX_POPUP_VISIBLE))
+          const popups = prev.filter((each) => each.pinned === null && each.presentation === 'popup')
+          return popups.length >= maxPopups
+            ? [...prev.filter((each) => each.id !== popups[0]?.id), mounted]
+            : [...prev, mounted]
         }
         // Only one serialized confirmation banner may ever occupy the stage at a time.
         const base = item.awaitingKey
@@ -535,7 +531,7 @@ export function DanmakuStage({
               reduced={reduced}
               isPopup={false}
               allocator={allocatorRef.current}
-              onDone={remove}
+              onDone={handleFaded}
               onJump={handleJump}
               onDismiss={handleDismiss}
             />
@@ -560,7 +556,7 @@ export function DanmakuStage({
               reduced={reduced}
               isPopup={false}
               allocator={allocatorRef.current}
-              onDone={remove}
+              onDone={handleFaded}
               onJump={handleJump}
               onDismiss={handleDismiss}
             />

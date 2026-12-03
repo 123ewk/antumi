@@ -51,6 +51,8 @@ export function DanmakuSettings() {
   const prefs = usePreferences((s) => s.danmaku)
   const locale = useLocale((s) => s.locale)
   const reduced = useReducedMotion()
+  const reducedRef = useRef(reduced)
+  reducedRef.current = reduced
   const aiSupported = useDanmakuSupported()
   const previewRef = useRef<DanmakuStageHandle>(null)
   const bankRef = useRef(new LocalDanmakuBank())
@@ -103,7 +105,7 @@ export function DanmakuSettings() {
       variant,
       tone: current.tone,
       skin,
-      presentation: banner ? 'popup' : pickDanmakuPresentation(current.presentation, variant, seq),
+      presentation: banner ? 'popup' : pickDanmakuPresentation(current.presentation, variant, seq, false, reducedRef.current),
       popAccent,
       spark: variant === 'spotlight' || banner || (variant === 'chatter' && popAccent === 2),
       badge: variant === 'milestone' ? t('Danmaku.badgeBackgroundDone') : draft.badge,

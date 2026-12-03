@@ -258,6 +258,26 @@ describe('DanmakuScheduler', () => {
     expect(second?.queueMore).toBe(0)
   })
 
+  it('lets later confirmations through once the one in turn has faded unanswered', () => {
+    const now = 650_000
+    const scheduler = new DanmakuScheduler({ now: () => now })
+    const actA: DanmakuActivity = { ...ACTIVITY, key: 'task:a', title: '任务A', state: 'awaiting', awaitingId: 'a:1', target: { kind: 'task', id: 'a' } }
+    const actB: DanmakuActivity = { ...ACTIVITY, key: 'task:b', title: '任务B', state: 'awaiting', awaitingId: 'b:1', target: { kind: 'task', id: 'b' } }
+    const actC: DanmakuActivity = { ...ACTIVITY, key: 'task:c', title: '任务C', state: 'awaiting', awaitingId: 'c:1', target: { kind: 'task', id: 'c' } }
+
+    scheduler.handleEvents([makeEvent('awaiting', now, { activity: actA }), makeEvent('awaiting', now + 1, { activity: actB })], [actA, actB], ctx())
+    expect(scheduler.tick([actA, actB], noDone, ctx(), 0)?.awaitingKey).toBe('task:a')
+
+    // The stage reports a banner that faded by itself the way it reports one the user closed.
+    scheduler.dismissAwaiting('task:a', ctx())
+    expect(scheduler.tick([actA, actB], noDone, ctx(), 0)?.awaitingKey).toBe('task:b')
+    scheduler.dismissAwaiting('task:b', ctx())
+
+    // A is still waiting, and a new one is told all the same.
+    scheduler.handleEvents([makeEvent('awaiting', now + 2, { activity: actC })], [actA, actB, actC], ctx())
+    expect(scheduler.tick([actA, actB, actC], noDone, ctx(), 0)?.awaitingKey).toBe('task:c')
+  })
+
   it('ignores stale in-flight AI lines after voice switch and skips stale progress for finished tasks', async () => {
     let now = 700_000
     let resolveAi!: (value: { lines: { text: string; variant: 'progress'; sourceIndex: number }[]; model: string }) => void
@@ -290,5 +310,9 @@ describe('DanmakuScheduler', () => {
     expect(pickDanmakuPresentation('mixed', 'highlight', 2, true)).toBe('scroll')
     expect(pickDanmakuPresentation('mixed', 'progress', 3)).toBe('popup')
     expect(pickDanmakuPresentation('mixed', 'progress', 4)).toBe('scroll')
+    // Less motion asked of the system: only a user who picked scrolling gets it.
+    expect(pickDanmakuPresentation('mixed', 'progress', 4, false, true)).toBe('popup')
+    expect(pickDanmakuPresentation('mixed', 'highlight', 2, true, true)).toBe('popup')
+    expect(pickDanmakuPresentation('scroll', 'progress', 4, false, true)).toBe('scroll')
   })
 })
