@@ -148,7 +148,15 @@ export interface AgentAdapter {
     // The newest release Antumi was checked with, for a CLI whose releases have broken it before:
     // a newer one is still offered, with a way back.
     checkedVersion?: string
-    brew?: { name: string; cask: boolean }
+    brew?: {
+      name: string
+      cask: boolean
+      // Its maker's own tap, whose formulae formulae.brew.sh does not list: its names, today's first
+      // (a renamed tap keeps the old one in kegs installed before), the formulae of it that install
+      // this CLI besides name, where their latest release is read, and the formula that took over
+      // from one that goes no further.
+      tap?: { names: readonly string[]; formulae: readonly string[]; latestUrl: string; replaced?: Readonly<Record<string, string>> }
+    }
     native?: {
       roots: Partial<Record<NodeJS.Platform, readonly string[]>>
       args: readonly string[]

@@ -24,6 +24,8 @@ export type CliTarget = {
   // The adapter's checked release, and the install of it by the package manager proven to own this CLI.
   checkedVersion?: string
   rollback?: CliCommand
+  // What to type in a terminal where no one command Antumi can run gets there.
+  manual?: string
 }
 export type CliTargetHost = {
   platform: NodeJS.Platform
@@ -50,8 +52,9 @@ export const cliTargetHost: CliTargetHost = {
 const Package = z.object({ name: z.string(), bin: z.union([z.string(), z.record(z.string(), z.string())]) })
 const BrewInfo = z.object({
   casks: z.array(z.object({ version: z.string(), installed: z.union([z.string(), z.array(z.string())]).nullable().optional() })).optional(),
-  formulae: z.array(z.object({ versions: z.object({ stable: z.string().nullable() }), installed: z.array(z.unknown()) })).optional()
+  formulae: z.array(z.object({ tap: z.string().nullable().optional(), versions: z.object({ stable: z.string().nullable() }), installed: z.array(z.unknown()) })).optional()
 })
+const Receipt = z.object({ source: z.object({ tap: z.string().nullable().optional() }).optional() })
 // The upgrade a user can paste into their own terminal; a path with spaces stays one argument.
 export function cliCommandText({ command, args }: CliCommand): string {
   return [command, ...args].map((part) => /[\s"']/.test(part) ? `"${part}"` : part).join(' ')
@@ -133,16 +136,30 @@ export async function resolveCliTarget(agent: AgentKind, environment: Environmen
   }
   const brew = maintenance?.brew
   if (brew && host.platform !== 'win32') {
-    try {
-      const prefix = await host.run({ command: 'brew', args: ['--prefix', ...(brew.cask ? ['--cask'] : []), brew.name] }, agent)
-      const root = await host.canonical(prefix.trim())
-      if (inside(canonical, root, host.platform)) {
-        const json = BrewInfo.parse(JSON.parse(await host.run({ command: 'brew', args: ['info', '--json=v2', ...(brew.cask ? ['--cask'] : ['--formula']), brew.name] }, agent)))
-        if (brew.cask ? Boolean(json.casks?.[0]?.installed) : Boolean(json.formulae?.[0]?.installed.length)) {
-          return target('homebrew', { command: 'brew', args: ['upgrade', brew.cask ? '--cask' : '--formula', brew.name] }, `https://formulae.brew.sh/api/${brew.cask ? 'cask' : 'formula'}/${brew.name}.json`)
+    // Short names: an installed formula answers to its own whichever tap it came from, and naming a
+    // tap not tapped here fails without tapping it.
+    for (const name of [brew.name, ...(brew.cask ? [] : brew.tap?.formulae ?? [])]) {
+      try {
+        const prefix = await host.run({ command: 'brew', args: ['--prefix', ...(brew.cask ? ['--cask'] : []), name] }, agent)
+        const root = await host.canonical(prefix.trim())
+        if (!inside(canonical, root, host.platform)) continue
+        const json = BrewInfo.parse(JSON.parse(await host.run({ command: 'brew', args: ['info', '--json=v2', ...(brew.cask ? ['--cask'] : ['--formula']), name] }, agent)))
+        if (brew.cask) {
+          if (json.casks?.[0]?.installed) return target('homebrew', { command: 'brew', args: ['upgrade', '--cask', name] }, `https://formulae.brew.sh/api/cask/${name}.json`)
+          continue
         }
-      }
-    } catch { /* No proven Homebrew installation. */ }
+        const formula = json.formulae?.[0]
+        if (!formula?.installed.length) continue
+        // brew info may describe homebrew/core's formula of that name rather than the tap's one that
+        // was installed; the keg's receipt says where it came from.
+        const tap = await host.read(paths.join(root, 'INSTALL_RECEIPT.json')).then((text) => Receipt.parse(JSON.parse(text)).source?.tap ?? null, () => null) ?? formula.tap ?? null
+        if (!tap || tap === 'homebrew/core') return target('homebrew', { command: 'brew', args: ['upgrade', '--formula', name] }, `https://formulae.brew.sh/api/formula/${name}.json`)
+        const own = brew.tap?.names.includes(tap) ? brew.tap : undefined
+        const successor = own?.replaced?.[name]
+        if (own && successor) return { ...target('homebrew', null, own.latestUrl), manual: `brew unlink ${name} && brew install ${own.names[0]}/${successor}` }
+        return target('homebrew', { command: 'brew', args: ['upgrade', '--formula', name] }, own && own.formulae.includes(name) ? own.latestUrl : null)
+      } catch { /* No proven Homebrew installation. */ }
+    }
   }
   const native = maintenance?.native
   if (native?.roots[host.platform]?.some((root) => inside(canonical, paths.join(host.home, root), host.platform))) {
