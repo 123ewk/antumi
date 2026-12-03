@@ -134,6 +134,7 @@ contextBridge.exposeInMainWorld('antumi', {
   },
   requestPopupLayout: (layout: { visible: boolean; height: number }): void => ipcRenderer.send('antumi:request-popup-layout', layout),
   requestPopupInteractive: (interactive: boolean): void => ipcRenderer.send('antumi:request-popup-interactive', interactive),
+  requestPopupComposing: (composing: boolean): void => ipcRenderer.send('antumi:request-popup-composing', composing),
   openFromRequestPopup: (target: unknown): Promise<unknown> => ipcRenderer.invoke('antumi:request-popup-open', target),
   // The built-in browser's tab on show, placed over the panel by main.
   browserShow: (tabId: string | null): Promise<unknown> => ipcRenderer.invoke('antumi:browser-show', tabId),

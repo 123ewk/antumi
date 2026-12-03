@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation, ConversationRequest, Task } from '@antumi/protocol'
-import { islandActivity, newlyWaiting, popupKey, popupLabel, popupQueue } from './request-popup'
+import { followPopupComposition, islandActivity, newlyWaiting, popupKey, popupLabel, popupQueue } from './request-popup'
 
 const request = (requestId: string, patch: Partial<ConversationRequest> = {}): ConversationRequest => ({
   requestId, kind: 'approval', tool: 'Bash', title: 'pnpm test', decisions: ['allow', 'deny'], open: 1, ...patch
@@ -169,4 +169,47 @@ it('never opens a global request popup for a helper', () => {
   const next = byId([awaiting('helper', request('r'), { helperOf: 'parent' })])
   expect(newlyWaiting(prev, next)).toBe(false)
   expect(popupQueue({ tasks: {}, conversations: next }, new Set())).toEqual([])
+})
+
+describe('followPopupComposition', () => {
+  function target() {
+    const listeners = new Map<string, Set<() => void>>()
+    return {
+      addEventListener: (name: string, fn: () => void) => { (listeners.get(name) ?? listeners.set(name, new Set()).get(name)!).add(fn) },
+      removeEventListener: (name: string, fn: () => void) => { listeners.get(name)?.delete(fn) },
+      fire: (name: string) => { for (const fn of listeners.get(name) ?? []) fn() },
+      count: (name: string) => listeners.get(name)?.size ?? 0
+    }
+  }
+
+  it('tells of a composition once, and of its end', () => {
+    const t = target()
+    const told: boolean[] = []
+    followPopupComposition((composing) => told.push(composing), t)
+    t.fire('compositionstart')
+    t.fire('compositionstart')
+    t.fire('compositionend')
+    t.fire('compositionend')
+    expect(told).toEqual([true, false])
+  })
+
+  it('taking the listener off mid-composition ends it and hears no more', () => {
+    const t = target()
+    const told: boolean[] = []
+    const stop = followPopupComposition((composing) => told.push(composing), t)
+    t.fire('compositionstart')
+    stop()
+    expect(told).toEqual([true, false])
+    expect(t.count('compositionstart')).toBe(0)
+    expect(t.count('compositionend')).toBe(0)
+    t.fire('compositionstart')
+    expect(told).toEqual([true, false])
+  })
+
+  it('a listener taken off with nothing composing says nothing', () => {
+    const t = target()
+    const told: boolean[] = []
+    followPopupComposition((composing) => told.push(composing), t)()
+    expect(told).toEqual([])
+  })
 })

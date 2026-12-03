@@ -847,6 +847,10 @@ ipcMain.on('antumi:request-popup-interactive', (event, interactive: unknown) => 
   if (!requestPopup.owns(event.sender) || typeof interactive !== 'boolean') return
   requestPopup.setInteractive(interactive)
 })
+ipcMain.on('antumi:request-popup-composing', (event, composing: unknown) => {
+  if (!requestPopup.owns(event.sender) || typeof composing !== 'boolean') return
+  requestPopup.setComposing(composing)
+})
 // The target goes to the main window as a notification's would, which checks it the same way.
 ipcMain.handle('antumi:request-popup-open', (event, target: unknown) => {
   if (!requestPopup.owns(event.sender)) return

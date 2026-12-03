@@ -5,11 +5,11 @@ import type { AgentKind, ChatItem, Conversation } from '@antumi/protocol'
 import { pathShortener } from '../chat-state'
 import { useWatchedChat } from '../chat-watch'
 import { dismissError, perform, useCore } from '../core-store'
-import { layoutRequestPopup, onRequestPopupAttention, onRequestPopupGeometry, onRequestPopupWanted, openFromRequestPopup, setRequestPopupInteractive, type PopupGeometry } from '../desktop-bridge'
+import { layoutRequestPopup, onRequestPopupAttention, onRequestPopupGeometry, onRequestPopupWanted, openFromRequestPopup, setRequestPopupComposing, setRequestPopupInteractive, type PopupGeometry } from '../desktop-bridge'
 import type { ActionableTarget } from '../attention'
 import { agentLabel } from '../labels'
 import { usePreferences } from '../preferences'
-import { islandActivity, popupKey, popupKind, popupLabel, popupQueue, type ActivityEntry, type PopupEntry, type PopupKind } from '../request-popup'
+import { followPopupComposition, islandActivity, popupKey, popupKind, popupLabel, popupQueue, type ActivityEntry, type PopupEntry, type PopupKind } from '../request-popup'
 import { ChatSurfaceContext, type ChatSurface } from './chat-surface'
 import { PendingRequests } from './ChatDock'
 import { ChatRoots } from './ChatMarkdown'
@@ -215,6 +215,14 @@ export function RequestPopup() {
       node.removeEventListener('focusout', focusLeft)
       window.removeEventListener('blur', blurred)
     }
+  }, [present])
+
+  // An answer composed with an input method: the island steps below the candidate panel while
+  // composing (main does that on this word), and back up when the composition ends. Heard on the
+  // document so any field in the card counts; a card put away mid-composition ends it too.
+  useEffect(() => {
+    if (!present) { setRequestPopupComposing(false); return }
+    return followPopupComposition(setRequestPopupComposing)
   }, [present])
 
   // All answered: done until asked again. Asked for but nothing came up in time: the same.

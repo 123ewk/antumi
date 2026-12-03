@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultIslandMode, islandDisplay, notchSize, POPUP_WIDTH, popupArea, popupBounds } from './popup-placement'
+import { defaultIslandMode, islandDisplay, islandLevel, notchSize, POPUP_WIDTH, popupArea, popupBounds } from './popup-placement'
 
 describe('popupBounds', () => {
   it('centres the card at the top of the usable area', () => {
@@ -85,5 +85,12 @@ describe('popupArea', () => {
 
   it('keeps the card under the menu bar elsewhere', () => {
     expect(popupArea(macbook14, 'win32')).toEqual({ area: macbook14.workArea, gap: 4, island: false, notch: null })
+  })
+})
+
+describe('islandLevel', () => {
+  it('keeps the status level normally, and steps below the IME candidates while composing', () => {
+    expect(islandLevel(false)).toBe('status')
+    expect(islandLevel(true)).toBe('pop-up-menu')
   })
 })

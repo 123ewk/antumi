@@ -78,6 +78,7 @@ declare global {
       onRequestPopupGeometry?(listener: (geometry: unknown) => void): () => void
       requestPopupLayout?(layout: { visible: boolean; height: number }): void
       requestPopupInteractive?(interactive: boolean): void
+      requestPopupComposing?(composing: boolean): void
       openFromRequestPopup?(target: unknown): Promise<unknown>
       // The built-in browser's tab on show, a native view main places over the panel.
       browserShow?(tabId: string | null): Promise<unknown>
@@ -349,6 +350,12 @@ export function layoutRequestPopup(visible: boolean, height: number): void {
 // through to the menu bar and whatever is under the card.
 export function setRequestPopupInteractive(interactive: boolean): void {
   window.antumi?.requestPopupInteractive?.(interactive)
+}
+
+// From the card: an answer is being composed with an input method, so the island steps below the
+// candidate panel instead of drawing over it.
+export function setRequestPopupComposing(composing: boolean): void {
+  window.antumi?.requestPopupComposing?.(composing)
 }
 
 // Without a target, keep the main window on its current page.

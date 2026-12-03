@@ -1,5 +1,5 @@
 import { screen, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from 'electron'
-import { islandDisplay, POPUP_WIDTH, popupArea, popupBounds, type PopupPlacement } from './popup-placement'
+import { ISLAND_COMPOSING_RELATIVE_LEVEL, islandDisplay, islandLevel, POPUP_WIDTH, popupArea, popupBounds, type PopupPlacement } from './popup-placement'
 
 // Up only when a request comes while the user is away, or kept up always, as an island at the
 // notch (macOS) that the page draws small until pointed at or asked to expand.
@@ -19,6 +19,8 @@ export class RequestPopup {
   private height = 0
   // The chats with a reply the user has not looked at, from the main window, which alone knows.
   private unseen: string[] = []
+  // An answer being composed with an input method: the island steps below its candidate panel.
+  private composing = false
 
   constructor(private readonly create: () => BrowserWindow) {}
 
@@ -73,6 +75,22 @@ export class RequestPopup {
     if (this.placement?.island) this.window?.setIgnoreMouseEvents(!interactive, { forward: true })
   }
 
+  // From the card: an answer is being composed with an input method (or no longer is). The
+  // island's status level would draw over the candidate panel, so while composing it steps down
+  // to just below the candidates; the card keeps the keyboard either way. A card put away ends
+  // the composition: the next showing starts at the island's own level.
+  setComposing(composing: boolean): void {
+    if (this.composing === composing) return
+    this.composing = composing
+    this.applyLevel()
+  }
+
+  private applyLevel(): void {
+    if (process.platform === 'darwin' && this.window && !this.window.isDestroyed()) {
+      this.window.setAlwaysOnTop(true, islandLevel(this.composing), this.composing ? ISLAND_COMPOSING_RELATIVE_LEVEL : 0)
+    }
+  }
+
   setAttention(unseen: string[]): void {
     this.unseen = unseen
     this.window?.webContents.send('antumi:request-popup-attention', unseen)
@@ -90,6 +108,7 @@ export class RequestPopup {
 
   private hide(): void {
     this.setInteractive(false)
+    this.setComposing(false)
     this.placement = null
     if (this.window?.isVisible()) this.window.hide()
   }
@@ -133,7 +152,7 @@ export class RequestPopup {
     // full-screen Spaces, and does not always turn it back: the app lost its Dock icon. A panel
     // reaches them as it is, so the app's type is left alone.
     if (process.platform === 'darwin') {
-      window.setAlwaysOnTop(true, 'status')
+      this.applyLevel()
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     } else {
       window.setAlwaysOnTop(true)

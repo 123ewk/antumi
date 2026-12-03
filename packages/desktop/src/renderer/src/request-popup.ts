@@ -73,3 +73,28 @@ export function newlyWaiting(prev: Snapshot['conversations'], next: Snapshot['co
     return was?.requestId !== is?.requestId || (is?.open ?? 0) > (was?.open ?? 0)
   })
 }
+
+// An answer being composed with an input method, told to main so the island steps below the
+// candidate panel. Heard on the document so any field in the card counts; repeated words are
+// said once, and taking the listener off ends the composition (a card put away mid-word).
+export type CompositionTarget = {
+  addEventListener(name: 'compositionstart' | 'compositionend', listener: () => void): void
+  removeEventListener(name: 'compositionstart' | 'compositionend', listener: () => void): void
+}
+export function followPopupComposition(tell: (composing: boolean) => void, target: CompositionTarget = document): () => void {
+  let composing = false
+  const say = (next: boolean) => {
+    if (composing === next) return
+    composing = next
+    tell(next)
+  }
+  const started = () => say(true)
+  const ended = () => say(false)
+  target.addEventListener('compositionstart', started)
+  target.addEventListener('compositionend', ended)
+  return () => {
+    target.removeEventListener('compositionstart', started)
+    target.removeEventListener('compositionend', ended)
+    say(false)
+  }
+}
