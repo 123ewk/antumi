@@ -6,7 +6,7 @@ import { WallpaperAsset } from '../../shared/wallpaper'
 import { PALETTES } from './palettes'
 import { PROJECT_COLORS } from './project-colors'
 import { MarkdownThemeLibrary, MarkdownThemeSelection } from './markdown-theme-packs'
-import { PetLevelPreference, PetSizePreference, PetStylePreference } from './pet-preferences'
+import { PetLevelPreference, PetSizePreference, PetStylePreference, PetModePreference, PetOpacityPreference, PetSavedPositionPreference, PetMiniEdgePreference } from './pet-preferences'
 import { DanmakuPreferences } from './danmaku-preferences'
 import { COLLAPSED_NAVIGATION_WIDTH, DEFAULT_CONVERSATION_LIST_WIDTH, DEFAULT_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH } from './sidebar-width'
 import { SetupProgress } from './setup-progress'
@@ -52,6 +52,17 @@ const Preferences = z.object({
   petStyle: PetStylePreference,
   petLevel: PetLevelPreference,
   petSize: PetSizePreference,
+  petMode: PetModePreference,
+  petOpacity: PetOpacityPreference,
+  petShowHud: z.boolean().catch(true),
+  petShowPermissionBubble: z.boolean().catch(true),
+  petNotifyEvents: z.boolean().catch(true),
+  petNotifySound: z.boolean().catch(false),
+  petEdgeSnap: z.boolean().catch(true),
+  petDnd: z.boolean().catch(false),
+  petRememberPosition: z.boolean().catch(true),
+  petSavedPosition: PetSavedPositionPreference,
+  petMiniEdge: PetMiniEdgePreference,
   danmaku: DanmakuPreferences,
   terminalFontSize: z.number().int().min(10).max(20).catch(12),
   // How far apart the terminal's lines are, as a multiple of the font's own line: Geist Mono's is
@@ -214,6 +225,9 @@ export function migratePreferencesRecord(saved: unknown): unknown {
       ...(preset.success ? { backdropPreset: preset.data } : {})
     }
   }
+  if (typeof saved === 'object' && saved !== null && !('petMode' in saved) && 'petLevel' in saved && saved.petLevel === 'off') {
+    saved = { ...saved, petMode: 'off', petLevel: 'medium' }
+  }
   return saved
 }
 
@@ -250,6 +264,8 @@ export const DEFAULT_PREFERENCES: Preferences = Preferences.parse({})
 
 export const usePreferences = create<Preferences>()(() => load())
 
+let syncingFromStorage = false
+
 // Another window of the app changed them (the card of waiting requests follows the main window's
 // theme and settings); storage events come only from other windows.
 export function followPreferences(): void {
@@ -261,13 +277,20 @@ export function followPreferences(): void {
     if (!islandChosen) usePreferences.setState({ island: mode })
   }).catch(() => {})
   window.addEventListener('storage', (event) => {
-    if (event.key === STORAGE_KEY) usePreferences.setState(load())
+    if (event.key !== STORAGE_KEY) return
+    syncingFromStorage = true
+    try {
+      usePreferences.setState(load())
+    } finally {
+      syncingFromStorage = false
+    }
   })
 }
 
 // Every window holds its own copy, so each writes only what it changed onto what is stored: a whole
 // copy would put back what another window changed a moment ago (or a version this one doesn't know).
 usePreferences.subscribe((preferences, previous) => {
+  if (syncingFromStorage) return
   const changed = Object.fromEntries(Object.entries(preferences).filter(([key, value]) => value !== Reflect.get(previous, key)))
   if (Object.keys(changed).length === 0) return
   try {
