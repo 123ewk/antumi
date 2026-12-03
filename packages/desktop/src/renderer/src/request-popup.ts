@@ -74,27 +74,25 @@ export function newlyWaiting(prev: Snapshot['conversations'], next: Snapshot['co
   })
 }
 
-// An answer being composed with an input method, told to main so the island steps below the
-// candidate panel. Heard on the document so any field in the card counts; repeated words are
-// said once, and taking the listener off ends the composition (a card put away mid-word).
-export type CompositionTarget = {
-  addEventListener(name: 'compositionstart' | 'compositionend', listener: () => void): void
-  removeEventListener(name: 'compositionstart' | 'compositionend', listener: () => void): void
-}
-export function followPopupComposition(tell: (composing: boolean) => void, target: CompositionTarget = document): () => void {
+export function followPopupComposition(report: (composing: boolean) => void, target: EventTarget = window): () => void {
   let composing = false
-  const say = (next: boolean) => {
-    if (composing === next) return
-    composing = next
-    tell(next)
+  const start = () => {
+    if (composing) return
+    composing = true
+    report(true)
   }
-  const started = () => say(true)
-  const ended = () => say(false)
-  target.addEventListener('compositionstart', started)
-  target.addEventListener('compositionend', ended)
+  const end = () => {
+    if (!composing) return
+    composing = false
+    report(false)
+  }
+  target.addEventListener('compositionstart', start)
+  target.addEventListener('compositionend', end)
+  target.addEventListener('blur', end, true)
   return () => {
-    target.removeEventListener('compositionstart', started)
-    target.removeEventListener('compositionend', ended)
-    say(false)
+    target.removeEventListener('compositionstart', start)
+    target.removeEventListener('compositionend', end)
+    target.removeEventListener('blur', end, true)
+    end()
   }
 }

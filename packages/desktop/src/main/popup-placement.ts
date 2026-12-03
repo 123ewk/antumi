@@ -55,12 +55,3 @@ export function popupBounds(area: Area, height: number, gap = TOP_GAP): Area {
     height: Math.min(tallest, Math.max(1, Math.ceil(height)))
   }
 }
-
-// The island's window level while an answer is being composed with an input method. The status
-// level (25) draws over the menu bar, and over the IME's candidate panel too; under the notch the
-// candidates would be unreadable. While composing, the island drops to the pop-up menu level minus
-// one: below the candidates (101), still over the menu bar (24) and other apps.
-export function islandLevel(composing: boolean): 'status' | 'pop-up-menu' {
-  return composing ? 'pop-up-menu' : 'status'
-}
-export const ISLAND_COMPOSING_RELATIVE_LEVEL = -1

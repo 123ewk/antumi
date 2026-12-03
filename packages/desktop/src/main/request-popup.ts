@@ -1,5 +1,5 @@
 import { screen, type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from 'electron'
-import { ISLAND_COMPOSING_RELATIVE_LEVEL, islandDisplay, islandLevel, POPUP_WIDTH, popupArea, popupBounds, type PopupPlacement } from './popup-placement'
+import { islandDisplay, POPUP_WIDTH, popupArea, popupBounds, type PopupPlacement } from './popup-placement'
 
 // Up only when a request comes while the user is away, or kept up always, as an island at the
 // notch (macOS) that the page draws small until pointed at or asked to expand.
@@ -19,7 +19,6 @@ export class RequestPopup {
   private height = 0
   // The chats with a reply the user has not looked at, from the main window, which alone knows.
   private unseen: string[] = []
-  // An answer being composed with an input method: the island steps below its candidate panel.
   private composing = false
 
   constructor(private readonly create: () => BrowserWindow) {}
@@ -75,20 +74,13 @@ export class RequestPopup {
     if (this.placement?.island) this.window?.setIgnoreMouseEvents(!interactive, { forward: true })
   }
 
-  // From the card: an answer is being composed with an input method (or no longer is). The
-  // island's status level would draw over the candidate panel, so while composing it steps down
-  // to just below the candidates; the card keeps the keyboard either way. A card put away ends
-  // the composition: the next showing starts at the island's own level.
   setComposing(composing: boolean): void {
-    if (this.composing === composing) return
+    const window = this.window
+    if (process.platform !== 'darwin' || !window || window.isDestroyed()) return
+    if (this.composing === composing || (composing && !window.isVisible())) return
     this.composing = composing
-    this.applyLevel()
-  }
-
-  private applyLevel(): void {
-    if (process.platform === 'darwin' && this.window && !this.window.isDestroyed()) {
-      this.window.setAlwaysOnTop(true, islandLevel(this.composing), this.composing ? ISLAND_COMPOSING_RELATIVE_LEVEL : 0)
-    }
+    // The built-in Pinyin candidate window in Chromium sits below the menu bar.
+    window.setAlwaysOnTop(true, composing ? 'floating' : 'status')
   }
 
   setAttention(unseen: string[]): void {
@@ -104,6 +96,7 @@ export class RequestPopup {
     this.window?.destroy()
     this.window = null
     this.placement = null
+    this.composing = false
   }
 
   private hide(): void {
@@ -152,13 +145,15 @@ export class RequestPopup {
     // full-screen Spaces, and does not always turn it back: the app lost its Dock icon. A panel
     // reaches them as it is, so the app's type is left alone.
     if (process.platform === 'darwin') {
-      this.applyLevel()
+      window.setAlwaysOnTop(true, 'status')
       window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
     } else {
       window.setAlwaysOnTop(true)
     }
     // A fresh page is a fresh showing: placed again, so it hears where it is even after the last
     // one was put away (which forgets the display).
+    window.webContents.on('did-start-loading', () => this.setComposing(false))
+    window.webContents.on('render-process-gone', () => this.setComposing(false))
     window.webContents.on('did-finish-load', () => {
       window.webContents.send('antumi:request-popup-wanted', this.wanted)
       window.webContents.send('antumi:request-popup-attention', this.unseen)
@@ -175,6 +170,7 @@ export class RequestPopup {
       if (this.window === window) {
         this.window = null
         this.placement = null
+        this.composing = false
       }
     })
   }

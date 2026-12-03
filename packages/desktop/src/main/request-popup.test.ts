@@ -59,11 +59,11 @@ describe('the island under an input method', () => {
   it('steps below the candidate panel while composing, and back to the status level after', () => {
     const f = fixture()
     const level = shown(f)
-    expect(level).toHaveBeenLastCalledWith(true, 'status', 0)
+    expect(level).toHaveBeenLastCalledWith(true, 'status')
     f.popup.setComposing(true)
-    expect(level).toHaveBeenLastCalledWith(true, 'pop-up-menu', -1)
+    expect(level).toHaveBeenLastCalledWith(true, 'floating')
     f.popup.setComposing(false)
-    expect(level).toHaveBeenLastCalledWith(true, 'status', 0)
+    expect(level).toHaveBeenLastCalledWith(true, 'status')
   })
 
   it('does not touch the level when the word does not change', () => {
@@ -82,20 +82,41 @@ describe('the island under an input method', () => {
     f.popup.setComposing(true)
     f.popup.layout(false, 0)
     f.popup.layout(true, 200)
-    expect(level).toHaveBeenLastCalledWith(true, 'status', 0)
+    expect(level).toHaveBeenLastCalledWith(true, 'status')
     // And the next composition still steps down.
     f.popup.setComposing(true)
-    expect(level).toHaveBeenLastCalledWith(true, 'pop-up-menu', -1)
+    expect(level).toHaveBeenLastCalledWith(true, 'floating')
   })
 
-  it('a fresh window opens at the island level even if the last card was composing', () => {
+  it('ignores a late composition start once the window is hidden', () => {
+    const f = fixture()
+    const level = shown(f)
+    f.popup.layout(false, 0)
+    level.mockClear()
+    f.popup.setComposing(true)
+    expect(level).not.toHaveBeenCalled()
+  })
+
+  it('restores the usual level when the page reloads', () => {
+    const f = fixture()
+    const level = shown(f)
+    f.popup.setComposing(true)
+    f.window.webContents.emit('did-start-loading')
+    expect(level).toHaveBeenLastCalledWith(true, 'status')
+  })
+
+  it('a new window can compose after the last one closed mid-composition', () => {
     const f = fixture()
     shown(f)
     f.popup.setComposing(true)
-    f.popup.layout(false, 0)
-    f.popup.destroy()
-    const again = fixture()
-    const level = shown(again)
-    expect(level).toHaveBeenLastCalledWith(true, 'status', 0)
+    f.window.destroy()
+    const replacement = new BrowserWindow()
+    f.create.mockReturnValue(replacement)
+    f.popup.want(true)
+    replacement.webContents.emit('did-finish-load')
+    f.popup.layout(true, 200)
+    expect(replacement.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'status')
+    f.popup.setComposing(true)
+    expect(replacement.setAlwaysOnTop).toHaveBeenLastCalledWith(true, 'floating')
   })
 })

@@ -172,44 +172,42 @@ it('never opens a global request popup for a helper', () => {
 })
 
 describe('followPopupComposition', () => {
-  function target() {
-    const listeners = new Map<string, Set<() => void>>()
-    return {
-      addEventListener: (name: string, fn: () => void) => { (listeners.get(name) ?? listeners.set(name, new Set()).get(name)!).add(fn) },
-      removeEventListener: (name: string, fn: () => void) => { listeners.get(name)?.delete(fn) },
-      fire: (name: string) => { for (const fn of listeners.get(name) ?? []) fn() },
-      count: (name: string) => listeners.get(name)?.size ?? 0
-    }
-  }
-
   it('tells of a composition once, and of its end', () => {
-    const t = target()
+    const target = new EventTarget()
     const told: boolean[] = []
-    followPopupComposition((composing) => told.push(composing), t)
-    t.fire('compositionstart')
-    t.fire('compositionstart')
-    t.fire('compositionend')
-    t.fire('compositionend')
+    followPopupComposition((composing) => told.push(composing), target)
+    target.dispatchEvent(new Event('compositionstart'))
+    target.dispatchEvent(new Event('compositionstart'))
+    target.dispatchEvent(new Event('compositionend'))
+    target.dispatchEvent(new Event('compositionend'))
     expect(told).toEqual([true, false])
   })
 
   it('taking the listener off mid-composition ends it and hears no more', () => {
-    const t = target()
+    const target = new EventTarget()
     const told: boolean[] = []
-    const stop = followPopupComposition((composing) => told.push(composing), t)
-    t.fire('compositionstart')
+    const stop = followPopupComposition((composing) => told.push(composing), target)
+    target.dispatchEvent(new Event('compositionstart'))
     stop()
     expect(told).toEqual([true, false])
-    expect(t.count('compositionstart')).toBe(0)
-    expect(t.count('compositionend')).toBe(0)
-    t.fire('compositionstart')
+    target.dispatchEvent(new Event('compositionstart'))
     expect(told).toEqual([true, false])
   })
 
-  it('a listener taken off with nothing composing says nothing', () => {
-    const t = target()
+  it('ends a composition when the input loses focus', () => {
+    const target = new EventTarget()
     const told: boolean[] = []
-    followPopupComposition((composing) => told.push(composing), t)()
+    followPopupComposition((composing) => told.push(composing), target)
+    target.dispatchEvent(new Event('compositionstart'))
+    target.dispatchEvent(new Event('blur'))
+    target.dispatchEvent(new Event('compositionstart'))
+    expect(told).toEqual([true, false, true])
+  })
+
+  it('a listener taken off with nothing composing says nothing', () => {
+    const target = new EventTarget()
+    const told: boolean[] = []
+    followPopupComposition((composing) => told.push(composing), target)()
     expect(told).toEqual([])
   })
 })

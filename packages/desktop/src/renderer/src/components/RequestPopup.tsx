@@ -217,13 +217,10 @@ export function RequestPopup() {
     }
   }, [present])
 
-  // An answer composed with an input method: the island steps below the candidate panel while
-  // composing (main does that on this word), and back up when the composition ends. Heard on the
-  // document so any field in the card counts; a card put away mid-composition ends it too.
-  useEffect(() => {
-    if (!present) { setRequestPopupComposing(false); return }
-    return followPopupComposition(setRequestPopupComposing)
-  }, [present])
+  // A folded island can keep its request mounted, but it no longer owns the composition.
+  useLayoutEffect(() => {
+    if (active && island) return followPopupComposition(setRequestPopupComposing)
+  }, [active, island, entry?.conversationId, entry?.request.requestId])
 
   // All answered: done until asked again. Asked for but nothing came up in time: the same.
   useEffect(() => {
