@@ -995,7 +995,8 @@ export const rpcMethods = {
   // Checkout identity for project pickers; additive, needs project-choices.
   'projects.describe': { params: z.object({ paths: z.array(z.string().min(1)).max(100) }), result: z.array(ProjectChoice) },
   // Every worktree Antumi laid out, with what git says of each; sizes come as they are counted.
-  'worktrees.list': { params: z.object({}), result: z.array(ManagedWorktree) },
+  // With conversationIds, only those conversations'; older cores ignore it and list every one.
+  'worktrees.list': { params: z.object({ conversationIds: z.array(z.string().min(1)).max(500).optional() }), result: z.array(ManagedWorktree) },
   // Removes each worktree checkCleanWorktree allows, as it stands now; branches stay.
   'worktrees.clean': { params: z.object({ paths: z.array(z.string().min(1)).min(1).max(500) }), result: z.array(WorktreeCleanResult) },
   'projects.forget': { params: z.object({ path: z.string().min(1) }), result: Ok },
