@@ -741,7 +741,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string } = {},
     routine: { id: string; title: string } | null = null,
     id: string = randomUUID(),
     discussion: { id: string; title: string } | null = null,
@@ -819,7 +819,7 @@ export class ConversationService {
         if (head) starts[project] = head
       }
     }
-    const created = this.store.create(agent, workspace, projects, id, starts, null, routine, discussion, null, start.investigation ?? null)
+    const created = this.store.create(agent, workspace, projects, id, starts, null, routine, discussion, null, start.investigation ?? null, start.projectGroupPath)
     if (deferredWorkspace) this.store.setWorkspacePreparation(id, { projects: resolved.projects, worktree, ...(branch ? { branch } : {}) })
     if (start.modelProvider) this.store.setModelProvider(id, start.modelProvider)
     if (start.profile) this.store.setProfile(id, start.profile, start.parentId ?? null, start.callId ?? null)
@@ -835,7 +835,7 @@ export class ConversationService {
     if (model || effort || start.account) this.store.setChatOptions(id, { [agent]: { model, effort, ...(start.account ? { account: start.account } : {}) } })
     // The paths as picked, not resolved: the same strings a task stores for them. Not a worktree
     // Antumi laid out for a delegated member (start.unlisted): no one picks that again.
-    if (!start.unlisted) this.projects.remember(picked)
+    if (!start.unlisted) this.projects.remember(start.projectGroupPath ? [start.projectGroupPath] : picked)
     // The agent starts once setup ends; a failure shows in its tab, with no first message to tell the agent in.
     if (made.length && setups.length && this.worktreeSetup) {
       this.changed(created)
@@ -1609,6 +1609,10 @@ export class ConversationService {
     if (!preview.canRewind || preview.error) return preview
     const done = await this.chats.rewindFiles(id, checkpoint, false)
     return done.canRewind && !done.error ? preview : done
+  }
+
+  setImportedProjectGroup(id: string, cwd: string, projectGroupPath: string): void {
+    if (this.store.setImportedProjectGroup(id, cwd, projectGroupPath)) this.changed(this.get(id))
   }
 
   // A session the agent ran outside Antumi, taken in as a stage that has ended, on that session: the

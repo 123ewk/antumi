@@ -35,6 +35,8 @@ export const Conversation = z.object({
   workspacePath: z.string(),
   // Ordered: primary project first, followed by additional directories.
   projectPaths: z.array(z.string()),
+  // The imported session's Git project for display. Its workspace and file scope stay local to its checkout.
+  projectGroupPath: z.string().optional(),
   // Folders the agent may read but never edit: a task's reference projects. Older cores leave it out.
   referencePaths: z.array(z.string()).optional(),
   managedWorkspace: z.boolean(),
