@@ -43,6 +43,8 @@ export type AgentDescriptor = {
   capabilities: {
     // False when a stage required to keep its workspace read-only cannot start. Unset means supported.
     readOnly?: boolean
+    // False when its plan mode cannot offer a plan for approval and handoff to a team.
+    squadPlanning?: boolean
     // Runs with nobody there: schedules and routines.
     unattended: boolean
     // Can run with nothing asked and nothing sandboxed, where the user allows it.

@@ -80,7 +80,8 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
 - `agy` 原生 ACP 的「全部放行」（`bypass`）通过官方启动参数 `--dangerously-skip-permissions` 实现，需经会话 `allowBypass` 显式授权，仅作用于当前子进程，不改写 `settings.json` 或其他账号配置。因为 `agy` 同一进程内切换 `mode` 不会撤销该启动参数，在回合空闲时进入或退出「全部放行」会自动重启 `agy` 进程并通过 `session/resume` 续接同一会话，确保退出后权限审批真实恢复。
 - `agy` 原生 ACP 运行时会按实际返回的 `configOptions` 动态展示 `default / accept-edits / auto / plan`；独立 ACP Server 不支持 `auto` 与 `plan`。
 - 跨后端继续历史会话时，若原会话保存的权限模式不被目标后端支持，会自动回退到「逐项确认」（`ask`）。
-- 两种后端均支持只读工作阶段（团队队长、只读成员与只读委派）：会话锁定在 `default` 模式，Antumi 自动拒绝文件写入类权限请求，命令仍走审批确认。`agy` 原生 ACP 同时支持团队「先和队长规划」和「直接开始」；独立 ACP Server 因没有原生 `plan` 模式，担任队长时自动走「直接开始」。群聊成员以「逐项确认」运行。Antigravity 仍不支持无人值守的定时任务和例程。
+- 两种后端均支持只读工作阶段（团队队长、只读成员与只读委派）：会话锁定在 `default` 模式，Antumi 自动拒绝文件写入类权限请求，命令仍走审批确认。群聊成员以「逐项确认」运行。Antigravity 仍不支持无人值守的定时任务和例程。
+- Antigravity 担任队长时，两种后端均默认「直接开始」。实测 `agy` 原生 ACP 1.5.21 在规划模式下写好实现计划后结束回合，未发送计划审批请求。
 
 ## 用量额度
 

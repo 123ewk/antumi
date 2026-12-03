@@ -9455,8 +9455,8 @@ export const MESSAGES = {
     "en": "The team lead reads code and discusses the plan and assignments with you, then leads development after approval."
   },
   "SquadLaunchDialog.leaderPlanUnsupported": {
-    "zh": "当前后端不支持规划模式，请直接开始或在「设置 → 外部智能体」中切换支持规划的后端。",
-    "en": "The active backend does not support plan mode. Start directly or switch to a backend with plan mode in Settings → Local agents."
+    "zh": "当前队长不支持团队计划审批，请选择「直接开始」。",
+    "en": "This team lead doesn’t support plan approval. Choose Start directly."
   },
   "SquadLaunchDialog.leaderReadOnlyUnsupported": {
     "zh": "队长「{name}」使用的 {agent} 不支持只读模式，请在团队设置中更换为支持只读的外部智能体。",
