@@ -42,6 +42,8 @@ export type Connection = {
   channelTools?: { conversationId: string }
   // Ends the connection from core's side, as when its phone is revoked.
   close?(): void
+  // What the client said it reads beyond the protocol version (system.hello `reads`).
+  reads?: ReadonlySet<string>
 }
 
 // Holds a connection, for good, to the tools of one conversation opened for a chat platform's

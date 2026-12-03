@@ -14,7 +14,7 @@ import { ChatPlanView } from './ChatPlan'
 import { ChangedFiles, CommitList, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
 import { TodoPanel } from './TodoPanel'
 import { PullRequestPanel } from './PullRequestPanel'
-import { usePullRequests } from '../pull-requests'
+import { pullRequestsHost, usePullRequests } from '../pull-requests'
 import { useConversationTodos, useTodosShown } from '../conversation-todos'
 import { projectName } from './ProjectPicker'
 import { WireLogView } from './WireLogView'
@@ -110,6 +110,7 @@ export function TaskInspector({ task, widthRatio, onWidthRatioChange, plans = []
   return (
     <InspectorPanel
       label={t('TaskInspector.taskInspector')}
+      pullRequestsOnGitLab={pullRequestsHost(pullRequests) === 'gitlab'}
       maximized={tab === 'branch' && gitMaximized}
       ratio={widthRatio}
       onRatioChange={onWidthRatioChange}

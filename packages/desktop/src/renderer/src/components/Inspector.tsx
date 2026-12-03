@@ -65,8 +65,10 @@ const TAB_LABEL: Record<InspectorTab, string> = localized(() => ({ changes: t('I
 const TAB_ICON: Record<InspectorTab, () => ReactNode> = { changes: FileChangesIcon, branch: BranchIcon, pullRequest: MergeIcon, source: InboxIcon, plan: DocumentIcon, todos: CheckIcon, wire: CodeIcon, squad: SquadIcon, helper: SparkIcon, delegation: HandoffIcon }
 export const GIT_TABS: readonly InspectorTab[] = ['changes', 'branch']
 
-export function InspectorPanel({ label, ratio, onRatioChange, tabs = GIT_TABS, tab, onTab, fileCount, todoCount = 0, sourceCount = 0, sourceUnread = 0, helperAwaiting = false, onRefresh, onClose, maximized = false, owner, children }: {
+export function InspectorPanel({ label, pullRequestsOnGitLab = false, ratio, onRatioChange, tabs = GIT_TABS, tab, onTab, fileCount, todoCount = 0, sourceCount = 0, sourceUnread = 0, helperAwaiting = false, onRefresh, onClose, maximized = false, owner, children }: {
   maximized?: boolean
+  // The task's pull requests are GitLab's, so the tab says MR.
+  pullRequestsOnGitLab?: boolean
   // Above the tabs, whose it is where that is not plain: a split's column.
   owner?: ReactNode
   label: string
@@ -99,10 +101,11 @@ export function InspectorPanel({ label, ratio, onRatioChange, tabs = GIT_TABS, t
           <div className="inspector-tabs" role="tablist" aria-label={t('ConversationView.inspector')}>
             {tabs.map((each) => {
               const Icon = TAB_ICON[each]
+              const tabLabel = each === 'pullRequest' && pullRequestsOnGitLab ? t('PullRequest.tabMr') : TAB_LABEL[each]
               return (
-                <button key={each} type="button" role="tab" aria-label={TAB_LABEL[each]} data-tooltip={TAB_LABEL[each]} aria-selected={tab === each} onClick={() => onTab(each)}>
+                <button key={each} type="button" role="tab" aria-label={tabLabel} data-tooltip={tabLabel} aria-selected={tab === each} onClick={() => onTab(each)}>
                   <Icon />
-                  <span className="inspector-tab-label">{TAB_LABEL[each]}</span>
+                  <span className="inspector-tab-label">{tabLabel}</span>
                   {each === 'helper' && helperAwaiting && <span className="helper-attention-dot" role="img" aria-label={t('ConversationView.helperNeedsYourResponse')} />}{each === 'changes' && fileCount > 0 && <span className="count">{fileCount}</span>}
                   {each === 'todos' && todoCount > 0 && <span className="count">{todoCount}</span>}
                   {each === 'source' && sourceCount > 0 && <span className="count">{sourceCount}</span>}
