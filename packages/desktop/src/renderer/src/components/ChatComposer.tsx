@@ -41,6 +41,8 @@ import { useInitialMessages } from '../initial-messages'
 import { usePermissionSwitching } from '../permission-switching'
 import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { sendChatDelivery } from '../chat-delivery-send'
+import { useVoiceInput } from '../voice/use-voice-input'
+import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 
 export function sendsMessage(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('send-message', event.nativeEvent)
@@ -428,6 +430,12 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   // Keep the editor writable while a process starts or restarts (e.g. bypass switch); only sending waits.
   const inputReadOnly = initialBlocksInput || preparing !== null
   const mentionMenu = useChatMentionMenu({ conversationId: conversation.id, value, setText, setValue, roots: conversation.projectPaths, cwd: conversation.workspacePath, agent: conversation.agent })
+  const voice = useVoiceInput({
+    input: mentionMenu.inputProps.input,
+    setText,
+    disabled: hidden || inputReadOnly,
+    resetKey: id
+  })
   const files = useComposerFiles({
     conversationId: id, cwd: conversation.workspacePath, input: mentionMenu.inputProps.input, setValue, addImages: attached.add,
     images: imagesSupported, mentions: mentionsSupported, pastes: pastedTextSupported, readOnly: inputReadOnly
@@ -722,7 +730,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
           files.onPasteCapture(event)
         }}
         onKeyDownCapture={(event) => {
-          if (recordingShortcut() || event.defaultPrevented || commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return
+          if (recordingShortcut() || event.defaultPrevented || voice.onKeyDown(event) || commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return
           if (handingOff && (steersMessage(event) || sendsMessage(event))) {
             event.preventDefault()
             void handOff()
@@ -750,6 +758,8 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {recovery.phase === 'offered' && <button type="button" className="link-button"
           onClick={() => void forceInterruptedTurn(conversation)}>{t('ChatComposer.forceStop')}</button>}
       </div>}
+      {!hidden && <VoicePreviewBar voice={voice} />}
+      {!hidden && <VoiceErrorNotice voice={voice} />}
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
       {!hidden && <div className="chat-options">
         {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
@@ -793,6 +803,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {canInterruptSend && (
           <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.interruptAndSendTooltip', { value1: agentLabel(conversation.agent), keys: steerKey ? `（${steerKey}）` : '' })} onClick={() => void send(false, written, true)}>{t('ChatComposer.interruptAndSend')}</button>
         )}
+        <VoiceInputButton voice={voice} />
         {handingOff && !opening ? (
           <button
             type="button"
