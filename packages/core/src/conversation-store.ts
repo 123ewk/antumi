@@ -537,15 +537,25 @@ export class ConversationStore {
       imported_through AS importedThrough, source_modified_at AS sourceModifiedAt FROM session_imports`).all().map((row) => SessionImport.parse(row))
   }
 
-  ungroupedSessionImports(): Array<{ id: string; cwd: string }> {
-    return this.db.prepare(`SELECT DISTINCT c.id, c.workspace_path AS cwd FROM session_imports i
-      JOIN conversations c ON c.id = i.conversation_id WHERE c.project_group_path IS NULL`)
-      .all().map((row) => ({ id: String(row.id), cwd: String(row.cwd) }))
+  // Conversations in a project that were never placed under one. repo: the repository a worktree
+  // that has since been cleaned belonged to, which git can no longer be asked.
+  ungroupedConversations(): Array<{ id: string; cwd: string; repo?: string }> {
+    return this.db.prepare(`SELECT id, workspace_path AS cwd, cleaned_worktrees AS cleaned FROM conversations
+      WHERE project_group_path IS NULL AND managed_workspace = 0`).all().map((row) => {
+      const cwd = String(row.cwd)
+      const repo = parsedJson(row.cleaned, z.array(CleanedWorktree).catch([]))?.find((each) => each.dir === cwd)?.repo
+      return { id: String(row.id), cwd, ...(repo ? { repo } : {}) }
+    })
   }
 
-  setImportedProjectGroup(id: string, cwd: string, projectGroupPath: string): boolean {
+  // Only where it still works in that folder and has no group yet: the folder was looked up a while ago.
+  fillProjectGroup(id: string, cwd: string, projectGroupPath: string): boolean {
     return this.db.prepare(`UPDATE conversations SET project_group_path = ?
       WHERE id = ? AND workspace_path = ? AND project_group_path IS NULL`).run(projectGroupPath, id, cwd).changes !== 0
+  }
+
+  setProjectGroup(id: string, projectGroupPath: string | null): void {
+    this.db.prepare('UPDATE conversations SET project_group_path = ? WHERE id = ?').run(projectGroupPath, id)
   }
 
   recordSessionImport(value: SessionImport): void {

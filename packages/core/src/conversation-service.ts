@@ -22,6 +22,7 @@ import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
 import { ConversationStore } from './conversation-store'
 import { folderChanges, folderDiff, folderHead } from './conversation-changes'
+import { projectGroupPath, projectGroupPaths } from './git-workspaces'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
 import type { AgentMcpServer, McpServer } from './agent-command'
@@ -821,7 +822,9 @@ export class ConversationService {
         if (head) starts[project] = head
       }
     }
-    const created = this.store.create(agent, workspace, projects, id, starts, null, routine, discussion, null, start.investigation ?? null, start.projectGroupPath)
+    // A worktree is listed with the repository it belongs to, not as a project of its own.
+    const group = start.projectGroupPath ?? (deferredWorkspace || !projects[0] ? undefined : await projectGroupPath(projects[0]))
+    const created = this.store.create(agent, workspace, projects, id, starts, null, routine, discussion, null, start.investigation ?? null, group)
     if (deferredWorkspace) this.store.setWorkspacePreparation(id, { projects: resolved.projects, worktree, ...(branch ? { branch } : {}) })
     if (start.modelProvider) this.store.setModelProvider(id, start.modelProvider)
     if (start.profile) this.store.setProfile(id, start.profile, start.parentId ?? null, start.callId ?? null)
@@ -893,6 +896,7 @@ export class ConversationService {
       if (current.sessionId) await this.stop(id)
       this.projects.remember(picked)
       this.store.addProject(id, current.workspacePath, project, head)
+      this.store.setProjectGroup(id, await projectGroupPath(project) ?? null)
     } finally {
       this.configurationChanges.delete(id)
       this.changed(this.get(id))
@@ -1456,7 +1460,7 @@ export class ConversationService {
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
     const id = randomUUID()
-    const created = this.store.create(agent, source.workspacePath, source.projectPaths, id, this.store.projectStarts(sourceId))
+    const created = this.store.create(agent, source.workspacePath, source.projectPaths, id, this.store.projectStarts(sourceId), null, null, null, null, null, source.projectGroupPath)
     this.store.setForkedFrom(id, sourceId)
     this.store.setModelProvider(id, source.modelProvider ?? null)
     this.store.setChatOptions(id, this.store.chatOptions(sourceId))
@@ -1614,8 +1618,14 @@ export class ConversationService {
     return done.canRewind && !done.error ? preview : done
   }
 
-  setImportedProjectGroup(id: string, cwd: string, projectGroupPath: string): void {
-    if (this.store.setImportedProjectGroup(id, cwd, projectGroupPath)) this.changed(this.get(id))
+  // Conversations from before a worktree was listed with its repository, placed once at startup.
+  async backfillProjectGroups(): Promise<void> {
+    const records = this.store.ungroupedConversations()
+    const groups = await projectGroupPaths(records.map(({ cwd, repo }) => repo ?? cwd))
+    for (const { id, cwd, repo } of records) {
+      const project = groups.get(repo ?? cwd) ?? repo
+      if (project && this.store.fillProjectGroup(id, cwd, project)) this.changed(this.get(id))
+    }
   }
 
   // A session the agent ran outside Antumi, taken in as a stage that has ended, on that session: the
@@ -1693,6 +1703,7 @@ export class ConversationService {
     const workspace = paths[0] ?? path.join(this.sessionsRoot, id, 'workspace')
     if (!paths.length) await mkdir(workspace, { recursive: true, mode: 0o700 })
     this.store.moveWorkspace(id, workspace, paths)
+    if (paths[0]) this.store.setProjectGroup(id, await projectGroupPath(paths[0]) ?? null)
     for (const project of paths) {
       const head = await folderHead(project)
       if (head) this.store.setProjectStart(id, project, head)

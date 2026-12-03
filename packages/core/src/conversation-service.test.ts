@@ -1711,6 +1711,7 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(0)
     const opened = await service.continue(created.id, undefined, undefined, true)
     expect(opened.workspacePath).toBe(realpathSync(dir))
+    expect(opened.projectGroupPath).toBe(realpathSync(app))
     expect(daemon.spawns[0]?.cwd).toBe(realpathSync(dir))
     expect(setUp).not.toHaveBeenCalled()
     expect(store.workspacePreparation(created.id)).toBeNull()
@@ -1751,6 +1752,8 @@ describe('ConversationService', () => {
     const shortId = created.id.slice(0, 8)
     const laidOut = [path.join(root, 'worktrees', shortId, 'app'), path.join(root, 'worktrees', shortId, 'lib')].map((dir) => realpathSync(dir))
     expect(created.projectPaths).toEqual(laidOut)
+    // Listed with the repository its worktree belongs to.
+    expect(created.projectGroupPath).toBe(realpathSync(app))
     expect(daemon.spawns[0]).toMatchObject({ cwd: laidOut[0] })
     expect((await service.branches(created.id)).map((head) => head.branch)).toEqual([`antumi/${shortId}`, `antumi/${shortId}`])
     expect(existsSync(path.join(laidOut[0]!, 'draft.md'))).toBe(false)
@@ -1762,6 +1765,27 @@ describe('ConversationService', () => {
     expect(fresh.projectPaths).toEqual(laidOut)
     expect((await service.branches(fresh.id)).map((head) => head.branch)).toEqual([`antumi/${shortId}`, `antumi/${shortId}`])
     expect(readdirSync(path.join(root, 'worktrees'))).toEqual([shortId])
+  })
+
+  it('places earlier worktree conversations under their repository, a cleaned worktree by what was recorded of it', async () => {
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    execFileSync('git', ['-C', app, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'])
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
+    const live = await service.create('claude', [app], undefined, { worktree: true, deferStart: true })
+    const cleaned = await service.create('claude', [app], undefined, { worktree: true, deferStart: true })
+    const plain = await service.create('claude', [app], undefined, { deferStart: true })
+    for (const { id } of [live, cleaned, plain]) store.setProjectGroup(id, null)
+    execFileSync('git', ['-C', app, 'worktree', 'remove', cleaned.workspacePath])
+    store.addCleanedWorktree(cleaned.id, { dir: cleaned.workspacePath, repo: app, branch: `antumi/${cleaned.id.slice(0, 8)}`, head: 'h' })
+    events.length = 0
+    await service.backfillProjectGroups()
+    const group = realpathSync(app)
+    expect([live, cleaned, plain].map(({ id }) => service.get(id).projectGroupPath)).toEqual([group, group, group])
+    expect(events.map((event) => event.type)).toEqual(['changed', 'changed', 'changed'])
+    await service.backfillProjectGroups()
+    expect(events).toHaveLength(3)
   })
 
   it('creates isolated worktrees while the source agent works, but still guards branch switches and concurrent Git operations', async () => {
