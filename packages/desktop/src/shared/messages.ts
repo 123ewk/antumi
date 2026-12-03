@@ -11793,8 +11793,16 @@ export const MESSAGES = {
     "en": "Agent command (claude or codex) not found. Install it and ensure it is on PATH"
   },
   "labels.thisWindowsCommandRequiresCmdAntumiStartsAgents": {
-    "zh": "Windows 上这个命令只能经由 cmd 运行，Antumi 不经过 shell 启动 Agent；请改用 npm 或 pnpm 安装，或安装原生 .exe 版本",
-    "en": "This Windows command requires cmd. Antumi starts Agents without a shell; install through npm or pnpm, or use a native .exe"
+    "zh": "Windows 上这个命令只能经由 cmd 运行，Antumi 不经过 shell 启动 Agent；请改用 npm、pnpm 或 Volta 安装，或安装原生 .exe 版本",
+    "en": "This Windows command requires cmd. Antumi starts Agents without a shell; install through npm, pnpm or Volta, or use a native .exe"
+  },
+  "labels.openCodeUpgradeRequired": {
+    "zh": "请将 OpenCode 升级至 2.0 或更高版本",
+    "en": "Upgrade OpenCode to version 2.0 or later"
+  },
+  "labels.cliVersionUnreadable": {
+    "zh": "无法读取智能体的版本号",
+    "en": "Could not read the agent’s version"
   },
   "labels.taskIsStartingPleaseWait": {
     "zh": "任务正在启动，请稍候",

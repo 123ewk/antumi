@@ -11,6 +11,7 @@ import { launchFile } from '@antumi/protocol/node'
 import { findOnPath } from '../../environment-check'
 import { probeChatCatalog } from '../../chat-catalog'
 import { Rejection } from '../../rejection'
+import { checkCliVersion } from '../cli-version-check'
 import { parseJson } from '../../usage-source'
 import type { AgentDetection } from '../agent-adapter'
 import { AcpDriver } from '../acp/acp-driver'
@@ -63,7 +64,8 @@ export async function detectGemini(pathEnv: string, platform: NodeJS.Platform): 
 export async function requireGemini(): Promise<string> {
   const command = await findOnPath('gemini', process.env.PATH ?? '', process.platform)
   if (!command) throw new Rejection('gemini-cli-missing', '未找到 Gemini CLI，请安装后重新检测')
-  if (!geminiCompatible(await geminiVersion(command))) throw new Rejection('gemini-upgrade-required', '请升级到 Gemini CLI 0.66.0 以上版本')
+  const version = await geminiVersion(command)
+  checkCliVersion(command, version, geminiCompatible(version), new Rejection('gemini-upgrade-required', '请升级到 Gemini CLI 0.66.0 以上版本'))
   return command
 }
 
