@@ -359,8 +359,13 @@ describe('AgentAccountStore', () => {
     })
 
     it('makes the first account signed in the one the agent runs as, when its own account holds no login, and leaves a later one alone', async () => {
-      const { accounts } = await make()
+      const { accounts, cn } = await make()
+      // An account added with a key can start, so the agent runs as it at once; with it gone, the agent is back on no account.
+      expect(accounts.activeOf('workbuddy')).toBe(cn)
+      await accounts.remove('workbuddy', cn)
       expect(accounts.activeOf('workbuddy')).toBe('default')
+      // WorkBuddy has no account of the user's own: nothing starts on it (the CLI would run on CodeBuddy's sign-in).
+      await expect(accounts.launch('workbuddy')).rejects.toThrow(/还没有可用的 WorkBuddy 账号/)
       const first = (await accounts.add('workbuddy', '一', undefined, undefined, 'china')).account.id
       // Not signed in yet: nothing to run as, so nothing changes.
       expect(accounts.activeOf('workbuddy')).toBe('default')

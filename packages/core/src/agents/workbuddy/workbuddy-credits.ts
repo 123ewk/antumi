@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { UsageWindow } from '@antumi/protocol'
 import { fetchUsageJson, UsageFetchError, type UsageReading } from '../../usage-source'
+import type { CreditsAuth } from '../agent-adapter'
 
 // WorkBuddy's balance and check-in are on its billing service, the same calls its desktop app makes with the user's sign-in
 // (billing/meter). Antumi makes them with a token the user gives it for an account (never one read out of the app's own
@@ -15,7 +16,7 @@ export function workbuddyOrigin(edition: string | null | undefined): string | nu
 }
 
 // `client`: the headers of the app's own client, sent with a browser sign-in's calls (workbuddy-signin.ts); none with a token the user gave.
-export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
+export type { CreditsAuth }
 
 const headers = (auth: CreditsAuth): Record<string, string> => ({
   ...auth.client, Authorization: `Bearer ${auth.token}`, 'X-User-Id': encodeURIComponent(auth.userId), 'Content-Type': 'application/json', Accept: 'application/json'

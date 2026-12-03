@@ -469,7 +469,7 @@ export function AgentAccountSettings() {
           </div>
         </section>
       })}
-      {agents.includes('workbuddy') && <WorkbuddyPluginsPanel />}
+      {agents.some((agent) => agentDescriptor(agent).accountPlugins) && <WorkbuddyPluginsPanel />}
       <details className="settings-disclosure"><summary>{t('SettingsPage.accountSwitchingHelp')}</summary><p>{t('AgentAccounts.intro')}</p></details>
     </div>
   )

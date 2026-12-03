@@ -14,7 +14,7 @@ import readline from 'node:readline'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { connectRpc, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
+import { AgentKind, agentDescriptor, connectRpc, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
 import { readCoreEndpoint, antumiPaths } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { BROWSER_ARGUMENTS, BROWSER_TOOL_SPECS, browserToolsOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
@@ -339,12 +339,17 @@ export function conversationToolLimits(conversation: Pick<Conversation, 'workspa
 // Whether a conversation is given the drawing tool: only one of the WorkBuddy agent, on a core that has it, so no other agent spends a
 // WorkBuddy account's credits.
 export function drawsWithWorkbuddy(scope: { agent: string; features: readonly string[] } | null): boolean {
-  return scope?.agent === 'workbuddy' && scope.features.includes('workbuddy-images')
+  return scope !== null && makes(scope.agent, 'image') && scope.features.includes('workbuddy-images')
+}
+// Whether an agent's descriptor says its conversations make this with their account.
+function makes(name: string, kind: 'image' | 'video'): boolean {
+  const agent = AgentKind.safeParse(name)
+  return agent.success && (agentDescriptor(agent.data).accountMedia ?? []).includes(kind)
 }
 
 // Likewise for filming, on a core that has it.
 export function filmsWithWorkbuddy(scope: { agent: string; features: readonly string[] } | null): boolean {
-  return scope?.agent === 'workbuddy' && scope.features.includes('workbuddy-video')
+  return scope !== null && makes(scope.agent, 'video') && scope.features.includes('workbuddy-video')
 }
 
 export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>): Promise<void> {

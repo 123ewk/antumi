@@ -65,7 +65,24 @@ export type AgentLaunch = {
 
 // How an agent signs in to more than one account (its descriptor's capabilities.accounts): each in
 // a folder of its own, which its process is pointed at. home: that folder; undefined, the user's.
+// A browser sign-in as an account keeps it: the tokens, when each ends (ms), and who it is.
+export type AccountSession = { access: string; refresh: string; expires: number; refreshExpiresAt: number; domain: string; uid: string; enterpriseId: string; name: string | null }
+
+// What reads an account's credits: the service its edition lives on, the token and the user id. `client`: the headers of the client
+// a browser sign-in was made as, sent with its calls; none with a token the user gave.
+export type CreditsAuth = { origin: string; token: string; userId: string; client?: Record<string, string> }
+
 export type AccountSupport = {
+  // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
+  // product's sign-in (CodeBuddy's). Its first account that signs in becomes the one it runs as.
+  own?: false
+  // For an agent whose descriptor has accountCredits: the service of an edition, and when a browser sign-in is due to be renewed
+  // or has ended for good.
+  credits?: {
+    origin(edition: string | null | undefined): string | null
+    renewalDue(session: AccountSession, now: number): boolean
+    sessionEnded(session: AccountSession, now: number): boolean
+  }
   env(home: string): Record<string, string>
   // Readies the folder for a start, sharing with the user's own what is not tied to the sign-in.
   prepare(home: string, account?: { edition: string | null; sessions: () => readonly string[] }): Promise<void>

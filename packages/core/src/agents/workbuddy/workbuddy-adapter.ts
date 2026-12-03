@@ -9,6 +9,8 @@ import { codebuddyHome } from '../codebuddy/codebuddy-transcripts'
 import { prepareWorkbuddyHome } from './workbuddy-account-home'
 import { workbuddyHomes, workbuddyTranscripts } from './workbuddy-transcripts'
 import { workbuddyDialect } from './workbuddy-dialect'
+import { workbuddyOrigin } from './workbuddy-credits'
+import { renewalDue, sessionEnded } from './workbuddy-signin'
 
 // Session creation lists its models, each with the credits it costs, without sending anything to the model.
 // The models are the account's: asked as the account the agent runs as (its folder, its login or key, its site), since the CLI lists
@@ -34,6 +36,9 @@ const { transcripts: _terminalSessions, signedIn: _codebuddySignIn, ...shared } 
 const EDITION_ENV: Record<string, string> = { international: '', china: 'internal' }
 export const workbuddyAccounts: AccountSupport = {
   ...codebuddyAccounts,
+  // No account of the user's own: the CLI's own sign-in is CodeBuddy's.
+  own: false,
+  credits: { origin: workbuddyOrigin, renewalDue, sessionEnded },
   // Its sessions are the WorkBuddy app's for its site (workbuddy-account-home.ts); the user's own account has no folder of its own.
   prepare: (home, account) => prepareWorkbuddyHome(home, account?.edition ?? 'china', { homes: workbuddyHomes(), codebuddy: codebuddyHome(), ownSessions: account?.sessions() ?? [] }),
   loginToken: (accessToken, edition, headers) => ({

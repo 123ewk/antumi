@@ -16,7 +16,7 @@ WorkBuddy 桌面应用的安装包里带着一份 CodeBuddy 命令行（`@genie/
 
 - 安装官方 npm 包 `@tencent-ai/codebuddy-code`（需要 Node.js 18 以上），macOS、Linux 和 Windows 上都是同一条命令 `npm install -g @tencent-ai/codebuddy-code`，可从 设置 → 外部智能体 一键安装（Windows 用 PowerShell，其余用 bash）。和 CodeBuddy 是同一个命令行，装了一个，两个智能体都能用。按 2.176.0 验证（WorkBuddy 5.11.3 自带的版本）。
 - 在 设置 → 账号 里添加账号：选 **国内版（workbuddy.cn）** 或 **国际版（workbuddy.ai）**，然后在浏览器里登录 WorkBuddy 账号（见下面「在浏览器里登录」）。不需要 API Key，对话用的是这个账号自己的积分、倍率和额度。
-- WorkBuddy 没有「本机账号」：Antumi 不读取桌面应用的登录。还没有添加账号时，WorkBuddy 显示为未登录。
+- WorkBuddy 没有「本机账号」：Antumi 不读取桌面应用的登录。还没有添加账号时，WorkBuddy 显示为未登录，对话也不会启动（不会落到这台电脑上 CodeBuddy 的登录上）；第一个能用的账号自动成为当前账号。
 - API Key 仍然可以用：在账号菜单里「更换 API Key」。它走的是 CodeBuddy 的 Key 通道，不走 WorkBuddy 账号的额度。
 - 站点用环境变量 `CODEBUDDY_INTERNET_ENVIRONMENT` 选：国内版 `internal`，国际版留空。
 
@@ -59,7 +59,7 @@ WorkBuddy 的对话里还有 `workbuddy_video`：不带参数先列出这个账�
 
 - **规则和图片一样：** 只给 WorkBuddy 自己的对话，只读对话没有；用的是这个对话所在账号的浏览器登录，每条视频会花这个账号几十到一百积分。
 - **拍之前先对照模型自己的规格**（配置里的 `videoGeneration`）：时长、分辨率、比例、提示词长度、有没有首帧和尾帧、声音能不能关，不符合就直接拒绝，不发请求，也就不扣分。首帧和尾帧只收 `data:image` 的 base64，不收图片地址；给了首帧就不能再指定画面比例。
-- **下载的限制：** 视频地址必须是 https，不跟着跳转，最大 500 MB，先写成临时文件再改名，失败不留半个文件。已经下载过的任务再问，直接给路径，不会再下一次。
+- **下载的限制：** 视频地址必须是 https，不跟着跳转，最大 500 MB，边下载边写进临时文件、完成后再改名，不整个读进内存，失败不留半个文件。已经下载过的任务再问，直接给路径，不会再下一次。
 - **Antumi 里还不能直接播放视频**，聊天和附件只认图片和网页。
 
 ## 插件（技能、专家的工具链）

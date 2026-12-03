@@ -79,6 +79,10 @@ export type AgentDescriptor = {
   // Reads each account's credits with a token the user gives it (WorkBuddy's), and may claim the day's check-in on the sites
   // that have one: the editions of accountKeys whose service has a check-in.
   accountCredits?: { checkinEditions: readonly string[] }
+  // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
+  accountMedia?: readonly ('image' | 'video')[]
+  // Has plugin marketplaces of its own, browsed and installed from in Settings → Accounts.
+  accountPlugins?: true
   // Its file tools reach only the primary project: it gets at the others, a task's reference
   // projects among them, through commands alone. Clients say so where it is given several.
   primaryOnlyFiles?: boolean

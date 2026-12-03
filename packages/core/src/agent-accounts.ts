@@ -12,10 +12,8 @@ import {
 } from '@antumi/protocol'
 import { planLaunch, readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
-import type { AccountSupport } from './agents/agent-adapter'
+import type { AccountSession as Session, AccountSupport, CreditsAuth } from './agents/agent-adapter'
 import type { CredentialStore } from './credential-store'
-import { workbuddyOrigin, type CreditsAuth } from './agents/workbuddy/workbuddy-credits'
-import { renewalDue, sessionEnded, type Session } from './agents/workbuddy/workbuddy-signin'
 import { Rejection } from './rejection'
 
 // What the file keeps of an account; whether it is signed in is read again at each load.
@@ -206,7 +204,10 @@ export class AgentAccountStore {
     const id = picked ?? this.activeOf(agent)
     this.require(agent, id)
     const home = this.home(agent, id)
-    if (!home) return { id, env: null }
+    if (!home) {
+      if (accounts.own === false) throw new Rejection('account-missing', `还没有可用的 ${agentDescriptor(agent).label} 账号，请在设置 → 账号里添加并登录`)
+      return { id, env: null }
+    }
     await accounts.prepare(home, this.prepared(agent, id))
     // A login due for renewal is renewed before the agent starts on it: its token is the one it runs on for the whole run.
     await this.renewCredits(agent, id)
@@ -270,6 +271,8 @@ export class AgentAccountStore {
       // Not yet saved, so told its site here: a new account has run no sessions.
       await accounts.prepare(home, { edition, sessions: () => [] })
       if (given) await this.saveKey(agent, id, given.apiKey)
+      // An agent with no account of the user's own runs as its first account that can start (a key's; a browser sign-in's once it ends well).
+      if (given && accounts.own === false && this.activeOf(agent) === DEFAULT_ACCOUNT) this.active = { ...this.active, [agent]: id }
       await this.write([...this.saved, { id, agent, label: label || null, email: null, plan: null, createdAt: Date.now(), ...(edition ? { edition } : {}), ...(chosenSite ? { site: chosenSite } : {}) }])
       if (given || browser) {
         this.signedIn.set(key(agent, id), Boolean(given))
@@ -300,7 +303,7 @@ export class AgentAccountStore {
   // agent reads none, the account is not one with a key of a service that has them, or none was given.
   creditsAuth(agent: AgentKind, id: string): CreditsAuth | null {
     if (!agentDescriptor(agent).accountCredits) return null
-    const origin = workbuddyOrigin(this.find(agent, id)?.edition)
+    const origin = adapterOf(agent).accounts?.credits?.origin(this.find(agent, id)?.edition) ?? null
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
     if (!origin || !payload?.token || !payload.userId) return null
     const edition = this.find(agent, id)?.edition
@@ -321,7 +324,7 @@ export class AgentAccountStore {
   private browserLoginGood(agent: AgentKind, id: string): boolean {
     if (this.creditsFrom(agent, id) !== 'browser' || this.ended.has(key(agent, id))) return false
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
-    return !payload || !sessionEnded(sessionOf(payload), Date.now())
+    return !payload || !adapterOf(agent).accounts?.credits?.sessionEnded(sessionOf(payload), Date.now())
   }
 
   // Where the token an account reads its credits with came from: a sign-in in the browser, which Antumi renews, or one the user gave.
@@ -362,7 +365,7 @@ export class AgentAccountStore {
         await this.keepSession(agent, id, session)
         // An agent whose own account holds no login (WorkBuddy's) cannot run on it: the first account signed in becomes the one it
         // runs as, rather than leaving it on one that cannot start. One the user chose, or a later one, is left as it is.
-        if (this.activeOf(agent) === DEFAULT_ACCOUNT && this.signedIn.get(key(agent, DEFAULT_ACCOUNT)) !== true && id !== DEFAULT_ACCOUNT) await this.setActive(agent, id)
+        if (support(agent).own === false && this.activeOf(agent) === DEFAULT_ACCOUNT) await this.setActive(agent, id)
         if (this.browserSignIns.get(key(agent, id)) === mine) this.browserSignIns.set(key(agent, id), { state: 'done', error: null })
       }
     ).catch((error: unknown) => {
@@ -378,7 +381,7 @@ export class AgentAccountStore {
     const edition = this.find(agent, id)?.edition
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
     const session = payload?.source === 'browser' ? sessionOf(payload) : null
-    if (!flow || !edition || !session || this.ended.has(key(agent, id)) || !renewalDue(session, now)) return
+    if (!flow || !edition || !session || this.ended.has(key(agent, id)) || !adapterOf(agent).accounts?.credits?.renewalDue(session, now)) return
     const running = this.renewals.get(key(agent, id))
     if (running) return running
     const work = (async () => {

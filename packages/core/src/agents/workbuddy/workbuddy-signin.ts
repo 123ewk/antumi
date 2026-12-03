@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto'
+import type { AccountSession } from '../agent-adapter'
 
 // WorkBuddy's browser sign-in and its renewal, done as the app's own client does them (the device-code flow its plugin API offers:
 // ask for a state, the user signs in at the page it names, then ask for the token by that state). It goes out as the official
@@ -14,7 +15,7 @@ export const SIGN_IN_SITES: Record<string, SignInSite> = {
 }
 
 // What a sign-in leaves, kept as the account's credential: the tokens, when each ends (ms), and who it is.
-export type Session = { access: string; refresh: string; expires: number; refreshExpiresAt: number; domain: string; uid: string; enterpriseId: string; name: string | null }
+export type Session = AccountSession
 
 export class SignInError extends Error {
   constructor(message: string, readonly code: number, readonly status: number) {
