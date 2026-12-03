@@ -1,7 +1,7 @@
 import { UsageSettings } from './UsageSettings'
 import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactElement } from 'react'
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { ProviderPicker } from './ProviderPicker'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, agentDescriptor, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
@@ -55,7 +55,6 @@ import {
   RobotIcon,
   PulseIcon,
   ProxyIcon,
-  DanmakuIcon,
   TerminalIcon, PhoneIcon, ArchiveIcon, LaptopIcon, MonitorIcon, PlayIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
@@ -86,7 +85,7 @@ import { AppearanceSettings } from './AppearanceSettings'
 import { KeyboardShortcutSettings } from './KeyboardShortcutSettings'
 import './settings-page.css'
 
-function NotificationSettings() {
+function NativeNotificationRows() {
   const notifications = usePreferences((s) => s.notifications)
   const island = usePreferences((s) => s.island)
   // Kept up always only where there is an island to keep: macOS.
@@ -672,7 +671,7 @@ type Section = {
   description: string
   keywords: readonly string[]
   Icon: () => ReactElement
-  Body: () => ReactElement
+  Body: (props: { selectedId: string; onSelect: (id: string) => void }) => ReactElement
   // Its body is titled cards of its own (SettingsGroup), not rows for the page to put in one.
   grouped?: true
 }
@@ -684,6 +683,54 @@ function DanmakuSettings() {
     <Suspense fallback={null}>
       <LazyDanmakuSettings />
     </Suspense>
+  )
+}
+
+const DANMAKU_SEARCH_TERMS = localized(() => [
+  t('Danmaku.title'), t('Danmaku.description'), t('Danmaku.scope'), t('Danmaku.areaPercent'), t('Danmaku.maxVisible'),
+  'danmaku', 'bullet', 'commentary', 'roast', 'encourage', 'skin', '弹幕', '毒舌', '激励', '抽象', '吐槽', '自定义人设', '混合', '皮肤'
+])
+
+function NotificationSettings({ selectedId, onSelect }: { selectedId: string; onSelect: (id: string) => void }) {
+  const id = useId()
+  if (!canNotify() && !canShowRequestPopup()) return <DanmakuSettings />
+
+  const tabs = [
+    { id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <SettingsGroup><NativeNotificationRows /></SettingsGroup> },
+    { id: 'danmaku', label: t('Danmaku.title'), panel: <DanmakuSettings /> }
+  ]
+  const onTabsKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    let next: number
+    switch (event.key) {
+      case 'ArrowLeft':
+      case 'ArrowRight': next = selectedId === 'danmaku' ? 0 : 1; break
+      case 'Home': next = 0; break
+      case 'End': next = 1; break
+      default: return
+    }
+    const tab = tabs[next]
+    if (!tab) return
+    event.preventDefault()
+    onSelect(tab.id)
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
+  }
+
+  return (
+    <>
+      <div className="segmented notification-settings-tabs" role="tablist" aria-label={t('SettingsPage.notifications')} onKeyDown={onTabsKey}>
+        {tabs.map((tab) => (
+          <button key={tab.id} id={`${id}-tab-${tab.id}`} type="button" role="tab" aria-selected={tab.id === selectedId}
+            aria-controls={`${id}-panel-${tab.id}`} tabIndex={tab.id === selectedId ? 0 : -1} onClick={() => onSelect(tab.id)}>
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {tabs.map((tab) => (
+        <div key={tab.id} id={`${id}-panel-${tab.id}`} role="tabpanel" aria-labelledby={`${id}-tab-${tab.id}`} hidden={tab.id !== selectedId} tabIndex={0}>
+          {tab.id === selectedId && tab.panel}
+        </div>
+      ))}
+    </>
   )
 }
 
@@ -709,16 +756,6 @@ const SECTIONS: readonly Section[] = localized(() => ([
     grouped: true
   },
   {
-    id: 'danmaku',
-    group: t('SettingsPage.interface'),
-    title: t('Danmaku.title'),
-    description: t('Danmaku.description'),
-    keywords: ['danmaku', 'bullet', 'commentary', 'roast', 'encourage', 'skin', '弹幕', '毒舌', '激励', '抽象', '吐槽', '自定义人设', '混合', '皮肤', t('Danmaku.title'), t('Danmaku.scope'), t('Danmaku.areaPercent'), t('Danmaku.maxVisible')],
-    Icon: DanmakuIcon,
-    Body: DanmakuSettings,
-    grouped: true
-  },
-  {
     id: 'usage',
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.usageQuota'),
@@ -729,14 +766,14 @@ const SECTIONS: readonly Section[] = localized(() => ([
     grouped: true
   },
   {
-    // In Electron only: a plain browser has no dock icon and nothing to click back to.
     id: 'notifications',
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.notifications'),
     description: t('SettingsPage.howToNotifyYouWhenAgentsNeedYou'),
-    keywords: [t('SettingsPage.notifications'), t('SettingsPage.alert'), t('SettingsPage.badge'), 'dock', t('SettingsPage.foreground'), t('chatTools.wait'), t('SettingsPage.confirm'), t('SettingsPage.finished'), t('SettingsPage.unexpectedExit'), t('SettingsPage.popup'), t('SettingsPage.card'), t('SettingsPage.top'), t('SettingsPage.approval'), t('approvalChoiceText.allow')],
+    keywords: [t('SettingsPage.notificationGeneral'), t('SettingsPage.systemNotifications'), t('SettingsPage.alert'), t('SettingsPage.badge'), 'dock', t('SettingsPage.foreground'), t('chatTools.wait'), t('SettingsPage.confirm'), t('SettingsPage.finished'), t('SettingsPage.unexpectedExit'), t('SettingsPage.popup'), t('SettingsPage.card'), t('SettingsPage.top'), t('SettingsPage.approval'), t('approvalChoiceText.allow')],
     Icon: BellIcon,
-    Body: NotificationSettings
+    Body: NotificationSettings,
+    grouped: true
   },
   {
     id: 'keyboard-shortcuts',
@@ -1034,8 +1071,12 @@ function sourceSections(sources: readonly SourceDescriptor[]): Section[] {
   }))
 }
 
+function matchesTerms(terms: readonly string[], needle: string): boolean {
+  return terms.some((term) => messageSearchText(term).toLowerCase().includes(needle))
+}
+
 function matches(section: Section, needle: string): boolean {
-  return [section.title, section.description, ...section.keywords].some((text) => messageSearchText(text).toLowerCase().includes(needle))
+  return matchesTerms([section.title, section.description, ...section.keywords], needle)
 }
 
 export function SettingsPage() {
@@ -1065,7 +1106,7 @@ export function SettingsPage() {
     // 更新 leads the final utility pages; 调试 sits last, after every section a user visits by choice.
     const update = SECTIONS.filter((section) => section.id === 'about')
     const support = SECTIONS.filter((section) => section.id === 'support')
-    const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support' && (section.id !== 'notifications' || canNotify() || canShowRequestPopup()))
+    const own = SECTIONS.filter((section) => section.id !== 'about' && section.id !== 'support')
       .flatMap((section) => {
         if (section.id === 'keyboard-shortcuts') return [section, ...(canManageLoginItem() ? [STARTUP_SECTION] : []), ...(closeBehavior ? [WINDOW_TRAY_SECTION] : [])]
         if (section.id === 'agents') return [
@@ -1077,15 +1118,25 @@ export function SettingsPage() {
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...update, ...(storage ? [STORAGE_SECTION] : []), ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
   }, [sources, browser, phones, storage, knowledge, skills, mcp, sessionImport, accounts, modelProviders, agentProxy, chatCommands, wireLog, plugins, run, permissions, backendLocation, closeBehavior, locale])
   const requestedId = useCore((state) => state.settingsSection)
-  const activeId = requestedId === 'run' ? 'permissions' : requestedId ?? SECTIONS[0]?.id ?? ''
+  const activeId = requestedId === 'danmaku' ? 'notifications' : requestedId === 'run' ? 'permissions' : requestedId ?? SECTIONS[0]?.id ?? ''
   const [query, setQuery] = useState('')
-  useEffect(() => { setQuery('') }, [activeId])
+  useEffect(() => { setQuery('') }, [requestedId])
   const needle = query.trim().toLowerCase()
-  const visible = needle ? sections.filter((section) => matches(section, needle)) : sections
+  const danmakuMatches = needle !== '' && matchesTerms(DANMAKU_SEARCH_TERMS, needle)
+  const visible = needle ? sections.filter((section) => matches(section, needle) || (section.id === 'notifications' && danmakuMatches)) : sections
   // While searching, stay on the chosen section if it still matches, else show the first match.
   const active = visible.find((section) => section.id === activeId) ?? visible[0]
   const groups = [...new Set(visible.map((section) => section.group))]
-  useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [active?.id])
+  const danmakuSelected = active?.id === 'notifications' && (
+    (!canNotify() && !canShowRequestPopup()) || (needle ? danmakuMatches : requestedId === 'danmaku')
+  )
+  const selectedId = danmakuSelected ? 'danmaku' : active?.id
+  useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [selectedId])
+  const select = (id: string) => {
+    useCore.setState({ settingsSection: id })
+    setQuery('')
+  }
+  const body = active && selectedId ? <active.Body selectedId={selectedId} onSelect={select} /> : null
 
   return (
     <div className="settings">
@@ -1117,7 +1168,7 @@ export function SettingsPage() {
                     type="button"
                     className="settings-nav-item"
                     aria-current={section.id === active?.id ? 'page' : undefined}
-                    onClick={() => { useCore.setState({ settingsSection: section.id }); setQuery('') }}
+                    onClick={() => select(section.id === 'notifications' && danmakuMatches ? 'danmaku' : section.id)}
                   >
                     <section.Icon />
                     {section.title}
@@ -1137,11 +1188,11 @@ export function SettingsPage() {
             <section aria-labelledby={`settings-${active.id}`}>
               <header className="settings-section-header">
                 <h2 id={`settings-${active.id}`}>{active.title}</h2>
-                <p>{active.description}</p>
+                <p>{danmakuSelected ? t('Danmaku.description') : active.description}</p>
               </header>
-              {active.grouped ? <active.Body /> : (
+              {active.grouped ? body : (
                 <div className="settings-card">
-                  <active.Body />
+                  {body}
                 </div>
               )}
             </section>

@@ -8682,6 +8682,7 @@ export const MESSAGES = {
     "zh": "通知",
     "en": "Notifications"
   },
+  "SettingsPage.notificationGeneral": {"zh": "常规", "en": "General"},
   "SettingsPage.howToNotifyYouWhenAgentsNeedYou": {
     "zh": "Agent 需要你时如何提醒。",
     "en": "How to notify you when Agents need you."
