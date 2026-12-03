@@ -42,6 +42,11 @@ describe('parseWindowsShim', () => {
     expect(parseWindowsShim(NPM9_SHIM)).toEqual({ kind: 'node', script: 'node_modules\\@deepseek-ai\\dsh\\lib\\bin.js' })
   })
 
+  it('reads a Volta shim', () => {
+    expect(parseWindowsShim('@echo off\r\nvolta run %~n0 %*\r\n')).toEqual({ kind: 'volta' })
+    expect(parseWindowsShim('@echo off\r\nvolta run %~n0 %* & calc\r\n')).toBeNull()
+  })
+
   it('reads a shim that runs an exe directly', () => {
     expect(parseWindowsShim('@ECHO off\r\n"%~dp0\\bin\\tool.exe"   %*\r\n')).toEqual({ kind: 'direct', target: 'bin\\tool.exe' })
   })
@@ -111,6 +116,20 @@ describe('planLaunch on Windows', () => {
       'C:\\Program Files\\nodejs\\node.exe': ''
     })
     expect(() => planLaunch('codex', [], 'C:\\', env, host)).toThrow('command-needs-shell')
+  })
+
+  it('runs a Volta shim through volta.exe, by the name it was found under', () => {
+    const shim = '@echo off\nvolta run %~n0 %*\n'
+    const voltaEnv = { Path: 'D:\\Volta\\bin;C:\\Program Files\\Volta', PATHEXT: '.COM;.EXE;.BAT;.CMD' }
+    const host = windows({ 'D:\\Volta\\bin\\codex': '#!/bin/bash', 'D:\\Volta\\bin\\codex.cmd': shim, 'C:\\Program Files\\Volta\\volta.exe': '' })
+    expect(planLaunch('codex', ['app-server', '--', 'a "quoted" prompt'], 'C:\\', voltaEnv, host)).toEqual({
+      file: 'C:\\Program Files\\Volta\\volta.exe',
+      args: ['run', 'codex', 'app-server', '--', 'a "quoted" prompt'],
+      env: voltaEnv
+    })
+    // No volta.exe to start: cmd would be needed to find one.
+    const shadowed = windows({ 'D:\\Volta\\bin\\codex.cmd': shim, 'D:\\Volta\\bin\\volta.cmd': '', 'C:\\Program Files\\Volta\\volta.exe': '' })
+    expect(() => planLaunch('codex', [], 'C:\\', voltaEnv, shadowed)).toThrow('command-needs-shell')
   })
 
   it('runs a .cmd that has a PowerShell script beside it through -File', () => {

@@ -200,6 +200,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'port-process-protected': t('PortsPanel.thisIsAnAgentProcessAndCannotBe'),
   'command-not-found': t('labels.agentCommandClaudeOrCodexNotFoundInstall'),
   'command-needs-shell': t('labels.thisWindowsCommandRequiresCmdAntumiStartsAgents'),
+  'opencode-upgrade-required': t('labels.openCodeUpgradeRequired'),
   'run-in-progress': t('labels.taskIsStartingPleaseWait'),
   'task-not-found': t('labels.taskNotFound'),
   'session-not-found': t('ChatDelivery.agentGone'),
@@ -356,6 +357,7 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
   'worktree-root-in-git': t('labels.worktreeRootInGit'),
   'worktree-root-unwritable': t('labels.worktreeRootUnwritable'),
   'chat-start-failed': t('labels.agentCouldNotStartInChatMode'),
+  'cli-version-unreadable': t('labels.cliVersionUnreadable'),
   'chat-session-lost': t('labels.agentSOriginalSessionNoLongerExists'),
   'branch-switch-busy': t('labels.failedToSwitchBranch'),
   // Chromium's own word on it (net::ERR_NAME_NOT_RESOLVED, a certificate), which says what to fix.

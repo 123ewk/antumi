@@ -126,12 +126,14 @@ const BRANCHED_NODE_SHIM = new RegExp(String.raw`^(?:@SETLOCAL\n)?${NODE_PATH_BL
 // A target that needs no interpreter (a bundled .exe), from npm and from pnpm.
 const NPM_DIRECT_SHIM = new RegExp(String.raw`^${ECHO_OFF}(?:${FIND_DP0})?${dp0Path('target')} +%\*$`, 'i')
 const PNPM_DIRECT_SHIM = new RegExp(String.raw`^(?:@SETLOCAL\n)?@?${dp0Path('target')} +%\*$`, 'i')
+// Volta's: its own launcher picks the project's node and runs the package by the shim's name.
+const VOLTA_SHIM = /^@echo off\nvolta run %~n0 %\*$/i
 
 // `%` is an unexpanded variable and the rest are cmd operators: a path holding one was misread.
 // `:` also rules out `D:x`, which win32.resolve would take outside the shim's folder.
 const UNSAFE_SHIM_PATH = /[%^&|<>":\r\n]/
 
-export type WindowsShim = { kind: 'node'; script: string; nodePath?: string } | { kind: 'direct'; target: string }
+export type WindowsShim = { kind: 'node'; script: string; nodePath?: string } | { kind: 'direct'; target: string } | { kind: 'volta' }
 
 const plainRelative = (spelled: string) => !UNSAFE_SHIM_PATH.test(spelled) && !path.win32.isAbsolute(spelled)
 
@@ -139,6 +141,7 @@ const plainRelative = (spelled: string) => !UNSAFE_SHIM_PATH.test(spelled) && !p
 // for anything else.
 export function parseWindowsShim(contents: string): WindowsShim | null {
   const canonical = contents.replace(/^\uFEFF/, '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).join('\n')
+  if (VOLTA_SHIM.test(canonical)) return { kind: 'volta' }
   const prog = NPM_PROG_NODE_SHIM.exec(canonical)?.groups
   if (prog?.script) return plainRelative(prog.script) ? { kind: 'node', script: prog.script } : null
   const branched = BRANCHED_NODE_SHIM.exec(canonical)?.groups
@@ -156,22 +159,26 @@ export function parseWindowsShim(contents: string): WindowsShim | null {
   return null
 }
 
-// The node the shim would pick: one beside it, else the first PATH folder holding any PATHEXT
-// spelling of `node`. Only a node.exe there can be started directly; a node.cmd earlier on PATH
-// is what cmd would run, so a node.exe further down is never taken in its place.
-function shimNode(dir: string, env: NodeJS.ProcessEnv, host: LaunchHost): string | null {
-  const sibling = path.win32.join(dir, 'node.exe')
-  if (host.isFile(sibling)) return sibling
+// The program a shim names bare: the first PATH folder holding any PATHEXT spelling of it. Only
+// an .exe there can be started directly; a .cmd earlier on PATH is what cmd would run, so an
+// .exe further down is never taken in its place.
+function shimProgram(name: string, env: NodeJS.ProcessEnv, host: LaunchHost): string | null {
   const extensions = pathExtensions(env)
   for (const entry of (envValue(env, 'PATH', 'win32') ?? '').split(';')) {
     const folder = entry.trim().replace(/^"(.*)"$/, '$1')
     if (!folder || !path.win32.isAbsolute(folder)) continue
     for (const extension of extensions) {
-      const candidate = path.win32.join(folder, `node${extension}`)
+      const candidate = path.win32.join(folder, `${name}${extension}`)
       if (host.isFile(candidate)) return extension === '.exe' ? candidate : null
     }
   }
   return null
+}
+
+// The node the shim would pick: one beside it, else the one on PATH.
+function shimNode(dir: string, env: NodeJS.ProcessEnv, host: LaunchHost): string | null {
+  const sibling = path.win32.join(dir, 'node.exe')
+  return host.isFile(sibling) ? sibling : shimProgram('node', env, host)
 }
 
 function powershell(env: NodeJS.ProcessEnv, host: LaunchHost): string | null {
@@ -191,6 +198,10 @@ function resolveWindowsShim(file: string, args: readonly string[], env: NodeJS.P
   if (shim?.kind === 'direct') {
     const target = path.win32.resolve(dir, shim.target)
     return /\.(exe|com)$/i.test(target) && host.isFile(target) ? { file: target, args: [...args], env } : null
+  }
+  if (shim?.kind === 'volta') {
+    const volta = shimProgram('volta', env, host)
+    return volta ? { file: volta, args: ['run', path.win32.parse(file).name, ...args], env } : null
   }
   if (shim?.kind === 'node') {
     const script = path.win32.resolve(dir, shim.script)
