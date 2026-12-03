@@ -153,7 +153,7 @@ https://github.com/user-attachments/assets/74747188-10e9-4d1d-b444-86c867f25c58
 | macOS · Intel | `macos-x64.dmg` | 同上 |
 | Windows · x64 | `windows-x64.exe` | SmartScreen 拦一下，点「更多信息 → 仍要运行」 |
 | Linux · x64 | `linux-amd64.deb`<br>`linux-x86_64.AppImage` | deb 用 `sudo apt install ./文件名` 装；AppImage 加执行权限后运行 |
-| Android | `android-arm64-v8a.apk` | 在[手机端的版本](https://github.com/flyhero/antumi/releases?q=mobile-v&expanded=true)里，装好后[和电脑配对](docs/GETTING-STARTED.md#在手机上使用) |
+| Android | `android-arm64-v8a.apk` | 在[手机端的版本](https://github.com/flyhero/antumi/releases?q=tag:mobile-v0&expanded=true)里，装好后[和电脑配对](docs/GETTING-STARTED.md#在手机上使用) |
 | 鸿蒙 | `harmony-unsigned.hap` | 在[鸿蒙版的版本](https://github.com/flyhero/antumi/releases?q=harmony-v&expanded=true)里；没有签名，要开开发者模式、用自己的华为账号签名后安装，见版本说明 |
 
 macOS 只有 ad-hoc 签名，装好后先运行一次：

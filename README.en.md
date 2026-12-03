@@ -149,7 +149,7 @@ Every installer is in the [latest release](https://github.com/flyhero/antumi/rel
 | macOS · Intel | `macos-x64.dmg` | Same as above |
 | Windows · x64 | `windows-x64.exe` | SmartScreen stops it once: choose More info → Run anyway |
 | Linux · x64 | `linux-amd64.deb`<br>`linux-x86_64.AppImage` | Install the deb with `sudo apt install ./<file>`; make the AppImage executable and run it |
-| Android | `android-arm64-v8a.apk` | In the [phone app releases](https://github.com/flyhero/antumi/releases?q=mobile-v&expanded=true); once installed, [pair it with the computer](docs/GETTING-STARTED.en.md#on-your-phone) |
+| Android | `android-arm64-v8a.apk` | In the [phone app releases](https://github.com/flyhero/antumi/releases?q=tag:mobile-v0&expanded=true); once installed, [pair it with the computer](docs/GETTING-STARTED.en.md#on-your-phone) |
 
 The macOS app is ad-hoc signed only. After installing, run this once:
 
