@@ -71,6 +71,8 @@ it('maps prefixed gateway model IDs to native agy model IDs, deduplicating colli
   expect(matchAntigravityProviderModel('route-b/gemini-4-carbon', models)?.id).toBe('gemini-4-carbon')
   expect(matchAntigravityProviderModel('gemini-4-neon', models)?.id).toBe('gemini-4-neon')
   expect(antigravityProviderOptions({ cwd: '/project', extraDirs: [], resume: null, providerModels: models }).preferred?.model).toBe('gemini-4-carbon')
+  expect(antigravityProviderCommand({ ...launch, provider: prefixed }).env?.[GEMINI_RELAY_ENV.modelPaths])
+    .toBe(JSON.stringify({ 'gemini-4-carbon': 'route-b/gemini-4-carbon', 'gemini-4-neon': 'route-b/gemini-4-neon' }))
 })
 
 it('reports unsupported endpoints rather than using a normal account', () => {

@@ -47,7 +47,7 @@ export const ProviderClaudeEnv = z.enum(PROVIDER_CLAUDE_ENV)
 // proxy in front of subscription accounts expects. Never a header that carries the key or frames the
 // request, which the agent sets; names are unique whatever their case. Not secret: kept in the
 // settings file and shown to clients.
-const RESERVED_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'x-goog-api-key', 'host', 'content-length', 'content-type', 'transfer-encoding', 'connection'])
+const RESERVED_HEADERS = new Set(['authorization', 'proxy-authorization', 'x-api-key', 'host', 'content-length', 'content-type', 'transfer-encoding', 'connection'])
 export const PROVIDER_HEADER_LIMIT = 20
 
 export function providerHeaderProblem(name: string, value: string): 'name' | 'reserved' | 'value' | null {

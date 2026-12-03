@@ -1,4 +1,5 @@
-import { createServer, type IncomingHttpHeaders, type Server } from 'node:http'
+import { once } from 'node:events'
+import { createServer, request, type IncomingHttpHeaders, type Server } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createSseCommentStripper, normalizeGeminiRequestBody, rewriteGeminiTargetUrl, startGeminiRelay, type GeminiRelay } from './gemini-relay'
 
@@ -89,7 +90,7 @@ describe('startGeminiRelay', () => {
       apiKey: 'sk-real-upstream',
       auth: 'auth_token',
       proxy: 'direct',
-      headers: { 'User-Agent': 'custom-client/2.0', 'X-Team': 'antumi' }
+      headers: { 'User-Agent': 'custom-client/2.0', 'X-Team': 'antumi', 'X-Goog-Api-Key': 'legacy-header' }
     })
 
     const unauthorized = await fetch(`${relay.url}/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse`, { method: 'POST', body: '{}' })
@@ -126,6 +127,68 @@ describe('startGeminiRelay', () => {
         { role: 'user', parts: [{ functionResponse: { name: 'read_file', response: { output: 'ok' } } }] }
       ]
     })
+  })
+
+  it('keeps serving after an authorized upload disconnects partway through its body', async () => {
+    relay = await startGeminiRelay({
+      upstreamUrl: 'https://api.example.com',
+      apiKey: 'test-key',
+      fetchImpl: async () => Response.json({ ok: true })
+    })
+    const url = `${relay.url}/v1beta/models`
+    const upload = request(url, {
+      method: 'POST',
+      headers: { 'x-goog-api-key': relay.token, 'content-length': '100', expect: '100-continue' }
+    })
+    upload.on('error', () => {})
+    upload.flushHeaders()
+    await once(upload, 'continue')
+    await new Promise<void>((resolve) => upload.write('{', () => resolve()))
+    const closed = once(upload, 'close').catch(() => {})
+    upload.destroy()
+    await closed
+
+    const response = await fetch(url, { headers: { 'x-goog-api-key': relay.token } })
+    expect(await response.json()).toEqual({ ok: true })
+  })
+
+  it('closes the stage when an upstream request is still waiting for a reply', async () => {
+    let notify = (_signal: AbortSignal) => {}
+    const arrived = new Promise<AbortSignal>((resolve) => { notify = resolve })
+    relay = await startGeminiRelay({
+      upstreamUrl: 'https://api.example.com',
+      apiKey: 'test-key',
+      fetchImpl: async (_url, init) => {
+        if (!init?.signal) throw new Error('missing abort signal')
+        const signal = init.signal
+        notify(signal)
+        await once(signal, 'abort')
+        throw signal.reason
+      }
+    })
+    const pending = fetch(`${relay.url}/v1beta/models`, { headers: { 'x-goog-api-key': relay.token } }).catch(() => null)
+    const signal = await arrived
+    await Promise.all([relay.close(), once(signal, 'abort')])
+    expect(await pending).toBeNull()
+    relay = null
+  })
+
+  it('restores the configured model path before calling the upstream gateway', async () => {
+    const urls: string[] = []
+    relay = await startGeminiRelay({
+      upstreamUrl: 'https://api.example.com/gateway/v1',
+      apiKey: 'test-key',
+      modelPaths: { 'gemini-4-carbon': 'tenant/gemini-4-carbon' },
+      fetchImpl: async (url) => {
+        urls.push(String(url))
+        return Response.json({ ok: true })
+      }
+    })
+    const response = await fetch(`${relay.url}/v1beta/models/gemini-4-carbon:streamGenerateContent?alt=sse`, {
+      method: 'POST', headers: { 'x-goog-api-key': relay.token }, body: '{}'
+    })
+    expect(response.status).toBe(200)
+    expect(urls).toEqual(['https://api.example.com/gateway/v1/models/tenant/gemini-4-carbon:streamGenerateContent?alt=sse'])
   })
 
   it('redacts the upstream key when upstream fails', async () => {

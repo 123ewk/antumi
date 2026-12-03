@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MODEL_PROVIDER_PRESETS } from './model-provider-presets'
-import { AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESET_IDS, ModelProvider, OpenAiEndpoint, ProviderModel, ProviderUrl, providerEndpoint, providerHeaderProblem, providerRouteKey, providerUrlProblem, providerWireFor } from './model-provider'
+import { AnthropicEndpoint, GeminiEndpoint, MODEL_PROVIDER_PRESET_IDS, ModelProvider, OpenAiEndpoint, ProviderModel, ProviderUrl, providerEndpoint, providerRouteKey, providerUrlProblem, providerWireFor } from './model-provider'
 
 const provider = (changes: Partial<ModelProvider> = {}): ModelProvider => ({
   id: 'p1', name: 'P', preset: 'custom',
@@ -94,9 +94,4 @@ it('routes a Gemini endpoint to Antigravity without enabling other agent wires',
 
 it.each(['file:///tmp/provider', 'https://user:pass@example.com', 'https://example.com?key=secret', 'https://example.com#fragment'])('applies the same address rules to Gemini: %s', (baseUrl) => {
   expect(GeminiEndpoint.safeParse({ baseUrl }).success).toBe(false)
-})
-
-it('reserves the Gemini API key header so it cannot be saved in plain custom headers', () => {
-  expect(providerHeaderProblem('x-goog-api-key', 'secret')).toBe('reserved')
-  expect(providerHeaderProblem('X-Goog-Api-Key', 'secret')).toBe('reserved')
 })

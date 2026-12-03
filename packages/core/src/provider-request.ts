@@ -68,17 +68,22 @@ export function geminiApiBase(baseUrl: string): string {
   return /\/v1(?:beta)?$/.test(base) ? base : `${base}/v1beta`
 }
 
-export function geminiAuthHeaders(apiKey: string, auth: GeminiAuth = 'api_key'): Record<string, string> {
-  return auth === 'auth_token' ? { authorization: `Bearer ${apiKey}` } : { 'x-goog-api-key': apiKey }
+export function geminiRequestHeaders(own: Readonly<Record<string, string>>, apiKey: string, auth: GeminiAuth = 'api_key'): Record<string, string> {
+  // Older providers may have set this header explicitly. Only Gemini owns it.
+  const headers = Object.fromEntries(Object.entries(own).filter(([name]) => name.toLowerCase() !== 'x-goog-api-key'))
+  return withProviderHeaders(headers, auth === 'auth_token' ? { authorization: `Bearer ${apiKey}` } : { 'x-goog-api-key': apiKey })
+}
+
+export function geminiModelPath(model: string): string {
+  return model.replace(/^models\//, '').split('/').map(encodeURIComponent).join('/')
 }
 
 function build({ endpoint, apiKey, model, headers: own = {} }: ProviderCall, prompt: string, maxTokens: number): Built {
   const json = { 'content-type': 'application/json' }
   if (endpoint.wire === 'gemini') {
-    const modelPath = model.replace(/^models\//, '').split('/').map(encodeURIComponent).join('/')
     return {
-      url: `${geminiApiBase(endpoint.baseUrl)}/models/${modelPath}:generateContent`,
-      headers: withProviderHeaders(own, { ...json, ...geminiAuthHeaders(apiKey, endpoint.gemini?.auth) }),
+      url: `${geminiApiBase(endpoint.baseUrl)}/models/${geminiModelPath(model)}:generateContent`,
+      headers: withProviderHeaders(geminiRequestHeaders(own, apiKey, endpoint.gemini?.auth), json),
       body: {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: { maxOutputTokens: maxTokens }
@@ -108,7 +113,7 @@ function replyText(wire: ProviderEndpoint['wire'], body: Record<string, unknown>
   if (wire === 'gemini') {
     const parts = list(record(record(list(body.candidates)[0])?.content)?.parts).map(record).filter((part): part is Record<string, unknown> => part !== null)
     const visible = parts.filter((part) => part.thought !== true)
-    return (visible.length ? visible : parts).map((part) => part.text).filter((text): text is string => typeof text === 'string').join('')
+    return visible.map((part) => part.text).filter((text): text is string => typeof text === 'string').join('')
   }
   if (wire === 'anthropic') return list(body.content).map((part) => record(part)?.text).filter((text) => typeof text === 'string').join('')
   if (wire === 'openai-chat') {
@@ -198,5 +203,9 @@ export async function askProvider(call: ProviderCall, prompt: string, { maxToken
     parsed = null
   }
   if (!parsed) return { ok: false, status: response.status, message: failureText(`回应不是 JSON：${text}`, call.apiKey), latencyMs: elapsed() }
-  return { ok: true, text: replyText(call.endpoint.wire, parsed), usage: replyUsage(call.endpoint.wire, parsed), status: response.status, latencyMs: elapsed() }
+  const answer = replyText(call.endpoint.wire, parsed)
+  if (call.endpoint.wire === 'gemini' && !answer.trim()) {
+    return { ok: false, status: response.status, message: 'Gemini 没有返回可见回复', latencyMs: elapsed() }
+  }
+  return { ok: true, text: answer, usage: replyUsage(call.endpoint.wire, parsed), status: response.status, latencyMs: elapsed() }
 }

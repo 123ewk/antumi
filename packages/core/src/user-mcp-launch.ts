@@ -49,10 +49,10 @@ function agentMessage(line: string): Record<string, unknown> | null {
 export function serverEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const { ELECTRON_RUN_AS_NODE: _ours, ...rest } = env
   if (!rest[PROVIDER_MARK_ENV]) return rest
+  for (const name of Object.values(GEMINI_RELAY_ENV)) delete rest[name]
   const {
     [PROVIDER_KEY_ENV]: _key, [PROVIDER_MARK_ENV]: _mark, ANTHROPIC_AUTH_TOKEN: _token, ANTHROPIC_API_KEY: _apiKey,
     GEMINI_API_KEY: _geminiKey, GOOGLE_GEMINI_BASE_URL: _geminiUrl,
-    [GEMINI_RELAY_ENV.upstreamUrl]: _geminiUpstream, [GEMINI_RELAY_ENV.auth]: _geminiAuth, [GEMINI_RELAY_ENV.proxy]: _geminiProxy, [GEMINI_RELAY_ENV.headers]: _geminiHeaders,
     ZCODE_DATA_BASE_DIR: _data, ZCODE_PERSONAL_PROVIDER_CONFIG_FILE: _providers, ZCODE_CLI_CREDENTIALS_FILE: _credentials,
     ...clean
   } = rest

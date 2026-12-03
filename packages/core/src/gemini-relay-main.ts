@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { z } from 'zod'
 import { GeminiAuth, GeminiProxy, ProviderHeaders } from '@antumi/protocol'
 import { planLaunch } from '@antumi/protocol/node'
 import { GEMINI_RELAY_ENV, startGeminiRelay } from './agents/antigravity/gemini-relay'
@@ -17,10 +18,10 @@ function parseArgs(argv: readonly string[]): { executable: string; agyArgs: stri
   return executable ? { executable, agyArgs } : null
 }
 
-function parseHeaders(raw: string | undefined): Record<string, string> {
+function parseRecord(raw: string | undefined, schema: z.ZodType<Record<string, string>>): Record<string, string> {
   if (!raw) return {}
   try {
-    return ProviderHeaders.parse(JSON.parse(raw))
+    return schema.parse(JSON.parse(raw))
   } catch {
     return {}
   }
@@ -44,18 +45,16 @@ if (!parsed || !upstreamUrl || !apiKey) {
 
 const auth = GeminiAuth.catch('api_key').parse(process.env[GEMINI_RELAY_ENV.auth])
 const proxy = GeminiProxy.catch('follow').parse(process.env[GEMINI_RELAY_ENV.proxy])
-const headers = parseHeaders(process.env[GEMINI_RELAY_ENV.headers])
+const headers = parseRecord(process.env[GEMINI_RELAY_ENV.headers], ProviderHeaders)
+const modelPaths = parseRecord(process.env[GEMINI_RELAY_ENV.modelPaths], z.record(z.string(), z.string()))
 
-const relay = await startGeminiRelay({ upstreamUrl, apiKey, auth, proxy, headers })
+const relay = await startGeminiRelay({ upstreamUrl, apiKey, auth, proxy, headers, modelPaths })
 
 // Build agy's env without the real upstream API key or relay-internal settings.
 const childEnv: NodeJS.ProcessEnv = { ...process.env }
 delete childEnv.ELECTRON_RUN_AS_NODE
 delete childEnv[PROVIDER_KEY_ENV]
-delete childEnv[GEMINI_RELAY_ENV.upstreamUrl]
-delete childEnv[GEMINI_RELAY_ENV.auth]
-delete childEnv[GEMINI_RELAY_ENV.proxy]
-delete childEnv[GEMINI_RELAY_ENV.headers]
+for (const name of Object.values(GEMINI_RELAY_ENV)) delete childEnv[name]
 childEnv.GEMINI_API_KEY = relay.token
 childEnv.GOOGLE_GEMINI_BASE_URL = relay.url
 const noProxy = withLoopbackNoProxy(childEnv.NO_PROXY ?? childEnv.no_proxy)

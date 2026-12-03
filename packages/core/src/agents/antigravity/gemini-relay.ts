@@ -3,14 +3,15 @@ import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Serv
 import { Agent, ProxyAgent, fetch as undiciFetch, type Dispatcher } from 'undici'
 import { normalizeProxyUrl, type GeminiAuth, type GeminiProxy } from '@antumi/protocol'
 import { readExplicitEnvProxy } from '../../agent-proxy'
-import { failureText, geminiApiBase, geminiAuthHeaders, trimmed, withProviderHeaders } from '../../provider-request'
+import { failureText, geminiApiBase, geminiModelPath, geminiRequestHeaders, trimmed, withProviderHeaders } from '../../provider-request'
 import { bypassed } from '../../system-proxy'
 
 export const GEMINI_RELAY_ENV = {
   upstreamUrl: 'ANTUMI_GEMINI_UPSTREAM_URL',
   auth: 'ANTUMI_GEMINI_AUTH',
   proxy: 'ANTUMI_GEMINI_PROXY',
-  headers: 'ANTUMI_GEMINI_HEADERS'
+  headers: 'ANTUMI_GEMINI_HEADERS',
+  modelPaths: 'ANTUMI_GEMINI_MODEL_PATHS'
 } as const
 
 // Local loopback HTTP relay between agy's Gemini SDK and a Gemini-compatible provider:
@@ -35,6 +36,7 @@ export type GeminiRelayOptions = {
   auth?: GeminiAuth
   proxy?: GeminiProxy
   headers?: Readonly<Record<string, string>>
+  modelPaths?: Readonly<Record<string, string>>
   token?: string
   env?: NodeJS.ProcessEnv
   platform?: NodeJS.Platform
@@ -69,7 +71,7 @@ export function authorizedRelayRequest(headers: IncomingHttpHeaders, token: stri
   return Boolean(bearer && constantTimeMatch(bearer, token))
 }
 
-export function rewriteGeminiTargetUrl(upstreamUrl: string, requestUrl: string): URL | null {
+export function rewriteGeminiTargetUrl(upstreamUrl: string, requestUrl: string, modelPaths?: GeminiRelayOptions['modelPaths']): URL | null {
   if (!requestUrl.startsWith('/') || requestUrl.startsWith('//') || /[\r\n\0\\]/.test(requestUrl)) return null
   const rawPath = requestUrl.split(/[?#]/, 1)[0] ?? ''
   for (const segment of rawPath.split('/')) {
@@ -85,7 +87,17 @@ export function rewriteGeminiTargetUrl(upstreamUrl: string, requestUrl: string):
   } catch {
     return null
   }
-  const suffix = incoming.pathname.replace(/^\/v1(?:beta)?(?=\/|$)/, '')
+  let suffix = incoming.pathname.replace(/^\/v1(?:beta)?(?=\/|$)/, '')
+  const modelRequest = /^\/models\/([^/:]+)(:[^/]*)?$/.exec(suffix)
+  if (modelRequest?.[1] && modelPaths) {
+    const model = decodeURIComponent(modelRequest[1])
+    const configured = Object.hasOwn(modelPaths, model) ? modelPaths[model] : undefined
+    if (configured) {
+      const path = geminiModelPath(configured)
+      if (path.split('/').some((segment) => segment === '.' || segment === '..' || segment === '')) return null
+      suffix = `/models/${path}${modelRequest[2] ?? ''}`
+    }
+  }
   const basePath = trimmed(upstream.pathname)
   const target = new URL(`${upstream.origin}${basePath}${suffix}${incoming.search}`)
   return target.origin === upstream.origin ? target : null
@@ -174,7 +186,7 @@ export function buildUpstreamHeaders(
     forwarded[name] = headerString(value)
   }
   const withCustom = withProviderHeaders(forwarded, customHeaders)
-  return withProviderHeaders(withCustom, geminiAuthHeaders(apiKey, auth))
+  return geminiRequestHeaders(withCustom, apiKey, auth)
 }
 
 function readRequestBody(request: IncomingMessage): Promise<Buffer | null> {
@@ -229,29 +241,28 @@ export async function startGeminiRelay(options: GeminiRelayOptions): Promise<Gem
       jsonError(response, 401, 'Unauthorized', 'UNAUTHENTICATED')
       return
     }
-    const target = rewriteGeminiTargetUrl(options.upstreamUrl, request.url ?? '')
+    const target = rewriteGeminiTargetUrl(options.upstreamUrl, request.url ?? '', options.modelPaths)
     if (!target) {
       jsonError(response, 400, 'Invalid Gemini request path', 'INVALID_ARGUMENT')
       return
     }
-    const method = (request.method ?? 'GET').toUpperCase()
-    const hasBody = method !== 'GET' && method !== 'HEAD'
-    let body: Buffer | undefined
-    if (hasBody) {
-      const raw = await readRequestBody(request)
-      if (raw === null) {
-        jsonError(response, 413, 'Request body too large', 'INVALID_ARGUMENT')
-        return
-      }
-      const contentType = headerString(request.headers['content-type']).toLowerCase()
-      body = !contentType || contentType.includes('json') ? normalizeGeminiRequestBody(raw) : raw
-    }
-    const headers = buildUpstreamHeaders(request.headers, auth, options.apiKey, customHeaders)
     const abort = new AbortController()
     const cancel = () => { if (!response.writableEnded) abort.abort() }
     request.once('aborted', cancel)
     response.once('close', cancel)
     try {
+      const method = (request.method ?? 'GET').toUpperCase()
+      let body: Buffer | undefined
+      if (method !== 'GET' && method !== 'HEAD') {
+        const raw = await readRequestBody(request)
+        if (raw === null) {
+          jsonError(response, 413, 'Request body too large', 'INVALID_ARGUMENT')
+          return
+        }
+        const contentType = headerString(request.headers['content-type']).toLowerCase()
+        body = !contentType || contentType.includes('json') ? normalizeGeminiRequestBody(raw) : raw
+      }
+      const headers = buildUpstreamHeaders(request.headers, auth, options.apiKey, customHeaders)
       const upstream = options.fetchImpl
         ? await options.fetchImpl(target, { method, headers, ...(body !== undefined ? { body } : {}), redirect: 'error', signal: abort.signal })
         : await undiciFetch(target, { method, headers, ...(body !== undefined ? { body } : {}), redirect: 'error', signal: abort.signal, ...(dispatcher ? { dispatcher } : {}) })
@@ -310,8 +321,11 @@ export async function startGeminiRelay(options: GeminiRelayOptions): Promise<Gem
     port,
     token,
     async close() {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-      await dispatcher?.close().catch(() => {})
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve())
+        server.closeAllConnections()
+      })
+      await dispatcher?.destroy().catch(() => {})
     }
   }
 }

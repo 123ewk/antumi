@@ -69,6 +69,12 @@ export function antigravityProviderCommand(launch: AgentLaunch): AgentCommand {
     AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
     AGY_CLI_DISABLE_AUTO_UPDATE: 'true'
   }
+  const modelPaths = new Map<string, string>()
+  for (const { id } of provider.models) {
+    const native = antigravityModelId(id)
+    if (!modelPaths.has(native) || id === provider.defaultModel) modelPaths.set(native, id)
+  }
+  env[GEMINI_RELAY_ENV.modelPaths] = JSON.stringify(Object.fromEntries(modelPaths))
   if (Object.keys(provider.headers).length) env[GEMINI_RELAY_ENV.headers] = JSON.stringify(provider.headers)
   return { command: relay.command, args: relay.args, env, unsetEnv: [...ANTIGRAVITY_STRIPPED_ENV] }
 }

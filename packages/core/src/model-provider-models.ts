@@ -1,6 +1,6 @@
 import type { ModelProvider, ModelProviderModels, ProviderModel, ProviderWire } from '@antumi/protocol'
 import { fetchWithAgentProxy } from './agent-proxy'
-import { anthropicBaseUrl, geminiApiBase, geminiAuthHeaders, failureText, trimmed, withProviderHeaders } from './provider-request'
+import { anthropicBaseUrl, geminiApiBase, geminiRequestHeaders, failureText, trimmed, withProviderHeaders } from './provider-request'
 
 // The models a provider's endpoints list (GET /models), with whatever each tells of a model's
 // context and output: most list ids alone, some (OpenRouter, vLLM, Kimi, Anthropic) say more under
@@ -54,7 +54,7 @@ function listings(provider: Pick<ModelProvider, 'anthropic' | 'openai' | 'gemini
     found.push({
       wire: 'gemini',
       url: `${geminiApiBase(provider.gemini.baseUrl)}/models`,
-      headers: withProviderHeaders(own, geminiAuthHeaders(apiKey, provider.gemini.auth)),
+      headers: geminiRequestHeaders(own, apiKey, provider.gemini.auth),
       paged: false,
       followAgentProxy: provider.gemini.proxy !== 'direct'
     })

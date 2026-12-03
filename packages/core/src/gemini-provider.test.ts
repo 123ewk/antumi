@@ -81,11 +81,19 @@ it('sends Bearer authorization when Gemini auth is auth_token and gives probes e
     return Response.json({ candidates: [{ content: { parts: [{ text: 'ok' }] } }] })
   }
   const gemini = { baseUrl: 'https://api.example.com/v1', auth: 'auth_token' as const, proxy: 'direct' as const }
-  const listed = await fetchProviderModels({ anthropic: null, openai: null, gemini }, 'bearer-key', { fetchImpl })
+  const listed = await fetchProviderModels({ anthropic: null, openai: null, gemini }, 'bearer-key', { fetchImpl, headers: { 'X-Goog-Api-Key': 'legacy-header' } })
   expect(listed.models.map((model) => model.id)).toEqual(['gemini-4-neon'])
-  const probe = await probeModelProvider({ anthropic: null, openai: null, gemini, defaultModel: 'gemini-4-neon', smallModel: 'gemini-4-neon' }, 'bearer-key', { fetchImpl })
+  const probe = await probeModelProvider({ anthropic: null, openai: null, gemini, defaultModel: 'gemini-4-neon', smallModel: 'gemini-4-neon', headers: { 'X-Goog-Api-Key': 'legacy-header' } }, 'bearer-key', { fetchImpl })
   expect(probe.ok).toBe(true)
   expect(seen[0]?.headers).toMatchObject({ authorization: 'Bearer bearer-key' })
   expect(seen[1]?.headers).toMatchObject({ authorization: 'Bearer bearer-key' })
+  expect(seen.map(({ headers }) => new Headers(headers).get('x-goog-api-key'))).toEqual([null, null])
   expect(seen[1]?.body).toMatchObject({ generationConfig: { maxOutputTokens: 256 } })
+})
+
+it('does not return Gemini thinking text as the visible reply when no answer was produced', async () => {
+  const result = await askProvider({ endpoint: { wire: 'gemini', baseUrl: 'https://api.example.com', anthropic: null }, apiKey: 'test-only', model: 'gemini-4-neon' }, 'hello', {
+    fetchImpl: async () => Response.json({ candidates: [{ content: { parts: [{ text: 'thinking only', thought: true }] }, finishReason: 'MAX_TOKENS' }] })
+  })
+  expect(result.ok).toBe(false)
 })
