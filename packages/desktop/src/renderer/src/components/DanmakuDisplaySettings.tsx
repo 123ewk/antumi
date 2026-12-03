@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import type { DanmakuDensity, DanmakuItemSkin, DanmakuPreferences, DanmakuSizePreset, DanmakuSkinMode } from '../danmaku-preferences'
+import type { DanmakuDensity, DanmakuItemSkin, DanmakuPreferences, DanmakuPresentation, DanmakuSizePreset, DanmakuSkinMode } from '../danmaku-preferences'
 import { t } from '../i18n'
 import type { DanmakuPatch } from './DanmakuSettings'
 import { SparkIcon } from './icons'
@@ -88,6 +88,22 @@ export function DanmakuDisplaySettings({ prefs, patch, areaLabel }: { prefs: Dan
       </section>
 
       <SettingsGroup title={t('Danmaku.layoutGroup')}>
+        <SettingsRow
+          label={t('Danmaku.presentation')}
+          description={t('Danmaku.presentationDescription')}
+          control={(labelId) => (
+            <Segmented<DanmakuPresentation>
+              labelId={labelId}
+              value={prefs.presentation}
+              options={[
+                { value: 'mixed', label: t('Danmaku.presentationMixed') },
+                { value: 'scroll', label: t('Danmaku.presentationScroll') },
+                { value: 'popup', label: t('Danmaku.presentationPopup') }
+              ]}
+              onChange={(presentation) => patch({ presentation })}
+            />
+          )}
+        />
         <SliderRow
           label={t('Danmaku.areaPercent')}
           description={t('Danmaku.areaDescription')}
