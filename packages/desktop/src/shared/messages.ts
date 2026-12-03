@@ -92,6 +92,7 @@ export const MESSAGES = {
   "ProfileEditor.newDraft": {"zh":"新建智能体草稿","en":"New agent draft"},
   "ProfileEditor.draftRetained": {"zh":"草稿已保留在此设备，离开后可继续编辑；保存后配置生效。","en":"Draft kept on this device. You can leave and return; save to apply."},
   "ProfileEditor.draftMemory": {"zh":"草稿暂存于当前窗口；本机存储不可用，请在关闭窗口前保存。","en":"Draft kept in this window. Local storage is unavailable; save before closing."},
+  "ProfileEditor.unsavedNewDiscarded": {"zh":"离开后将放弃这些修改；保存后才会创建智能体。","en":"Leaving discards these changes. Save to create this agent."},
   "ProfileEditor.saveHint": {"zh":"保存后用于新会话，运行中的任务沿用原配置。","en":"Saved changes apply to new conversations. Running tasks keep their configuration."},
   "ProfileEditor.independentSave": {"zh":"此处只保存智能体配置，平台连接在各自设置中保存。","en":"This saves the agent configuration. Platform connections have their own save."},
   "ConfigurationCopy.suffix": {"zh":"（副本）","en":" (copy)"},
