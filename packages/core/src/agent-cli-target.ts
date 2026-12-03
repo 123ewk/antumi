@@ -76,7 +76,7 @@ export function inside(candidate: string, parent: string, platform: NodeJS.Platf
 }
 export function desktopCli(file: string, platform: NodeJS.Platform): boolean {
   const normalized = file.replace(/\\/g, '/').toLowerCase()
-  return platform === 'darwin' ? /\.app\/contents\//.test(normalized) : platform === 'win32' && /\/(?:windowsapps|(?:chatgpt|codex)(?: desktop)?\/(?:app\/)?resources)\//.test(normalized)
+  return platform === 'darwin' ? /\.app\/contents\//.test(normalized) : platform === 'win32' && /\/(?:windowsapps|(?:chatgpt|codex)(?: desktop)?\/(?:app\/)?resources|zcode\/resources\/glm)\//.test(normalized)
 }
 
 function advertisesFlag(help: string, flag: string): boolean {
@@ -92,10 +92,12 @@ export async function resolveCliTarget(agent: AgentKind, environment: Environmen
   const canonical = await host.canonical(selected).catch(() => selected)
   const maintenance = adapterOf(agent).maintenance
   const managedOnly = Boolean(maintenance?.managedRuntime) && (!check.runtime?.active || check.runtime.active === 'managed-acp')
-  const version = managedOnly ? check.version : cliVersion(await host.run({ command: selected, args: ['--version'] }, agent).catch(() => ''))
+  const desktop = desktopCli(selected, host.platform) || desktopCli(canonical, host.platform)
+  // A desktop app's runtime may be a script only the app runs (ZCode's): detection already asked it.
+  const version = managedOnly || (desktop && check.version) ? check.version : cliVersion(await host.run({ command: selected, args: ['--version'] }, agent).catch(() => ''))
   const base = { agent, path: selected, version, ...(maintenance?.checkedVersion ? { checkedVersion: maintenance.checkedVersion } : {}) }
   const target = (channel: CliTarget['channel'], command: CliCommand | null, latestUrl: string | null, tagPrefix?: string): CliTarget => ({ ...base, channel, command, latestUrl, tagPrefix, identity: JSON.stringify({ selected, canonical, channel, command }) })
-  if (managedOnly || check.requiresStandaloneCli || desktopCli(selected, host.platform) || desktopCli(canonical, host.platform)) return target('desktop', null, null)
+  if (managedOnly || check.requiresStandaloneCli || desktop) return target('desktop', null, null)
   const packageName = maintenance?.packageName
   if (packageName) {
     const proofs: CliTarget[] = []

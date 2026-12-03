@@ -59,6 +59,7 @@ describe('CLI install identity and release versions', () => {
     expect(inside('C:\\Tools\\Pi\\bin.exe', 'c:\\tools\\pi', 'win32')).toBe(true)
     expect(desktopCli('/Applications/Codex.app/Contents/Resources/codex', 'darwin')).toBe(true)
     expect(desktopCli('C:\\Program Files\\WindowsApps\\Codex\\codex.exe', 'win32')).toBe(true)
+    expect(desktopCli('C:\\Users\\me\\AppData\\Local\\Programs\\ZCode\\resources\\glm\\zcode.cjs', 'win32')).toBe(true)
   })
 
   it('never upgrades a desktop bundle or an arbitrary standalone executable', async () => {

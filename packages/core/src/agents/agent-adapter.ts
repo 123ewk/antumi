@@ -133,7 +133,8 @@ export type SessionRewind = {
 
 // The stage an adapter's launch steps act for.
 export type AgentStage = { sessionsRoot: string; conversationId: string; stageId: string; planOnly: boolean }
-type PreparedLaunch = { command?: string; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
+// leadingArgs go before the command's own (the script a runtime runs), args after them.
+type PreparedLaunch = { command?: string; leadingArgs?: readonly string[]; args?: readonly string[]; env?: Record<string, string>; unsetEnv?: readonly string[] }
 
 // Everything core knows of one agent beyond its descriptor: how to start it, speak to it, find it
 // and read its limits. Core asks the adapter rather than the agent's name, so an agent is added by
