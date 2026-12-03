@@ -9,7 +9,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
@@ -1867,7 +1867,7 @@ export class ConversationService {
     // chat stage then say the same. Never for a chat platform's asker. Short of room after the
     // profile's own instructions, entries are left out; a memory that cannot be read keeps no agent
     // from starting.
-    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, null).length - 2, Boolean(this.mcp)).catch((error: unknown) => {
+    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, agent, null).length - 2, Boolean(this.mcp)).catch((error: unknown) => {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'agent-memory-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     })
     const knowledgeBase = locked ? undefined : await this.stageKnowledgeBase(current, stage)
@@ -1908,7 +1908,7 @@ export class ConversationService {
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
       ...(stage.backend ? { backend: stage.backend } : {}),
-      instructions: this.roleInstructions(current),
+      instructions: this.roleInstructions(current, agent),
       providerSessionId: stage.providerSessionId,
       resume,
       handoffPath: handoff?.path ?? null,
@@ -2154,12 +2154,14 @@ export class ConversationService {
   // session the fork made, which the stage then holds. knowledgeBase and userMcp: only at a start,
   // as its process was given them; a stage taken back keeps what its process started with.
   // memory: the note its agent's saved notes make, by default the one its process was started with.
-  private roleInstructions(conversation: Conversation, memory: string | null = this.agentMemory?.given(conversation.id) ?? null): string {
+  private roleInstructions(conversation: Conversation, agent: AgentKind, memory: string | null = this.agentMemory?.given(conversation.id) ?? null): string {
     const profile = conversation.profile
+    // By the name its model sees them under, which for some agents is no longer the tool's own.
+    const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
     const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
     if (!this.automaticInvestigation?.owns(conversation.id) && this.delegationAvailable?.(conversation.id) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !isHelper(conversation)) {
-      notes.push(`用户用 @ 点名智能体时，先查找对应智能体并委派，不要自行代替它回答。需要其他专业智能体协助时，可用 Antumi 的 antumi_agent_list 查找可调用的智能体（用户配置的，以及本机可直接调用的外部智能体），再用 antumi_agent_dispatch 委派具体子任务（说明目标、必要背景、文件范围和交付要求）。这是独立子会话，不自动继承聊天历史。只读委派和 workspace: worktree 的开发委派派出即开始，在主会话目录里改文件的开发委派等这一轮结束才开始；派出只读审阅后，别再改派给它看的那些文件，等它的结果回来。结果都在这一轮结束后交回，Antumi 会自动继续当前会话，所以派完没有别的事就结束回合。用 antumi_agent_status 查看进度；不要反复轮询。在主会话目录里改文件的开发活能按目录拆开、互不重叠时，派成几个开发委派，各自用 scope 写明能改的目录（包括它运行的命令会写到的目录），它们会同时进行；不传 scope 的开发委派占整个项目，只能一个一个来。${this.agentMemory ? `用户对某个智能体的工作提出今后也适用的要求或纠正时，用 ${MEMORY_NOTE_TOOL} 记进它的记忆：这些话是在这里说的，它自己听不到。` : ''}跨很多目录、彼此不重叠的机械性改动，可以拆成几个 workspace: worktree 的开发委派同时做：先把自己的改动提交，派出后可以继续做不相关的事，但别改派出去的那些文件；结果回来后合并各个分支（git merge），解决冲突，重新跑检查。`)
-      notes.push('用户 @团队（含 antumi://squad/<id> 引用）时，用 antumi_team_list 查找准确团队，再用 antumi_team_dispatch 交给该团队，不代替团队完成。指令须带必要背景、项目范围和验收标准。团队在独立任务工作区开发，按当前授权直接执行。派出后结束回合，结果会自动交回；收到有效提交后检查主工作区并在当前授权内合并、解决冲突和重新验证，不自动 push 或接受任务。')
+      notes.push(`用户用 @ 点名智能体时，先查找对应智能体并委派，不要自行代替它回答。需要其他专业智能体协助时，可用 Antumi 的 ${tool(AGENT_CALL_TOOLS.list)} 查找可调用的智能体（用户配置的，以及本机可直接调用的外部智能体），再用 ${tool(AGENT_CALL_TOOLS.dispatch)} 委派具体子任务（说明目标、必要背景、文件范围和交付要求）。这是独立子会话，不自动继承聊天历史。只读委派和 workspace: worktree 的开发委派派出即开始，在主会话目录里改文件的开发委派等这一轮结束才开始；派出只读审阅后，别再改派给它看的那些文件，等它的结果回来。结果都在这一轮结束后交回，Antumi 会自动继续当前会话，所以派完没有别的事就结束回合。用 ${tool(AGENT_CALL_TOOLS.status)} 查看进度；不要反复轮询。在主会话目录里改文件的开发活能按目录拆开、互不重叠时，派成几个开发委派，各自用 scope 写明能改的目录（包括它运行的命令会写到的目录），它们会同时进行；不传 scope 的开发委派占整个项目，只能一个一个来。${this.agentMemory ? `用户对某个智能体的工作提出今后也适用的要求或纠正时，用 ${tool(MEMORY_NOTE_TOOL)} 记进它的记忆：这些话是在这里说的，它自己听不到。` : ''}跨很多目录、彼此不重叠的机械性改动，可以拆成几个 workspace: worktree 的开发委派同时做：先把自己的改动提交，派出后可以继续做不相关的事，但别改派出去的那些文件；结果回来后合并各个分支（git merge），解决冲突，重新跑检查。`)
+      notes.push(`用户 @团队（含 antumi://squad/<id> 引用）时，用 ${tool(SQUAD_CALL_TOOLS.list)} 查找准确团队，再用 ${tool(SQUAD_CALL_TOOLS.dispatch)} 交给该团队，不代替团队完成。指令须带必要背景、项目范围和验收标准。团队在独立任务工作区开发，按当前授权直接执行。派出后结束回合，结果会自动交回；收到有效提交后检查主工作区并在当前授权内合并、解决冲突和重新验证，不自动 push 或接受任务。`)
     }
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
@@ -2193,7 +2195,7 @@ export class ConversationService {
       options: {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(conversation.channel ? { lockdown: true } : {}),
-        instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation),
+        instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
         extraDirs: [

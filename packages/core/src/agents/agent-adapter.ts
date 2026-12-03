@@ -178,6 +178,9 @@ export interface AgentAdapter {
   readonly startTimeoutMs?: number
   // Who asks before Antumi's MCP tools run a terminal command: the agent itself, or Antumi in the chat.
   readonly mcpApproval: 'agent' | 'antumi'
+  // What its model calls one of Antumi's MCP tools, where that differs from the tool's own name so
+  // much that the own name in an instruction gets called as is (OpenCode's antumi_antumi_agent_list).
+  mcpToolName?(tool: string): string
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
   providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]

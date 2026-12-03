@@ -8,6 +8,7 @@ import { OPENCODE_MODES, OpenCodeAcp } from './opencode-acp'
 import { detectOpenCode, opencodeCatalog, opencodeCompatible, opencodeInstallation, requireOpenCode } from './opencode-cli'
 import { PROVIDER_KEY_ENV, PROVIDER_MARK_ENV } from '../../provider-launch'
 import { opencodeConfig, opencodeProviderModels } from './opencode-config'
+import { opencodeMcpToolName } from './opencode-dialect'
 import { opencodeRewind } from './opencode-rewind'
 
 const readyFile = (stage: AgentStage) => mcpReadyFile(stage, 'opencode')
@@ -61,6 +62,7 @@ export const opencode: AgentAdapter = {
   // Its agents allow every tool unless the user's config says otherwise, Antumi's terminal tools
   // among them, so Antumi asks in the chat.
   mcpApproval: 'antumi',
+  mcpToolName: opencodeMcpToolName,
   catalog: opencodeCatalog,
   detect: detectOpenCode,
   installation: opencodeInstallation,
