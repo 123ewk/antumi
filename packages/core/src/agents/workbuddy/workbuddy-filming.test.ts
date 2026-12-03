@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -9,12 +9,14 @@ const dirs: string[] = []
 afterEach(() => { dirs.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })) })
 const folder = () => { const dir = mkdtempSync(path.join(os.tmpdir(), 'wb-film-')); dirs.push(dir); return dir }
 
-function make(over: { agent?: string; auth?: typeof auth | null; status?: () => Promise<unknown>; bytes?: () => Promise<Uint8Array>; directory?: string } = {}) {
+function make(over: { agent?: string; auth?: typeof auth | null; status?: () => Promise<unknown>; bytes?: () => Promise<Uint8Array>;  directory?: string } = {}) {
   const directory = over.directory ?? folder()
   const start = vi.fn(async (_auth: unknown, _request: unknown) => ({ task: 'kling-video-v3 task-1', model: 'kling-video-v3' }))
   const drawAuth = vi.fn(async (_agent: string, _id: string) => ('auth' in over ? over.auth ?? null : auth))
   const status = vi.fn(over.status ?? (async () => ({ state: 'done', url: 'https://cdn.example/v.mp4', credits: 60 })))
-  const download = vi.fn(over.bytes ?? (async () => new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50])))
+  // The download writes the file it is given, as the real one does.
+  const bytes = over.bytes ?? (async () => new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 109, 112, 52, 50]))
+  const download = vi.fn(async (_url: string, file: string) => { writeFileSync(file, await bytes()) })
   const filming = workbuddyFilming({
     conversations: { get: () => ({ agent: (over.agent ?? 'workbuddy') as never }), accountOf: () => 'acct-2', outputDirectory: async () => directory },
     accounts: { drawAuth },
@@ -45,7 +47,7 @@ describe('filming in a WorkBuddy conversation', () => {
   it('downloads a finished video into the conversation’s own folder, named for its task, and says what it cost', async () => {
     const { filming, directory, download } = make()
     const done = await filming.follow({ conversationId: 'c1', task: 'kling-video-v3 task-1' })
-    expect(download).toHaveBeenCalledWith('https://cdn.example/v.mp4')
+    expect(download).toHaveBeenCalledWith('https://cdn.example/v.mp4', expect.stringMatching(/\.part$/))
     expect(done).toMatchObject({ state: 'done', credits: 60 })
     const file = (done as { state: 'done'; path: string }).path
     expect(path.dirname(file)).toBe(directory)

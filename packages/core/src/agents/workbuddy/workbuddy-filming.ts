@@ -1,5 +1,5 @@
 import { existsSync, statSync } from 'node:fs'
-import { chmod, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, rename, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { AgentKind } from '@antumi/protocol'
@@ -16,7 +16,8 @@ export type FilmingDeps = {
   models(auth: CreditsAuth): Promise<VideoModel[]>
   startVideo(auth: CreditsAuth, request: VideoRequest): Promise<{ task: string; model: string }>
   videoStatus(auth: CreditsAuth, task: string): Promise<VideoState>
-  download(url: string): Promise<Uint8Array>
+  // Writes the video at the address into a new file.
+  download(url: string, file: string): Promise<void>
 }
 
 export type Followed = Exclude<VideoState, { state: 'done' }> | { state: 'done'; path: string; credits: number | null }
@@ -49,10 +50,9 @@ export function workbuddyFilming(deps: FilmingDeps) {
       if (existsSync(file) && statSync(file).isFile()) return { state: 'done', path: file, credits: null }
       const state = await deps.videoStatus(auth, task)
       if (state.state !== 'done') return state
-      const bytes = await deps.download(state.url)
       const partial = `${file}.${randomBytes(4).toString('hex')}.part`
       try {
-        await writeFile(partial, bytes, { mode: 0o600 })
+        await deps.download(state.url, partial)
         await chmod(partial, 0o600)
         await rename(partial, file)
       } finally {

@@ -1,6 +1,6 @@
 import { UsageFetchError } from '../../usage-source'
 import { call, listed, record, tagged, type DrawAuth } from './workbuddy-api'
-import { downloadVideo } from './workbuddy-download'
+import { downloadBytes } from './workbuddy-download'
 
 export type { DrawAuth }
 
@@ -27,7 +27,7 @@ export async function imageModels(auth: DrawAuth): Promise<ImageModel[]> {
 }
 
 // A picture's bytes from the address WorkBuddy gave, taken as a video's are: https only, no redirect, never more than the limit.
-const bytesOf = (url: string): Promise<Uint8Array> => downloadVideo(url, MAX_BYTES, '图片')
+const bytesOf = (url: string): Promise<Uint8Array> => downloadBytes(url, MAX_BYTES, '图片')
 
 // Draws with a model the account lists (one it does not is refused before anything is sent, so nothing is spent). GPT Image is
 // given OpenAI's fields and asked for bytes; the others the prompt, count and size alone, as the CLI does.
