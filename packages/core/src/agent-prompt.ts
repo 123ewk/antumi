@@ -4,6 +4,8 @@ import { PLAN_NOTE } from './plan-replies'
 import {
   AGENT_CALL_TOOLS,
   SQUAD_CALL_TOOLS,
+  TASK_CALL_TOOLS,
+  WORK_LIST_TOOL,
   isFinished,
   knowledgeBaseKind,
   shortTaskId,
@@ -251,6 +253,14 @@ export function teamCallsNote(tool: (name: string) => string): string {
   return `用户 @团队（含 antumi://squad/<id> 引用）时，用 ${tool(SQUAD_CALL_TOOLS.list)} 查找准确团队，再用 ${tool(SQUAD_CALL_TOOLS.dispatch)} 交给该团队，不代替团队完成。指令须带必要背景、项目范围和验收标准。团队在独立任务工作区开发，按当前授权直接执行。派出后结束回合，结果会自动交回；收到有效提交后检查主工作区并在当前授权内合并、解决冲突和重新验证，不自动 push 或接受任务。`
 }
 
+// What a caller is told of the work it hands out: code work as board tasks where it may, follow-ups
+// to what has it, and ending the turn once it is handed out. tasks: whether it may hand out tasks.
+export function handedOutNote(tool: (name: string) => string, tasks: boolean): string {
+  return `${tasks ? `一件代码活要在独立分支上做、做完由用户验收的，用 ${tool(TASK_CALL_TOOLS.dispatch)} 派成看板任务，写清验收标准；互不相关的几件可以各派一个。` : ''}` +
+    `用 ${tool(WORK_LIST_TOOL)} 查看派出去的活现在怎样。对还开着的活的后续要求，发给原来的那个：成员用 ${tool(AGENT_CALL_TOOLS.steer)} 或 ${tool(AGENT_CALL_TOOLS.resume)}${tasks ? `，任务用 ${tool(TASK_CALL_TOOLS.message)}` : ''}，不要另派一个新的。` +
+    '派出之后就结束这一轮，结果会作为新消息回来。消息前面有时附着 Antumi 写的「派出的活现在的情况」：在等用户处理的那些你答不了，可以提醒用户去处理。'
+}
+
 // What a message sent over ACP, which has no system prompt, carries ahead of the user's words: Antumi's start note (its paragraphs:
 // the role, the calls to agents and teams, the memory, the knowledge base, the to-dos) and the plan-mode note, each followed by a
 // blank line. A reader of the agent's own record (an imported session) takes them off, so the user's message is the user's. Only
@@ -279,6 +289,7 @@ function isCallsNote(paragraph: string): boolean {
   const named = (note: string) => new RegExp(`^${note.split(TOOL_SLOT).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\w.:-]+')}$`).test(paragraph)
   const slot = () => TOOL_SLOT
   return named(agentCallsNote(slot, null)) || named(agentCallsNote(slot, MEMORY_NOTE_TOOL)) || named(callerQuestionsNote(slot)) || named(askCallerNote(slot)) || named(teamCallsNote(slot))
+    || named(handedOutNote(slot, true)) || named(handedOutNote(slot, false))
 }
 const TOOL_SLOT = '\u0000tool\u0000'
 const KNOWLEDGE_BASE_NOTE = /^用户的 (?:Obsidian|Markdown) 知识库在 .+。仅在用户要求时写入；/

@@ -1,7 +1,7 @@
 import { relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Task } from '@antumi/protocol'
-import { agentCallsNote, askCallerNote, callerQuestionsNote, agentPrompt, chatPlanPrompt, chatStartPrompt, knowledgeBaseNote, startNote, teamCallsNote, withoutStartNote } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, handedOutNote, handedOutTaskNote, agentPrompt, chatPlanPrompt, chatStartPrompt, knowledgeBaseNote, startNote, teamCallsNote, withoutStartNote } from './agent-prompt'
 import { memoryNote } from './agent-memory-note'
 import { PLAN_NOTE } from './plan-replies'
 import { MEMORY_NOTE_TOOL } from '@antumi/protocol'
@@ -80,6 +80,21 @@ describe('startNote', () => {
   })
 })
 
+describe('what a caller and the task it handed out are told', () => {
+  it('sends follow-ups to what has the work, and tasks only where it may hand them out', () => {
+    const own = (name: string) => name
+    expect(handedOutNote(own, true)).toContain('任务用 antumi_task_message')
+    expect(handedOutNote(own, true)).toContain('antumi_task_dispatch')
+    expect(handedOutNote(own, false)).not.toContain('antumi_task')
+    expect(handedOutNote(own, false)).toContain('antumi_agent_steer')
+  })
+  it('tells the task who reads it, that a plan it gives is approved by itself, and that its turn\'s end hands it in', () => {
+    expect(handedOutTaskNote('主会话', true)).toContain('计划会自动批准')
+    expect(handedOutTaskNote('主会话', false)).toContain('直接开始实现')
+    expect(handedOutTaskNote('主会话', false)).toContain('自动提交验收')
+  })
+})
+
 describe('withoutStartNote: what a message carried ahead of the user’s words, taken off', () => {
   const own = (name: string) => name
   const TEAM_CALLS_NOTE = teamCallsNote(own)
@@ -88,7 +103,7 @@ describe('withoutStartNote: what a message carried ahead of the user’s words, 
   const role = '你是用户配置的智能体「审阅员」。\n只读审阅代码。\n\n先看测试。'
 
   it('takes off every kind of note Antumi sends ahead of a first message, in the order it sends them, leaving the user’s words', () => {
-    const note = startNote({ instructions: [role, agentCallsNote(own, MEMORY_NOTE_TOOL), callerQuestionsNote(own), TEAM_CALLS_NOTE, memory].join('\n\n'), knowledgeBase: base, todos: true })!
+    const note = startNote({ instructions: [role, agentCallsNote(own, MEMORY_NOTE_TOOL), callerQuestionsNote(own), TEAM_CALLS_NOTE, handedOutNote((name) => `mcp__antumi__${name}`, true), memory].join('\n\n'), knowledgeBase: base, todos: true })!
     expect(withoutStartNote(`${note}\n\n你好`)).toBe('你好')
     expect(withoutStartNote(`${note}\n\n${PLAN_NOTE}\n\n先看看代码`)).toBe('先看看代码')
     expect(withoutStartNote(`${agentCallsNote(own, null)}\n\n看一下\n\n第二段`)).toBe('看一下\n\n第二段')

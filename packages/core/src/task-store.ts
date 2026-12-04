@@ -591,7 +591,9 @@ export const MIGRATIONS = [
      PRIMARY KEY (conversation_id, ref));`,
   // The board tasks conversations handed out (TaskCall), one link each, by the caller's ref.
   `CREATE TABLE task_calls (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, ref TEXT NOT NULL,
-     task_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL, UNIQUE(parent_id, ref));`
+     task_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL, UNIQUE(parent_id, ref));`,
+  // What each caller was last told of the work it handed out (workNote's signature).
+  `CREATE TABLE caller_work_notes (conversation_id TEXT PRIMARY KEY, signature TEXT NOT NULL);`
 ]
 
 

@@ -18,6 +18,7 @@ import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
 import { TaskCallService } from './task-call-service'
 import { TaskCallStore } from './task-call-store'
+import { WorkNotes } from './work-notes'
 import { DelegationDeliveryService } from './delegation-delivery-service'
 import { investigationRef, SourceInvestigationService } from './source-investigation-service'
 import { hubAgent, proposalExecutor, sourceExecutorStart, sourceHubLaunch } from './source-hub'
@@ -41,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -163,6 +164,7 @@ let channels: ChannelService | undefined
 let wechat: WechatRemoteService | undefined
 let squadCalls: SquadCallService | undefined
 let taskCalls: TaskCallService | undefined
+let workNotes: WorkNotes | undefined
 let delegationDelivery: DelegationDeliveryService | undefined
 let sourceFixes: SourceFixService | undefined
 let sourceInvestigations: SourceInvestigationService | undefined
@@ -270,6 +272,7 @@ const conversations = new ConversationService(
       todos.drop(event.id)
       memoryNotes.forget(event.id)
       memories.forgetConversation(event.id)
+      workNotes?.forget(event.id)
       void browser.closeForConversation(event.id)
       void profiles.forgetCalls(event.id).catch((error: unknown) => console.error('[antumi-core] forgetting agent calls failed', error))
     }
@@ -935,6 +938,10 @@ profiles.setOpenElsewhere((id) => handedOutTasks.openCount(id))
 service.setHandedOut({ note: (task) => handedOutTasks.note(task), withCaller: (id) => handedOutTasks.withCaller(id) })
 conversations.setPlanRun((conversation) => handedOutTasks.planRun(conversation))
 conversations.setHandedOutTask((conversation) => handedOutTasks.handedOutBy(conversation) !== null)
+conversations.setHandsOutTasks(true)
+const notes = new WorkNotes(paths.database, (id) => handedOutItems({ calls: profiles.calls(id), teams: teamCalls.list(id), tasks: handedOutTasks.list(id) }))
+workNotes = notes
+conversations.setWorkNotes(notes)
 service.setWorkspaceStarts((id) => teamCalls.starts(id))
 squads.registerRunPolicy({ snapshot: (id) => teamCalls.snapshot(id), brief: (id) => teamCalls.brief(id), beforeStart: (id) => teamCalls.beforeStart(id), beforeFinish: (run) => teamCalls.beforeFinish(run), memberAllowed: (member) => teamCalls.memberAllowed(member) })
 const delivery = new DelegationDeliveryService(paths.database, conversations, (id) => conversations.refreshDelegation(id))
@@ -1452,6 +1459,7 @@ async function shutdown(): Promise<void> {
   await delegationDelivery?.close()
   await squadCalls?.close()
   await taskCalls?.close()
+  workNotes?.close()
   await profiles.close()
   await squads.close()
   discussions.close()
