@@ -233,7 +233,9 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const everything = develops && everythingAllowed(fields, offers)
   const widest = heldMode({ capability: 'develop', permissions: { mode: 'bypass' } }, Object.keys(agentDescriptor(fields.agent).modes))
   const ownBypass = 'bypass' in agentDescriptor(fields.agent).modes
-  const permissionSummary = everything ? t('ChatPlan.allowEverything') : mode ? (mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)) : direct ? t('AgentPermissions.memoryDirect') : t('AgentPermissions.summaryDefault')
+  const permissionBase = mode ? (mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)) : direct ? t('AgentPermissions.memoryDirect') : null
+  // "Default" would hide that it is open on chat platforms, where no mode means everything allowed.
+  const permissionSummary = everything ? t('ChatPlan.allowEverything') : opened ? [permissionBase, t('AgentPermissions.summaryChannelsOpen')].filter(Boolean).join(' · ') : permissionBase ?? t('AgentPermissions.summaryDefault')
   const sections = [
     { id: 'basics', title: t('ProfileEditor.basics'), detail: t('ProfileEditor.basicsHint'), icon: PersonIcon } as const,
     { id: 'tools', title: t('ProfileEditor.tools'), detail: t('ProfileEditor.toolsHint'), icon: PlugIcon } as const,

@@ -77,6 +77,7 @@ export const MESSAGES = {
   "AgentPermissions.title": {"zh": "权限", "en": "Permissions"},
   "AgentPermissions.hint": {"zh": "它被委派、你和它开会话时都按这里的设置。放多开由你定，后果也由你负责。", "en": "These apply wherever it runs: when it is delegated to, and in your conversations with it. How far to open them is yours to decide, and to answer for."},
   "AgentPermissions.summaryDefault": {"zh": "默认", "en": "Default"},
+  "AgentPermissions.summaryChannelsOpen": {"zh": "聊天平台放开", "en": "Open on chat platforms"},
   "AgentPermissions.everythingHint": {"zh": "下面每一项不设，就和以前一样。也可以一次全部放到最开，保存时会再向你确认。", "en": "A setting left alone works as it did before. Or open them all as far as they go at once; you are asked once more when you save."},
   "AgentPermissions.everythingReadOnly": {"zh": "只读智能体只读不改，不需要全部放行。", "en": "An agent that only reads changes nothing, so there is nothing to allow."},
   "AgentPermissions.everythingOn": {"zh": "已全部放行：下面各项都在最开的一档。", "en": "Everything is allowed: each setting below is as open as it goes."},
