@@ -12,7 +12,7 @@ import {
 import { readableNotice, turnText, usageLimitText, workedFor } from '../chat-text'
 import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
-import { canOperate, discardImageUri, imageUri, respond, retryTurn, useSession, viewsOnly } from '../session'
+import { canOperate, computerOf, discardImageUri, imageUri, respond, retryTurn, useSession, viewsOnly } from '../session'
 import { runSummary, toolLabel } from '../tool-labels'
 import { mono, radius, space, type, useTheme } from '../theme'
 import { AgentMark } from './agent-mark'
@@ -36,10 +36,11 @@ export function ChatImageView({ image, size }: { image: ChatImage; size?: number
   const theme = useTheme()
   const status = useSession((state) => state.status)
   const computer = useSession((state) => state.current)
-  const key = computer + '/' + image.id
+  const pairedAt = useSession((state) => computerOf(state)?.pairedAt)
+  const key = computer + '/' + pairedAt + '/' + image.id
   const [result, setResult] = useState<{ key: string; status: typeof status; uri: string | null } | null>(null)
   const [retry, setRetry] = useState(0)
-  const [viewing, setViewing] = useState(false)
+  const [viewing, setViewing] = useState<string | null>(null)
   useEffect(() => {
     let live = true
     void imageUri(image.id).then((uri) => { if (live) setResult({ key, status, uri }) })
@@ -48,7 +49,7 @@ export function ChatImageView({ image, size }: { image: ChatImage; size?: number
   const uri = result?.key === key ? result.uri : null
   const failed = !uri && result?.key === key && result.status === status && status !== 'connecting'
   const open = () => {
-    if (uri) setViewing(true)
+    if (uri) setViewing(key)
     else if (failed) {
       setResult(null)
       setRetry((count) => count + 1)
@@ -62,13 +63,13 @@ export function ChatImageView({ image, size }: { image: ChatImage; size?: number
         {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => {
           discardImageUri(image.id, uri)
           setResult({ key, status, uri: null })
-          setViewing(false)
+          setViewing(null)
         }} /> : failed ? <>
           <RotateCcw size={18} color={theme.textMuted} />
           {width >= 120 ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('retry')}</Text> : null}
         </> : <ActivityIndicator color={theme.text3} />}
       </Pressable>
-      {viewing && uri ? <ImageViewer uri={uri} width={image.width} height={image.height} onClose={() => setViewing(false)} /> : null}
+      {viewing === key && uri ? <ImageViewer uri={uri} width={image.width} height={image.height} onClose={() => setViewing(null)} /> : null}
     </>
   )
 }

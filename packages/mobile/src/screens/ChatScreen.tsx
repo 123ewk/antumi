@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useKeyboardState, useReanimatedKeyboardAnimation } from 'react-native-keyboard-controller'
 import Animated, { useAnimatedStyle } from 'react-native-reanimated'
@@ -18,7 +18,7 @@ import { ProviderChoice, useStartOptions } from '../components/pickers'
 import { switchProvider } from '../session'
 import { agentName, effortName, modeName, where } from '../labels'
 import { pop, push, useNavigation } from '../navigation'
-import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
+import { canHandOff, canOperate, cancelQueued, computerOf, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
 import { openRequest } from '../open-request'
 import { showingConversation } from '../push'
@@ -194,29 +194,33 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
   const running = conversationWorking(conversation) && !conversation.chat?.betweenTurns
   const empty = !text.trim() && images.length === 0
   const canSend = !empty && !uploading
+  const picking = useRef(false)
   const modelLabel = state ? state.models.find((each) => each.id === state.model)?.label ?? state.model : null
   const chip = [modelLabel, state?.permissionMode ? modeName(conversation.agent, state.permissionMode) : null].filter(Boolean).join(' · ')
   const pickImage = async () => {
-    const computer = useSession.getState().current
+    const computer = computerOf()
+    if (!computer || picking.current) return
+    picking.current = true
     setUploading(true)
     try {
       const picked = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], base64: true, quality: 0.8 })
-      if (picked.canceled) return
+      if (picked.canceled || !isCurrentPairing(computer)) return
       const asset = picked.assets[0]
       if (!asset?.base64) { Alert.alert(t('imagePickFailed')); return }
       const uploaded = await uploadImage(asset.base64, computer)
-      if (!uploaded || useSession.getState().current !== computer) return
+      if (!uploaded || !isCurrentPairing(computer)) return
       const { id, width, height } = uploaded
       setDraft(conversation.id, (draft) => draft.images.length >= MAX_CHAT_IMAGES || draft.images.some((image) => image.id === id)
         ? draft : { ...draft, images: [...draft.images, { id, width, height }] })
     } catch {
-      Alert.alert(t('imagePickFailed'))
+      if (isCurrentPairing(computer)) Alert.alert(t('imagePickFailed'))
     } finally {
+      picking.current = false
       setUploading(false)
     }
   }
   const submit = (steer = false) => {
-    if (!canSend || (steer && !canInsert)) return
+    if (picking.current || !canSend || (steer && !canInsert)) return
     confirmTap()
     submitDraft(conversation.id, expandSaved(text, saved) ?? undefined, steer)
   }
@@ -389,7 +393,7 @@ export function ChatScreen({ id }: { id: string }) {
           <Pressable accessibilityRole="button" onPress={() => { tap(); openCaller(caller) }} style={[styles.viewOnly, { borderTopColor: theme.border }]}>
             <Text style={[type.secondary, styles.link, { color: theme.accent }]}>{t('backToCaller')}</Text>
           </Pressable>
-        ) : operate ? <Composer conversation={conversation} state={state} canInsert={canInsert} onOptions={() => setOptions(true)} /> : viewsOnly() ? (
+        ) : operate ? <Composer key={id} conversation={conversation} state={state} canInsert={canInsert} onOptions={() => setOptions(true)} /> : viewsOnly() ? (
           <View style={[styles.viewOnly, { borderTopColor: theme.border }]}><Muted center>{t('viewOnly')}</Muted></View>
         ) : null}
       </KeyboardLift>

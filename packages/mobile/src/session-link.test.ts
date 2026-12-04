@@ -592,7 +592,48 @@ describe('Android chat attachments and sending', () => {
     }
   })
 
-  it.each([false, true])('sends an attached image once after reconnecting with insert now=%s', async (now) => {
+  it('loads the stored image when the upload removed metadata', async () => {
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'attachments.begin') return { uploadId: 'upload' }
+      if (method === 'attachments.commit' || method === 'attachments.stat') return info
+      if (method === 'attachments.read') return { data: base64 }
+      return []
+    })
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    transport.mockResolvedValueOnce(phone.connection)
+    try {
+      await session.connect(computer.key)
+      const original = btoa(atob(base64) + 'private metadata')
+      await expect(session.uploadImage(original)).resolves.toMatchObject(info)
+      expect(await session.imageUri(image.id)).toBe(uri)
+      expect(phone.call).toHaveBeenCalledWith('attachments.read', { id: image.id, offset: 0, length: info.size })
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('discards a picker result after the computer changes', async () => {
+    const first = link()
+    const second = link()
+    first.connection.welcome.access = second.connection.welcome.access = 'operate'
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }, { ...other, access: 'operate' }] })
+    transport.mockResolvedValueOnce(first.connection).mockResolvedValueOnce(second.connection)
+    try {
+      await session.connect(computer.key)
+      const pickedOn = session.computerOf()
+      await session.connect(other.key)
+      await expect(session.uploadImage(base64, pickedOn)).resolves.toBeNull()
+      expect(second.call).not.toHaveBeenCalledWith('attachments.begin', expect.anything())
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('sends a queued image once after reconnecting', async () => {
     const first = link()
     const resumed = link()
     first.connection.welcome.access = resumed.connection.welcome.access = 'operate'
@@ -603,17 +644,59 @@ describe('Android chat attachments and sending', () => {
     transport.mockResolvedValueOnce(first.connection).mockReturnValueOnce(reconnect.promise)
     try {
       await session.connect(computer.key)
-      session.setDraft(id, () => ({ text: now ? 'Look at the screenshot' : '', images: [image] }))
+      session.setDraft(id, () => ({ text: '', images: [image] }))
       foreground('background')
       foreground('active')
-      session.submitDraft(id, undefined, now)
+      session.submitDraft(id)
       reconnect.resolve(resumed.connection)
       await vi.waitFor(() => expect(session.useSession.getState().deliveries[id]?.[0]?.phase).toBe('sent'))
       const { ref } = session.useSession.getState().deliveries[id]![0]!
       const requests = resumed.call.mock.calls.filter(([method]) => method === 'conversations.send')
       expect(requests).toEqual([['conversations.send', {
-        id, ref, text: now ? 'Look at the screenshot' : '', images: [image.id], ...(now ? { steer: true } : { queue: true })
+        id, ref, text: '', images: [image.id], queue: true
       }]])
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('inserts a draft or a queued message through the current link', async () => {
+    const phone = link()
+    phone.connection.welcome.access = 'operate'
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    transport.mockResolvedValueOnce(phone.connection)
+    try {
+      await session.connect(computer.key)
+      session.setDraft(id, () => ({ text: 'Look at the screenshot', images: [image] }))
+      session.submitDraft(id, undefined, true)
+      await vi.waitFor(() => expect(session.useSession.getState().deliveries[id]?.[0]?.phase).toBe('sent'))
+      const { ref } = session.useSession.getState().deliveries[id]![0]!
+      expect(phone.call).toHaveBeenCalledWith('conversations.send', { id, ref, text: 'Look at the screenshot', images: [image.id], steer: true })
+      await session.releaseQueued(id, 'queued', true)
+      expect(phone.call).toHaveBeenCalledWith('conversations.sendQueued', { id, ref: 'queued', now: true })
+    } finally {
+      await session.disconnect()
+    }
+  })
+
+  it('does not deliver an insert on a replacement connection', async () => {
+    const first = link()
+    const resumed = link()
+    first.connection.welcome.access = resumed.connection.welcome.access = 'operate'
+    const reconnect = deferred<MobileConnection>()
+    await session.boot()
+    session.useSession.setState({ computers: [{ ...computer, access: 'operate' }] })
+    transport.mockResolvedValueOnce(first.connection).mockReturnValueOnce(reconnect.promise)
+    try {
+      await session.connect(computer.key)
+      session.setDraft(id, () => ({ text: 'Look at the screenshot', images: [image] }))
+      foreground('background')
+      foreground('active')
+      session.submitDraft(id, undefined, true)
+      reconnect.resolve(resumed.connection)
+      await vi.waitFor(() => expect(session.useSession.getState().deliveries[id]?.[0]?.phase).toBe('failed'))
+      expect(resumed.call).not.toHaveBeenCalledWith('conversations.send', expect.anything())
     } finally {
       await session.disconnect()
     }
