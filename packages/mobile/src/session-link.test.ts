@@ -998,6 +998,24 @@ describe('phone link ownership', () => {
     }
   })
 
+  it('shows the drop itself as last online in the computer list', async () => {
+    let now = 9_000_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      await session.boot()
+      session.useSession.setState({ computers: [computer] })
+      const first = link()
+      transport.mockResolvedValueOnce(first.connection)
+      await session.connect(computer.key)
+      now += 30 * 60_000
+      first.ended.resolve('lost')
+      await vi.waitFor(() => expect(session.useSession.getState().status).toBe('offline'))
+      expect(session.useSession.getState().computers.find((each) => each.key === computer.key)?.lastOnlineAt).toBe(now)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('keeps last-online throttling per computer', async () => {
     let now = 8_000_000
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)

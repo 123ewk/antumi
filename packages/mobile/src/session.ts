@@ -897,8 +897,9 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
       return
     }
     useSession.setState({ status: 'offline' })
-    // `lastOnlineAt` stays at the last authentication or probe that succeeded, not this moment.
+    // The notice reads the last answer it saw before this; the computer list shows the drop itself.
     markUnreachable()
+    void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each)).catch(() => {})
     retryLater(computer.key)
   })
   useSession.setState({
