@@ -1317,6 +1317,36 @@ describe('TaskService', () => {
       expect(service.update({ id: moved.id, profileId: other.id })).toMatchObject({ profileId: other.id, launch: {} })
     })
 
+    it('carries out an issue in the analysis conversation as the agent the task is given to, or as none, never as the hub', async () => {
+      const hub = agent({ name: '分诊' })
+      saved.set(hub.id, { ...hub, instructions: '只做分诊' })
+      const executor = agent({ name: '修复', permissions: { mode: 'bypass' } })
+      const source = { provider: 'demo', instance: 'default', key: 'D-9', name: 'Demo', url: 'https://demo.test/D-9' }
+      service.setInvestigationTasks({ ref: (task) => `source-fix:${task.id}`, check() {}, transfer: () => null, beforeDelete() {} })
+      const hand = async (key: string, profileId?: string) => {
+        const id = randomUUID()
+        await conversations.openInvestigation('claude', [], false, { permissionMode: 'ask', profile: saved.get(hub.id)! }, { source: { ...source, key }, title: key, automaticId: id })
+        service.ensureInvestigationTask(conversations.get(id))
+        await conversations.beginInvestigation(id, { title: key, brief: 'Bug details', readable: [] }, 'Investigate')
+        await settle()
+        expect(conversations.get(id).profile).toMatchObject({ id: hub.id })
+        const task = await service.createLinkedTask({
+          title: `Repair ${key}`, details: 'Fix it.', agent: 'claude', squadId: null, source: { ...source, key }, ...(profileId ? { profileId } : {}),
+          repos: [{ path: initRepo(`hub-${key}`), branch: null, worktreePath: null, startRef: null, start: null }]
+        }, { id: randomUUID(), investigationId: id, write() {} })
+        await service.start(task.id, true, 'bypass')
+        await settle()
+        return id
+      }
+      const givenTo = await hand('D-9', executor.id)
+      expect(conversations.get(givenTo).profile).toMatchObject({ id: executor.id })
+      expect(JSON.stringify(daemon.spawns.at(-1)?.args)).toContain('先写测试再改代码')
+      expect(JSON.stringify(daemon.spawns.at(-1)?.args)).not.toContain('只做分诊')
+      const bare = await hand('D-10')
+      expect(conversations.get(bare).profile).toBeFalsy()
+      expect(JSON.stringify(daemon.spawns.at(-1)?.args)).not.toContain('只做分诊')
+    })
+
     it('does not start once its agent is archived or only reads, and runs on the agent its agent moved to', async () => {
       const developer = agent()
       const task = given(developer)

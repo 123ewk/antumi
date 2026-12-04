@@ -17,7 +17,8 @@ import type { WorkFailureNotice } from '@antumi/protocol'
 import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
 import { DelegationDeliveryService } from './delegation-delivery-service'
-import { investigationPermission, investigationRef, SourceInvestigationService } from './source-investigation-service'
+import { investigationRef, SourceInvestigationService } from './source-investigation-service'
+import { hubAgent, sourceHubLaunch } from './source-hub'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { Rejection } from './rejection'
 import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
@@ -1070,23 +1071,32 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   questions: sourceQuestions,
   report: (id) => writeback.draft({ kind: 'conversation', id }),
   snapshot: (provider, instance) => sources.automaticSnapshot(provider, instance),
+  hubProfile: (id) => profiles.saved(id),
   validate: async (config) => {
     if (!config.agent) throw new Error('请选择 Agent')
+    const hub = await sourceHubLaunch(config, profiles)
     for (const project of config.projectPaths) {
       if (!(await stat(project).catch(() => null))?.isDirectory()) throw new Error(`项目不存在：${project}`)
     }
-    await conversations.validateStartOptions(config.agent, { permissionMode: investigationPermission(config.agent, config.permissionMode), model: config.model, effort: config.effort }, config.modelProvider)
+    await conversations.validateStartOptions(hub.agent, { permissionMode: hub.permissionMode, model: hub.model, effort: hub.effort }, hub.modelProvider)
   },
   available: (config) => {
-    if (!config.agent) return 'agent-unavailable'
-    const check = environment.current()?.checks.find((entry) => entry.tool === config.agent)
-    if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(config.agent)) return 'agent-unavailable'
-    if (config.modelProvider && !modelProviders.resolve(config.modelProvider)) return 'model-provider-unavailable'
-    if (!config.modelProvider && agentReadiness(config.agent, environment.current(), chatSettings.current().disabledAgents, []).state !== 'ready') return 'agent-unavailable'
-    if (!config.modelProvider && quotaVerdict(standingUsage.list().find((entry) => entry.agent === config.agent), Date.now(), config.model).state === 'exhausted') return 'quota-exhausted'
+    // A saved agent gone or unfit is validate's to say, with why.
+    const agent = hubAgent(config, profiles)
+    if (!agent) return config.profileId ? null : 'agent-unavailable'
+    const saved = config.profileId ? profiles.saved(config.profileId) : null
+    const { model, modelProvider } = saved ? { model: saved.model ?? undefined, modelProvider: saved.modelProvider ?? undefined } : config
+    const check = environment.current()?.checks.find((entry) => entry.tool === agent)
+    if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(agent)) return 'agent-unavailable'
+    if (modelProvider && !modelProviders.resolve(modelProvider)) return 'model-provider-unavailable'
+    if (!modelProvider && agentReadiness(agent, environment.current(), chatSettings.current().disabledAgents, []).state !== 'ready') return 'agent-unavailable'
+    if (!modelProvider && quotaVerdict(standingUsage.list().find((entry) => entry.agent === agent), Date.now(), model).state === 'exhausted') return 'quota-exhausted'
     return null
   },
-  capacity: (config) => !!config.agent && conversations.capacityAvailable(config.agent),
+  capacity: (config) => {
+    const agent = hubAgent(config, profiles)
+    return config.profileId && !agent ? true : !!agent && conversations.capacityAvailable(agent)
+  },
   getConversation: (id) => { try { return conversations.get(id) } catch { return null } },
   idle: (id) => conversations.agentIdle(id),
   receipt: (id, ref) => {
@@ -1096,21 +1106,21 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   launch: async (run) => {
     const config = run.config
     if (!config?.agent) throw new Error('请选择 Agent')
-    const permissionMode = investigationPermission(config.agent, config.permissionMode)
+    const hub = await sourceHubLaunch(config, profiles)
     await sources.investigate(run.provider, run.instance, run.key, {
-      agent: config.agent, projectPaths: config.projectPaths,
-      permissionMode, allowBypass: permissionMode === 'bypass',
-      model: config.model, effort: config.effort, modelProvider: config.modelProvider, note: config.note
-    }, run.id)
+      agent: hub.agent, projectPaths: config.projectPaths,
+      permissionMode: hub.permissionMode, allowBypass: hub.allowBypass,
+      model: hub.model, effort: hub.effort, modelProvider: hub.modelProvider, note: config.note
+    }, run.id, hub.profile)
   },
   retry: async (run) => {
     const config = run.config
     const conversation = conversations.get(run.id)
     if (!config?.agent || !conversation.source) throw new Error('分析配置或来源已丢失')
-    const permissionMode = investigationPermission(config.agent, config.permissionMode)
-    await conversations.openInvestigation(config.agent, config.projectPaths, permissionMode === 'bypass', {
-      permissionMode, readOnly: false,
-      model: config.model, effort: config.effort, modelProvider: config.modelProvider
+    const hub = await sourceHubLaunch(config, profiles)
+    await conversations.openInvestigation(hub.agent, config.projectPaths, hub.allowBypass, {
+      permissionMode: hub.permissionMode, readOnly: hub.readOnly,
+      model: hub.model, effort: hub.effort, modelProvider: hub.modelProvider, ...(hub.profile ? { profile: hub.profile } : {})
     }, { source: conversation.source, title: run.title, automaticId: run.id })
     if (!conversation.preparing) {
       if (run.submitted || conversations.sourceDeliveryReceipt(run.id, investigationRef(run.id), 'uncertain')) throw new Rejection('delivery-uncertain', '请在会话中检查首条指令是否已提交')

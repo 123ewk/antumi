@@ -2382,6 +2382,26 @@ describe('ConversationService', () => {
     expect(daemon.spawns[0]?.args).toContain('bypassPermissions')
   })
 
+  it('starts a hub run as a saved agent on its instructions and the source\'s note both, and retries it as the agent is now', async () => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    const issue = { source, title: 'Crash', automaticId: id }
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Triage', agent: 'claude', capability: 'develop', instructions: 'Always name the failing module.', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    service.setAutomaticInvestigation({ owns: (candidate) => candidate === id, takeover: () => {} })
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan', profile }, issue)
+    expect(service.get(id).profile).toMatchObject({ id: profile.id, instructions: 'Always name the failing module.' })
+    // Tried again before it started: as the agent is saved now, or as none once it is not named.
+    const edited = { ...profile, instructions: 'Always name the failing file.' }
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan', profile: edited }, issue)
+    expect(service.get(id).profile?.instructions).toBe('Always name the failing file.')
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan' }, issue)
+    expect(service.get(id).profile).toBeFalsy()
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan', profile: edited }, issue)
+    const started = await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Check related tests', undefined, [], `auto-investigate:${id}`)
+    expect(JSON.stringify(daemon.spawns[0]?.args)).toContain('Always name the failing file.')
+    expect(JSON.stringify(daemon.written(started.sessionId!))).toContain('Check related tests')
+  })
+
   it('answers what an automatic coordinator asks while it owns the run, reads only, and asks the user once handed over', async () => {
     const id = randomUUID()
     const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }

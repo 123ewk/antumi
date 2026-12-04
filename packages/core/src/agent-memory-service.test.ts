@@ -460,6 +460,11 @@ describe('a saved agent\'s memory', () => {
       expect(chats.get(automatic).autoInvestigationId).toBe(automatic)
       const child = asReviewer({ parentId: investigation, callId: randomUUID() })
       for (const id of [investigation, automatic, child]) expect(await status(id), id).toBe('pending')
+      // A hub run as an agent whose writes the user takes at once.
+      const direct = profiles.save({ name: 'Hub', agent: 'claude', capability: 'readOnly', permissions: { memory: 'direct' } })
+      const hub = open({ profile: direct, investigation: { source: ISSUE, title: 'Sort order', automaticId: randomUUID() } })
+      chats.markUnattended(hub, 'bypass', 'bypass')
+      expect(await status(hub)).toBe('active')
     })
 
     it('is what an agent writes in a chat platform conversation its agent was opened in, after the user is back too, unless they take its writes at once', async () => {

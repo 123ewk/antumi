@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
-  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, isStartRef, sourceRunStop, type AgentKind, type ChatItem,
+  AutoInvestigationConfig, AutoInvestigationRun, ChatPermissionMode, SOURCE_RUN_AWAITING_REPLY, SOURCE_RUN_STOPPED, agentDescriptor, answersUnattended, checkHubProfile, isStartRef, savedHubProfile, sourceHubConfig, sourceHubRun, sourceRunStop, type AgentKind, type AgentProfile, type ChatItem,
   type SourceReport, type SourceTaskDraft, type SourceTaskProposal, type SourceFixInfo, type Task, type UnattendedMode, type AutoInvestigationInfo, type AutoInvestigationSummary, type Conversation, type RpcResult, type SourceIssue, type SourceOutcome
 } from '@antumi/protocol'
 import type { TaskCreationLink } from './task-store'
@@ -11,6 +11,7 @@ import { CONTINUE_INSTRUCTION, continueRefFor, reconcile, runFacts, type SourceR
 import { SOURCE_RUN_EVENT, type SourceRunEvents } from './source-run-events'
 import { EXPIRED_MESSAGE, REPLY_GOING_ON, blockedMessage, retryingMessage, unaskedMessage, undeliveredMessage, waitingMessage, type QuestionDesk } from './source-question-loop'
 import type { SourceQuestion } from './source-question-store'
+import { HUB_UNFIT } from './source-hub'
 
 export type InvestigationSnapshot = {
   provider: string; instance: string; binding: string; scope: string
@@ -19,6 +20,8 @@ export type InvestigationSnapshot = {
 type Deps = {
   snapshot(provider: string, instance: string): InvestigationSnapshot | null
   validate(config: AutoInvestigationConfig): Promise<void>
+  // The saved agent a hub may run as, as it is now (feature source-profiles).
+  hubProfile?(id: string): AgentProfile | null
   available(config: AutoInvestigationConfig): string | null
   capacity(config: AutoInvestigationConfig): boolean
   getConversation(id: string): Conversation | null
@@ -59,7 +62,8 @@ const QUEUED = new Set(['queued', 'retry-wait'])
 const ACTIVE = new Set(['preparing', 'running'])
 const CONNECTION_BLOCKED = new Set(['source-auth-failed', 'source-not-configured', 'source-bad-query', 'source-invalid-settings'])
 const READ_ONLY_UNSUPPORTED = 'agent-read-only-unsupported'
-const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', READ_ONLY_UNSUPPORTED, 'chat-option-invalid', 'model-provider-unavailable'])
+const FATAL = new Set(['invalid-configuration', 'source-not-found', 'source-forbidden', 'source-invalid-key', 'source-auth-failed', 'source-bad-query', 'source-not-configured', 'missing-repo', 'agent-unavailable', READ_ONLY_UNSUPPORTED, 'chat-option-invalid', 'model-provider-unavailable',
+  ...Object.keys(HUB_UNFIT)])
 // Only an instruction from the user's own chat turn can authorize a repair.
 export function repairReply(text: string): 'as-proposed' | 'with-scope' | null {
   const value = text.trim()
@@ -210,6 +214,7 @@ export class SourceInvestigationService {
     const previous = this.store.setting(provider, instance)
     // Older clients cannot edit repair policy; saving their investigation fields must keep it.
     if (config.autoFix === undefined && previous?.config.autoFix) config = { ...config, autoFix: previous.config.autoFix }
+    config = this.hubConfig(previous?.config, config)
     if (config.enabled) {
       if (!config.agent) throw new Rejection('invalid-params', '请选择中枢 Agent')
       await this.deps.validate(config)
@@ -226,6 +231,17 @@ export class SourceInvestigationService {
     if (config.enabled && snapshot?.healthy) this.accept(snapshot)
     this.announce(provider, instance)
     void this.tick()
+  }
+  // The settings as the hub runs as the saved agent they name, which is checked only where the
+  // hub is to run; none named, a bare agent's.
+  private hubConfig(previous: AutoInvestigationConfig | undefined, config: AutoInvestigationConfig): AutoInvestigationConfig {
+    const { profileId: _named, ...bare } = config
+    const profileId = savedHubProfile(previous, config)
+    if (!profileId) return bare
+    const profile = this.deps.hubProfile?.(profileId) ?? null
+    const blocker = checkHubProfile(profile)
+    if (config.enabled && blocker) throw new Rejection(blocker, HUB_UNFIT[blocker])
+    return profile ? sourceHubConfig(config, profile) : { ...bare, profileId }
   }
   reset(provider: string, instance: string): void {
     const setting = this.store.setting(provider, instance)
@@ -304,7 +320,7 @@ export class SourceInvestigationService {
     return !!run && ACTIVE.has(run.status)
   }
   // Keep the approval policy of already-started read-only investigations.
-  unattended(id: string): { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only' } | null {
+  unattended(id: string): { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only'; waits?: true } | null {
     const run = this.store.run(id)
     const config = run?.config
     // Waiting on a reply on the issue is still unattended: the reply starts its turn before the run runs again.
@@ -312,6 +328,14 @@ export class SourceInvestigationService {
     const conversation = this.deps.getConversation(id)
     const selected = ChatPermissionMode.safeParse(conversation?.chatOptions?.permissionMode).data
     if (conversation?.workspaceReadOnly) return { mode: 'acceptEdits', permission: selected ?? agentDescriptor(config.agent).readOnlyMode, reads: 'only' }
+    // A hub run as a saved agent held to a mode goes as the user holds it: allowed everything, or
+    // waiting for them where its mode asks (answersUnattended).
+    const profile = conversation?.profile
+    const how = sourceHubRun(profile, config.permissionMode)
+    if (profile && how.kind === 'held') {
+      const permission = selected ?? how.mode
+      return answersUnattended(profile) ? { mode: 'bypass', permission } : { permission, waits: true }
+    }
     const permission = selected ?? investigationPermission(config.agent, config.permissionMode)
     return permission === 'bypass' ? { mode: 'bypass', permission } : { permission }
   }

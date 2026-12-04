@@ -240,6 +240,8 @@ export class TaskService {
     if (beforeLaunch) await beforeLaunch(initial.id)
     if (canLaunch?.() === false) throw openingCancelled
     if (beforeLaunch) this.checkSourceInitial(this.get(task.id), initial, unattended)
+    // The analysis may have run as its hub's saved agent: the task runs as its own, or as none.
+    if (!launch.profile) chats.dropProfile?.(initial.id)
     const { modelProvider, ...options } = launch
     const conversation = await chats.startForTask(target, {
       ...options, opening: undefined, session: 'new', handoffProvider: modelProvider ?? null,
@@ -362,7 +364,7 @@ export class TaskService {
 
   private workspaceStarts: (taskId: string) => ReadonlyMap<string, string> = () => new Map()
   setWorkspaceStarts(starts: (taskId: string) => ReadonlyMap<string, string>): void { this.workspaceStarts = starts }
-  async createLinkedTask(fields: Pick<Task, 'title' | 'details' | 'repos' | 'agent' | 'squadId'> & { images?: string[]; source?: Task['source']; sourceSnapshot?: Task['sourceSnapshot']; launch?: Task['launch']; dependsOn?: string[] }, link: TaskCreationLink): Promise<Task> {
+  async createLinkedTask(fields: Pick<Task, 'title' | 'details' | 'repos' | 'agent' | 'squadId' | 'profileId'> & { images?: string[]; source?: Task['source']; sourceSnapshot?: Task['sourceSnapshot']; launch?: Task['launch']; dependsOn?: string[] }, link: TaskCreationLink): Promise<Task> {
     const images = await this.resolveImages((fields.images ?? []).map((id) => ({ id, name: 'image' })))
     const existing = link.investigationId ? this.store.taskForInvestigation(link.investigationId) : null
     const dependsOn = fields.dependsOn && this.resolveIds(fields.dependsOn)

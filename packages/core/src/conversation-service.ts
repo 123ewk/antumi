@@ -1321,7 +1321,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass: boolean | undefined,
-    start: { readOnly?: boolean; permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; modelProvider?: string },
+    start: { readOnly?: boolean; permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; modelProvider?: string; profile?: AgentProfile },
     issue: { source: TaskSource; title: string; automaticId?: string }
   ): Promise<Conversation> {
     if (issue.automaticId && this.store.get(issue.automaticId)) {
@@ -1334,6 +1334,9 @@ export class ConversationService {
         await this.validateStartOptions(agent, start, start.modelProvider)
         if (start.readOnly === false) this.store.setWorkspaceReadOnly(existing.id, false)
         this.store.setModelProvider(existing.id, start.modelProvider ?? null)
+        // A hub that never started is retried as its saved agent is now, or as none.
+        if (start.profile) this.store.setProfile(existing.id, start.profile)
+        else if (existing.profile) this.store.clearProfile(existing.id)
         this.store.setChatOptions(existing.id, { allowBypass: allowBypass ?? false, permissionMode: start.permissionMode ?? agentDescriptor(agent).discussionMode,
           [agent]: { model: start.model, effort: start.effort } })
       }
