@@ -21,6 +21,7 @@ import {
   chatReferencesIn,
   decodePairingCode,
   mergeChatItems,
+  normalizeProjectColors,
   prependChatItems,
   replaceChatStage,
   shiftChatReferences,
@@ -34,6 +35,7 @@ import {
   type ChatReference,
   type MobileAccess,
   type MobileHello,
+  type ProjectColor,
   type RoutineSummary,
   type RpcMethod,
   type RpcParams,
@@ -81,6 +83,8 @@ type State = {
   providers: ModelProvider[]
   // Undefined until the current connection supplies its default; null means no global default.
   defaultPermissionMode: ChatPermissionMode | null | undefined
+  // Project folder colours synced from the connected computer, by projectColorKey.
+  projectColors: Readonly<Record<string, ProjectColor>>
   // Each agent's usage limits on this computer; null until it says, or when it cannot.
   usage: AgentUsage[] | null
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
@@ -105,6 +109,7 @@ export const useSession = create<State>()(() => ({
   chats: {},
   providers: [],
   defaultPermissionMode: undefined,
+  projectColors: {},
   usage: null,
   drafts: {},
   deliveries: {},
@@ -817,7 +822,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     watched.clear()
     opened.length = 0
   }
-  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   // The stored choice applies while the handshake runs too, so a cold start during the same outage
   // neither counts down for a notice that was already shown nor for one that is turned off.
@@ -857,7 +862,7 @@ function revoked(computerKey: string): void {
   clearImages()
   dropCache(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
 
@@ -932,11 +937,16 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   link.on('modelProviders.changed', ({ providers }) => {
     if (connection === link) useSession.setState({ providers })
   })
-  if (welcome.features.includes('default-permission-mode')) {
-    link.on('mobile.chatDefaultsChanged', ({ defaultPermissionMode }) => {
+  const hasDefaultMode = welcome.features.includes('default-permission-mode')
+  const hasProjectColors = welcome.features.includes('project-colors')
+  if (hasDefaultMode || hasProjectColors) {
+    link.on('mobile.chatDefaultsChanged', ({ defaultPermissionMode, projectColors }) => {
       if (connection !== link) return
       chatDefaultsRevision++
-      useSession.setState({ defaultPermissionMode })
+      useSession.setState({
+        ...(hasDefaultMode ? { defaultPermissionMode } : {}),
+        ...(hasProjectColors && projectColors !== undefined ? { projectColors: normalizeProjectColors(projectColors) } : {})
+      })
     })
   }
   link.on('mobile.routinesChanged', ({ routines }) => {
@@ -980,7 +990,8 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     retryLater(computer.key)
   })
   useSession.setState({
-    status: 'online', welcome, defaultPermissionMode: welcome.features.includes('default-permission-mode') ? undefined : null,
+    status: 'online', welcome, defaultPermissionMode: hasDefaultMode ? undefined : null,
+    ...(!hasProjectColors ? { projectColors: {} } : {}),
     ...(!welcome.features.includes('mobile-routines') ? { routines: null } : {})
   })
   link.startReceiving()
@@ -1054,11 +1065,16 @@ export async function refresh(): Promise<void> {
   const id = ++refreshId
   const merge = conversationUpdates.snapshot()
   try {
-    if (link.welcome.features.includes('default-permission-mode')) {
+    const hasDefaultMode = link.welcome.features.includes('default-permission-mode')
+    const hasProjectColors = link.welcome.features.includes('project-colors')
+    if (hasDefaultMode || hasProjectColors) {
       const revision = chatDefaultsRevision
       const defaults = await call('mobile.chatDefaults', {})
       if (defaults && connection === link && id === refreshId && revision === chatDefaultsRevision) {
-        useSession.setState({ defaultPermissionMode: defaults.defaultPermissionMode })
+        useSession.setState({
+          ...(hasDefaultMode ? { defaultPermissionMode: defaults.defaultPermissionMode } : {}),
+          ...(hasProjectColors ? { projectColors: normalizeProjectColors(defaults.projectColors ?? {}) } : {})
+        })
       }
     }
     if (useSession.getState().welcome?.features.includes('provider-selection-v2')) {
@@ -1710,7 +1726,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -1759,7 +1775,7 @@ export async function forget(computerKey: string): Promise<void> {
       clearOfflineTimer()
       stopBackground()
       clearImages()
-      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, drafts: {}, deliveries: {} })
     }
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
     try {
