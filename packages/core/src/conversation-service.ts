@@ -31,7 +31,7 @@ import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, typ
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
-import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, unattendedAnswer } from './unattended-answer'
+import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
 import { commitAll, commitAndPush, pushBranch } from './project-commit'
@@ -344,9 +344,12 @@ export class ConversationService {
         this.rememberContext(conversationId, items)
         this.settleAsks(items)
         this.emit({ type: 'chatItems', conversationId, items })
+        this.answerOpenChannel(conversationId, items)
         this.answerUnattended(conversationId, items)
         this.answerAllowed(conversationId, items)
         this.refuseForChannel(conversationId, items)
+        // After those: what they answered is not the user's.
+        if (items.some((item) => item.kind === 'approval' && item.resolution === null && !this.autoAnswered.has(`${conversationId}:${item.requestId}`))) this.ownerAsked?.(conversationId)
       },
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
@@ -425,6 +428,13 @@ export class ConversationService {
   private channelTools: { mcp(conversationId: string): McpServer; tools(conversationId: string): readonly string[]; instructions?(conversationId: string): string | null } | null = null
   setChannelTools(provider: { mcp(conversationId: string): McpServer; tools(conversationId: string): readonly string[]; instructions?(conversationId: string): string | null }): void {
     this.channelTools = provider
+  }
+
+  // Told when an approval its agent asks for is left for the user (not one Antumi answers): a
+  // conversation opened for a chat platform's asker then says so there (ChannelService.ownerAsked).
+  private ownerAsked: ((conversationId: string) => void) | null = null
+  setOwnerAsked(listener: (conversationId: string) => void): void {
+    this.ownerAsked = listener
   }
 
   // The user's model providers, for a conversation started on one; without them none can be.
@@ -2210,11 +2220,12 @@ export class ConversationService {
     // By the name its model sees them under, which for some agents is no longer the tool's own.
     const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
     const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
+    const delegates = !this.automaticInvestigation?.owns(conversation.id) && Boolean(this.delegationAvailable?.(conversation.id)) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && (!conversation.routineId || this.delegatesUnattended(conversation)) && !isHelper(conversation)
     // Opened for a chat platform's asker (a locked one has channelPrompt instead): whom it answers there.
     if (conversation.channel && !isLocked(conversation)) {
-      notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create')))
+      notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create'), delegates))
     }
-    if (!this.automaticInvestigation?.owns(conversation.id) && this.delegationAvailable?.(conversation.id) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && (!conversation.routineId || this.delegatesUnattended(conversation)) && !isHelper(conversation)) {
+    if (delegates) {
       notes.push(agentCallsNote(tool, this.agentMemory ? MEMORY_NOTE_TOOL : null))
       notes.push(teamCallsNote(tool))
     }
@@ -3175,6 +3186,32 @@ export class ConversationService {
       this.autoAnswered.add(key)
       this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
+  }
+
+  // A question its agent asks in a conversation opened for a chat platform's asker, while nobody
+  // watches it, is answered at once: nobody there can see it, so waiting only runs the turn out.
+  // Once the user acts in it (attend), a question is theirs as in any conversation.
+  private answerOpenChannel(conversationId: string, items: readonly ChatItem[]): void {
+    if (!items.some((item) => openChannelAnswer(item)) || !this.unattended.has(conversationId)) return
+    const conversation = this.store.get(conversationId)
+    if (!conversation?.channel || isLocked(conversation)) return
+    for (const item of items) {
+      const answer = openChannelAnswer(item)
+      if (!answer || item.kind !== 'question') continue
+      const key = `${conversationId}:${item.requestId}`
+      if (this.autoAnswered.has(key)) continue
+      this.autoAnswered.add(key)
+      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+    }
+  }
+
+  // Whether an approval its agent asked for waits on the user now: open, and none Antumi answers.
+  awaitsApproval(id: string): boolean {
+    const conversation = this.store.get(id)
+    const stage = conversation?.sessionId ? this.store.activeStage(id) : null
+    if (!conversation || !stage) return false
+    return this.chats.items(this.chatStage(conversation, stage)).some((item) =>
+      item.kind === 'approval' && item.resolution === null && !this.autoAnswered.has(`${id}:${item.requestId}`))
   }
 
   private answerFor(conversationId: string, stageId: string, requestId: string, answer: ChatAnswer, after?: () => Promise<unknown>): void {

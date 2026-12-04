@@ -584,7 +584,11 @@ export const MIGRATIONS = [
   // A read-only member no mode fences (Conversation.readOnlyByInstruction).
   `ALTER TABLE conversations ADD COLUMN read_only_by_instruction INTEGER NOT NULL DEFAULT 0;`,
   // The saved agent a task is given to (Task.profileId).
-  `ALTER TABLE tasks ADD COLUMN profile_id TEXT;`
+  `ALTER TABLE tasks ADD COLUMN profile_id TEXT;`,
+  // Each turn a returned result brought to a conversation open on a chat platform, by its user
+  // message's ref: its reply goes to the thread once, however often the turn is seen again.
+  `CREATE TABLE channel_result_posts (conversation_id TEXT NOT NULL, ref TEXT NOT NULL, channel_id TEXT NOT NULL, at INTEGER NOT NULL,
+     PRIMARY KEY (conversation_id, ref));`
 ]
 
 

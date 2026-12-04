@@ -35,6 +35,8 @@ export type DocAccess = z.infer<typeof DocAccess>
 export const MAX_CHANNEL_IMAGES = 4
 // However long the agent's instructions let an answer run, no more than this is posted.
 export const MAX_CHANNEL_ANSWER_CHARS = 12_000
+// A day: the longest an open conversation's question may be given, short of no limit.
+export const MAX_OPEN_TURN_TIMEOUT_SEC = 86_400
 
 // What the user sets. Who may ask is closed until named: no user, no place.
 export const ChannelFields = z.object({
@@ -71,9 +73,20 @@ export const ChannelFields = z.object({
   dailyPerUser: z.number().int().min(1).max(500).default(CHANNEL_DEFAULTS.dailyPerUser),
   dailyTotal: z.number().int().min(1).max(10_000).default(CHANNEL_DEFAULTS.dailyTotal),
   maxConcurrent: z.number().int().min(1).max(5).default(CHANNEL_DEFAULTS.maxConcurrent),
-  turnTimeoutSec: z.number().int().min(30).max(1800).default(CHANNEL_DEFAULTS.turnTimeoutSec)
+  turnTimeoutSec: z.number().int().min(30).max(1800).default(CHANNEL_DEFAULTS.turnTimeoutSec),
+  // How long a question in a conversation its agent opened there may run: working takes longer
+  // than answering. Absent or null: turnTimeoutSec; 0: no limit. Never read for a locked one.
+  openTurnTimeoutSec: z.union([z.literal(0), z.number().int().min(30).max(MAX_OPEN_TURN_TIMEOUT_SEC)]).nullable().optional()
 })
 export type ChannelFields = z.infer<typeof ChannelFields>
+
+// How long a question in this conversation may run before it is given up on, in seconds; null:
+// as long as it takes. A locked conversation keeps the channel's turnTimeoutSec whatever else is set.
+export function channelTurnTimeoutSec(channel: Pick<ChannelFields, 'turnTimeoutSec' | 'openTurnTimeoutSec'>, conversation: { channel?: ConversationChannel | null }): number | null {
+  const open = channel.openTurnTimeoutSec
+  if (isLocked(conversation) || open == null) return channel.turnTimeoutSec
+  return open === 0 ? null : open
+}
 
 // A credential's name on its platform's descriptor (channel-platforms.ts).
 export const ChannelCredentialKey = z.enum(['appToken', 'botToken', 'appId', 'appSecret', 'botId', 'secret'])

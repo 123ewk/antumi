@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, MAX_CHANNEL_ANSWER_CHARS, type Channel } from '@antumi/protocol'
+import { AgentProfile, MAX_CHANNEL_ANSWER_CHARS, conversationAlert, isLocked, waitingCount, type Channel, type ChatItem, type Conversation } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import type { ChannelAction, ChannelEvent, ChannelGatewayToCore, CoreToChannelGateway } from './channel-gateway-ipc'
 import { ChannelService, type ChannelServiceOptions } from './channel-service'
@@ -46,6 +46,8 @@ describe('ChannelService', () => {
   let reported: string[]
   // Clicks on cards handed to what answers them.
   let clicked: ChannelAction[]
+  // Every state of a conversation core's main would hear of.
+  let changes: Conversation[]
 
   const profile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: '答疑', instructions: '简短回答。', agent: 'claude', audience: 'channels', archivedAt: null, createdAt: 1, updatedAt: 1 })
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
@@ -107,8 +109,11 @@ describe('ChannelService', () => {
       if (change.type === 'changed' && change.conversation.channel && change.conversation.sessionId === null) channels.conversationEnded(change.conversation.id)
       if (change.type === 'deleted') channels.conversationEnded(change.id)
       if (change.type === 'chatItems') channels.conversationItems(change.conversationId, change.items)
+      if (change.type === 'changed') changes.push(change.conversation)
     }, projects, attachments, null)
     conversations.setChannelTools({ mcp: (id) => ({ command: 'node', args: ['mcp.mjs', '--conversation', id, '--tool-set', 'channel'] }), tools: (id) => channels.toolNames(id) })
+    conversations.setOwnerAsked((id) => channels.ownerAsked(id))
+    changes = []
     daemon.deliver = (delivered) => {
       if (delivered.event === 'data') conversations.handleData(delivered)
       else if (delivered.event === 'exit') conversations.handleExit(delivered.sessionId, delivered.exitCode)
@@ -440,6 +445,202 @@ describe('ChannelService', () => {
       const next = await answered()
       expect(next.channel?.open).toBe(true)
       expect(next.id).not.toBe(conversation.id)
+    })
+
+    const OWNER_WAITS = '这一步需要主人确认，已经通知主人，确认后会继续。'
+    const asking = { ...developer, permissions: { channels: 'open' as const, mode: 'ask' as const } }
+    // A question's turn timers set since the spy was made, by what they run.
+    const questionTimers = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((call) => String(call[0]).includes('timedOut'))
+    const timers = (spy: { mock: { calls: unknown[][] } }) => questionTimers(spy).map((call) => call[1])
+
+    it('tells the asker once that a step waits on the owner, and goes on and answers once the owner allows it in Antumi', async () => {
+      profiles = [asking]
+      const echo = daemon.reply
+      asksFirst()
+      await ask()
+      const waiting = await asked()
+      await vi.waitFor(() => expect(approval(waiting.id)).toMatchObject({ requestId: 'ask-1', resolution: null }))
+      await deliverAll()
+      expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(1)
+      // The same approval seen again is not said again.
+      channels.ownerAsked(waiting.id)
+      await deliverAll()
+      expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(1)
+      // The owner is told as of any conversation: listed, waiting, a phone's alert and count.
+      const now = conversations.get(waiting.id)
+      expect(now.chat?.turn).toBe('awaiting')
+      expect(isLocked(now)).toBe(false)
+      expect(conversations.list().map((each) => each.id)).toContain(waiting.id)
+      const states = changes.filter((each) => each.id === waiting.id)
+      expect(states.some((each, index) => index > 0 && conversationAlert(states[index - 1], each, () => false) === 'waiting')).toBe(true)
+      expect(waitingCount([now])).toBe(1)
+      // Allowed in Antumi: the turn goes on, and its reply is the answer.
+      conversations.userAnswers(waiting.id, 'ask-1')
+      await conversations.respond(waiting.id, 'ask-1', { decision: 'allow' })
+      echo(now.sessionId!, '已推送')
+      await answered()
+      await deliverAll()
+      expect(posts().at(-1)).toBe('echo: 已推送')
+      expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(1)
+    })
+
+    it('says nothing of a step Antumi answers itself', async () => {
+      profiles = [developer]
+      asksFirst()
+      await ask()
+      const allowed = await asked()
+      await vi.waitFor(() => expect(approval(allowed.id)).toMatchObject({ resolution: 'allowed' }))
+      await deliverAll()
+      expect(posts()).not.toContain(OWNER_WAITS)
+    })
+
+    it('answers a question its agent asks at once while nobody watches, and leaves one to the owner once they have acted', async () => {
+      profiles = [developer]
+      const question = (id: string) => ({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input: { questions: [{ question: 'Which database?', header: 'DB', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }] }, tool_use_id: `toolu_${id}` } })
+      daemon.reply = (sessionId) => daemon.emit(sessionId, question('q-1'))
+      await ask()
+      const conversation = await asked()
+      const asked1 = () => conversations.chatPage(conversation.id).items.find((item) => item.kind === 'question')
+      await vi.waitFor(() => expect(asked1()?.resolution).not.toBeNull())
+      expect(JSON.stringify(daemon.written(conversation.sessionId!))).toContain('提问人在聊天平台上，看不到这个提问。')
+      // The owner acted in it: the next question is theirs, and waits.
+      conversations.attend(conversation.id)
+      daemon.emit(conversation.sessionId!, question('q-2'))
+      await settle()
+      const second = conversations.chatPage(conversation.id).items.findLast((item) => item.kind === 'question')
+      expect(second).toMatchObject({ requestId: 'q-2', resolution: null })
+    })
+
+    it('says the owner did not confirm in time when the turn runs out waiting on them, and stops the turn', async () => {
+      profiles = [asking]
+      asksFirst()
+      const spy = vi.spyOn(globalThis, 'setTimeout')
+      await ask()
+      const waiting = await asked()
+      await vi.waitFor(() => expect(approval(waiting.id)).toMatchObject({ requestId: 'ask-1', resolution: null }))
+      const call = questionTimers(spy).find((each) => each[1] === 300_000)
+      spy.mockRestore()
+      const fire = call?.[0]
+      expect(fire).toBeTypeOf('function')
+      const interrupt = vi.spyOn(conversations, 'interrupt')
+      if (typeof fire === 'function') fire()
+      await deliverAll()
+      expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'timeout' })
+      expect(posts().at(-1)).toBe('等主人确认超时了，这次没有做完。')
+      expect(interrupt).toHaveBeenCalledWith(waiting.id)
+    })
+
+    it('gives an open conversation its own time, or none, and a locked one the channel\'s', async () => {
+      const spy = vi.spyOn(globalThis, 'setTimeout')
+      profiles = [developer]
+      channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10, openTurnTimeoutSec: 7200 })
+      expect(channel.openTurnTimeoutSec).toBe(7200)
+      await ask()
+      await answered()
+      expect(timers(spy)).toEqual([7_200_000])
+      // Saved without it, it stays; null clears it.
+      channel = await channels.save({ id: channel.id, profileId: profile.id, platform: 'slack', projectPaths: [repo], allowedUsers: ['U1', 'U2'], allowedPlaces: ['C1'], allowDirect: true, dailyPerUser: 10, dailyTotal: 10 })
+      expect(channel.openTurnTimeoutSec).toBe(7200)
+      channel = await channels.save({ ...channel, openTurnTimeoutSec: null })
+      expect(channel.openTurnTimeoutSec).toBeUndefined()
+      channel = await channels.save({ ...channel, openTurnTimeoutSec: 0 })
+      spy.mockClear()
+      await ask({ text: '另一个' })
+      await answered()
+      expect(timers(spy)).toEqual([])
+      // Locked down: the channel's own, whatever an open one is given.
+      profiles = [profile]
+      spy.mockClear()
+      await ask({ text: '第三个' })
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'answered' }))
+      expect(timers(spy)).toEqual([300_000])
+      spy.mockRestore()
+    })
+
+    it('ends a question with no time limit when the owner stops its agent, and says so', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, openTurnTimeoutSec: 0 })
+      daemon.reply = () => {}
+      await ask()
+      const running = await asked()
+      await conversations.stop(running.id)
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'failed' }))
+      await deliverAll()
+      expect(posts().at(-1)).toBe('现在答不了，请稍后再试。')
+    })
+
+    // A delegation's result, handed back as DelegationDeliveryService hands it.
+    const RESULT_REF = 'agent-result:55555555-5555-4555-8555-555555555555'
+    const handBack = (conversationId: string, text = '委派结果：登录在 src/auth.ts') => conversations.send(conversationId, text, [], false, false, RESULT_REF)
+
+    it('posts the reply to a returned result in the thread once, charging nothing and changing no question', async () => {
+      profiles = [developer]
+      const first = await ask()
+      const conversation = await answered()
+      await deliverAll()
+      const before = channels.requests(channel.id, null, 10).items
+      await handBack(conversation.id)
+      await vi.waitFor(() => expect(posts()).toContain('echo: 委派结果：登录在 src/auth.ts'))
+      await deliverAll()
+      const post = sent('deliver').findLast((message) => message.text === 'echo: 委派结果：登录在 src/auth.ts')
+      expect(post).toMatchObject({ place: 'C1', thread: first.messageId })
+      expect(channels.requests(channel.id, null, 10).items).toEqual(before)
+      // Seen again, or by a core started since, it is not posted again.
+      const items = conversations.chatPage(conversation.id).items
+      const turn = items.findLast((item): item is Extract<ChatItem, { kind: 'turn' }> => item.kind === 'turn')!
+      const count = store.outboxStates().length
+      channels.conversationItems(conversation.id, [turn])
+      const restarted = new ChannelService(store, { conversations, credentials, profile: (id) => profiles.find((each) => each.id === id) ?? null, recentProjects: () => [repo], isRepo: async () => true, keepImage: async () => ({ id: 'x' }), changed: () => {} })
+      restarted.conversationItems(conversation.id, [turn])
+      await settle()
+      expect(store.outboxStates()).toHaveLength(count)
+      // The owner's own turn is theirs: nothing posted.
+      await conversations.send(conversation.id, '主人插话', [], false, false, 'owner-ref')
+      await settle()
+      expect(posts()).not.toContain('echo: 主人插话')
+    })
+
+    it('posts no returned result once its asker is no longer let in', async () => {
+      profiles = [developer]
+      await ask()
+      const conversation = await answered()
+      channel = await channels.save({ ...channel, allowedUsers: ['U2'] })
+      await handBack(conversation.id)
+      await settle()
+      await deliverAll()
+      expect(posts()).not.toContain('echo: 委派结果：登录在 src/auth.ts')
+    })
+
+    it('holds a question asked while a returned result is being worked on, then answers it', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10 })
+      const first = await ask()
+      const conversation = await answered()
+      const echo = daemon.reply
+      // The result's turn goes on until the test ends it.
+      daemon.reply = (sessionId, text) => { if (!text.startsWith('委派结果')) echo(sessionId, text) }
+      await handBack(conversation.id)
+      await vi.waitFor(() => expect(conversations.get(conversation.id).chat?.turn).toBe('running'))
+      await ask({ thread: first.messageId, text: '进展如何？' })
+      expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'queued' })
+      echo(conversations.get(conversation.id).sessionId!, '委派结果：登录在 src/auth.ts')
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'answered', conversationId: conversation.id }))
+      await deliverAll()
+      expect(posts().slice(-2)).toEqual(['echo: 委派结果：登录在 src/auth.ts', 'echo: 进展如何？'])
+    })
+
+    it('collects a task in a turn no question began, against the latest question, while its asker is let in', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, allowTaskCreation: true })
+      await ask()
+      const conversation = await answered()
+      const request = channels.requests(channel.id, null, 1).items[0]!
+      const created = await channels.callTool(conversation.id, 'task_create', { title: '加导出', details: '导出 CSV', projects: ['app'] })
+      expect(created.isError).toBe(false)
+      expect(tasks.list().find((task) => task.title === '加导出')?.channelSource).toMatchObject({ requestId: request.id, asker: 'U1' })
+      expect(channels.toolCalls(request.id).map((call) => call.tool)).toContain('task_create')
+      channel = await channels.save({ ...channel, allowedUsers: ['U2'] })
+      expect(await channels.callTool(conversation.id, 'task_create', { title: '再加一个', details: '…', projects: ['app'] })).toMatchObject({ isError: true, text: expect.stringContaining('授权范围') })
     })
 
     it('takes any agent that works with nobody watching, and keeps a locked one to an agent that can be locked down', async () => {

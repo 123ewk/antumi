@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentProfile, type ConversationChannel } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
+import { openChannelNote } from './channel-prompt'
 import { ConversationService, type ConversationEvent } from './conversation-service'
 import { ConversationStore } from './conversation-store'
 import { fakeChatDaemon } from './fake-chat-agent'
@@ -186,6 +187,13 @@ describe('a channel conversation', () => {
       expect(service.get(conversation.id).channel).toEqual(opened)
       await expect(service.handoff(conversation.id, 'codex', '', true)).rejects.toMatchObject({ reason: 'profile-managed' })
     })
+  })
+
+  it('tells an open conversation\'s agent that what it hands off comes back and is posted too, only where it may hand off', () => {
+    const handed = '你交给别的智能体或团队的工作，结果会在这一回合之后作为一条新消息交回给你'
+    expect(openChannelNote(channel, null, false, true)).toContain(handed)
+    expect(openChannelNote(channel, null, false, false)).not.toContain(handed)
+    expect(openChannelNote(channel)).not.toContain(handed)
   })
 
   it('gives the answer to the message sent with a ref', async () => {

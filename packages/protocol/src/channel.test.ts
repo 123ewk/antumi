@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHANNEL_PLATFORMS, Channel, ChannelFields, ChannelInput, ConversationChannel, TaskChannelSource, isLocked } from './channel'
+import { CHANNEL_PLATFORMS, Channel, ChannelFields, ChannelInput, ConversationChannel, TaskChannelSource, channelTurnTimeoutSec, isLocked } from './channel'
 import { CHANNEL_PLATFORM_DESCRIPTORS, channelPlatform } from './channel-platforms'
 import { mobileMayCall } from './mobile-access'
 import { rpcSchemas, type RpcMethod } from './rpc'
@@ -31,9 +31,13 @@ describe('a channel', () => {
   })
 
   it('refuses limits outside what a person could mean', () => {
-    for (const bad of [{ dailyPerUser: 0 }, { maxConcurrent: 6 }, { turnTimeoutSec: 5 }]) {
+    for (const bad of [{ dailyPerUser: 0 }, { maxConcurrent: 6 }, { turnTimeoutSec: 5 }, { turnTimeoutSec: 3600 }, { openTurnTimeoutSec: 5 }, { openTurnTimeoutSec: 86_401 }, { openTurnTimeoutSec: 90.5 }]) {
       expect(ChannelFields.safeParse({ profileId: PROFILE, platform: 'slack', ...bad }).success, JSON.stringify(bad)).toBe(false)
     }
+    for (const good of [0, 30, 86_400, null]) {
+      expect(ChannelFields.parse({ profileId: PROFILE, platform: 'slack', openTurnTimeoutSec: good }).openTurnTimeoutSec, String(good)).toBe(good)
+    }
+    expect(ChannelFields.parse({ profileId: PROFILE, platform: 'slack' }).openTurnTimeoutSec).toBeUndefined()
   })
 })
 
@@ -63,6 +67,18 @@ describe('a conversation opened for an asker', () => {
     ['one its agent opened', { channel: { ...channel, open: true } }, false]
   ])('is locked down with %s', (_, conversation, locked) => {
     expect(isLocked(conversation)).toBe(locked)
+  })
+
+  it.each([
+    ['locked, with nothing else set', {}, { channel }, 300],
+    ['locked, whatever an open one is given', { openTurnTimeoutSec: 0 }, { channel }, 300],
+    ['locked, given longer', { openTurnTimeoutSec: 7200 }, { channel: { ...channel, open: false } }, 300],
+    ['open, with nothing of its own', {}, { channel: { ...channel, open: true } }, 300],
+    ['open, its own cleared', { openTurnTimeoutSec: null }, { channel: { ...channel, open: true } }, 300],
+    ['open, given longer', { openTurnTimeoutSec: 7200 }, { channel: { ...channel, open: true } }, 7200],
+    ['open, given no limit', { openTurnTimeoutSec: 0 }, { channel: { ...channel, open: true } }, null]
+  ] as const)('gives a question %s its time', (_, set, conversation, seconds) => {
+    expect(channelTurnTimeoutSec({ turnTimeoutSec: 300, ...set }, conversation)).toBe(seconds)
   })
 
   it('reads one saved before open was known as locked', () => {
