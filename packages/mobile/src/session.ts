@@ -24,6 +24,7 @@ import {
   replaceChatStage,
   shiftChatReferences,
   type AgentCall,
+  type AttachmentInfo,
   type ChatCatalog,
   type ChatDecision,
   type ChatOption,
@@ -643,6 +644,29 @@ function resumeLink(): void {
   else if (state.status === 'offline' || state.status === 'idle') void connectComputer(computer, false)
 }
 
+// The photo picker can pause the Activity. Its result may arrive before the foreground
+// handshake finishes, even when the computer was reachable the whole time.
+async function waitForLink(computer: string | null): Promise<MobileConnection | null> {
+  const { current, status } = useSession.getState()
+  if (!computer || current !== computer) return null
+  if (connection) return connection
+  if (status !== 'connecting' && status !== 'offline') return null
+  return new Promise((resolve) => {
+    const finish = (link: MobileConnection | null) => {
+      unwatch()
+      cancel()
+      resolve(link)
+    }
+    const unwatch = useSession.subscribe((next, before) => {
+      if (next.current !== computer || next.status === 'revoked' || next.status === 'disconnected') finish(null)
+      else if (next.status === 'online') finish(connection)
+      else if (before.status === 'connecting' && next.status === 'offline') finish(null)
+    })
+    const cancel = scheduleLink(() => finish(null), 15_000)
+    if (status === 'offline' && foreground()) resumeLink()
+  })
+}
+
 function retryLater(computerKey: string): void {
   clearRetry()
   if (!mayConnect()) return
@@ -746,6 +770,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   if (switching) {
+    images.clear()
     watched.clear()
     opened.length = 0
   }
@@ -784,6 +809,7 @@ function revoked(computerKey: string): void {
   if (computer) discardOfflineNotice(computer)
   closeLink()
   stopBackground()
+  images.clear()
   dropCache(computerKey)
   forgetPush(computerKey)
   useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
@@ -1214,22 +1240,24 @@ export async function send(id: string, text: string, images: readonly string[] =
 
 // Keep requests ordered, including starting a stopped conversation, without holding the input.
 const outgoing = new Map<string, Promise<void>>()
-export function submitDraft(id: string, expandedText?: string): void {
+export function submitDraft(id: string, expandedText?: string, steer = false): void {
   const draft = useSession.getState().drafts[id] ?? EMPTY_DRAFT
   if (!draft.text.trim() && !draft.images.length) return
   if (draft.images.length > MAX_CHAT_IMAGES) { say(t('draftImagesFull', { count: MAX_CHAT_IMAGES })); return }
   if (viewsOnly()) { say(t('viewOnly')); return }
-  const origin = useSession.getState().current
+  const { current: origin, status } = useSession.getState()
   const text = expandedText ?? draft.text.trim()
   const references = expandedText === undefined ? chatReferencesIn(draft.text, text, draft.references) : shiftChatReferences(draft.text, text, draft.references ?? [])
   const message: ChatDelivery = { ref: randomUUID(), text, images: [...draft.images], ...(references.length ? { references } : {}), at: Date.now(), phase: 'sending', error: null }
-  const link = connection
+  const submittedOn = connection
   useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: [...(state.deliveries[id] ?? []), message] } }))
   setDraft(id, () => EMPTY_DRAFT)
   const update = (phase: ChatDelivery['phase'], error: string | null, uncertain = false) => {
     useSession.setState((state) => ({ deliveries: { ...state.deliveries, [id]: reconcileDeliveries((state.deliveries[id] ?? []).map((each) => each.ref === message.ref ? { ...each, phase, error, uncertain } : each), state.chats[id]?.items ?? []) } }))
   }
   const delivery = (outgoing.get(id) ?? Promise.resolve()).then(async () => {
+    const link = submittedOn ?? (status === 'connecting' ? await waitForLink(origin) : null)
+    if (useSession.getState().current !== origin || !useSession.getState().deliveries[id]?.some((each) => each.ref === message.ref)) return
     let submitting = false
     try {
       if (!link || connection !== link) throw new Error(t('offline'))
@@ -1252,7 +1280,8 @@ export function submitDraft(id: string, expandedText?: string): void {
       if (connection !== link) throw new Error(t('offline'))
       submitting = true
       await link.call('conversations.send', {
-        id, ref: message.ref, text: message.text, images: message.images.map((image) => image.id), queue: true,
+        id, ref: message.ref, text: message.text, images: message.images.map((image) => image.id),
+        ...(steer ? { steer: true } : { queue: true }),
         ...(message.references?.length && link.welcome.features.includes('chat-references') ? { references: message.references } : {})
       })
       if (useSession.getState().current === origin) update('sent', null)
@@ -1315,8 +1344,8 @@ export async function cancelQueued(id: string, ref: string): Promise<void> {
   await call('conversations.cancelQueued', { id, ref })
 }
 
-export async function releaseQueued(id: string, ref: string): Promise<void> {
-  await call('conversations.sendQueued', { id, ref })
+export async function releaseQueued(id: string, ref: string, now = false): Promise<void> {
+  await call('conversations.sendQueued', { id, ref, ...(now ? { now: true } : {}) })
 }
 
 export async function respond(id: string, requestId: string, decision: ChatDecision, extra: { choice?: string; mode?: ChatPermissionMode; answers?: Record<string, string[]> } = {}): Promise<boolean> {
@@ -1494,45 +1523,67 @@ function fromBase64(text: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0))
 }
 
-// A picked image into core's attachment store, as the desktop uploads one; its id to send with.
-export async function uploadImage(base64: string): Promise<string | null> {
-  const bytes = fromBase64(base64)
-  const begun = await call('attachments.begin', { size: bytes.length })
-  if (!begun) return null
-  for (let offset = 0; offset < bytes.length; offset += ATTACHMENT_CHUNK_BYTES) {
-    const data = toBase64(bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES))
-    if (!(await call('attachments.append', { uploadId: begun.uploadId, offset, data }))) return null
+type ImageLoad = { link: MobileConnection; loading: Promise<string | null> }
+const images = new Map<string, ImageLoad | { uri: string }>()
+
+export async function uploadImage(base64: string, computer = useSession.getState().current): Promise<AttachmentInfo | null> {
+  const link = await waitForLink(computer)
+  if (useSession.getState().current !== computer) return null
+  if (!link || connection !== link) { say(t('offline')); return null }
+  if (link.welcome.access !== 'operate') { say(t('viewOnly')); return null }
+  try {
+    const bytes = fromBase64(base64)
+    const { uploadId } = await link.call('attachments.begin', { size: bytes.length })
+    // All chunks must belong to the connection that began the upload.
+    for (let offset = 0; offset < bytes.length; offset += ATTACHMENT_CHUNK_BYTES) {
+      const data = toBase64(bytes.subarray(offset, offset + ATTACHMENT_CHUNK_BYTES))
+      await link.call('attachments.append', { uploadId, offset, data })
+    }
+    const info = await link.call('attachments.commit', { uploadId })
+    if (connection !== link) return null
+    images.set(info.id, { uri: 'data:' + info.mime + ';base64,' + base64 })
+    touchOnline(link)
+    return info
+  } catch (error) {
+    if (useSession.getState().current === computer) say(failure(error))
+    return null
   }
-  return (await call('attachments.commit', { uploadId: begun.uploadId }))?.id ?? null
 }
 
-const images = new Map<string, Promise<string | null>>()
-
-// A chat image as a data URI, read from core in chunks; kept while the app runs.
+// Keep completed images for this computer. An offline miss or an older link's download
+// must not take the place of the next connection's read.
 export function imageUri(id: string): Promise<string | null> {
   const known = images.get(id)
-  if (known) return known
+  if (known && 'uri' in known) return Promise.resolve(known.uri)
+  const link = connection
+  if (!link) return Promise.resolve(null)
+  if (known?.link === link) return known.loading
   const loading = (async () => {
-    const link = connection
-    if (!link) return null
     const info = await link.call('attachments.stat', { id })
-    const parts: Uint8Array[] = []
+    const bytes = new Uint8Array(info.size)
     for (let offset = 0; offset < info.size; offset += ATTACHMENT_CHUNK_BYTES) {
-      parts.push(fromBase64((await link.call('attachments.read', { id, offset, length: Math.min(ATTACHMENT_CHUNK_BYTES, info.size - offset) })).data))
+      const length = Math.min(ATTACHMENT_CHUNK_BYTES, info.size - offset)
+      const { data } = await link.call('attachments.read', { id, offset, length })
+      const part = fromBase64(data)
+      if (part.length !== length) return null
+      bytes.set(part, offset)
     }
-    const whole = new Uint8Array(info.size)
-    let at = 0
-    for (const part of parts) {
-      whole.set(part, at)
-      at += part.length
+    return connection === link ? 'data:' + info.mime + ';base64,' + toBase64(bytes) : null
+  })().catch(() => null).then((uri) => {
+    if (images.get(id) === load) {
+      if (uri) images.set(id, { uri })
+      else images.delete(id)
     }
-    return `data:${info.mime};base64,${toBase64(whole)}`
-  })().catch(() => {
-    images.delete(id)
-    return null
+    return uri
   })
-  images.set(id, loading)
+  const load: ImageLoad = { link, loading }
+  images.set(id, load)
   return loading
+}
+
+export function discardImageUri(id: string, uri: string): void {
+  const cached = images.get(id)
+  if (cached && 'uri' in cached && cached.uri === uri) images.delete(id)
 }
 
 // Pairing: the handshake, then the user's answer on the computer; the code to show meanwhile.
@@ -1575,6 +1626,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     clearOfflineTimer()
     closeLink()
     stopBackground()
+    images.clear()
     const computer: Computer = {
       key: code.key, name: link.welcome.computer, port: code.port, hosts: code.hosts, bridges: code.bridges ?? [], deviceId: link.welcome.deviceId,
       access: link.welcome.access, pairedAt: Math.max(Date.now(), (replaced?.pairedAt ?? 0) + 1), lastOnlineAt: Date.now(),
@@ -1632,6 +1684,7 @@ export async function forget(computerKey: string): Promise<void> {
     if (current) {
       clearOfflineTimer()
       stopBackground()
+      images.clear()
       useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
     }
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
