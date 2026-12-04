@@ -43,6 +43,11 @@ export function openThreadsKey(conversations: Record<string, Conversation>): str
     .map((conversation) => [conversation.id, conversation.chat?.turn ?? '', conversation.chat?.request ? 1 : 0, conversation.archivedAt ?? ''].join(':')).sort().join(',')
 }
 
+// Whether its work section has anything to list: its routines' runs are listed with its routines.
+export function hasWork(work: AgentWork): boolean {
+  return work.tasks.length + work.calls.length + (work.threads?.length ?? 0) > 0
+}
+
 // How many of them wait on the user or are under way: what the section says of itself.
 export function openWork(work: AgentWork): number {
   return work.tasks.filter((task) => task.status === 'pending' || task.status === 'running' || task.status === 'review').length + work.calls.length

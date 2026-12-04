@@ -11,14 +11,14 @@ import { ChannelPlatformIcon } from './icons'
 import './agent-work.css'
 
 // What a saved agent has on its hands, in its own page: the tasks given to it and those its chat
-// platform connections collected, the delegations to it still under way, how its routines' latest
-// runs went, and the threads it holds open on chat platforms. Each row opens what it names; nothing
-// is changed from here.
+// platform connections collected, the delegations to it still under way, and the threads it holds
+// open on chat platforms. Its routines' runs are on its routines' section. Each row opens what it
+// names; nothing is changed from here.
 
 // Finished tasks pile up; the latest few say enough until more are asked for.
 const DONE_SHOWN = 5
 
-function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+export function Group({ title, count, children }: { title: string; count: number; children: ReactNode }) {
   const headingId = useId()
   return <section className="agent-work-group" aria-labelledby={headingId}>
     <header><h4 id={headingId}>{title}</h4><span className="agent-work-group-meta">{count}</span></header>
@@ -49,7 +49,7 @@ function CallRow({ call, now }: { call: Work['calls'][number]; now: number }) {
   </button></li>
 }
 
-function RunRow({ run, now }: { run: Work['runs'][number]; now: number }) {
+export function RunRow({ run, now }: { run: Work['runs'][number]; now: number }) {
   const conversation = useCore((s) => (run.conversationId && s.conversations[run.conversationId] ? run.conversationId : null))
   // A run that left no conversation is read on the routines page.
   return <li><button type="button" className="agent-work-row" onClick={() => (conversation ? selectConversation(conversation) : setRoutinesOpen(true, 'routines'))}>
@@ -87,11 +87,10 @@ export function AgentWork({ profile, work }: { profile: AgentProfile; work: Work
       <p>{t('AgentWork.hint', { name: profile.name })}</p>
     </div>
     {!work ? <p className="agent-work-empty muted">{t('DashboardPanel.loading')}</p>
-      : work.tasks.length + work.calls.length + work.runs.length + threads.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>
+      : work.tasks.length + work.calls.length + threads.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>
         {open.length > 0 && <Group title={t('AgentWork.tasks')} count={open.length}>{open.map((task) => <TaskRow key={task.id} task={task} now={now} />)}</Group>}
         {threads.length > 0 && <Group title={t('AgentWork.threads')} count={threads.length}>{threads.map((thread) => <ThreadRow key={thread.conversationId} thread={thread} now={now} />)}</Group>}
         {work.calls.length > 0 && <Group title={t('AgentWork.calls')} count={work.calls.length}>{work.calls.map((call) => <CallRow key={call.id} call={call} now={now} />)}</Group>}
-        {work.runs.length > 0 && <Group title={t('AgentWork.runs')} count={work.runs.length}>{work.runs.map((run) => <RunRow key={run.id} run={run} now={now} />)}</Group>}
         {done.length > 0 && <Group title={t('AgentWork.done')} count={done.length}>
           {(allDone ? done : done.slice(0, DONE_SHOWN)).map((task) => <TaskRow key={task.id} task={task} now={now} />)}
           {!allDone && done.length > DONE_SHOWN && <li className="agent-work-more"><button type="button" className="link-button" onClick={() => setAllDone(true)}>{t('AgentWork.showAll', { count: done.length })}</button></li>}

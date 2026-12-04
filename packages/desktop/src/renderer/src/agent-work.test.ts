@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentWork, Conversation } from '@antumi/protocol'
-import { openThreadsKey, openWork, workCallText, workRunText } from './agent-work'
+import { hasWork, openThreadsKey, openWork, workCallText, workRunText } from './agent-work'
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 
@@ -20,6 +20,19 @@ describe('openWork', () => {
     const thread = (n: number, awaiting: boolean, working: boolean) => ({ conversationId: id(n), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting, working, updatedAt: n })
     const work = AgentWork.parse({ tasks: [], calls: [], runs: [], threads: [thread(1, true, false), thread(2, false, true), thread(3, false, false)] })
     expect(openWork(work)).toBe(2)
+  })
+})
+
+describe('hasWork', () => {
+  const run = { id: id(7), routineId: id(8), title: '晨报', status: 'started', outcome: 'completed', conversationId: null, at: 1 }
+  it.each([
+    ['nothing', {}, false],
+    ['only routine runs, listed with its routines', { runs: [run] }, false],
+    ['a finished task', { tasks: [{ id: id(1), title: 't', status: 'done', awaitingInput: false, via: 'assigned', updatedAt: 1 }] }, true],
+    ['a delegation', { calls: [{ id: id(5), parentId: id(6), parentTitle: '主会话', conversationId: id(9), instruction: '查一下', state: 'running', updatedAt: 1 }] }, true],
+    ['a thread', { threads: [{ conversationId: id(2), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting: false, working: false, updatedAt: 1 }] }, true]
+  ])('%s', (_name, fields, expected) => {
+    expect(hasWork(AgentWork.parse({ tasks: [], calls: [], runs: [], ...fields }))).toBe(expected)
   })
 })
 
