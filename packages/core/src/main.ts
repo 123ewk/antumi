@@ -123,6 +123,9 @@ import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
 
 timestampConsole()
+// Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
+// which on Windows writes nothing at all.
+process.on('exit', (code) => console.log(`[antumi-core] exiting with code ${code}`))
 await useSystemProxy()
 const paths = antumiPaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
