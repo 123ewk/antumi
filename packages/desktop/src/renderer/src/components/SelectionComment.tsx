@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { addQuote, useQuotes } from '../chat-quotes'
 import { SHORTCUT_PLATFORM } from '../keyboard-shortcuts'
+import { modalOverlayOpen } from '../panel-shortcuts'
 import { placeCommentBox } from '../plan-comment-place'
 import { selectedTextIn, type SelectedText } from '../text-selection'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
@@ -114,6 +115,7 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
   useEffect(() => {
     if (!draft || focus || hidden) return
     const type = (event: KeyboardEvent) => {
+      if (modalOverlayOpen()) return
       // The visible selection dialog owns this chord. Elsewhere it opens the browser.
       // It quotes the passage the box shows, as its button does, wherever the focus is in the box.
       if (reply && event.key.toLowerCase() === 'l' && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)
@@ -122,14 +124,14 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
         add(draft)
         return
       }
-      if (document.activeElement === input.current || event.metaKey || event.ctrlKey || event.altKey) return
+      if (comment || document.activeElement === input.current || event.metaKey || event.ctrlKey || event.altKey) return
       if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
       if (event.key === 'Escape') setDraft(null)
       else if (event.key.length === 1 || event.key === 'Process') input.current?.focus()
     }
     document.addEventListener('keydown', type, true)
     return () => document.removeEventListener('keydown', type, true)
-  }, [draft, focus, hidden, mac, reply, add])
+  }, [draft, focus, hidden, mac, reply, comment, add])
 
   useEffect(() => {
     mark(draftName, draft ? [draft.range] : [])
@@ -158,7 +160,7 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
       if (!(event.target instanceof Element && event.target.closest('.selection-comment-box'))) close()
     }
     const focusMoved = (event: FocusEvent) => {
-      if (event.target instanceof Element && !event.target.closest('.selection-comment-box')) close()
+      if (!comment && event.target instanceof Element && !event.target.closest('.selection-comment-box')) close()
     }
     // A box with nothing written yet goes with a scroll; one being written follows its passage.
     const scrolled = () => (comment ? setMoved((count) => count + 1) : close())
