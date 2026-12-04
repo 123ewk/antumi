@@ -1,9 +1,19 @@
 import remarkBreaks from 'remark-breaks'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
+import rehypeKatex from 'rehype-katex'
+import { defaultSchema } from 'rehype-sanitize'
+import type {} from 'remark-parse'
+import type { Processor } from 'unified'
 
-// The parts of a Markdown tree an alert is found in; the rest of a node goes untouched.
-type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[]; data?: { hProperties?: Record<string, unknown> } }
+type MarkdownNode = {
+  type: string
+  value?: string
+  children?: MarkdownNode[]
+  data?: { hProperties?: Record<string, unknown> }
+  position?: { start: { offset?: number } }
+}
 
 // GitHub wants the marker on a line of its own; agents also write the text right after it.
 const ALERT = /^\[!(note|tip|important|warning|caution)\](?:[ \t]*\n|[ \t]+|$)/i
@@ -38,3 +48,70 @@ function remarkAlerts() {
 // Chinese writes all the time: emphasis is relaxed next to CJK text, and only there. Alerts are read
 // before line breaks split the marker's line from the text after it.
 export const remarkPlugins = [remarkGfm, remarkAlerts, remarkBreaks, remarkCjkFriendly]
+
+const PRICE_IN_PROSE = /^\$\d+(?:[.,]\d+)*[\p{Script=Han}，。！？；：、（）]/u
+
+export function remarkMathSyntax(this: Processor) {
+  remarkMath.call(this)
+  const dollar = this.data().micromarkExtensions?.at(-1)?.text?.[36]
+  if (dollar && !Array.isArray(dollar)) {
+    const tokenize = dollar.tokenize
+    dollar.tokenize = function (effects, ok, nok) {
+      const start = this.events.length
+      return tokenize.call(this, effects, (next) => {
+        const raw = this.sliceSerialize(this.events[start]![1])
+        // A closing dollar can instead be the start of the next price or formula.
+        if (!raw.startsWith('$$') && (/^\$\s|\s\$$/.test(raw) || PRICE_IN_PROSE.test(raw) || (next !== null && next >= 48 && next <= 57))) return nok(next)
+        return ok(next)
+      }, nok)
+    }
+  }
+  return (tree: MarkdownNode, file: { toString(): string }) => {
+    const source = file.toString()
+    const walk = (node: MarkdownNode): void => {
+      const offset = node.position?.start.offset
+      if (node.type === 'inlineMath' && offset !== undefined && source.startsWith('$$', offset)) {
+        node.data = { ...node.data, hProperties: { className: ['language-math', 'math-display'] } }
+      }
+      for (const child of node.children ?? []) walk(child)
+    }
+    walk(tree)
+  }
+}
+
+export function rehypeMath() {
+  return rehypeKatex({ output: 'mathml', trust: false })
+}
+
+// Leave every other raw tag as text. Only these tags become HTML; their attributes cannot come
+// from the reply, except the boolean `open` on details. Markdown links and alerts keep their own properties.
+const RAW_TAG = /<!--[\s\S]*?(?:-->|$)|<\/?[a-z](?:[^<>"']|"[^"]*"|'[^']*')*>|</gi
+const SAFE_CHAT_TAG = /^<(?:br\s*\/?|\/?(?:sup|sub|kbd|summary)\s*|details(?:\s+open)?\s*|\/details\s*)>$/i
+
+export function remarkChatHtml() {
+  const walk = (node: MarkdownNode): void => {
+    if (node.type === 'html' && node.value) {
+      node.value = node.value.replace(RAW_TAG, (tag) => SAFE_CHAT_TAG.test(tag) ? tag : tag.replaceAll('<', '&lt;'))
+    }
+    for (const child of node.children ?? []) walk(child)
+  }
+  return walk
+}
+
+const FILE_HTML_TAGS = new Set([...defaultSchema.tagNames ?? [], ...defaultSchema.strip ?? []])
+
+export function remarkFileGenerics() {
+  return (tree: MarkdownNode, file: { toString(): string }) => {
+    const source = file.toString()
+    const walk = (node: MarkdownNode): void => {
+      const offset = node.position?.start.offset
+      if (node.type === 'html' && node.value && offset !== undefined && /\w/.test(source.charAt(offset - 1))) {
+        const tagName = /^<([A-Z]\w*)>$/.exec(node.value)?.[1]
+        // An unsupported tag adjacent to an identifier can be a type name such as Vec<T>.
+        if (tagName && !FILE_HTML_TAGS.has(tagName.toLowerCase())) node.type = 'text'
+      }
+      for (const child of node.children ?? []) walk(child)
+    }
+    walk(tree)
+  }
+}
