@@ -307,7 +307,7 @@ function SendCardRows({ rows, note }: { rows: readonly SendRow[]; note: string |
   )
 }
 
-type ComposerProps = { conversation: Conversation; state: StateItem | null; onSendNow: () => void; compact?: boolean; hidden?: boolean; repairPermission?: RepairPermission }
+type ComposerProps = { conversation: Conversation; state: StateItem | null; onSendNow: () => void; compact?: boolean; dockHidden?: boolean; repairPermission?: RepairPermission }
 type ComposerInput = ReturnType<typeof useMentionedText> & {
   attached: ReturnType<typeof useComposerImages>
   quotes: readonly ChatQuote[]
@@ -362,7 +362,7 @@ function ConversationComposer(props: ComposerProps) {
 
   return <>
     {editing && <HistoryComposer {...props} editing={editing} />}
-    <ComposerBody {...props} hidden={Boolean(props.hidden || editing)} input={{
+    <ComposerBody {...props} hidden={Boolean(editing)} input={{
       ...input, attached, quotes,
       onQuoteNote: (quoteId, note) => setQuoteNote(id, quoteId, note),
       onRemoveQuote: (quoteId) => removeQuote(id, quoteId)
@@ -385,7 +385,7 @@ function HistoryComposer({ editing, ...props }: ComposerProps & { editing: Messa
 }
 
 // Enter sends when idle and queues while the agent works. The historical editor confirms a rewind.
-function ComposerBody({ conversation, state, onSendNow, repairPermission, compact = false, input, editing, hidden = false }: ComposerProps & {
+function ComposerBody({ conversation, state, onSendNow, repairPermission, compact = false, input, editing, hidden = false, dockHidden = false }: ComposerProps & {
   input: ComposerInput; editing?: MessageEdit; hidden?: boolean
 }) {
   const shortcuts = usePreferences((state) => state.panelShortcuts)
@@ -446,7 +446,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
     input: mentionMenu.inputProps.input,
     setText,
     disabled: hidden || inputReadOnly,
-    hidden,
+    hidden: hidden || dockHidden,
     resetKey: id
   })
   const files = useComposerFiles({
