@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
   CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
-  checkAskCaller, checkTaskDispatch, checkTaskMessage, checkTaskProfile, latestQuestion, openQuestion, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
+  checkAskCaller, checkTaskDispatch, checkTaskMessage, checkTaskProfile, handOutProjects, latestQuestion, openQuestion, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
   type AgentProfile, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, type ChatPermissionMode, type Conversation, type Task,
   type TaskCallFacts, type TaskCallOutcome, type TaskDispatchBlocker, type TaskMessageBlocker, type TaskProfileBlocker
 } from '@antumi/protocol'
@@ -168,16 +168,17 @@ export class TaskCallService {
   }
 
   // The caller's projects the task works in: those named, or its writable ones. Each is a git
-  // project, as the task works on a branch of its own in a worktree.
+  // project, as the task works on a branch of its own in a worktree. A caller that only
+  // coordinates has none of its own: those it reads are the ones.
   private async projectsOf(parent: Conversation, wanted: readonly string[] | undefined): Promise<string[]> {
-    const references = parent.referencePaths ?? []
-    const writable = parent.projectPaths.filter((project) => !references.includes(project))
-    const named = wanted?.map((each) => parent.projectPaths.find((project) => sameProject(project, each)) ?? each)
-    const chosen = [...new Set(named ?? (writable.length ? writable : parent.projectPaths))]
+    const { writable } = handOutProjects(parent)
+    const own = parent.projectPaths.length ? parent.projectPaths : writable
+    const named = wanted?.map((each) => own.find((project) => sameProject(project, each)) ?? each)
+    const chosen = [...new Set(named ?? (writable.length ? writable : own))]
     if (!chosen.length) throw new Rejection('missing-repo', '当前会话没有项目；任务要在项目的 worktree 里做，请先给会话加上 Git 项目')
     const roots = new Set<string>()
     for (const project of chosen) {
-      if (!parent.projectPaths.some((each) => sameProject(each, project))) throw new Rejection('task-call-project', `${project} 不是当前会话的项目`)
+      if (!own.some((each) => sameProject(each, project))) throw new Rejection('task-call-project', `${project} 不是当前会话的项目`)
       const root = await gitTopLevel(project)
       if (!root) throw new Rejection('worktree-not-git', `${project} 不是 Git 项目，任务需要独立的 worktree 和分支`)
       if (roots.has(root)) throw new Rejection('repo-duplicate', '多个项目指向同一个 Git 仓库')

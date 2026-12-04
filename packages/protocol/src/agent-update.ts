@@ -9,12 +9,13 @@ import { withoutWorkNote } from './handed-out-work'
 const PREFIX = '（用户修改了你的配置。从这条消息起，'
 const END = '\n（配置说明到此为止。）'
 
-export function agentUpdateMessage(agent: { name: string; instructions?: string | null }, text: string): string {
+// role: what it is told anew of how it works, where that changed (coming to coordinate, or no longer).
+export function agentUpdateMessage(agent: { name: string; instructions?: string | null; role?: string | null }, text: string): string {
   const instructions = agent.instructions?.trim()
   const now = instructions
     ? `你是「${agent.name}」，按下面的工作指令工作，之前收到的工作指令作废：\n${instructions}`
     : `你是「${agent.name}」，之前收到的工作指令作废，现在没有另外的工作指令。`
-  return `${PREFIX}${now}${END}\n\n${text}`
+  return `${PREFIX}${now}${agent.role ? `\n\n${agent.role}` : ''}${END}\n\n${text}`
 }
 
 export function hasAgentUpdateNote(text: string): boolean {

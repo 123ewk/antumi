@@ -685,6 +685,84 @@ describe('reusable agent roles and delegated work', () => {
       await waitFor(() => chats.get(home.id).sessionId === null)
     })
 
+    it('reads a coordinator\'s projects from a folder of its own, tells it it only coordinates, and is another once it stops', async () => {
+      const repo = path.join(root, 'project')
+      const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, projectPaths: [repo], permissions: { mode: 'acceptEdits' } })
+      const home = await profiles.openHome(lead.id)
+      const own = path.join(root, 'sessions', home.id, 'workspace')
+      expect(home).toMatchObject({ projectPaths: [], managedWorkspace: true, referencePaths: [repo], workspacePath: own, workspaceReadOnly: false, chatOptions: { permissionMode: 'acceptEdits' } })
+      await chats.continue(home.id)
+      const spawn = daemon.spawns.at(-1)!
+      expect(spawn.cwd).toBe(own)
+      // Its edits there are denied by rule, and the project is no folder it works in.
+      expect(spawn.args[spawn.args.indexOf('--disallowedTools') + 1]).toMatch(/^Edit\(.*project\/\*\*\)$/)
+      expect(spawn.args.filter((arg, index) => spawn.args[index - 1] === '--add-dir')).not.toContain(repo)
+      expect(JSON.stringify(spawn.args)).toContain('你只协调，不自己改项目里的代码。')
+      expect(JSON.stringify(spawn.args)).toContain(repo)
+      await chats.stop(home.id)
+
+      // No longer coordinating, it is to work in the project: the home is another, and the one it
+      // was goes on reading as it did.
+      profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: false, projectPaths: [repo] }, lead.id)
+      const next = await profiles.openHome(lead.id)
+      expect(next.id).not.toBe(home.id)
+      expect(next).toMatchObject({ projectPaths: [repo], workspacePath: repo })
+      expect(chats.get(home.id)).toMatchObject({ projectPaths: [], referencePaths: [repo] })
+      // And another again once it coordinates once more.
+      profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, projectPaths: [repo] }, lead.id)
+      expect((await profiles.openHome(lead.id)).id).not.toBe(next.id)
+    })
+
+    it('opens a coordinator\'s own conversations reading their projects, and reads a project added later', async () => {
+      const repo = path.join(root, 'project')
+      const other = path.join(root, 'other'); mkdirSync(other)
+      const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
+      // A worktree asked for has nothing to lay out: it reads the projects where they are.
+      const direct = await chats.create('claude', [repo], false, { profile: profiles.get(lead.id), worktree: true, deferStart: true })
+      expect(direct).toMatchObject({ projectPaths: [], referencePaths: [repo], managedWorkspace: true })
+      const deferred = await chats.create('claude', [repo], false, { profile: profiles.get(lead.id), deferStart: true, deferWorkspace: true })
+      await chats.continue(deferred.id)
+      expect(chats.get(deferred.id)).toMatchObject({ projectPaths: [], referencePaths: [repo], workspacePath: path.join(root, 'sessions', deferred.id, 'workspace') })
+      const blank = await chats.create('claude', [], false, { profile: profiles.get(lead.id), deferStart: true })
+      expect(await chats.addProject(blank.id, other)).toMatchObject({ projectPaths: [], referencePaths: [other] })
+      // A routine's run, and a thread it answers on a chat platform where it is let free there.
+      const nightly = await chats.create('claude', [repo], true, { profile: profiles.get(lead.id), deferStart: true }, { id: crypto.randomUUID(), title: 'Nightly' })
+      expect(nightly).toMatchObject({ projectPaths: [], referencePaths: [repo] })
+      const thread = await chats.create('claude', [repo], true, { profile: profiles.get(lead.id), deferStart: true, channel: { channelId: crypto.randomUUID(), platform: 'slack', asker: 'ann', place: '#dev', open: true } })
+      expect(thread).toMatchObject({ projectPaths: [], referencePaths: [repo] })
+      // As a member it is no coordinator, nor is any other agent's conversation.
+      const plain = await chats.create('claude', [repo], false, { profile: profiles.save({ name: 'Plain', agent: 'claude', capability: 'develop' }), deferStart: true })
+      expect(plain).toMatchObject({ projectPaths: [repo], workspacePath: repo })
+      expect(plain.referencePaths).toBeUndefined()
+      const member = await chats.create('claude', [repo], false, { profile: profiles.get(lead.id), parentId, callId: crypto.randomUUID(), deferStart: true })
+      expect(member).toMatchObject({ projectPaths: [repo] })
+    })
+
+    it('tells a home with no project that its agent came to coordinate, or stopped, with its next message', async () => {
+      const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop' })
+      const home = await profiles.openHome(lead.id)
+      await chats.continue(home.id)
+      await chats.send(home.id, 'first', [])
+      const session = chats.get(home.id).sessionId!
+      complete(session)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).not.toContain('你只协调')
+      profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true }, lead.id)
+      await waitFor(() => chats.get(home.id).sessionId === null)
+      expect((await profiles.openHome(lead.id)).id).toBe(home.id)
+      await chats.continue(home.id)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('你只协调，不自己改项目里的代码。')
+      await chats.send(home.id, 'second', [])
+      const next = chats.get(home.id).sessionId!
+      expect(sent(next)[0]).toContain('你只协调，不自己改项目里的代码。')
+      expect(withoutMessageNotes(sent(next)[0]!)).toBe('second')
+      complete(next)
+      profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: false }, lead.id)
+      await waitFor(() => chats.get(home.id).sessionId === null)
+      await chats.continue(home.id)
+      await chats.send(home.id, 'third', [])
+      expect(sent(chats.get(home.id).sessionId!)[0]).toContain('你不再只协调')
+    })
+
     it('is another once the user put it away, or the agent runs on another agent or stops developing', async () => {
       const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.' })
       const first = await profiles.openHome(worker.id)

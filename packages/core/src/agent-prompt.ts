@@ -261,13 +261,30 @@ export function handedOutNote(tool: (name: string) => string, tasks: boolean): s
     '派出之后就结束这一轮，结果会作为新消息回来。消息前面有时附着 Antumi 写的「派出的活现在的情况」：在等用户处理的那些你答不了，可以提醒用户去处理。'
 }
 
+// What a conversation of an agent that only coordinates is told, beside the calls notes: where the
+// projects are, that it does not change them, and how code work goes out instead. projects: those
+// it reads. delegates: whether it may hand work out here; tasks: whether as board tasks.
+export function coordinatorNote(tool: (name: string) => string, { projects, delegates, tasks }: { projects: readonly string[]; delegates: boolean; tasks: boolean }): string {
+  const where = projects.length
+    ? `项目以只读方式挂在你这里（${projects.join('、')}），你能读、能搜、能跑只读的命令，不要修改其中的文件，也不要在里面跑会改动文件或 git 的命令。`
+    : '你现在没有挂项目。'
+  const out = !delegates
+    ? '这里不能派活：只看、只分析、只汇报，把需要动手的代码活写清楚（改什么、验收标准）交给用户。'
+    : `${tasks ? `每件互不相关的代码活用 ${tool(TASK_CALL_TOOLS.dispatch)} 派成一个看板任务，写清验收标准；` : '代码活交给团队，或者写清楚交给用户；'}` +
+      `分析和审查派只读委派，或者自己读。在你目录里改文件的开发委派和 workspace: worktree 的委派派不出去。对还开着的活的后续要求发给原来的那个，不另派。派出之后结束这一轮，结果会作为新消息回来。`
+  return `${COORDINATOR_PREFIX}${where}当前目录是你自己的，可以写笔记、草稿和脚本。${out}不是代码的事（查资料、整理、回复、写文档）自己做。`
+}
+const COORDINATOR_PREFIX = '你只协调，不自己改项目里的代码。'
+// Said once to a home whose agent no longer only coordinates.
+export const NOT_COORDINATING = '你不再只协调：之前「只协调」的说明作废，代码活可以自己做。'
+
 // What a message sent over ACP, which has no system prompt, carries ahead of the user's words: Antumi's start note (its paragraphs:
 // the role, the calls to agents and teams, the memory, the knowledge base, the to-dos) and the plan-mode note, each followed by a
 // blank line. A reader of the agent's own record (an imported session) takes them off, so the user's message is the user's. Only
 // whole paragraphs that are one of these notes come off, and only from the start: what the user wrote is never touched, even when it
 // quotes one of them.
 export function withoutStartNote(text: string): string {
-  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
+  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph.startsWith(COORDINATOR_PREFIX) || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
   let rest = text
   for (;;) {
     const end = rest.indexOf('\n\n')

@@ -226,6 +226,18 @@ describe('a conversation handing a task out', () => {
     expect(chats.get(taskService.get(call.taskId).conversationId!).chatOptions?.permissionMode).toBe('ask')
   })
 
+  it('hands a coordinator\'s code work out in the projects it reads', async () => {
+    const builder = profiles.save({ name: 'Builder', agent: 'claude', capability: 'develop' })
+    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, callableProfiles: [builder.id] })
+    const coordinator = await chats.create('claude', [repo], false, { permissionMode: 'acceptEdits', profile: profiles.get(lead.id) })
+    expect(coordinator).toMatchObject({ projectPaths: [], referencePaths: [repo] })
+    const call = await calls.dispatch(coordinator.id, { title: '修登录', brief: '修好登录页。\n验收：测试通过。', ref: 'lead', profileId: builder.id })
+    expect(taskService.get(call.taskId).repos).toMatchObject([{ path: repo }])
+    await expect(calls.dispatch(coordinator.id, { title: 't', brief: 'b', ref: 'named', profileId: builder.id, projects: [root] })).rejects.toMatchObject({ reason: 'task-call-project' })
+    await waitFor(() => Boolean(taskService.get(call.taskId).repos[0]?.worktreePath))
+    expect(taskService.get(call.taskId).repos[0]!.worktreePath).not.toBe(repo)
+  })
+
   it('refuses what it may not hand out, saying why', async () => {
     const reader = profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly' })
     await expect(dispatch({ agent: undefined, profileId: reader.id, ref: 'a' })).rejects.toMatchObject({ reason: 'profile-read-only', message: expect.stringContaining('Reader') })

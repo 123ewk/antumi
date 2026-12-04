@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { channelPlatform, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, hasWorkNote, workNoteMessage, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, hasWorkNote, workNoteMessage, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -30,7 +30,7 @@ import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, askCallerNote, callerQuestionsNote, handedOutNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, NOT_COORDINATING, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -799,7 +799,12 @@ export class ConversationService {
     // Locked down, it works in a folder of its own with nothing in it: what it may read, it reads through tools.
     const locked = isLocked(start)
     if (locked && (projectPaths.length || start.worktree || start.branch || routine || discussion || squad)) throw new Rejection('invalid-params', 'a channel conversation has no projects')
-    const { permissionMode, model, effort, worktree = false, branch } = start
+    // Running as an agent that only coordinates, it reads its projects from a folder of its own:
+    // nothing to lay out a worktree of, no branch of theirs to switch.
+    const coordinator = coordinating({ profile: start.profile ?? null, channel: start.channel ?? null, discussionId: discussion?.id ?? null, squadRunId: squad?.runId ?? null, parentConversationId: start.parentId ?? null, agentCallId: start.callId ?? null, source: start.investigation?.source ?? null, autoInvestigationId: start.investigation?.automaticId ?? null })
+    const { permissionMode, model, effort } = start
+    const worktree = !coordinator && (start.worktree ?? false)
+    const branch = coordinator ? undefined : start.branch
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
     if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
@@ -810,9 +815,11 @@ export class ConversationService {
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)
     if (!deferredWorkspace) await this.validateStartOptions(agent, { permissionMode, model, effort }, start.modelProvider)
     if (start.account) this.requireAccount(agent, start.account, start.modelProvider ?? null)
-    const resolved = deferredWorkspace
+    const named = deferredWorkspace
       ? { projects: projectPaths.map(normalizeRepoPath), picked: projectPaths.map(normalizeRepoPath) }
       : await resolveProjects(projectPaths)
+    const resolved = coordinator ? { projects: [], picked: named.picked } : named
+    const referencePaths = [...(coordinator ? named.projects : []), ...(start.referencePaths ?? [])]
     const { picked } = resolved
     const primary = resolved.projects[0]
     if (branch && !primary) throw new Rejection('missing-repo', 'a branch needs a project')
@@ -855,7 +862,7 @@ export class ConversationService {
     if (start.channel) this.store.setChannel(id, start.channel)
     // Named once, by who opened it: no agent is asked to title it.
     if (start.title) this.store.update(id, { title: start.title, titleLocked: true })
-    if (start.referencePaths?.length) this.store.setReferencePaths(id, start.referencePaths)
+    if (referencePaths.length) this.store.setReferencePaths(id, referencePaths)
     if (squad) this.store.setSquad(id, squad.runId, squad.readOnly)
     if (squad?.referencePaths?.length) this.store.setReferencePaths(id, squad.referencePaths)
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
@@ -918,6 +925,11 @@ export class ConversationService {
       this.changed(current)
       if (current.sessionId) await this.stop(id)
       this.projects.remember(picked)
+      // One that only coordinates reads it beside the others, from the folder it works in.
+      if (coordinating(current)) {
+        if (!(current.referencePaths ?? []).includes(project)) this.store.setReferencePaths(id, [...current.referencePaths ?? [], project])
+        return this.get(id)
+      }
       this.store.addProject(id, current.workspacePath, project, head)
       this.store.setProjectGroup(id, await projectGroupPath(project) ?? null)
     } finally {
@@ -1728,7 +1740,8 @@ export class ConversationService {
     }
     const workspace = paths[0] ?? path.join(this.sessionsRoot, id, 'workspace')
     if (!paths.length) await mkdir(workspace, { recursive: true, mode: 0o700 })
-    this.store.moveWorkspace(id, workspace, paths)
+    // What it reads stays: a coordinator's projects, set as it was made.
+    this.store.moveWorkspace(id, workspace, paths, this.get(id).referencePaths ?? [])
     if (paths[0]) this.store.setProjectGroup(id, await projectGroupPath(paths[0]) ?? null)
     for (const project of paths) {
       const head = await folderHead(project)
@@ -1793,15 +1806,18 @@ export class ConversationService {
   // Code goes on with the system prompt the session first had (2.1.310, tried). So where the
   // conversation has a session to go on with and the agent's name or instructions changed, its
   // next message says them (homeUpdates, sendNow), whichever agent it runs on.
-  private readonly homeUpdates = new Map<string, { name: string; instructions?: string | null }>()
+  private readonly homeUpdates = new Map<string, { name: string; instructions?: string | null; role?: string | null }>()
   private followingHome(conversation: Conversation, agent: AgentKind): Conversation {
     const kept = conversation.profile
     const saved = kept ? this.profileFor?.(kept.id) : null
     if (!kept || !saved || agent !== conversation.agent || !isHome(conversation, saved)) return conversation
     if (JSON.stringify(saved) === JSON.stringify(kept)) return conversation
     this.store.setProfile(conversation.id, saved)
-    const told = saved.name !== kept.name || (saved.instructions ?? '').trim() !== (kept.instructions ?? '').trim()
-    if (told && this.store.stages(conversation.id).some((stage) => stage.providerSessionId)) this.homeUpdates.set(conversation.id, { name: saved.name, instructions: saved.instructions })
+    // Coming to coordinate, or no longer, is said as the instructions are (homeFollows keeps it
+    // home only where its projects stay attached as they were).
+    const role = coordinates(saved) !== coordinates(kept) ? this.coordination(this.get(conversation.id), agent) ?? NOT_COORDINATING : undefined
+    const told = role !== undefined || saved.name !== kept.name || (saved.instructions ?? '').trim() !== (kept.instructions ?? '').trim()
+    if (told && this.store.stages(conversation.id).some((stage) => stage.providerSessionId)) this.homeUpdates.set(conversation.id, { name: saved.name, instructions: saved.instructions, role })
     if (saved.name !== kept.name && conversation.title === kept.name) this.store.update(conversation.id, { title: saved.name, titleLocked: true })
     const held = agentMode(saved) !== agentMode(kept) ? heldMode(saved, adapterOf(agent).permissionModes) : null
     if (held) this.store.setChatOptions(conversation.id, { permissionMode: held, ...(held === 'bypass' ? { allowBypass: true } : {}) })
@@ -2230,11 +2246,13 @@ export class ConversationService {
     // By the name its model sees them under, which for some agents is no longer the tool's own.
     const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
     const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
-    const delegates = !this.automaticInvestigation?.owns(conversation.id) && Boolean(this.delegationAvailable?.(conversation.id)) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && (!conversation.routineId || this.delegatesUnattended(conversation)) && !isHelper(conversation)
+    const delegates = this.delegatesFrom(conversation)
     // Opened for a chat platform's asker (a locked one has channelPrompt instead): whom it answers there.
     if (conversation.channel && !isLocked(conversation)) {
       notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create'), delegates))
     }
+    const coordination = this.coordination(conversation, agent)
+    if (coordination) notes.push(coordination)
     if (delegates) {
       notes.push(agentCallsNote(tool, this.agentMemory ? MEMORY_NOTE_TOOL : null))
       notes.push(callerQuestionsNote(tool))
@@ -2244,6 +2262,17 @@ export class ConversationService {
     if (conversation.agentCallId || (conversation.taskId && this.handedOutTask?.(conversation))) notes.push(askCallerNote(tool))
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
+  }
+
+  private delegatesFrom(conversation: Conversation): boolean {
+    return !this.automaticInvestigation?.owns(conversation.id) && Boolean(this.delegationAvailable?.(conversation.id)) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && (!conversation.routineId || this.delegatesUnattended(conversation)) && !isHelper(conversation)
+  }
+
+  // What a conversation of an agent that only coordinates is told of it; null for any other.
+  private coordination(conversation: Conversation, agent: AgentKind): string | null {
+    if (!coordinating(conversation)) return null
+    const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
+    return coordinatorNote(tool, { projects: conversation.referencePaths ?? [], delegates: this.delegatesFrom(conversation), tasks: this.handsOutTasks })
   }
 
   // Whether a run of its agent nobody watches may delegate, as the user has the agent now (canDelegate).

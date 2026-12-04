@@ -13,6 +13,12 @@ describe('the note that tells an agent it was edited', () => {
     expect(withoutAgentUpdateNote(message)).toBe('看一圈')
   })
 
+  it('says how it works now where that changed, inside the note', () => {
+    const message = agentUpdateMessage({ name: '夜班', instructions: '先看检查。', role: '你只协调。' }, '看一圈')
+    expect(message).toContain('先看检查。\n\n你只协调。')
+    expect(withoutAgentUpdateNote(message)).toBe('看一圈')
+  })
+
   it('says so when the agent is left with no instructions of its own', () => {
     const message = agentUpdateMessage({ name: '夜班', instructions: ' ' }, '看一圈')
     expect(message).toContain('现在没有另外的工作指令')

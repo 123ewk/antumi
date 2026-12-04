@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { canDelegate, callerReadOnly, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
+import { canDelegate, callerReadOnly, handOutProjects, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
 import type { AgentProfileService } from './agent-profile-service'
 import { delegatedMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
@@ -94,7 +94,8 @@ export class SquadCallService {
       const target = this.targets(id).find((entry) => entry.squad.id === squadId)
       if (!target || target.reason || !target.permissionMode) throw new Rejection('squad-call-forbidden', target?.reason ?? '当前会话不能调用这个团队')
       if (this.store.list(id).filter(squadCallOpen).length + this.profiles.calls(id).filter((call) => ['queued', 'starting', 'running', 'awaiting'].includes(call.state)).length + (this.options.openElsewhere?.(id) ?? 0) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
-      const writable = parent.projectPaths.filter((source) => !parent.referencePaths?.includes(source))
+      // A caller that only coordinates hands the projects it reads to the team to work in.
+      const { writable, reference } = handOutProjects(parent)
       if (!writable.length) throw new Rejection('missing-repo', '请先为会话选择可写的 Git 项目')
       const roots = new Set<string>()
       const sources: SquadCall['sources'] = []
@@ -105,7 +106,7 @@ export class SquadCallService {
         roots.add(root)
         sources.push({ path: source, base: await committedHead(source), reference: false })
       }
-      for (const source of parent.referencePaths ?? []) sources.push({ path: source, base: null, reference: true })
+      for (const source of reference) sources.push({ path: source, base: null, reference: true })
       await this.options.trust(writable)
       const at = Date.now()
       const call: SquadCall = { id: randomUUID(), parentId: id, taskId: randomUUID(), ref, squad: target.squad,
