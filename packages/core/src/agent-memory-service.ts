@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MAX_MEMORY_CHARS, savesMemoryDirectly, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, savesMemoryDirectly, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, isLocked, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
 import type { AgentMemoryNote, AgentMemoryStore, MemoryFields } from './agent-memory-store'
 import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
@@ -91,10 +91,10 @@ export class AgentMemoryService {
 
   // The saved agent whose memory the conversation runs with, or null: only a profile still found
   // among the saved ones has one (what a direct call runs as has an id too, and an inline squad
-  // member has no profile), never where it answers a chat platform, sits in a group chat or helps
+  // member has no profile), never where it is locked down for a chat platform, sits in a group chat or helps
   // another conversation, and not while the user has it off.
   profileOf(conversation: Conversation): string | null {
-    if (conversation.channel || conversation.discussionId || isHelper(conversation) || !conversation.profile) return null
+    if (isLocked(conversation) || conversation.discussionId || isHelper(conversation) || !conversation.profile) return null
     const profile = this.deps.profiles.saved(conversation.profile.id)
     return profile && this.store.settings(profile.id).enabled ? profile.id : null
   }

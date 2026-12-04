@@ -5,7 +5,7 @@ import { mergeComposerImages } from '../browser-context'
 import { getLocale, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
+import { chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, isLocked, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
 import { agentEntries, antumiEntries, commandQuery, expandPrompt, isAgentCommand, takesArguments } from '../chat-commands'
@@ -453,9 +453,9 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact && !editing && !hidden
   const canSendNew = reusable && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
-  const builtInCommands = conversation.channel ? undefined : agentDescriptor(conversation.agent).builtInChatCommands
+  const builtInCommands = isLocked(conversation) ? undefined : agentDescriptor(conversation.agent).builtInChatCommands
   const commandDiscoverySupported = useCore((s) => s.rpc?.features.includes('chat-command-discovery') ?? false)
-  const discoverable = commandDiscoverySupported && surface.inspector === 'conversation' && !conversation.taskId && !conversation.discussionId && !conversation.channel
+  const discoverable = commandDiscoverySupported && surface.inspector === 'conversation' && !conversation.taskId && !conversation.discussionId && !isLocked(conversation)
   const discoveredCommands = useAgentCommands(
     discoverable ? { id } : null,
     stopped && !starting && !handingOff && commandQuery(text, mentionMenu.caret, value.mentions) !== null,

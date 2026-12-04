@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CHANNEL_PLATFORMS, Channel, ChannelFields, ChannelInput, TaskChannelSource } from './channel'
+import { CHANNEL_PLATFORMS, Channel, ChannelFields, ChannelInput, ConversationChannel, TaskChannelSource, isLocked } from './channel'
 import { CHANNEL_PLATFORM_DESCRIPTORS, channelPlatform } from './channel-platforms'
 import { mobileMayCall } from './mobile-access'
 import { rpcSchemas, type RpcMethod } from './rpc'
@@ -49,6 +49,26 @@ describe('a task from a chat platform', () => {
   it('keeps the thread its answer went to, a direct chat\'s none', () => {
     expect(TaskChannelSource.parse({ ...source, thread: 'om_1', direct: false })).toMatchObject({ thread: 'om_1', direct: false })
     expect(TaskChannelSource.parse({ ...source, thread: null, direct: true })).toMatchObject({ thread: null, direct: true })
+  })
+})
+
+describe('a conversation opened for an asker', () => {
+  const channel = { channelId: '22222222-2222-4222-8222-222222222222', platform: 'feishu', asker: 'ou_1', place: 'oc_1' } as const
+
+  it.each([
+    ['none', {}, false],
+    ['none, as a store reads it', { channel: null }, false],
+    ['one from before open was known', { channel }, true],
+    ['one its agent kept locked', { channel: { ...channel, open: false } }, true],
+    ['one its agent opened', { channel: { ...channel, open: true } }, false]
+  ])('is locked down with %s', (_, conversation, locked) => {
+    expect(isLocked(conversation)).toBe(locked)
+  })
+
+  it('reads one saved before open was known as locked', () => {
+    const parsed = ConversationChannel.parse(channel)
+    expect(parsed.open).toBeUndefined()
+    expect(isLocked({ channel: parsed })).toBe(true)
   })
 })
 

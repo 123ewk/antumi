@@ -9,7 +9,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { channelPlatform, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
@@ -523,12 +523,12 @@ export class ConversationService {
 
   // Task summaries are opt-in; older clients expect only free conversations. A group chat's members
   // are never listed: a client that does not know group chats would show them as its own. Nor is
-  // one opened for a chat platform's asker, which is not the user's to speak in.
+  // one locked down for a chat platform's asker, which is not the user's to speak in.
   list(includeTasks = false, includeSquads = false, includeDelegates = false): Conversation[] {
     return this.store.list().filter((conversation) => this.listed(conversation, includeTasks, includeSquads, includeDelegates)).map((conversation) => this.withChat(conversation))
   }
   private listed(conversation: Conversation, includeTasks = false, includeSquads = false, includeDelegates = false): boolean {
-    return (includeTasks || !conversation.taskId) && !isHelper(conversation) && !conversation.discussionId && !conversation.channel && (includeSquads || !conversation.squadRunId) && (includeDelegates || !conversation.parentConversationId)
+    return (includeTasks || !conversation.taskId) && !isHelper(conversation) && !conversation.discussionId && !isLocked(conversation) && (includeSquads || !conversation.squadRunId) && (includeDelegates || !conversation.parentConversationId)
   }
   // The listed conversations opened for an issue, with what watching its comments reads of each.
   // That asks on every change, so it gets neither the others nor the chat state `list` reads.
@@ -779,14 +779,15 @@ export class ConversationService {
       return start.deferStart ? this.get(id) : this.start(id, agent, '', false)
     }
     if (projectPaths.length > MAX_TASK_REPOS) throw new Rejection('too-many-projects')
-    // It works in a folder of its own with nothing in it: what it may read, it reads through tools.
-    if (start.channel && (projectPaths.length || start.worktree || start.branch || routine || discussion || squad)) throw new Rejection('invalid-params', 'a channel conversation has no projects')
+    // Locked down, it works in a folder of its own with nothing in it: what it may read, it reads through tools.
+    const locked = isLocked(start)
+    if (locked && (projectPaths.length || start.worktree || start.branch || routine || discussion || squad)) throw new Rejection('invalid-params', 'a channel conversation has no projects')
     const { permissionMode, model, effort, worktree = false, branch } = start
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
     if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     if (start.modelProvider) this.requireProvider(start.modelProvider, agent)
-    if (!start.channel && (start.readOnly || start.profile?.capability === 'readOnly' || squad?.readOnly) && !agentSupportsReadOnly(agent)) {
+    if (!locked && (start.readOnly || start.profile?.capability === 'readOnly' || squad?.readOnly) && !agentSupportsReadOnly(agent)) {
       throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(agent).label} 不支持只读模式，请选择支持只读的外部智能体`)
     }
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)
@@ -833,7 +834,7 @@ export class ConversationService {
     if (deferredWorkspace) this.store.setWorkspacePreparation(id, { projects: resolved.projects, worktree, ...(branch ? { branch } : {}) })
     if (start.modelProvider) this.store.setModelProvider(id, start.modelProvider)
     if (start.profile) this.store.setProfile(id, start.profile, start.parentId ?? null, start.callId ?? null)
-    if (start.readOnly || start.profile?.capability === 'readOnly' || start.channel) this.store.setWorkspaceReadOnly(id, true, Boolean(start.readOnlyByInstruction) && !start.channel)
+    if (start.readOnly || start.profile?.capability === 'readOnly' || locked) this.store.setWorkspaceReadOnly(id, true, Boolean(start.readOnlyByInstruction) && !locked)
     if (start.channel) this.store.setChannel(id, start.channel)
     // Named once, by who opened it: no agent is asked to title it.
     if (start.title) this.store.update(id, { title: start.title, titleLocked: true })
@@ -909,11 +910,11 @@ export class ConversationService {
     return this.get(id)
   }
 
-  // One opened for a chat platform's asker stays as it was made: its agent, its lock and what it
-  // may read are not the user's to change from the conversation.
+  // One locked down for a chat platform's asker stays as it was made: its agent, its lock and what
+  // it may read are not the user's to change from the conversation.
   private own(id: string): Conversation {
     const conversation = this.free(id)
-    if (conversation.channel) throw new Rejection('channel-managed', 'this conversation answers a chat platform; change it from its agent')
+    if (isLocked(conversation)) throw new Rejection('channel-managed', 'this conversation answers a chat platform; change it from its agent')
     return conversation
   }
 
@@ -1902,10 +1903,10 @@ export class ConversationService {
   ): Promise<Conversation> {
     const { id } = current
     const { agent } = stage
-    // For a chat platform's asker it starts locked down or not at all: no vault, no skills, none of
-    // the user's MCP servers, and only an agent that says it can.
-    const locked = current.channel ? this.channelTools : null
-    if (current.channel && (!locked || !agentDescriptor(agent).capabilities.lockdown)) {
+    // Locked down for a chat platform's asker it starts so or not at all: no vault, no skills, none
+    // of the user's MCP servers, and only an agent that says it can.
+    const locked = isLocked(current) ? this.channelTools : null
+    if (isLocked(current) && (!locked || !agentDescriptor(agent).capabilities.lockdown)) {
       this.store.deleteStage(stage.id)
       throw new Rejection('agent-no-lockdown', `${agentDescriptor(agent).label} cannot answer from a chat platform`)
     }
@@ -2221,7 +2222,9 @@ export class ConversationService {
 
   private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = []): ChatStage {
     const chosen = this.store.chatOptions(conversation.id)
-    const mcp = conversation.channel ? this.channelTools?.mcp(conversation.id) : this.mcp?.(conversation.id)
+    // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
+    const locked = isLocked(conversation) ? conversation.channel : null
+    const mcp = locked ? this.channelTools?.mcp(conversation.id) : this.mcp?.(conversation.id)
     let permissionMode = isHelper(conversation) && chosen.permissionMode && !helperAllowsMode(chosen.permissionMode) ? 'ask' : chosen.permissionMode
     const adapter = adapterOf(stage.agent)
     const { fallbackMode, launch, providerModels } = adapter
@@ -2248,13 +2251,13 @@ export class ConversationService {
       cutAt: stage.rewoundAt ?? null,
       options: {
         ...(stage.backend ? { backend: stage.backend } : {}),
-        ...(conversation.channel ? { lockdown: true } : {}),
-        instructions: conversation.channel ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(conversation.channel.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent),
+        ...(locked ? { lockdown: true } : {}),
+        instructions: locked ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(locked.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
         extraDirs: [
           ...(stage.workspacePath && stage.workspacePath !== conversation.workspacePath ? [] : conversation.projectPaths.slice(1)),
-          ...(!conversation.channel && this.mcp ? [this.previewRoot(conversation.id).path] : [])
+          ...(!locked && this.mcp ? [this.previewRoot(conversation.id).path] : [])
         ],
         ...(conversation.referencePaths?.length ? { references: conversation.referencePaths } : {}),
         resume: stage.providerSessionId,
@@ -2266,7 +2269,7 @@ export class ConversationService {
         promptSuggestions: this.promptSuggestions,
         preferred: { permissionMode, ...remembered.preferred },
         keepImage: (data) => this.keepImage(data),
-        todos: this.userTodos && !conversation.discussionId && !conversation.parentConversationId && !conversation.channel,
+        todos: this.userTodos && !conversation.discussionId && !conversation.parentConversationId && !locked,
         ...(knowledgeBase ? { knowledgeBase } : {}),
         ...(userMcp.length ? { userMcp } : {}),
         ...(onProvider ? { providerModels: onProvider } : {})
@@ -3117,7 +3120,7 @@ export class ConversationService {
   private answerAllowed(conversationId: string, items: readonly ChatItem[]): void {
     if (!items.some((item) => item.kind === 'approval') || this.unattended.has(conversationId)) return
     const conversation = this.store.get(conversationId)
-    const profile = conversation?.profile && !conversation.channel ? this.profileFor?.(conversation.profile.id) : null
+    const profile = conversation?.profile && !isLocked(conversation) ? this.profileFor?.(conversation.profile.id) : null
     const stage = profile ? this.store.stages(conversationId).at(-1) : undefined
     if (!conversation || !profile || !stage || stage.agent !== profile.agent) return
     const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
@@ -3144,11 +3147,11 @@ export class ConversationService {
     try { return z.looseObject({ command: z.string() }).safeParse(JSON.parse(tool.input)).data?.command ?? null } catch { return null }
   }
 
-  // Whatever an agent answering a chat platform's asker asks for is refused at once: nobody there
-  // may grant it, and the user is not asked on a stranger's behalf. A question is refused the same
-  // way, so the agent says what it could not settle instead of waiting.
+  // Whatever an agent locked down for a chat platform's asker asks for is refused at once: nobody
+  // there may grant it, and the user is not asked on a stranger's behalf. A question is refused the
+  // same way, so the agent says what it could not settle instead of waiting.
   private refuseForChannel(conversationId: string, items: readonly ChatItem[]): void {
-    if (!items.some((item) => channelAnswer(item)) || !this.store.get(conversationId)?.channel) return
+    if (!items.some((item) => channelAnswer(item)) || !isLocked(this.store.get(conversationId) ?? {})) return
     for (const item of items) {
       const answer = channelAnswer(item)
       if (!answer || (item.kind !== 'approval' && item.kind !== 'question')) continue

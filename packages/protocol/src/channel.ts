@@ -2,7 +2,8 @@ import { z } from 'zod'
 import { MAX_TASK_REPOS } from './task-limits'
 
 // An agent on a chat platform (docs/CHANNELS.md): colleagues ask it questions there, and it answers
-// from the projects it is given, locked down. What core and the desktop share about it, zod only.
+// from the projects it is given, locked down unless its agent opens it. What core and the desktop
+// share about it.
 
 export const CHANNEL_PLATFORMS = ['slack', 'feishu', 'lark', 'dingtalk', 'wecom'] as const
 export const ChannelPlatform = z.enum(CHANNEL_PLATFORMS)
@@ -151,9 +152,17 @@ export const ChannelToolSpec = z.object({ name: z.string(), description: z.strin
 export type ChannelToolSpec = z.infer<typeof ChannelToolSpec>
 export type ChannelToolCall = z.infer<typeof ChannelToolCall>
 
-// On a conversation opened for a platform's asker: it is locked down, and only core speaks in it.
-export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string() })
+// On a conversation opened for a platform's asker: where its answers go and whom they are for.
+// open: set by core when the conversation is opened, from its saved agent's permissions.channels at
+// that moment, and never changed after. Absent, it is locked down and only core speaks in it.
+export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(), open: z.boolean().optional() })
 export type ConversationChannel = z.infer<typeof ConversationChannel>
+
+// Whether a conversation runs locked down for a platform's asker: no tools but core's, nothing of
+// the user's, and nobody but core speaks in it. Structural, as conversation.ts imports this module.
+export function isLocked(conversation: { channel?: ConversationChannel | null }): boolean {
+  return conversation.channel != null && conversation.channel.open !== true
+}
 
 // Captured by core, independently of the agent's summary and the editable task details.
 export const TaskChannelSource = z.object({

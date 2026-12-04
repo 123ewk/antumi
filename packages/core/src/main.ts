@@ -38,7 +38,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { channelPlatform, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -229,10 +229,11 @@ const conversations = new ConversationService(
       } catch { console.error('[antumi-core] WeChat remote could not process a conversation event') }
     })
     const watchers = (id: string) => [...(server?.connections ?? [])].filter((c) => c.watching.has(id))
-    // One opened for a chat platform's asker is no client's to list: nobody is told of it but the
-    // channel service, and whoever watches its chat.
-    if (event.type === 'changed' && event.conversation.channel) {
-      if (event.conversation.sessionId === null) channels?.conversationEnded(event.conversation.id)
+    // Its agent gone, the question running in one opened for a chat platform's asker ends.
+    if (event.type === 'changed' && event.conversation.channel && event.conversation.sessionId === null) channels?.conversationEnded(event.conversation.id)
+    // One locked down for an asker is no client's to list: nobody is told of it but the channel
+    // service, and whoever watches its chat.
+    if (event.type === 'changed' && isLocked(event.conversation)) {
       refreshAwake()
       return
     }

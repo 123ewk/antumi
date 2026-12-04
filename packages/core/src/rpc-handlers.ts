@@ -14,7 +14,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { SourceDeliveryInfo, agentDescriptor, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { SourceDeliveryInfo, agentDescriptor, isLocked, CORE_FEATURES, PROTOCOL_VERSION, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -178,10 +178,10 @@ export function createRpcHandlers(
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
   }
-  // A conversation opened for a chat platform's asker is core's to speak in: the user reads it,
-  // may stop or delete it, and changes nothing else of it from here.
+  // A conversation locked down for a chat platform's asker is core's to speak in: the user reads
+  // it, may stop or delete it, and changes nothing else of it from here.
   const notChannel = (id: string): void => {
-    if (conversations.get(id).channel) throw new Rejection('channel-managed', 'this conversation answers a chat platform; change it from its agent')
+    if (isLocked(conversations.get(id))) throw new Rejection('channel-managed', 'this conversation answers a chat platform; change it from its agent')
   }
   // New tasks on a phone are limited to recent projects.
   const requireRecentForPhone = (connection: Connection, paths: readonly string[]): void => {
@@ -951,7 +951,7 @@ export function createRpcHandlers(
     'conversations.chatCommands': (params) => {
       if ('id' in params) {
         const conversation = conversations.get(params.id)
-        if (conversation.taskId || conversation.discussionId || conversation.channel || conversation.archivedAt != null) return null
+        if (conversation.taskId || conversation.discussionId || isLocked(conversation) || conversation.archivedAt != null) return null
         return conversations.chatCommands(conversation.agent, conversation.projectPaths, {
           cwd: conversation.workspacePath, profile: conversation.profile ?? undefined,
           account: conversation.chatOptions?.account ?? undefined, modelProvider: conversation.modelProvider ?? undefined

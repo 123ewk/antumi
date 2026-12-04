@@ -37,7 +37,7 @@ import {
   type RpcResult,
   type Task,
   type ModelProvider,
-  AGENT_KINDS, agentReadiness
+  AGENT_KINDS, agentReadiness, isLocked
 } from '@antumi/protocol'
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
 import { t } from './i18n'
@@ -310,7 +310,7 @@ async function openNotification(): Promise<void> {
         return Boolean(task)
       }
       found = await link.call('conversations.get', { id: destination.conversation })
-      return found.id === destination.conversation && found.archivedAt == null && !found.channel
+      return found.id === destination.conversation && found.archivedAt == null && !isLocked(found)
     })
     if (routeTarget !== target || link !== connection || result === 'wait') return
     routeTarget = null

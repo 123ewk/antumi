@@ -130,8 +130,8 @@ export const Conversation = z.object({
   // what its agent's next stage runs on. Older cores leave both out.
   modelProvider: ModelProviderId.nullable().optional(),
   route: ConversationRoute.nullable().optional(),
-  // Opened for someone asking from a chat platform: locked down, kept out of every list, and
-  // spoken in by core alone (docs/CHANNELS.md). Older cores leave it out.
+  // Opened for someone asking from a chat platform (docs/CHANNELS.md). Unless open, locked down,
+  // kept out of every list and spoken in by core alone (isLocked). Older cores leave it out.
   channel: ConversationChannel.nullable().optional()
 })
 export type Conversation= z.infer<typeof Conversation>
