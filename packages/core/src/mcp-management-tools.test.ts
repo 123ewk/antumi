@@ -204,6 +204,12 @@ describe('Antumi management MCP', () => {
     profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, delegationMode: 'acceptEdits' }, profile.id)
     expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, description: 'Builds and tests' })).isError).toBe(false)
     expect(profiles.list().find((each) => each.id === profile.id)?.delegationMode).toBe('acceptEdits')
+    // Its permissions least of all: an agent could allow itself everything.
+    expect((await use(MANAGEMENT_TOOLS.profileCreate, { name: 'Loose', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass' } })).isError).toBe(true)
+    expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, permissions: { memory: 'direct' } })).isError).toBe(true)
+    profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, permissions: { mode: 'bypass', memory: 'direct' } }, profile.id)
+    expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, description: 'Builds, tests and ships' })).isError).toBe(false)
+    expect(profiles.list().find((each) => each.id === profile.id)).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
 
     expect((await use(MANAGEMENT_TOOLS.squadCreate, { ...team, description: 'Ships work' })).isError).toBe(false)
     const squad = squads.list()[0]!

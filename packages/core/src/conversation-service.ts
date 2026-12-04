@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { channelPlatform, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, answersAttended, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
@@ -343,6 +343,7 @@ export class ConversationService {
         this.settleAsks(items)
         this.emit({ type: 'chatItems', conversationId, items })
         this.answerUnattended(conversationId, items)
+        this.answerAllowed(conversationId, items)
         this.refuseForChannel(conversationId, items)
       },
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
@@ -3054,6 +3055,27 @@ export class ConversationService {
       // An approved plan is carried out in the run's mode, not the one approving leaves it in.
       const after = item.kind === 'approval' && isPlanApproval(item) && answer.decision !== 'deny' ? () => this.chats.setOption(conversationId, 'permissionMode', run.permission) : undefined
       this.answerFor(conversationId, item.stageId, item.requestId, answer, after)
+    }
+  }
+
+  // An agent the user allows everything, on an agent with no mode for that, is answered for where
+  // someone watches as well (answersAttended): its approvals, never a plan or a question, which are
+  // the user's to answer. A run nobody watches is answered above.
+  private answerAllowed(conversationId: string, items: readonly ChatItem[]): void {
+    if (!items.some((item) => item.kind === 'approval') || this.unattended.has(conversationId)) return
+    const conversation = this.store.get(conversationId)
+    const profile = conversation?.profile && !conversation.channel ? this.profileFor?.(conversation.profile.id) : null
+    const stage = profile ? this.store.stages(conversationId).at(-1) : undefined
+    if (!conversation || !profile || !stage || stage.agent !== profile.agent) return
+    const state = this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
+    if (state?.kind !== 'state' || !answersAttended(profile, state.permissionMode, state.permissionModes)) return
+    for (const item of items) {
+      if (item.kind !== 'approval' || item.resolution !== null || isPlanApproval(item)) continue
+      const key = `${conversationId}:${item.requestId}`
+      if (this.autoAnswered.has(key)) continue
+      this.autoAnswered.add(key)
+      const choice = item.choices?.find((each) => each.decision === 'allow')
+      this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow', ...(choice ? { choice: choice.id } : {}) })
     }
   }
 

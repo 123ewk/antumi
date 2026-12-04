@@ -427,6 +427,25 @@ describe('a saved agent\'s memory', () => {
       expect(memories.inUse({ profileId: reviewer.id, project }).map((each) => each.text)).toEqual(['用户在场时记的'])
     })
 
+    it('is not what an agent writes whose user has its writes take effect at once, which may then drop an entry in use too', async () => {
+      const direct = profiles.save({ name: 'Direct', agent: 'claude', capability: 'readOnly', permissions: { memory: 'direct' } })
+      const id = open({ profile: direct })
+      chats.markUnattended(id, 'bypass', 'bypass')
+      memories.readOutside(id)
+      const written = await memories.remember(id, { text: '没人看着、读过网页后记的' })
+      expect(written.memory.status).toBe('active')
+      expect(memories.forget(id, written.memory.id)).toMatchObject({ id: written.memory.id })
+      // The same run of an agent left as it was still waits.
+      const usual = asReviewer()
+      chats.markUnattended(usual, 'bypass', 'bypass')
+      expect(await status(usual)).toBe('pending')
+      // What the user took back since is another matter: an agent that read the memory before a clear waits either way.
+      const stale = open({ profile: direct })
+      memories.freezeNote({ conversationId: stale, providerSessionId: 'session-1', epoch: 0, builtAt: 1, note: '' })
+      memories.clear(direct.id)
+      expect(await status(stale)).toBe('pending')
+    })
+
     it('is what a delegated agent writes while nobody watches its caller', async () => {
       const parent = open()
       const child = asReviewer({ parentId: parent, callId: randomUUID() })

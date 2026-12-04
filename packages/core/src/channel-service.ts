@@ -844,7 +844,7 @@ export class ChannelService {
       const created = await conversations.create(profile.agent, [], false, {
         deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined,
         // As the agent is, without what it would bring from the user's side.
-        profile: { ...profile, capability: 'readOnly', skills: [], mcpServers: [], callableProfiles: [], callableSquads: [], delegationMode: null },
+        profile: { ...profile, capability: 'readOnly', skills: [], mcpServers: [], callableProfiles: [], callableSquads: [], delegationMode: null, permissions: null },
         channel: { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
       })
       conversationId = created.id

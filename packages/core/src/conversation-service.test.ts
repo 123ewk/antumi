@@ -13,6 +13,7 @@ import { AgentProfileStore } from './agent-profile-store'
 import { zcode } from './agents/zcode/zcode-adapter'
 import { dsh } from './agents/dsh/dsh-adapter'
 import { antigravity } from './agents/antigravity/antigravity-adapter'
+import { hermes } from './agents/hermes/hermes-adapter'
 import { claudeEditDenials, claudeReadRules } from './agents/claude/claude-command'
 import { ChatLog } from './chat-log'
 import { Rejection } from './rejection'
@@ -427,6 +428,26 @@ describe('ConversationService', () => {
           }, connection)
           expect(store.get(created.id)).toMatchObject({ profile, workspaceReadOnly: true })
           expect(created.chatOptions).toMatchObject({ account: 'work', permissionMode: agentDescriptor('claude').readOnlyMode, model: expectedModel, effort: expectedEffort })
+        })
+      } finally { await profiles.close() }
+    })
+
+    it('starts an agent\'s conversation in the mode the user holds it to when the start picks none', async () => {
+      const profiles = new AgentProfileService(new AgentProfileStore(path.join(root, 'antumi.db')), service, { profile() {}, call() {} })
+      try {
+        const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass' } })
+        const careful = profiles.save({ name: 'Careful', agent: 'claude', capability: 'develop', permissions: { mode: 'acceptEdits' } })
+        await withLimits(async (limits) => {
+          const create = (profileId: string, permissionMode?: 'ask') => chatRpc(limits, profiles)['conversations.create']({ agent: 'claude', projectPaths: [root], profileId, permissionMode, deferStart: true, deferWorkspace: true }, connection)
+          // Allowing everything is the user's, given on the agent: the start need not say it may.
+          const open = await create(allowed.id)
+          expect(open.chatOptions).toMatchObject({ permissionMode: 'bypass' })
+          expect(service.allowsBypass(open.id)).toBe(true)
+          expect((await create(careful.id)).chatOptions).toMatchObject({ permissionMode: 'acceptEdits' })
+          // A mode picked for this conversation stands.
+          const asked = await create(allowed.id, 'ask')
+          expect(asked.chatOptions).toMatchObject({ permissionMode: 'ask' })
+          expect(service.allowsBypass(asked.id)).toBe(false)
         })
       } finally { await profiles.close() }
     })
@@ -900,6 +921,47 @@ describe('ConversationService', () => {
     expect(chat.chatOptions?.permissionMode).toBe('auto')
     // Where the agent has such a mode, the run starts in it.
     expect(await service.unattendedStartMode('codex', 'bypass')).toBe('bypass')
+  })
+
+  it('answers the approvals of an agent the user allows everything where its agent has no mode for that, until the user turns it down there', async () => {
+    if (!hermes.launch) throw new Error('missing Hermes launch')
+    vi.spyOn(hermes.launch, 'prepare').mockResolvedValue({})
+    const request = daemon.request
+    let asks = 0
+    let prompt: unknown
+    vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      const result = await request(method, params)
+      const write = method === 'write' ? daemon.writes.at(-1) : undefined
+      if (!write?.frame || typeof write.frame !== 'object') return result
+      const id = Reflect.get(write.frame, 'id')
+      const call = Reflect.get(write.frame, 'method')
+      if (call === 'initialize') daemon.emit(write.sessionId, { id, result: { protocolVersion: 1, authMethods: [] } })
+      if (call === 'authenticate' || call === 'session/set_mode' || call === 'session/set_config_option') daemon.emit(write.sessionId, { id, result: {} })
+      if (call === 'session/new') daemon.emit(write.sessionId, { id, result: { sessionId: 'thread', modes: { currentModeId: 'default', availableModes: ['default', 'accept_edits', 'dont_ask'].map((each) => ({ id: each, name: each })) } } })
+      if (call === 'session/prompt') {
+        prompt = id
+        daemon.emit(write.sessionId, { id: `ask-${++asks}`, method: 'session/request_permission', params: { sessionId: 'thread',
+          toolCall: { toolCallId: `call-${asks}`, title: 'rm -rf build', kind: 'execute' },
+          options: [{ optionId: 'allow_once', name: 'Allow', kind: 'allow_once' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] } })
+      }
+      // Answered, the turn ends.
+      if (typeof id === 'string' && id.startsWith('ask-')) daemon.emit(write.sessionId, { id: prompt, result: { stopReason: 'end_turn' } })
+      return result
+    })
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Allowed', agent: 'hermes', capability: 'develop', permissions: { mode: 'bypass' }, archivedAt: null, createdAt: 0, updatedAt: 0 })
+    service.setProfiles(() => profile)
+    const chat = await service.create('hermes', [], true, { permissionMode: 'auto', profile })
+    const approvals = () => service.chatPage(chat.id).items.filter((item) => item.kind === 'approval')
+    await service.send(chat.id, 'clean up')
+    await vi.waitFor(() => expect(approvals()).toMatchObject([{ resolution: 'allowed' }]))
+    expect(JSON.stringify(daemon.written(service.get(chat.id).sessionId!))).toContain('"optionId":"allow_once"')
+    await vi.waitFor(() => expect(service.get(chat.id).chat?.turn).toBe('idle'))
+    // Turned down in this conversation, it asks them again.
+    await service.setOption(chat.id, 'permissionMode', 'ask')
+    await service.send(chat.id, 'and the cache')
+    await vi.waitFor(() => expect(approvals()).toHaveLength(2))
+    await settle()
+    expect(approvals().at(-1)).toMatchObject({ resolution: null })
   })
 
   it('synchronizes a turn retry without changing an unattended question or quota resume', async () => {

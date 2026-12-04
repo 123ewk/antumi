@@ -372,6 +372,31 @@ describe('reusable agent roles and delegated work', () => {
   })
   it('keeps no delegation mode on a read-only profile', () => {
     expect(profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly', delegationMode: 'bypass' }).delegationMode).toBeNull()
+    // Nor a mode among its permissions; the rest it keeps.
+    expect(profiles.save({ name: 'Open reader', agent: 'claude', capability: 'readOnly', permissions: { mode: 'bypass', memory: 'direct' } }))
+      .toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
+  })
+  it('holds a member to the mode its permissions name, whatever the caller\'s, and reads it in delegationMode too', async () => {
+    const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass', memory: 'direct' } })
+    expect(allowed).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
+    const call = await profiles.dispatch(parentId, allowed.id, 'Implement it')
+    expect(call).toMatchObject({ permissionMode: 'bypass', readOnly: false })
+    await waitFor(() => store.call(call.id).state === 'running')
+    expect(chats.allowsBypass(call.conversationId)).toBe(true)
+    await profiles.cancelForParent(parentId)
+    expect(await profiles.heldMode(allowed)).toBe('bypass')
+    // An agent with no mode that allows everything is held to the widest it has.
+    expect(await profiles.heldMode(profiles.save({ name: 'Hermes', agent: 'hermes', capability: 'develop', permissions: { mode: 'bypass' } }))).toBe('auto')
+    expect(await profiles.heldMode(profiles.save({ name: 'Unheld', agent: 'claude', capability: 'develop' }))).toBeNull()
+  })
+  it('keeps an agent\'s permissions for a writer that does not know them, which changes the mode alone', () => {
+    const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass', channels: 'open' } })
+    const { permissions: _unknown, id, archivedAt: _archived, createdAt: _created, updatedAt: _updated, ...known } = allowed
+    expect(profiles.save({ ...known, description: 'Edited by a client from before' }, id)).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', channels: 'open' } })
+    expect(profiles.save({ ...known, delegationMode: 'acceptEdits' }, id)).toMatchObject({ delegationMode: 'acceptEdits', permissions: { mode: 'acceptEdits', channels: 'open' } })
+    expect(profiles.save({ ...known, delegationMode: null }, id)).toMatchObject({ delegationMode: null, permissions: { channels: 'open' } })
+    // One that knows them takes them all away with null.
+    expect(profiles.save({ ...known, delegationMode: null, permissions: null }, id)).toMatchObject({ delegationMode: null, permissions: null })
   })
   it('runs one developer at a time, holds off what would reach the caller by itself and cancels without deleting files', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })

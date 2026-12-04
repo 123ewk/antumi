@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, savesMemoryDirectly, MAX_PENDING_MEMORIES, MAX_REVIEW_PENDING, isHelper, memoryCapacity, memoryUse, type AgentMemory, type AgentMemorySource, type AgentProfile, type Conversation, type ConversationMemory, type MemoryScope, type MemoryWrite } from '@antumi/protocol'
 import type { AgentMemoryNote, AgentMemoryStore, MemoryFields } from './agent-memory-store'
 import { redact } from './channel-output'
 import { mainCheckout } from './git-workspaces'
@@ -275,7 +275,7 @@ export class AgentMemoryService {
     const replacing = named?.profileId === profileId ? named : null
     const place = await this.place(conversation)
     const project = input.scope || !replacing ? this.scoped(place, input.scope ?? place.defaultScope) : replacing.project
-    const status = this.waits(conversation, this.store.settings(profileId).epoch) ? 'pending' : 'active'
+    const status = this.waits(conversation, profileId) ? 'pending' : 'active'
     const source = { conversationId, ...(conversation.agentCallId ? { callId: conversation.agentCallId } : {}) }
     // kept: the entry in use it names, which this write leaves as it reads.
     const kept = status === 'pending' && replacing?.status === 'active' ? replacing : null
@@ -293,7 +293,7 @@ export class AgentMemoryService {
     if (!profileId) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
     const memory = this.store.find(id)
     if (!memory || memory.profileId !== profileId) throw new Rejection('memory-not-found', `没有 id 为 ${id} 的记忆，可能已经删掉了`)
-    if (memory.status === 'active' && this.waits(conversation, this.store.settings(profileId).epoch)) {
+    if (memory.status === 'active' && this.waits(conversation, profileId)) {
       throw new Rejection('memory-forget-held', '这次运行里不能删除已经生效的记忆（没有人看着、任务来自外部、这次运行、它的上级或它派出的委派读过外部内容（内置浏览器里的网页，或别的会话、任务里来自外部的记录），或记忆在这之后被清空过）；等用户确认的那些可以删。确实该删的，在回复里告诉用户：用户可以在这个智能体的「记忆」页里删掉它')
     }
     this.store.remove(id)
@@ -310,7 +310,7 @@ export class AgentMemoryService {
     const text = this.clean(input.text)
     const place = await this.place(conversation)
     const project = this.scoped(place, input.scope ?? place.defaultScope)
-    return this.write(profileId, { text, project, origin: 'caller', status: this.unconfirmed(conversation) ? 'pending' : 'active', source: { conversationId } }, null)
+    return this.write(profileId, { text, project, origin: 'caller', status: this.held(conversation, profileId) ? 'pending' : 'active', source: { conversationId } }, null)
   }
 
   // ---- what reached a conversation from outside
@@ -384,11 +384,20 @@ export class AgentMemoryService {
     return place.project
   }
 
-  // Whether what the conversation's agent writes now waits for the user: it read the memory before
-  // the user cleared it, or nothing vouches for what it has been told since (unconfirmed). epoch:
-  // the profile's, now, held against the one kept with the note the conversation was last given.
-  private waits(conversation: Conversation, epoch: number): boolean {
-    return (this.store.note(conversation.id)?.epoch ?? epoch) < epoch || this.unconfirmed(conversation)
+  // Whether what the conversation's agent writes to this agent's memory now waits for the user: it
+  // read the memory before the user cleared it (the profile's epoch now, against the one kept with
+  // the note the conversation was last given), or nothing vouches for what it has been told since.
+  private waits(conversation: Conversation, profileId: string): boolean {
+    const { epoch } = this.store.settings(profileId)
+    return (this.store.note(conversation.id)?.epoch ?? epoch) < epoch || this.held(conversation, profileId)
+  }
+
+  // Whether a write to this agent's memory waits because nothing vouches for what the conversation
+  // was told (unconfirmed): not where the user has its writes take effect at once
+  // (AgentPermissions.memory), who then answers for what gets in.
+  private held(conversation: Conversation, profileId: string): boolean {
+    const profile = this.deps.profiles.saved(profileId)
+    return this.unconfirmed(conversation) && !(profile && savesMemoryDirectly(profile))
   }
 
   // Whether what its agent writes waits for the user. It does when, of the conversation or of any

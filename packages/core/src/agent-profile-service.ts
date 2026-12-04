@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, agentMode, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -111,9 +111,19 @@ export class AgentProfileService {
     const channels = allowsChannels(fields)
     if (channels && !agentDescriptor(fields.agent).capabilities.lockdown) throw new Rejection('agent-no-lockdown', `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
     if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
-    const profile = this.store.save(fields.capability === 'develop' ? fields : { ...fields, delegationMode: null }, id)
+    const profile = this.store.save({ ...fields, ...savedPermissions(id ? this.store.find(id) : null, fields) }, id)
     this.events.profile(profile)
     return profile
+  }
+  // The mode the user holds a developing agent to, as its agent has it: the next one down where it
+  // lacks that one (delegatedMode). Null where they set none.
+  async heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> {
+    const mode = agentMode(profile)
+    if (!mode) return null
+    const adapter = adapterOf(profile.agent)
+    const onProvider = Boolean(profile.modelProvider)
+    const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
+    return ChatPermissionMode.parse(delegatedMode(null, false, adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, mode))
   }
   archive(id: string, archived: boolean): AgentProfile {
     if (archived && this.onChannel(id)) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
@@ -272,7 +282,7 @@ export class AgentProfileService {
       // works in the caller's mode, so it asks no more than the caller would. Under a caller that
       // only reads, its agent's read-only mode fences it.
       const permissionMode = readOnlyCaller ? agentDescriptor(profile.agent).readOnlyMode
-        : delegatedMode(parent.chatOptions?.permissionMode, this.chats.allowsBypass(id), adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, readOnly ? null : profile.delegationMode)
+        : delegatedMode(parent.chatOptions?.permissionMode, this.chats.allowsBypass(id), adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, readOnly ? null : agentMode(profile))
       await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()

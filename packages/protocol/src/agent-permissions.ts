@@ -1,4 +1,5 @@
 import type { AgentKind } from './agent'
+import { agentDescriptor } from './agents'
 import type { AgentPermissions, DelegationMode } from './agent-profile'
 import { unattendedPermission } from './unattended-permission'
 
@@ -31,9 +32,12 @@ export function answersUnattended(profile: Permitted): boolean {
 // Whether Antumi answers its approvals for the user where someone does watch: it is set to allow
 // everything, its agent has no mode that does (Hermes asks before a dangerous command in every
 // one), and the conversation is in the widest mode the agent has, so the user has not turned it
-// down there. mode: the conversation's now. offered: the modes its agent has there.
+// down there. An agent that has such a mode is never answered for this way: a conversation of it
+// in another mode is one the user put there. mode: the conversation's now. offered: the modes its
+// agent has there.
 export function answersAttended(profile: Permitted & { agent: AgentKind }, mode: string | null | undefined, offered: readonly string[]): boolean {
-  return agentMode(profile) === 'bypass' && !offered.includes('bypass') && mode != null && mode === unattendedPermission(profile.agent, 'bypass', offered)
+  if (agentMode(profile) !== 'bypass' || agentDescriptor(profile.agent).capabilities.bypass) return false
+  return mode != null && mode === unattendedPermission(profile.agent, 'bypass', offered)
 }
 
 export function opensChannels(profile: Permitted): boolean {
