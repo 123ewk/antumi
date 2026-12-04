@@ -2,7 +2,7 @@ import { conversationRecordFeed } from './conversation-record-feed'
 import { useMemo, useSyncExternalStore } from 'react'
 import { delegatesUnattended, type AgentCall, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { perform, selectConversation, useCore } from './core-store'
-import { agentResultCallIds } from './delegation-delivery'
+import { agentQuestionCallIds, agentResultCallIds } from './delegation-delivery'
 
 export async function openAgentCall(call: AgentCall): Promise<void> {
   const child = await perform((rpc) => rpc.call('conversations.get', { id: call.conversationId }))
@@ -37,6 +37,13 @@ export function useAgentCalls(id: string | null): CallsSnapshot {
 
 export function isAgentCallResult(item: Pick<ChatItem, 'kind' | 'id'>): boolean {
   return agentResultCallIds(item).length > 0
+}
+export function isAgentCallQuestion(item: Pick<ChatItem, 'kind' | 'id'>): boolean {
+  return agentQuestionCallIds(item).length > 0
+}
+// What core handed the caller of its members (results, questions): Antumi's, not the user's words.
+export function isAgentCallDelivery(item: Pick<ChatItem, 'kind' | 'id'>): boolean {
+  return isAgentCallResult(item) || isAgentCallQuestion(item)
 }
 
 // The inspector on its 委派 page; with a call, on that one, picked out and open.

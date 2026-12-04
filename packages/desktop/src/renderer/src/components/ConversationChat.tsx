@@ -24,8 +24,8 @@ import { editMessage, useMessageEdit } from '../message-edits'
 import { agentLabel, chatDayAndTime, dayAndTime, messageTime } from '../labels'
 import { usePreferences } from '../preferences'
 import { ChatDock } from './ChatDock'
-import { AgentDelegationResult } from './AgentDelegation'
-import { isAgentCallResult, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
+import { AgentDelegationQuestion, AgentDelegationResult } from './AgentDelegation'
+import { isAgentCallDelivery, isAgentCallQuestion, isAgentCallResult, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { withDelegations, withTeamDelegations } from '../delegation-timeline'
 import { ChatDelegationGroup } from './ChatDelegationGroup'
 import { ProjectRunNotice } from './ProjectRunNotice'
@@ -514,6 +514,7 @@ function Item({ conversationId, item, completedAt, blockKey }: { conversationId:
   switch (item.kind) {
     case 'user':
       if (isAgentCallResult(item)) return <AgentDelegationResult conversationId={conversationId} item={item} />
+      if (isAgentCallQuestion(item)) return <AgentDelegationQuestion conversationId={conversationId} item={item} />
       return <UserMessage conversationId={conversationId} item={item} />
     case 'assistant':
       return <AssistantReply conversationId={conversationId} item={item} completedAt={completedAt} ending={ending} blockKey={blockKey} />
@@ -584,7 +585,7 @@ function activityStageId(block: ChatBlock): string | undefined {
 
 // The user's own messages are what ↑ steps back through.
 function isUserEntry(entry: TimelineEntry): boolean {
-  return entry.kind === 'item' && entry.item.kind === 'user' && !isAgentCallResult(entry.item)
+  return entry.kind === 'item' && entry.item.kind === 'user' && !isAgentCallDelivery(entry.item)
 }
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
@@ -802,7 +803,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const items = useMemo(() => withChatDeliveries(actualItems, deliveries), [actualItems, deliveries])
   const retryNotices = useMemo(() => {
     const local = new Set(deliveries.map((delivery) => `u:${delivery.ref}`))
-    const users = new Set(actualItems.filter((item) => item.kind === 'user' && !local.has(item.id) && !isAgentCallResult(item)).map(itemKey))
+    const users = new Set(actualItems.filter((item) => item.kind === 'user' && !local.has(item.id) && !isAgentCallDelivery(item)).map(itemKey))
     const notices = new Map<string, NoticeItem>()
     for (const item of actualItems) {
       if (item.kind !== 'notice' || !item.action) continue
@@ -812,7 +813,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
     return notices
   }, [actualItems, deliveries])
   // A partial history must not label a later message as the original investigation prompt.
-  const firstPrompt = !page?.before ? items.find((item) => item.kind === 'user' && !isAgentCallResult(item)) : undefined
+  const firstPrompt = !page?.before ? items.find((item) => item.kind === 'user' && !isAgentCallDelivery(item)) : undefined
   const investigation = conversation.source && !page?.before ? {
     source: conversation.source,
     title: conversation.title,

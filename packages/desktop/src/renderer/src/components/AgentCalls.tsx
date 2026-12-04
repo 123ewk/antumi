@@ -9,6 +9,7 @@ import { chatDayAndTime } from '../labels'
 import { ProfileAvatar } from './AgentAvatar'
 import { openAgentCall, useAgentCalls } from '../agent-calls'
 import { AgentCallMemoryCount, AgentCallMemoryNote } from './AgentCallMemory'
+import { AgentCallQuestions } from './AgentCallQuestions'
 import './agent-calls.css'
 
 export function AgentCalls({ conversation }: { conversation: Conversation }) {
@@ -48,6 +49,7 @@ export function AgentCalls({ conversation }: { conversation: Conversation }) {
       {(() => { const worktree = worktreeStatusText(call); return worktree && <p className="delegation-worktree" data-warn={worktree.warn || undefined}><span className="delegation-badge">{t('AgentProfiles.worktreeBadge')}</span>{call.worktree && <span className="mono" title={call.worktree.dir}>{call.worktree.branch}</span>}{worktree.text && <span>{worktree.text}</span>}</p> })()}
       {(() => { const scope = scopeDirs(call, conversation.projectPaths); return scope && <p className="delegation-worktree"><span className="delegation-badge">{t('AgentProfiles.scopeBadge')}</span><span className="mono" title={call.scope?.join('\n')}>{scope.join(' · ')}</span></p> })()}
       {call.result && <details key={`result:${call.id === focus}`} className="delegation-result" open={call.id === focus || undefined}><summary>{t('AgentProfiles.result')}</summary><p>{call.result}</p></details>}
+      <AgentCallQuestions call={call} all />
       {call.error && <p className="modal-error" role="status">{call.error}</p>}
       <footer className="delegation-record-actions">
         {call.state !== 'queued' && call.state !== 'starting' && <button type="button" className="link-button" onClick={() => void openAgentCall(call)}>{t('AgentProfiles.openConversation')}</button>}
