@@ -5,7 +5,7 @@ import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { backendToStart, daemonPresence, daemonToStart, retireOldDaemon, runningCore, stopBackendForInstall } from './backend-lifecycle'
+import { backendToStart, coreGone, daemonPresence, daemonToStart, retireOldDaemon, runningCore, stopBackendForInstall } from './backend-lifecycle'
 import { writeCoreEndpoint } from './core-endpoint'
 import { antumiPaths } from './paths'
 
@@ -137,6 +137,30 @@ describe.skipIf(process.platform === 'win32')('backend lifecycle', () => {
     it('is null when the file names a port nothing listens on', async () => {
       await fakeCore(APP, process.pid, false)
       expect(await runningCore(home)).toBeNull()
+    })
+  })
+
+  describe('coreGone', () => {
+    it('is true without a core.json', async () => {
+      expect(await coreGone(home)).toBe(true)
+    })
+
+    it('is false while its port answers', async () => {
+      await fakeCore(APP, process.pid)
+      expect(await coreGone(home)).toBe(false)
+    })
+
+    it('is true when nothing listens on its port and its process ended, as after a kill', async () => {
+      const { proc, pid } = await child()
+      proc.kill('SIGKILL')
+      await once(proc, 'exit')
+      await fakeCore(APP, pid, false)
+      expect(await coreGone(home)).toBe(true)
+    })
+
+    it('is false while the process that wrote it is still there', async () => {
+      await fakeCore(APP, process.pid, false)
+      expect(await coreGone(home)).toBe(false)
     })
   })
 

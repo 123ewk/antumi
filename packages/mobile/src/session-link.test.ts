@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation, type Task } from '@antumi/protocol'
+import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type RoutineSummary, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -44,12 +44,13 @@ vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('./android-connection', () => ({ androidNotices: notices, backgroundService: native, scheduleLink: native.later }))
 vi.mock('@antumi/protocol/mobile', async (importOriginal) => ({ ...await importOriginal<typeof import('@antumi/protocol/mobile')>(), connectMobile: transport }))
 vi.mock('./storage', () => ({
+  DEFAULT_CONVERSATION_LIST: { view: 'status', sort: 'recent', folded: [] },
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
   readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {})
 }))
 
-import { loadComputers, loadSettings, saveComputers } from './storage'
+import { loadComputers, loadSettings, saveComputers, saveSettings } from './storage'
 
 const computer = { key: base64Url.encode(new Uint8Array(32)), name: 'Computer', port: 8000, hosts: ['localhost'], bridges: [], deviceId: 'phone', access: 'view' as const, pairedAt: 1, lastOnlineAt: null }
 const pairingCode = encodePairingCode({ v: MOBILE_PROTOCOL_VERSION, ...computer, pairing: 'pair', psk: computer.key })
@@ -96,6 +97,114 @@ beforeEach(async () => {
     return () => clearTimeout(handle)
   })
   session = await import('./session')
+})
+
+it('keeps the phone project view and folded paths separate for each paired computer', async () => {
+  await session.boot()
+  session.useSession.setState({ current: computer.key })
+  await session.setConversationList({ view: 'project' })
+  await session.setConversationList({ sort: 'title', folded: ['project:/one/app'] })
+  session.useSession.setState({ current: otherKey })
+  await session.setConversationList({ view: 'status' })
+  expect(session.useSession.getState().settings.conversationLists).toEqual({
+    [computer.key]: { view: 'project', sort: 'title', folded: ['project:/one/app'] },
+    [otherKey]: { view: 'status', sort: 'recent', folded: [] }
+  })
+  expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
+})
+
+describe('conversation search on the phone', () => {
+  const hits = [{ conversationId: '11111111-1111-4111-8111-111111111111', snippet: 'Fix the search input' }]
+
+  it('searches with view access, including tasks and delegated members', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.call.mockImplementation(async (method) => method === 'conversations.search' ? hits : [])
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    expect(await session.searchConversations('search')).toEqual(hits)
+    expect(phone.call).toHaveBeenCalledWith('conversations.search', { query: 'search', includeTasks: true, includeDelegates: true })
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+
+  it('discards a reply from the previous computer after switching', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer, { ...computer, key: otherKey }] })
+    const first = link(), second = link()
+    const pending = deferred<typeof hits>()
+    first.call.mockImplementation(async (method) => method === 'conversations.search' ? pending.promise : [])
+    transport.mockResolvedValueOnce(first.connection).mockResolvedValueOnce(second.connection)
+    await session.connect(computer.key)
+    const searching = session.searchConversations('search')
+    await session.connect(otherKey)
+    pending.resolve(hits)
+    expect(await searching).toBeNull()
+    expect(session.useSession.getState().current).toBe(otherKey)
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+
+  it('returns search failures to the screen without a global notice', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'conversations.search') throw new RpcError('search unavailable', -32000, null)
+      return []
+    })
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    expect(await session.searchConversations('search')).toBeNull()
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+})
+
+describe('mobile routine history', () => {
+  const routine: RoutineSummary = {
+    id: '11111111-1111-4111-8111-111111111111', title: 'Daily', enabled: true, schedule: { kind: 'daily', time: '09:00' },
+    conversationMode: 'reuse', nextRunAt: 9, lastRun: null
+  }
+
+  it('keeps a routine notification that arrives while its initial list is in flight', async () => {
+    const phone = link()
+    phone.connection.welcome.features.push('mobile-routines')
+    const snapshot = deferred<RoutineSummary[]>()
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      if (method === 'mobile.routines') void snapshot.promise.then((result) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result })))
+      else rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: [] }))
+    })
+    const call = vi.spyOn(rpc, 'call')
+    transport.mockResolvedValueOnce({ ...phone.connection, ...rpc })
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const connected = session.connect(computer.key)
+    await vi.waitFor(() => expect(call).toHaveBeenCalledWith('mobile.routines', {}))
+    const live = { ...routine, title: 'Updated daily' }
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.routinesChanged', params: { routines: [live] } }))
+    snapshot.resolve([routine])
+    await connected
+    expect(session.useSession.getState().routines).toEqual([live])
+  })
+
+  it('keeps history and summaries with their paired computer', async () => {
+    const first = link(), second = link()
+    first.connection.welcome.features.push('mobile-routines')
+    const pending = deferred<[]>()
+    first.call.mockImplementation(async (method) => method === 'mobile.routines' ? [routine] : method === 'routines.runs' ? pending.promise : [])
+    transport.mockResolvedValueOnce(first.connection).mockResolvedValueOnce(second.connection)
+    await session.boot()
+    session.useSession.setState({ computers: [computer, { ...computer, key: otherKey }] })
+    await session.connect(computer.key)
+    expect(session.useSession.getState().routines).toEqual([routine])
+    const history = session.routineRuns(routine.id, 42, 30)
+    expect(first.call).toHaveBeenCalledWith('routines.runs', { routineId: routine.id, before: 42, limit: 30 })
+    await session.connect(otherKey)
+    pending.resolve([])
+    expect(await history).toBeNull()
+    expect(session.useSession.getState().routines).toBeNull()
+    expect(second.call).not.toHaveBeenCalledWith('mobile.routines', {})
+  })
 })
 
 describe('delegation progress on the phone', () => {
@@ -1332,6 +1441,98 @@ describe('phone link ownership', () => {
     }
   })
 
+  it('syncs the computer\'s default permission mode on refresh and live updates, skipping older computers', async () => {
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const result = method === 'mobile.chatDefaults' ? { defaultPermissionMode: 'plan' } : []
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    const base = link()
+    const connection: MobileConnection = {
+      ...base.connection,
+      ...rpc,
+      welcome: { ...base.connection.welcome, features: ['default-permission-mode'] }
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce(connection)
+
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().defaultPermissionMode).toBe('plan'))
+
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.chatDefaultsChanged', params: { defaultPermissionMode: 'bypass' } }))
+    expect(session.useSession.getState().defaultPermissionMode).toBe('bypass')
+
+    await session.disconnect()
+
+    // An older computer without the feature never receives mobile.chatDefaults and resets to null.
+    const legacy = link()
+    const called: string[] = []
+    legacy.call.mockImplementation(async (method?: string) => {
+      if (method) called.push(method)
+      return []
+    })
+    transport.mockResolvedValueOnce(legacy.connection)
+    await session.connect(computer.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(called).not.toContain('mobile.chatDefaults')
+    expect(session.useSession.getState().defaultPermissionMode).toBeNull()
+    await session.disconnect()
+  })
+
+  it('waits for the new default on reconnect and keeps a live change ahead of the snapshot', async () => {
+    const first = link()
+    first.connection.welcome.features.push('default-permission-mode')
+    first.call.mockImplementation(async (method) => method === 'mobile.chatDefaults' ? { defaultPermissionMode: 'bypass' } : [])
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce(first.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().defaultPermissionMode).toBe('bypass'))
+    await session.disconnect()
+
+    const next = link()
+    next.connection.welcome.features.push('default-permission-mode')
+    const snapshot = deferred<{ defaultPermissionMode: ChatPermissionMode }>()
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const reply = (result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      if (method === 'mobile.chatDefaults') void snapshot.promise.then(reply)
+      else reply([])
+    })
+    const request = vi.spyOn(rpc, 'call')
+    transport.mockResolvedValueOnce({ ...next.connection, ...rpc })
+    const reconnect = session.connect(computer.key)
+    try {
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('mobile.chatDefaults', {}))
+      expect(session.useSession.getState()).toMatchObject({ status: 'online', defaultPermissionMode: undefined })
+      expect(await session.startConversation({ agent: 'codex', projectPaths: ['/project'], worktree: false, text: 'first', images: [], permissionMode: 'bypass' })).toBeNull()
+      expect(request).not.toHaveBeenCalledWith('conversations.create', expect.anything())
+
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.chatDefaultsChanged', params: { defaultPermissionMode: 'readOnly' } }))
+      snapshot.resolve({ defaultPermissionMode: 'ask' })
+      await reconnect
+      expect(session.useSession.getState().defaultPermissionMode).toBe('readOnly')
+    } finally {
+      snapshot.resolve({ defaultPermissionMode: 'ask' })
+      await session.disconnect()
+      await reconnect
+    }
+  })
+
+  it('reports the active backend when listing ready agents', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    const check = { tool: 'antigravity', status: 'ok', signedIn: true, runtime: { active: 'agy-cli', available: ['agy-cli', 'managed-acp'] } }
+    phone.call.mockImplementation(async (method) => method === 'system.environment' ? { checks: [check] } : [])
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    try {
+      expect(await session.readyAgents()).toEqual([{ agent: 'antigravity', backend: 'agy-cli' }])
+    } finally {
+      await session.disconnect()
+    }
+  })
+
   it('opens ntfy and local notification taps through the App entry point', async () => {
     const { reset, useNavigation } = await import('./navigation')
     const localId = '21d98f36-e912-44ca-b990-bbac0f48895b'
@@ -1351,7 +1552,7 @@ describe('phone link ownership', () => {
       './components/quota': 'QuotaScreen', './components/ui': 'Button', './components/apk-update-sheet': 'ApkUpdateSheet', './screens/ChatScreen': 'ChatScreen',
       './screens/ComputersScreen': 'ComputersScreen', './screens/ConversationsScreen': 'ConversationsScreen',
       './screens/DelegationsScreen': 'DelegationsScreen', './screens/HandoffScreen': 'HandoffScreen', './screens/NewConversationScreen': 'NewConversationScreen',
-      './screens/PairScreen': 'PairScreen', './screens/SettingsScreen': 'SettingsScreen',
+      './screens/PairScreen': 'PairScreen', './screens/RoutineScreen': 'RoutineScreen', './screens/SettingsScreen': 'SettingsScreen',
       './screens/NewTaskScreen': 'NewTaskScreen', './screens/TaskScreen': 'TaskScreen', './screens/TasksScreen': 'TasksScreen',
       'expo-local-authentication': 'authenticateAsync', './status-bar': 'restoreStatusBar', './updates': 'checkDaily'
     }

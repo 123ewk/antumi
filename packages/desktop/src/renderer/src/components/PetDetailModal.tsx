@@ -92,7 +92,9 @@ export function PetDetailModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      onClose()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
@@ -112,7 +114,8 @@ export function PetDetailModal({
     target.kind === 'community' ? target.entry.spritesheetUrl : undefined,
     target.kind === 'community' ? target.entry.spriteVersion : undefined,
     target.kind === 'community',
-    true
+    true,
+    false
   )
 
   const displayName = target.kind === 'community'

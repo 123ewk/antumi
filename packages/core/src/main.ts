@@ -71,7 +71,7 @@ import { GitFavoriteStore } from './git-favorite-store'
 import { joinLinks, TaskStore } from './task-store'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { ScheduleService } from './schedule-service'
-import { RoutineService } from './routine-service'
+import { RoutineService, routineSummary } from './routine-service'
 import { UsageService } from './usage-service'
 import { UsageAnalytics } from './usage-analytics'
 import type { ScanRoot } from './usage-scan'
@@ -123,6 +123,9 @@ import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
 
 timestampConsole()
+// Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
+// which on Windows writes nothing at all.
+process.on('exit', (code) => console.log(`[antumi-core] exiting with code ${code}`))
 await useSystemProxy()
 const paths = antumiPaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
@@ -260,6 +263,7 @@ const conversations = new ConversationService(
       mobile.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
       schedules.conversationDeleted(event.id)
+      routines.conversationDeleted(event.id)
       sources.tasksChanged()
       todos.drop(event.id)
       memoryNotes.forget(event.id)
@@ -695,7 +699,10 @@ const routines = new RoutineService(paths.database, {
   schedules,
   conversations,
   usage: standingUsage,
-  emit: (list) => server?.broadcast('routines.changed', { routines: list })
+  emit: (list) => {
+    server?.broadcast('routines.changed', { routines: list })
+    server?.broadcast('mobile.routinesChanged', { routines: list.map(routineSummary) })
+  }
 })
 
 // Group chats run their members as conversations; built after them, called only once one changes.
@@ -873,8 +880,14 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
   server?.broadcast('system.chatSettingsChanged', { settings })
+  const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
+  if (nextDefaultPermissionMode !== lastDefaultPermissionMode) {
+    lastDefaultPermissionMode = nextDefaultPermissionMode
+    server?.broadcast('mobile.chatDefaultsChanged', { defaultPermissionMode: nextDefaultPermissionMode })
+  }
 }, (root) => worktreeRoots.check(root))
 const initialChatSettings = await chatSettings.load(freshInstall)
+let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)

@@ -56,6 +56,18 @@ export function steersMessage(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('steer-message', event.nativeEvent)
 }
 
+// What Mod+Enter does in the composer: interrupt-and-send or steer while working, and plain send
+// when idle or editing a previous message.
+export function steerShortcutMode({ working, editing, canInterruptSend }: {
+  working: boolean
+  editing: boolean
+  canInterruptSend: boolean
+}): 'send' | 'steer' | 'interrupt-send' {
+  if (canInterruptSend) return 'interrupt-send'
+  if (working && !editing) return 'steer'
+  return 'send'
+}
+
 function takesSuggestion(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('accept-suggestion', event.nativeEvent)
 }
@@ -727,8 +739,8 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         }}
         onPasteCapture={(event) => {
           commandMenu.onPaste(event.clipboardData.getData('text/plain'))
-          if (imagesSupported) attached.handlers.onPaste(event)
           files.onPasteCapture(event)
+          if (!event.defaultPrevented && imagesSupported && !inputReadOnly) attached.handlers.onPaste(event)
         }}
         onKeyDownCapture={(event) => {
           if (recordingShortcut() || event.defaultPrevented || voice.onKeyDown(event) || commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return
@@ -743,10 +755,14 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
             void sendNew()
           } else if (steersMessage(event)) {
             event.preventDefault()
-            void (canInterruptSend ? send(false, written, true) : send(true))
+            const mode = steerShortcutMode({ working, editing: Boolean(editing), canInterruptSend })
+            void (mode === 'interrupt-send' ? send(false, written, true) : mode === 'steer' ? send(true) : send())
           } else if (sendsMessage(event)) {
             event.preventDefault()
             void send()
+          } else if (editing && !event.repeat && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && event.key === 'Escape') {
+            event.preventDefault()
+            cancelEdit()
           } else if (interruptible && !event.repeat && isShortcut('interrupt-turn', event.nativeEvent)) {
             event.preventDefault()
             interrupt()

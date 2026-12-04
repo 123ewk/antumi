@@ -40,6 +40,27 @@ export async function runningCore(home?: string): Promise<CoreEndpoint | null> {
   return endpoint !== null && (await reachable(endpoint.port)) ? endpoint : null
 }
 
+function refuses(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host: '127.0.0.1' })
+    const settle = (refused: boolean) => {
+      socket.destroy()
+      resolve(refused)
+    }
+    socket.setTimeout(2000, () => settle(false))
+    socket.once('connect', () => settle(false))
+    socket.once('error', (error) => settle('code' in error && error.code === 'ECONNREFUSED'))
+  })
+}
+
+// Whether this home's core is shown to be gone while an app runs: no core.json, or a port that
+// refuses connections with the process that wrote it ended too (killed outright, it leaves the
+// file). A timeout, or a core still shutting down, proves nothing.
+export async function coreGone(home?: string): Promise<boolean> {
+  const endpoint = await readCoreEndpoint(home)
+  return endpoint === null || ((await refuses(endpoint.port)) && !alive(endpoint.pid))
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const DaemonReply = z.object({ id: z.unknown(), result: z.record(z.string(), z.unknown()).optional() })

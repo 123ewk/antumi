@@ -14,6 +14,15 @@ import { ModelMetering, SmallModelCost } from './model-cost'
 export const ChatTurnActivity = z.enum(['idle', 'running', 'awaiting'])
 export type ChatTurnActivity = z.infer<typeof ChatTurnActivity>
 
+// Antumi's names for how freely an agent may act; each agent maps them onto its own settings and
+// offers the ones it has. Cursor maps ask to Agent, plan to Plan and readOnly to native Ask;
+// these names do not imply an OS sandbox. Others: ask: confirm each call · acceptEdits: file edits go through (Codex:
+// on-request) · plan: read and plan only · auto: the agent's own judgement · readOnly: a read-only
+// sandbox · bypass: nothing asked, nothing sandboxed.
+export const CHAT_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass'] as const
+export const ChatPermissionMode = z.enum(CHAT_PERMISSION_MODES)
+export type ChatPermissionMode = z.infer<typeof ChatPermissionMode>
+
 // How far a scheduled run may go, with nobody there to answer: carefully, in each agent's own mode
 // for that (its descriptor's unattendedModes; the value keeps the name it had when that meant
 // accepting edits), or with nothing asked and nothing sandboxed.
@@ -35,6 +44,10 @@ export const ChatSettings = z.object({
   // Desktop's lightweight model choices, mirrored for background title requests without a window.
   titleModels: z.partialRecord(AgentKind, z.string().trim().min(1).max(200)).optional(),
   unattendedMode: UnattendedMode.optional(),
+  // The permission mode new ordinary conversations start in when the chosen agent supports it;
+  // null keeps each agent's existing default rule. Nullable so a client can clear it through a
+  // partial update. Older cores omit it.
+  defaultPermissionMode: ChatPermissionMode.nullable().optional(),
   // The backend new conversations of an agent with several run on, or auto (agent-backend.ts).
   // Older cores omit it.
   agentBackends: z.partialRecord(AgentKind, z.string().trim().min(1).max(40)).optional(),
@@ -122,15 +135,6 @@ export const ApprovalChoice = z.object({
   grants: z.array(ApprovalGrant)
 })
 export type ApprovalChoice = z.infer<typeof ApprovalChoice>
-
-// Antumi's names for how freely an agent may act; each agent maps them onto its own settings and
-// offers the ones it has. Cursor maps ask to Agent, plan to Plan and readOnly to native Ask;
-// these names do not imply an OS sandbox. Others: ask: confirm each call · acceptEdits: file edits go through (Codex:
-// on-request) · plan: read and plan only · auto: the agent's own judgement · readOnly: a read-only
-// sandbox · bypass: nothing asked, nothing sandboxed.
-export const CHAT_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass'] as const
-export const ChatPermissionMode = z.enum(CHAT_PERMISSION_MODES)
-export type ChatPermissionMode = z.infer<typeof ChatPermissionMode>
 
 export const TaskLaunchOptions = z.object({
   permissionMode: ChatPermissionMode.optional(),

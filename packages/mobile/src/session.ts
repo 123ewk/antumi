@@ -32,6 +32,7 @@ import {
   type ChatReference,
   type MobileAccess,
   type MobileHello,
+  type RoutineSummary,
   type RpcMethod,
   type RpcParams,
   type RpcResult,
@@ -48,7 +49,7 @@ import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
-import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type Settings } from './storage'
+import { dropCache, loadComputers, loadSettings, phoneKey, readCache, saveComputers, saveSettings, writeCache, type Computer, type ConversationListSettings, type Settings, DEFAULT_CONVERSATION_LIST } from './storage'
 
 // The phone's one link to a computer at a time, and what it holds of it. After every connect it
 // reads everything again rather than catching up (docs/MOBILE.md, 断线恢复与冲突).
@@ -70,10 +71,13 @@ type State = {
   backgroundState: 'stopped' | 'starting' | 'running' | 'failed'
   welcome: MobileWelcome | null
   conversations: Record<string, Conversation>
+  routines: RoutineSummary[] | null
   tasks: Record<string, Task>
   chats: Record<string, ChatView>
-  // Each agent's usage limits on this computer; null until it says, or when it cannot.
   providers: ModelProvider[]
+  // Undefined until the current connection supplies its default; null means no global default.
+  defaultPermissionMode: ChatPermissionMode | null | undefined
+  // Each agent's usage limits on this computer; null until it says, or when it cannot.
   usage: AgentUsage[] | null
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
   drafts: Record<string, Draft>
@@ -92,9 +96,11 @@ export const useSession = create<State>()(() => ({
   backgroundState: 'stopped',
   welcome: null,
   conversations: {},
+  routines: null,
   tasks: {},
   chats: {},
   providers: [],
+  defaultPermissionMode: undefined,
   usage: null,
   drafts: {},
   deliveries: {},
@@ -126,6 +132,8 @@ let taskUpdates = new LiveListUpdates<Task>()
 type TaskNotice = { target: ConversationNoticeTarget; alert: 'finished' | 'finishedAsking'; title: string }
 const taskNotices = new Map<string, TaskNotice[]>()
 let refreshId = 0
+// A refresh must leave any setting change received while its snapshot was in flight intact.
+let chatDefaultsRevision = 0
 let routeTarget: NotificationTarget | null = null
 let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
@@ -224,6 +232,14 @@ export function openComputer(computerKey: string): boolean {
 
 export function unlock(): void {
   useSession.setState({ locked: false })
+}
+
+export async function setConversationList(change: Partial<ConversationListSettings>): Promise<void> {
+  const { current, settings } = useSession.getState()
+  if (!current) return
+  const lists = settings.conversationLists ?? {}
+  await updateSettings({ conversationLists: { ...lists, [current]: { ...DEFAULT_CONVERSATION_LIST, ...lists[current], ...change } } })
+    .catch(() => say(t('settingsSaveFailed')))
 }
 
 export async function setConversationAlerts(enabled: boolean): Promise<void> {
@@ -522,7 +538,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   handshake = abort
   if (switching || explicit) attempt = 0
   if (switching) stopBackground()
-  useSession.setState({ current: computerKey, status: 'connecting', ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   if (switching) {
     watched.clear()
@@ -556,7 +572,7 @@ function revoked(computerKey: string): void {
   stopBackground()
   dropCache(computerKey)
   forgetPush(computerKey)
-  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+  useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
 
@@ -627,6 +643,16 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   link.on('modelProviders.changed', ({ providers }) => {
     if (connection === link) useSession.setState({ providers })
   })
+  if (welcome.features.includes('default-permission-mode')) {
+    link.on('mobile.chatDefaultsChanged', ({ defaultPermissionMode }) => {
+      if (connection !== link) return
+      chatDefaultsRevision++
+      useSession.setState({ defaultPermissionMode })
+    })
+  }
+  link.on('mobile.routinesChanged', ({ routines }) => {
+    if (connection === link) useSession.setState({ routines })
+  })
   link.on('tasks.reviewReady', (notice) => {
     if (connection !== link || !useSession.getState().settings.conversationAlerts) return
     const target = { computer: computer.key, pairedAt: computer.pairedAt, task: notice.taskId, pushed: false }
@@ -662,7 +688,10 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each)).catch(() => {})
     retryLater(computer.key)
   })
-  useSession.setState({ status: 'online', welcome })
+  useSession.setState({
+    status: 'online', welcome, defaultPermissionMode: welcome.features.includes('default-permission-mode') ? undefined : null,
+    ...(!welcome.features.includes('mobile-routines') ? { routines: null } : {})
+  })
   link.startReceiving()
   scheduleProbe(link)
   void syncPush(link, computer, true, () => connection === link).catch(() => {})
@@ -733,6 +762,13 @@ export async function refresh(): Promise<void> {
   const id = ++refreshId
   const merge = conversationUpdates.snapshot()
   try {
+    if (link.welcome.features.includes('default-permission-mode')) {
+      const revision = chatDefaultsRevision
+      const defaults = await call('mobile.chatDefaults', {})
+      if (defaults && connection === link && id === refreshId && revision === chatDefaultsRevision) {
+        useSession.setState({ defaultPermissionMode: defaults.defaultPermissionMode })
+      }
+    }
     if (useSession.getState().welcome?.features.includes('provider-selection-v2')) {
       const providers = await link.call('modelProviders.list', {})
       if (connection === link) useSession.setState({ providers })
@@ -752,7 +788,37 @@ export async function refresh(): Promise<void> {
   } catch (error) {
     if (connection === link) say(failure(error))
   }
-  await loadUsage(link)
+  await Promise.all([loadUsage(link), loadRoutines(link, id)])
+}
+
+async function loadRoutines(link: MobileConnection, refresh: number): Promise<void> {
+  if (!link.welcome.features.includes('mobile-routines') || connection !== link) return
+  const before = useSession.getState().routines
+  try {
+    const routines = await link.call('mobile.routines', {})
+    if (connection === link && refresh === refreshId && useSession.getState().routines === before) useSession.setState({ routines })
+  } catch (error) {
+    if (connection === link && refresh === refreshId) say(failure(error))
+  }
+}
+
+export function routineRuns(routineId: string, before: number | null, limit: number) {
+  const link = connection
+  if (!link?.welcome.features.includes('mobile-routines')) return Promise.resolve(null)
+  return link.call('routines.runs', { routineId, before, limit }).then(
+    (runs) => connection === link ? runs : null,
+    () => null
+  )
+}
+
+export async function openRoutineConversation(id: string): Promise<void> {
+  const route = useNavigation.getState().stack.at(-1)
+  if (!useSession.getState().conversations[id]) {
+    const conversation = await call('conversations.get', { id })
+    if (!conversation || useNavigation.getState().stack.at(-1) !== route) return
+    useSession.setState((state) => ({ conversations: { ...state.conversations, [conversation.id]: conversation } }))
+  }
+  push({ name: 'chat', id })
 }
 
 // Apart from the rest: a computer that does not let phones read it still works without.
@@ -871,6 +937,18 @@ export async function composerLookup<M extends ComposerMethod>(method: M, params
     return connection === link ? result : null
   } catch (error) {
     console.info('[antumi] composer lookup failed', method, failure(error))
+    return null
+  }
+}
+
+export async function searchConversations(query: string): Promise<RpcResult<'conversations.search'> | null> {
+  const link = connection
+  if (!link) return null
+  try {
+    const hits = await link.call('conversations.search', { query, includeTasks: true, includeDelegates: true })
+    return connection === link ? hits : null
+  } catch {
+    // The screen reports failures only for the query it still displays.
     return null
   }
 }
@@ -1125,12 +1203,15 @@ export async function isGitProject(path: string): Promise<boolean | null> {
   }
 }
 
-export async function readyAgents(): Promise<AgentKind[] | null> {
+export async function readyAgents() {
   const environment = await call('system.environment', {})
   if (!environment) return null
-  return AGENT_KINDS.filter((agent) => {
-    const readiness = agentReadiness(agent, environment, [], useSession.getState().providers)
-    return ['ready', 'unknown-auth', 'authorize-on-use'].includes(readiness.state)
+  const providers = useSession.getState().providers
+  return AGENT_KINDS.flatMap((agent) => {
+    const readiness = agentReadiness(agent, environment, [], providers)
+    if (!['ready', 'unknown-auth', 'authorize-on-use'].includes(readiness.state)) return []
+    const backend = environment.checks.find((check) => check.tool === agent)?.runtime?.active ?? null
+    return [{ agent, backend }]
   })
 }
 
@@ -1168,6 +1249,7 @@ export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
   permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
 }): Promise<string | null> {
+  if (connection && useSession.getState().defaultPermissionMode === undefined) return null
   const created = await call('conversations.create', {
     agent: options.agent, projectPaths: [...options.projectPaths], deferStart: true, allowBypass: true, permissionMode: options.permissionMode,
     ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),
@@ -1270,7 +1352,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     void updateComputers((computers) => [computer, ...computers.filter((each) => each.key !== code.key)]).catch(() => say(t('settingsSaveFailed')))
     watched.clear()
     opened.length = 0
-    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+    useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
     else {
@@ -1315,7 +1397,7 @@ export async function forget(computerKey: string): Promise<void> {
     clearConversationNotices(computerKey)
     if (current) {
       stopBackground()
-      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} })
+      useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} })
     }
     const saved = updateComputers((computers) => computers.filter((each) => each.key !== computerKey))
     try {

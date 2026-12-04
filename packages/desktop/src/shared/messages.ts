@@ -1414,6 +1414,8 @@ export const MESSAGES = {
   "Pet.communityInstalled": { "zh": "已安装", "en": "Installed" },
   "Pet.communityPreviewLoading": { "zh": "加载预览…", "en": "Loading…" },
   "Pet.communityPreviewFailed": { "zh": "预览不可用", "en": "Preview unavailable" },
+  "Pet.communityDisclaimer": { "zh": "以下宠物由 Petdex 社区用户上传，Antumi 不审核，也不代表角色版权方授权。", "en": "These pets are uploaded by Petdex community users. Antumi does not review them and is not affiliated with or licensed by any character rights holders." },
+  "Pet.communityTakedown": { "zh": "申请下架", "en": "Request takedown" },
   "Pet.authorBy": { "zh": "作者：{author}", "en": "By {author}" },
   "Pet.licenseLabel": { "zh": "授权", "en": "License" },
   "Pet.licenseUnspecified": { "zh": "未声明（遵循原作者与来源社区约定）", "en": "Not specified (follows author and source terms)" },
@@ -3082,6 +3084,7 @@ export const MESSAGES = {
     "zh": "粘贴的文本 · {lines} 行",
     "en": "Pasted text · {lines} {lines, plural, one {line} other {lines}}"
   },
+  "ChatMentionField.removeFile": {"zh": "移除 {name}", "en": "Remove {name}"},
   "composerFiles.pasteLost": {
     "zh": "粘贴的长文本在重新打开后已不在，请删掉「粘贴的文本」再粘贴一次",
     "en": "The long paste was lost when the app reopened; remove “Pasted text” and paste it again"
@@ -4607,6 +4610,18 @@ export const MESSAGES = {
     "en": "Creating worktree and starting {value1}…"
   },
   "ConversationDraft.investigateEnter": {"zh": "开始分析", "en": "Analyze"},
+  "ConversationDraft.defaultPermissionFallback": {
+    "zh": "默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」",
+    "en": "Default “{requested}” is not supported by {agent}; using “{actual}”"
+  },
+  "ConversationDraft.defaultPermissionFallbackWithDescription": {
+    "zh": "默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」：{description}",
+    "en": "Default “{requested}” is not supported by {agent}; using “{actual}”: {description}"
+  },
+  "ConversationDraft.permissionModeSummary": {
+    "zh": "{mode}：{description}",
+    "en": "{mode}: {description}"
+  },
   "ConversationInspector.loadingChanges": {
     "zh": "正在读取改动…",
     "en": "Loading changes…"
@@ -7906,6 +7921,12 @@ export const MESSAGES = {
     "zh": "收起，有新的请求再弹出",
     "en": "Collapse; show again for new requests"
   },
+  "labels.restoreRoutineConversation": {"zh": "会话已归档，恢复后可以继续", "en": "Restore the archived conversation to continue"},
+  "RoutineEditor.conversationMode": {"zh": "运行方式", "en": "Conversation"},
+  "RoutineEditor.newConversationEachRun": {"zh": "每次新建会话", "en": "New conversation each run"},
+  "RoutineEditor.reuseConversation": {"zh": "在同一会话续跑", "en": "Reuse the same conversation"},
+  "RoutineEditor.pickAgentOnFirstRun": {"zh": "首次运行时自动选 Agent，后续沿用该会话的 Agent。", "en": "The first run picks an agent automatically. Later runs keep that conversation's agent."},
+  "RoutinesSection.openConversation": {"zh": "打开会话", "en": "Open conversation"},
   "RoutineEditor.daily": {
     "zh": "每天",
     "en": "Daily"
@@ -8089,9 +8110,9 @@ export const MESSAGES = {
     "zh": "还没有定时任务。点「新建定时」写下要重复做的事和什么时候做，或者从「模板」里挑一个。",
     "en": "No routines yet. Click “New routine” to set recurring instructions and timing, or choose a template."
   },
-  "RoutinesView.repeatingTasksEachRunOpensANewConversation": {
-    "zh": "到点新开一个会话，以「{value1}」无人值守地做完（{value2}）；结果在每条规则的历史里看，不进左侧会话列表。",
-    "en": "Each run opens a new conversation that works unattended in “{value1}” mode ({value2}); see results in each routine's history, not the sidebar."
+  "RoutinesView.scheduledPermissions": {
+    "zh": "定时任务按计划运行，采用「{value1}」权限。{value2}",
+    "en": "Routines run on a schedule with “{value1}” permissions. {value2}"
   },
   "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe": {
     "zh": "电脑睡着时到点不会运行，醒来后只补最近错过的一次。{value1}",
@@ -8572,6 +8593,82 @@ export const MESSAGES = {
   "SettingsPage.confirmUnattendedBypass": {
     "zh": "让无人值守的运行全部放行？到点后 Agent 什么都不问、不受沙箱限制，可以运行任何命令、修改项目之外的文件。只在你信任这些预约和例程时开启；Agent 向你提问时仍会先提醒你。",
     "en": "Let unattended runs allow everything? Once a run starts, agents ask nothing and bypass the sandbox: they can run any command and change files outside the project. Turn this on only for scheduled runs and routines you trust; agents still notify you before going on without an answer to a question."
+  },
+  "SettingsPage.defaultPermissionMode": {
+    "zh": "新建会话的默认权限模式",
+    "en": "Default permission mode for new conversations"
+  },
+  "SettingsPage.defaultPermissionModeDescription": {
+    "zh": "之后新建的普通会话默认以此权限模式开始（桌面端与手机端共用），发送前仍可单独修改。已有会话、只读智能体、复用配置、事项分析、计划模式与团队任务保留原有规则。{value1}{value2}",
+    "en": "Ordinary new conversations start in this permission mode on desktop and mobile, and you can still change it before sending. Existing conversations, read-only agents, reused settings, issue investigations, plan mode, and team tasks keep their own rules.{value1}{value2}"
+  },
+  "SettingsPage.defaultPermissionFallbackSummary": {
+    "zh": " 当前不支持该模式的 Agent 会沿用自身默认（{value1}）。",
+    "en": " Agents that do not support this mode fall back to their own default ({value1})."
+  },
+  "SettingsPage.defaultPermissionBypassNotice": {
+    "zh": " 注意：全部放行不受沙箱限制，执行操作前不会询问你。",
+    "en": " Note: Allow everything bypasses the sandbox and does not ask before running actions."
+  },
+  "SettingsPage.defaultPermissionKeepExisting": {
+    "zh": "沿用现有默认规则",
+    "en": "Keep existing defaults"
+  },
+  "SettingsPage.defaultPermissionKeepExistingDescription": {
+    "zh": "按各 Agent 自己的默认模式与上次选择",
+    "en": "Follow each agent's own default and your last choice"
+  },
+  "SettingsPage.defaultPermissionAsk": {
+    "zh": "逐项确认",
+    "en": "Ask each time"
+  },
+  "SettingsPage.defaultPermissionAskDescription": {
+    "zh": "修改文件、运行命令前先问你",
+    "en": "Ask before editing files or running commands"
+  },
+  "SettingsPage.defaultPermissionAcceptEdits": {
+    "zh": "自动改文件",
+    "en": "Auto-edit files"
+  },
+  "SettingsPage.defaultPermissionAcceptEditsDescription": {
+    "zh": "项目内文件修改自动通过，运行命令或越界操作仍会先问你（Codex 中显示为「自动」）",
+    "en": "Allow file edits in the project automatically; commands or out-of-scope actions still ask (shown as “Auto” in Codex)"
+  },
+  "SettingsPage.defaultPermissionAuto": {
+    "zh": "自动判断",
+    "en": "Automatic"
+  },
+  "SettingsPage.defaultPermissionAutoDescription": {
+    "zh": "由模型判断哪些操作要先问你（需 Agent 与当前模型支持）",
+    "en": "Let the model decide which actions need approval (requires agent and model support)"
+  },
+  "SettingsPage.defaultPermissionPlan": {
+    "zh": "规划",
+    "en": "Plan"
+  },
+  "SettingsPage.defaultPermissionPlanDescription": {
+    "zh": "只读并规划方案，不直接改动文件",
+    "en": "Read and plan only without editing files"
+  },
+  "SettingsPage.defaultPermissionReadOnly": {
+    "zh": "只读",
+    "en": "Read-only"
+  },
+  "SettingsPage.defaultPermissionReadOnlyDescription": {
+    "zh": "只能读取内容，不能修改文件或执行写入",
+    "en": "Read only without editing files or writing changes"
+  },
+  "SettingsPage.defaultPermissionBypass": {
+    "zh": "全部放行",
+    "en": "Allow everything"
+  },
+  "SettingsPage.defaultPermissionBypassDescription": {
+    "zh": "什么都不问、不受沙箱限制，可运行任意命令或修改项目外文件",
+    "en": "Ask nothing and bypass the sandbox; can run any command or change files outside the project"
+  },
+  "SettingsPage.confirmDefaultPermissionBypass": {
+    "zh": "将新建会话的默认权限设为「全部放行」？之后新建的普通会话（支持该模式的 Agent）默认什么都不问、不受沙箱限制，可以运行任意命令、修改项目之外的文件。创建会话前你仍可以随时改回其他模式。",
+    "en": "Set the default permission mode for new conversations to “Allow everything”? Ordinary new conversations with agents that support it will ask nothing and bypass the sandbox, so they can run any command and change files outside the project. You can still pick another mode before sending."
   },
   "SettingsPage.suggestNextStepsAfterEachTurn": {
     "zh": "回合结束后建议下一步",
@@ -9935,6 +10032,10 @@ export const MESSAGES = {
   "StatusBar.connectingToAntumiCoreReconnectsAutomaticallyAfterDisconnection": {
     "zh": "正在连接 Antumi core，断开后会自动重连",
     "en": "Connecting to Antumi core; reconnects automatically after disconnection"
+  },
+  "StatusBar.lastConnectionFailure": {
+    "zh": "上次失败：{value1}",
+    "en": "Last attempt failed: {value1}"
   },
   "StatusBar.noRunningAntumiCoreFoundStartPnpmDev": {
     "zh": "没有找到正在运行的 Antumi core，先启动 pnpm dev:core",
@@ -14554,6 +14655,8 @@ export const MESSAGES = {
   "BackendLocation.problemSshAuthFix": {"zh": "Antumi 只能用不需要输入的方式登录：把密钥加进 ssh-agent（ssh-add），或在 ~/.ssh/config 里给它配好密钥。在终端里 ssh 能不问密码直接登录后，重启 Antumi。ssh 的输出：", "en": "Antumi can only log in without being asked anything: add your key to ssh-agent (ssh-add), or set the key for this host in ~/.ssh/config. Once ssh logs in from a terminal without asking, restart Antumi. ssh said:"},
   "BackendLocation.problemSshUnreachable": {"zh": "连不上「{host}」。", "en": "Could not connect to {host}."},
   "BackendLocation.problemSshUnreachableFix": {"zh": "检查地址、网络和 ~/.ssh/config，过一会儿重启 Antumi 再试。ssh 的输出：", "en": "Check the address, the network and ~/.ssh/config, then restart Antumi in a moment. ssh said:"},
+  "BackendLocation.problemSshSharedStorage": {"zh": "「{host}」上的 Antumi 数据位于共享文件系统（{filesystem}）。", "en": "Antumi data on {host} is on a shared filesystem ({filesystem})."},
+  "BackendLocation.problemSshSharedStorageFix": {"zh": "请固定连接一台服务器，将 {home} 或自定义的 Antumi 数据目录放在该服务器的本地持久磁盘上，再重试。", "en": "Connect to a specific server and put {home} or your custom Antumi data folder on that server’s local persistent storage, then retry."},
   "BackendLocation.problemOs": {"zh": "「{host}」运行的是 {os}，后端只能运行在 Linux 上。", "en": "{host} runs {os}; the backend runs on Linux only."},
   "BackendLocation.problemArchSsh": {"zh": "「{host}」是 {arch}，后端只有 x86_64 和 aarch64 的。", "en": "{host} is {arch}; the backend is built for x86_64 and aarch64 only."},
   "BackendLocation.problemLinger": {"zh": "「{host}」会在 ssh 断开时结束你的所有进程。", "en": "{host} ends all your processes when ssh disconnects."},

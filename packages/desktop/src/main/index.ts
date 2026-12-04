@@ -682,7 +682,11 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
   return true
 })
 
-ipcMain.handle('antumi:core-endpoint', () => backend.coreEndpoint())
+ipcMain.handle('antumi:core-endpoint', () => {
+  // Not while an update stops core to replace its files.
+  if (updater?.current().status !== 'installing') backend.restoreCore()
+  return backend.coreEndpoint()
+})
 
 // Where the backend runs, and the choice of it for the next start: the app talks to one backend
 // for as long as it runs, so a new choice restarts it.
