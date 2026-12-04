@@ -75,18 +75,19 @@ export function ConversationsScreen() {
   const [searchFocused, setSearchFocused] = useState(false)
   const needle = query.trim()
   const searching = needle !== ''
-  const [result, setResult] = useState<{ query: string; owner: typeof welcome; snippets: Map<string, string>; failed: boolean } | null>(null)
+  const request = useMemo(() => needle && online && welcome ? { query: needle } : null, [needle, online, welcome])
+  const [result, setResult] = useState<{ request: NonNullable<typeof request>; snippets: Map<string, string>; failed: boolean } | null>(null)
   useEffect(() => {
-    if (!needle || !online || !welcome) return
+    if (!request) return
     let current = true
     const timer = setTimeout(() => {
-      void searchConversations(needle).then((hits) => {
-        if (current) setResult({ query: needle, owner: welcome, snippets: new Map(hits?.map((hit) => [hit.conversationId, hit.snippet])), failed: hits === null })
+      void searchConversations(request.query).then((hits) => {
+        if (current) setResult({ request, snippets: new Map(hits?.map((hit) => [hit.conversationId, hit.snippet])), failed: hits === null })
       })
     }, 200)
     return () => { current = false; clearTimeout(timer) }
-  }, [needle, online, welcome])
-  const search = online && result?.query === needle && result.owner === welcome ? result : null
+  }, [request])
+  const search = result?.request === request ? result : null
   const snippets = search?.snippets
   const [sorting, setSorting] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)

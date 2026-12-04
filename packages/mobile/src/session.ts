@@ -883,8 +883,16 @@ export async function composerLookup<M extends ComposerMethod>(method: M, params
   }
 }
 
-export function searchConversations(query: string) {
-  return call('conversations.search', { query, includeTasks: true })
+export async function searchConversations(query: string): Promise<RpcResult<'conversations.search'> | null> {
+  const link = connection
+  if (!link) return null
+  try {
+    const hits = await link.call('conversations.search', { query, includeTasks: true, includeDelegates: true })
+    return connection === link ? hits : null
+  } catch {
+    // The screen reports failures only for the query it still displays.
+    return null
+  }
 }
 
 async function call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {

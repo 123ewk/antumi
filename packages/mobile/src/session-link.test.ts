@@ -116,7 +116,7 @@ it('keeps the phone project view and folded paths separate for each paired compu
 describe('conversation search on the phone', () => {
   const hits = [{ conversationId: '11111111-1111-4111-8111-111111111111', snippet: 'Fix the search input' }]
 
-  it('searches the connected computer with view access, including task conversations', async () => {
+  it('searches with view access, including tasks and delegated members', async () => {
     await session.boot()
     session.useSession.setState({ computers: [computer] })
     const phone = link()
@@ -124,7 +124,7 @@ describe('conversation search on the phone', () => {
     transport.mockResolvedValueOnce(phone.connection)
     await session.connect(computer.key)
     expect(await session.searchConversations('search')).toEqual(hits)
-    expect(phone.call).toHaveBeenCalledWith('conversations.search', { query: 'search', includeTasks: true })
+    expect(phone.call).toHaveBeenCalledWith('conversations.search', { query: 'search', includeTasks: true, includeDelegates: true })
     expect(session.useSession.getState().notice).toBeNull()
   })
 
@@ -144,7 +144,7 @@ describe('conversation search on the phone', () => {
     expect(session.useSession.getState().notice).toBeNull()
   })
 
-  it('reports a failed search without returning an empty successful result', async () => {
+  it('returns search failures to the screen without a global notice', async () => {
     await session.boot()
     session.useSession.setState({ computers: [computer] })
     const phone = link()
@@ -155,7 +155,7 @@ describe('conversation search on the phone', () => {
     transport.mockResolvedValueOnce(phone.connection)
     await session.connect(computer.key)
     expect(await session.searchConversations('search')).toBeNull()
-    expect(session.useSession.getState().notice).toContain('search unavailable')
+    expect(session.useSession.getState().notice).toBeNull()
   })
 })
 
