@@ -6,7 +6,6 @@ import {
   VoiceTranscribeRequest,
   isKnownFreeVoiceModel,
   shouldBypassVoiceProxy,
-  siliconflowUserInfoUrl,
   transcriptionEndpointUrl,
   validateVoiceBaseUrl
 } from './voice'
@@ -52,9 +51,7 @@ describe('voice shared schemas and url helpers', () => {
     expect(shouldBypassVoiceProxy('https://api.siliconflow.cn/v1', 'system')).toBe(false)
   })
 
-  it('resolves SiliconFlow /user/info urls and recognizes built-in free models', () => {
-    expect(siliconflowUserInfoUrl('https://api.siliconflow.cn/v1')).toBe('https://api.siliconflow.cn/v1/user/info')
-    expect(siliconflowUserInfoUrl('https://api.siliconflow.cn/v1/audio/transcriptions')).toBe('https://api.siliconflow.cn/v1/user/info')
+  it('recognizes built-in free models accurately', () => {
     expect(isKnownFreeVoiceModel('siliconflow', 'FunAudioLLM/SenseVoiceSmall')).toBe(true)
     expect(isKnownFreeVoiceModel('siliconflow', 'TeleAI/TeleSpeechASR')).toBe(false)
     expect(isKnownFreeVoiceModel('groq', 'whisper-large-v3-turbo')).toBe(true)

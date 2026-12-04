@@ -14,8 +14,8 @@ import {
 export const MAX_VOICE_HOTWORDS_LENGTH = 4000
 
 const VoicePreferencesObject = z.object({
-  // Shows the microphone button in chat composers.
-  showButton: z.boolean().catch(true),
+  // Off by default; microphone buttons appear in composers only once enabled and the chosen engine is ready.
+  showButton: z.boolean().catch(false),
   // Free local offline model by default; users can switch to OpenAI-compatible APIs any time.
   engine: VoiceEngineMode.catch('local'),
   language: VoiceLanguage.catch('auto'),
@@ -36,8 +36,9 @@ const VoicePreferencesObject = z.object({
   apiProxyMode: VoiceProxyMode.catch('auto'),
   // Automatically falls back to another free provider (SiliconFlow <-> Groq -> local offline) when quota runs out.
   autoFallbackFree: z.boolean().catch(true),
-  // Shows a live interim preview while speaking before the sentence finalizes on pause.
+  // Live interim preview: on by default for free local CPU mode, off by default for API mode to avoid extra requests/quota burn.
   livePreview: z.boolean().catch(true),
+  apiLivePreview: z.boolean().catch(false),
   // Deterministic post-processing: filters common silence hallucinations and applies user jargon fixes.
   filterHallucinations: z.boolean().catch(true),
   hotwords: z.string().max(MAX_VOICE_HOTWORDS_LENGTH).catch('')

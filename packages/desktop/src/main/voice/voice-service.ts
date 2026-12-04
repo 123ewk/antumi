@@ -130,6 +130,12 @@ export class VoiceService {
       : this.deps.fetchImpl
   }
 
+  // Pin built-in presets to their official base URLs so a stored provider key can never be
+  // redirected to an arbitrary host; only the 'custom' preset accepts user-defined URLs.
+  private resolveApiBaseUrl(preset: VoiceApiPreset, requestedBaseUrl: string): string {
+    return preset === 'custom' ? requestedBaseUrl : VOICE_API_PRESET_INFO[preset].baseUrl
+  }
+
   async getApiQuota(request: VoiceQuotaQueryRequest): Promise<VoiceQuotaQueryResult> {
     const apiKey = request.apiKey?.trim() || (await this.secrets.getKey(request.preset))
     // Only Groq exposes live remaining free-tier quota via standard rate-limit response headers;
@@ -142,12 +148,13 @@ export class VoiceService {
         const cached = this.quotaCache.get('groq')
         if (cached) return { ok: true, quota: cached }
       }
+      const baseUrl = this.resolveApiBaseUrl('groq', request.baseUrl)
       const probe = await testOpenAiSttConnection({
         preset: 'groq',
-        baseUrl: request.baseUrl,
+        baseUrl,
         model: request.model,
         apiKey,
-        fetchImpl: this.fetchForApi(request.baseUrl, request.proxyMode)
+        fetchImpl: this.fetchForApi(baseUrl, request.proxyMode)
       })
       if (probe.quota) {
         this.quotaCache.set('groq', probe.quota)
@@ -173,10 +180,11 @@ export class VoiceService {
 
   async testApi(request: VoiceTestApiRequest): Promise<VoiceTestApiResult> {
     const apiKey = request.apiKey?.trim() || (await this.secrets.getKey(request.preset))
-    const fetchImpl = this.fetchForApi(request.baseUrl, request.proxyMode)
+    const baseUrl = this.resolveApiBaseUrl(request.preset, request.baseUrl)
+    const fetchImpl = this.fetchForApi(baseUrl, request.proxyMode)
     const result = await testOpenAiSttConnection({
       preset: request.preset,
-      baseUrl: request.baseUrl,
+      baseUrl,
       model: request.model,
       apiKey,
       fetchImpl
@@ -191,14 +199,15 @@ export class VoiceService {
         return { ok: false, code: 'invalid-url', message: 'Missing OpenAI-compatible API configuration' }
       }
       const apiKey = await this.secrets.getKey(request.api.preset)
+      const baseUrl = this.resolveApiBaseUrl(request.api.preset, request.api.baseUrl)
       const primary = await transcribeWithOpenAiApi({
         preset: request.api.preset,
-        baseUrl: request.api.baseUrl,
+        baseUrl,
         model: request.api.model,
         apiKey,
         language: request.language,
         wavBytes: request.wavBytes,
-        fetchImpl: this.fetchForApi(request.api.baseUrl, request.api.proxyMode),
+        fetchImpl: this.fetchForApi(baseUrl, request.api.proxyMode),
         timeoutMs: request.timeoutMs
       })
       if (primary.quota) this.quotaCache.set(request.api.preset, primary.quota)

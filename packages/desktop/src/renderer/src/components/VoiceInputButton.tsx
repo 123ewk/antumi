@@ -1,3 +1,4 @@
+import { useRef, useSyncExternalStore } from 'react'
 import { setSettingsOpen } from '../core-store'
 import { t } from '../i18n'
 import { currentShortcutLabel } from '../keyboard-shortcuts'
@@ -23,14 +24,33 @@ function meterScales(level: number, speaking: boolean): [number, number, number]
   return [left, center, right]
 }
 
+// Isolated leaf subscriber so 60 ms volume ticks never re-render the parent composer.
+function VoiceLevelMeter({ voice }: { voice: VoiceInputHandle }) {
+  const meter = useSyncExternalStore(voice.subscribeMeter, voice.getMeter, voice.getMeter)
+  const [b1, b2, b3] = meterScales(meter.level, meter.speaking)
+  return (
+    <span className="chat-voice-meter" aria-hidden="true">
+      <span className="chat-voice-bar" style={{ transform: `scaleY(${b1})` }} />
+      <span className="chat-voice-bar" style={{ transform: `scaleY(${b2})` }} />
+      <span className="chat-voice-bar" style={{ transform: `scaleY(${b3})` }} />
+    </span>
+  )
+}
+
 export function VoiceInputButton({ voice }: { voice: VoiceInputHandle }) {
   const shortcuts = usePreferences((state) => state.panelShortcuts)
+  const holdingPointerRef = useRef(false)
   if (!voice.visible) return null
 
   const { snapshot, installState, setupOpen, setSetupOpen, triggerMode, engine } = voice
   const keyLabel = currentShortcutLabel('toggle-voice-input', shortcuts)
   const keysSuffix = keyLabel ? ` · ${keyLabel}` : ''
-  const [b1, b2, b3] = meterScales(snapshot.level, snapshot.speaking)
+
+  const releaseHold = () => {
+    if (!holdingPointerRef.current) return
+    holdingPointerRef.current = false
+    void voice.stop()
+  }
 
   const tooltip = snapshot.phase === 'listening'
     ? t('Voice.stopTooltip')
@@ -61,32 +81,25 @@ export function VoiceInputButton({ voice }: { voice: VoiceInputHandle }) {
         data-tooltip={tooltip}
         data-tooltip-side="top-end"
         onClick={() => {
-          if (triggerMode === 'hold' && snapshot.phase === 'idle') return
+          if (triggerMode === 'hold') {
+            if (snapshot.phase !== 'idle') void voice.stop()
+            return
+          }
           void voice.toggle()
         }}
         onPointerDown={(event) => {
           if (triggerMode !== 'hold' || event.button !== 0 || voice.disabled || snapshot.phase !== 'idle') return
+          holdingPointerRef.current = true
           event.currentTarget.setPointerCapture(event.pointerId)
           void voice.start()
         }}
-        onPointerUp={() => {
-          if (triggerMode === 'hold' && (snapshot.phase === 'listening' || snapshot.phase === 'preparing')) {
-            void voice.stop()
-          }
-        }}
-        onPointerCancel={() => {
-          if (triggerMode === 'hold' && (snapshot.phase === 'listening' || snapshot.phase === 'preparing')) {
-            void voice.stop()
-          }
-        }}
+        onPointerUp={releaseHold}
+        onPointerCancel={releaseHold}
+        onLostPointerCapture={releaseHold}
       >
         {snapshot.phase === 'listening' ? (
           <>
-            <span className="chat-voice-meter" aria-hidden="true">
-              <span className="chat-voice-bar" style={{ transform: `scaleY(${b1})` }} />
-              <span className="chat-voice-bar" style={{ transform: `scaleY(${b2})` }} />
-              <span className="chat-voice-bar" style={{ transform: `scaleY(${b3})` }} />
-            </span>
+            <VoiceLevelMeter voice={voice} />
             <span className="chat-voice-timer">{formatClock(snapshot.elapsedSec)}</span>
           </>
         ) : snapshot.phase === 'preparing' ? (
@@ -104,7 +117,7 @@ export function VoiceInputButton({ voice }: { voice: VoiceInputHandle }) {
         )}
       </button>
 
-      {(snapshot.phase === 'listening' || snapshot.phase === 'preparing') && (
+      {snapshot.phase !== 'idle' && (
         <button
           type="button"
           className="chat-voice-cancel"

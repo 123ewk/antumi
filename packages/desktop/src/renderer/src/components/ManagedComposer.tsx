@@ -42,7 +42,7 @@ export function ManagedComposer({ conversation, way }: { conversation: Conversat
   const said = text.trim()
   const send = async () => {
     const { rpc } = useCore.getState()
-    if (busy || !said || !rpc) return
+    if (busy || voice.active || !said || !rpc) return
     setBusy(true)
     setFailed(null)
     try {
@@ -80,7 +80,7 @@ export function ManagedComposer({ conversation, way }: { conversation: Conversat
         <span className="chat-options-note managed-composer-note" role="status" data-failed={failed ? true : undefined}>{failed ?? t(way === 'redirect' ? 'ManagedComposer.redirectHint' : 'ManagedComposer.steerHint')}</span>
         <span className="chat-dock-spacer" />
         <VoiceInputButton voice={voice} />
-        <button type="button" className="button ghost chat-steer-button" disabled={busy || !said} onClick={() => void send()}>{t(way === 'redirect' ? 'ManagedComposer.redirect' : 'ChatComposer.insertNow')}</button>
+        <button type="button" className="button ghost chat-steer-button" disabled={busy || voice.active || !said} onClick={() => void send()}>{t(way === 'redirect' ? 'ManagedComposer.redirect' : 'ChatComposer.insertNow')}</button>
       </div>
     </div>
   )

@@ -6,6 +6,7 @@ describe('voice preferences schema', () => {
   it('fills sensible defaults when storage is empty or partial', () => {
     const parsed = VoicePreferences.parse({})
     expect(parsed).toEqual(DEFAULT_VOICE_PREFERENCES)
+    expect(parsed.showButton).toBe(false)
     expect(parsed.engine).toBe('local')
     expect(parsed.segmentation).toBe('balanced')
     expect(parsed.downloadSource).toBe('mirror')
@@ -13,6 +14,7 @@ describe('voice preferences schema', () => {
     expect(parsed.apiProxyMode).toBe('auto')
     expect(parsed.autoFallbackFree).toBe(true)
     expect(parsed.livePreview).toBe(true)
+    expect(parsed.apiLivePreview).toBe(false)
     expect(parsed.apiBaseUrl).toBe(VOICE_API_PRESET_INFO.siliconflow.baseUrl)
   })
 

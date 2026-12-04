@@ -10,16 +10,19 @@ import {
 } from '../../../shared/voice'
 import type { AudioCaptureHandle } from './voice-capture'
 import type { VoicePreferences } from './voice-preferences'
-import { cleanTranscriptSegment, parseHotwords, type HotwordRule } from './voice-text-merger'
+import { cleanTranscriptSegment, parseHotwords, segmentPeakRms, type HotwordRule } from './voice-text-merger'
 import { VoiceVadSegmenter } from './voice-vad'
 import { encodePcm16Wav, VOICE_SAMPLE_RATE } from './wav-encoder'
 
 export type VoiceSessionPhase = 'idle' | 'preparing' | 'listening' | 'transcribing'
 
+export type VoiceMeterSnapshot = {
+  level: number
+  speaking: boolean
+}
+
 export type VoiceSessionSnapshot = {
   phase: VoiceSessionPhase
-  speaking: boolean
-  level: number
   elapsedSec: number
   pendingSegments: number
   committedSegments: number
@@ -39,10 +42,10 @@ export type VoiceControllerDeps = {
   onChange: (snapshot: VoiceSessionSnapshot) => void
 }
 
+const IDLE_METER: VoiceMeterSnapshot = { level: 0, speaking: false }
+
 const INITIAL_SNAPSHOT: VoiceSessionSnapshot = {
   phase: 'idle',
-  speaking: false,
-  level: 0,
   elapsedSec: 0,
   pendingSegments: 0,
   committedSegments: 0,
@@ -78,6 +81,8 @@ function classifyCaptureError(error: unknown): { code: NonNullable<VoiceSessionS
 // transcribes asynchronously while preserving strict utterance order, and frees hardware cleanly.
 export class VoiceSessionController {
   private state: VoiceSessionSnapshot = { ...INITIAL_SNAPSHOT }
+  private meter: VoiceMeterSnapshot = IDLE_METER
+  private readonly meterListeners = new Set<() => void>()
   private capture: AudioCaptureHandle | null = null
   private vad: VoiceVadSegmenter | null = null
   private timer: ReturnType<typeof setInterval> | null = null
@@ -103,6 +108,15 @@ export class VoiceSessionController {
 
   snapshot(): VoiceSessionSnapshot {
     return this.state
+  }
+
+  meterSnapshot = (): VoiceMeterSnapshot => this.meter
+
+  subscribeMeter = (listener: () => void): (() => void) => {
+    this.meterListeners.add(listener)
+    return () => {
+      this.meterListeners.delete(listener)
+    }
   }
 
   async start(prefs: VoicePreferences): Promise<boolean> {
@@ -159,17 +173,19 @@ export class VoiceSessionController {
           this.emit({ ...this.state, elapsedSec })
         }
       }, 250)
-      if (prefs.livePreview) {
+      if (prefs.livePreview || prefs.apiLivePreview) {
         const intervalMs = prefs.engine === 'local' ? PREVIEW_INTERVAL_LOCAL_MS : PREVIEW_INTERVAL_API_MS
         this.previewTimer = setInterval(() => {
           this.maybeRunPreview(sid)
         }, intervalMs)
       }
+      this.emitMeter(IDLE_METER)
       this.emit({ ...this.state, phase: 'listening', elapsedSec: 0 })
       return true
     } catch (error) {
       if (sid !== this.sessionId) return false
       this.vad = null
+      this.emitMeter(IDLE_METER)
       const classified = classifyCaptureError(error)
       this.emit({ ...INITIAL_SNAPSHOT, errorCode: classified.code, errorMessage: classified.message })
       return false
@@ -179,9 +195,16 @@ export class VoiceSessionController {
   // Stops microphone capture and flushes the final spoken utterance cleanly.
   async stop(): Promise<void> {
     if (this.state.phase === 'idle' || this.stopping) return
+    // Stopping before capture finishes opening must invalidate sessionId so pending permission or
+    // getUserMedia calls cannot subsequently open the microphone.
+    if (this.state.phase === 'preparing') {
+      await this.cancel()
+      return
+    }
     const sid = this.sessionId
     this.stopping = true
     this.clearTimer()
+    this.emitMeter(IDLE_METER)
     const handle = this.capture
     this.capture = null
     if (handle) await handle.stop().catch(() => {})
@@ -194,7 +217,7 @@ export class VoiceSessionController {
 
     if (sid !== this.sessionId) return
     if (this.inflight > 0) {
-      this.emit({ ...this.state, phase: 'transcribing', speaking: false, level: 0, interimText: '' })
+      this.emit({ ...this.state, phase: 'transcribing', interimText: '' })
     } else {
       this.finishSession(sid)
     }
@@ -204,10 +227,12 @@ export class VoiceSessionController {
   async cancel(): Promise<void> {
     this.sessionId++
     this.stopping = false
+    this.sessionFallbackTarget = null
     this.clearTimer()
     this.vad = null
     this.readyResults.clear()
     this.inflight = 0
+    this.emitMeter(IDLE_METER)
     const handle = this.capture
     this.capture = null
     if (handle) await handle.stop().catch(() => {})
@@ -241,9 +266,9 @@ export class VoiceSessionController {
       return
     }
     const now = Date.now()
-    if (step.speaking !== this.state.speaking || now - this.lastLevelEmit >= 60) {
+    if (step.speaking !== this.meter.speaking || now - this.lastLevelEmit >= 60) {
       this.lastLevelEmit = now
-      this.emit({ ...this.state, speaking: step.speaking, level: step.level })
+      this.emitMeter({ speaking: step.speaking, level: step.level })
     }
   }
 
@@ -300,8 +325,10 @@ export class VoiceSessionController {
 
   private maybeRunPreview(sid: number): void {
     const prefs = this.activePrefs
-    if (!prefs || !prefs.livePreview || sid !== this.sessionId || this.stopping || this.previewInflight || !this.vad) return
+    if (!prefs || sid !== this.sessionId || this.stopping || this.previewInflight || !this.vad) return
     const effectiveEngine = this.sessionFallbackTarget === 'local' ? 'local' : this.sessionFallbackTarget ? 'openai-compatible' : prefs.engine
+    const previewEnabled = effectiveEngine === 'local' ? prefs.livePreview : prefs.apiLivePreview
+    if (!previewEnabled) return
     // Avoid competing with finalized local CPU jobs while one is already decoding.
     if (effectiveEngine === 'local' && this.inflight > 0) return
     const peek = this.vad.peekSpeech()
@@ -312,6 +339,7 @@ export class VoiceSessionController {
     this.previewInflight = true
     this.lastPreviewUtteranceId = peek.utteranceId
     this.lastPreviewFrames = peek.frameCount
+    const peakRms = segmentPeakRms(peek.samples)
     const request = this.buildRequest(prefs, peek.samples, { timeoutMs: PREVIEW_TIMEOUT_MS, allowFallback: false })
     void this.deps.transcribe(request).then((result) => {
       if (sid !== this.sessionId) return
@@ -319,7 +347,8 @@ export class VoiceSessionController {
       if (!result.ok || this.stopping || !this.vad || this.vad.utteranceId() !== peek.utteranceId) return
       const cleaned = cleanTranscriptSegment(result.text, {
         filterHallucinations: prefs.filterHallucinations,
-        hotwords: this.activeHotwords
+        hotwords: this.activeHotwords,
+        peakRms
       })
       if (cleaned && cleaned !== this.state.interimText) {
         this.emit({ ...this.state, interimText: cleaned })
@@ -336,6 +365,7 @@ export class VoiceSessionController {
     this.inflight++
     this.emit({ ...this.state, pendingSegments: this.inflight })
 
+    const peakRms = segmentPeakRms(samples)
     const request = this.buildRequest(prefs, samples, { allowFallback: prefs.autoFallbackFree })
 
     void this.deps.transcribe(request).then((result) => {
@@ -353,7 +383,10 @@ export class VoiceSessionController {
           errorCode: result.code,
           errorMessage: result.message
         })
-        if (result.code === 'not-installed' || result.code === 'api-key-missing' || result.code === 'auth-failed' || result.code === 'quota-exhausted') {
+        if (
+          !this.stopping &&
+          (result.code === 'not-installed' || result.code === 'api-key-missing' || result.code === 'auth-failed' || result.code === 'quota-exhausted')
+        ) {
           void this.stop()
           return
         }
@@ -364,7 +397,8 @@ export class VoiceSessionController {
         }
         const cleaned = cleanTranscriptSegment(result.text, {
           filterHallucinations: prefs.filterHallucinations,
-          hotwords: this.activeHotwords
+          hotwords: this.activeHotwords,
+          peakRms
         })
         this.readyResults.set(seq, cleaned)
         this.drainReady(sid)
@@ -417,6 +451,12 @@ export class VoiceSessionController {
       this.previewTimer = null
     }
     this.previewInflight = false
+  }
+
+  private emitMeter(next: VoiceMeterSnapshot): void {
+    if (next.level === this.meter.level && next.speaking === this.meter.speaking) return
+    this.meter = next
+    for (const listener of this.meterListeners) listener()
   }
 
   private emit(next: VoiceSessionSnapshot): void {

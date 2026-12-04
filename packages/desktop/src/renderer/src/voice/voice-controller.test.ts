@@ -126,7 +126,7 @@ describe('VoiceSessionController', () => {
       await controller.start({
         ...DEFAULT_VOICE_PREFERENCES,
         engine: 'openai-compatible',
-        livePreview: true,
+        apiLivePreview: true,
         segmentation: 'tight',
         autoStopSeconds: 0
       })
@@ -150,6 +150,134 @@ describe('VoiceSessionController', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('skips live preview requests in API mode by default when apiLivePreview is false', async () => {
+    vi.useFakeTimers()
+    try {
+      const capture: { push?: (frame: Float32Array) => void } = {}
+      const transcribe = vi.fn(async () => ({ ok: true as const, text: 'hello', durationMs: 20 }))
+      const controller = new VoiceSessionController({
+        ensurePermission: async () => ({ granted: true, status: 'granted' }),
+        startCapture: async ({ onFrame }) => {
+          capture.push = onFrame
+          return { stop: async () => {} }
+        },
+        transcribe,
+        onTranscript: () => {},
+        onChange: () => {}
+      })
+
+      await controller.start({
+        ...DEFAULT_VOICE_PREFERENCES,
+        engine: 'openai-compatible',
+        segmentation: 'tight',
+        autoStopSeconds: 0
+      })
+      for (let i = 0; i < 6; i++) capture.push?.(tone(0.001))
+      for (let i = 0; i < 20; i++) capture.push?.(tone(0.15))
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(transcribe).not.toHaveBeenCalled()
+      await controller.cancel()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('finishes cleanly instead of sticking in transcribing when final segment fails auth after stop', async () => {
+    const capture: { push?: (frame: Float32Array) => void } = {}
+    const pending: { resolve?: (res: VoiceTranscribeResult) => void } = {}
+    const controller = new VoiceSessionController({
+      ensurePermission: async () => ({ granted: true, status: 'granted' }),
+      startCapture: async ({ onFrame }) => {
+        capture.push = onFrame
+        return { stop: async () => {} }
+      },
+      transcribe: () => new Promise<VoiceTranscribeResult>((resolve) => { pending.resolve = resolve }),
+      onTranscript: () => {},
+      onChange: () => {}
+    })
+
+    await controller.start({ ...DEFAULT_VOICE_PREFERENCES, livePreview: false, autoStopSeconds: 0 })
+    for (let i = 0; i < 6; i++) capture.push?.(tone(0.001))
+    for (let i = 0; i < 12; i++) capture.push?.(tone(0.15))
+
+    await controller.stop()
+    expect(controller.snapshot().phase).toBe('transcribing')
+
+    pending.resolve?.({ ok: false, code: 'auth-failed', message: 'Invalid API key' })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(controller.snapshot().phase).toBe('idle')
+    expect(controller.snapshot().errorCode).toBe('auth-failed')
+  })
+
+  it('never opens the microphone if stop is called while preparing permission or capture', async () => {
+    let resolvePermission!: (res: { granted: boolean; status: string }) => void
+    const startCapture = vi.fn(async () => ({ stop: vi.fn(async () => {}) }))
+    const controller = new VoiceSessionController({
+      ensurePermission: () => new Promise((resolve) => { resolvePermission = resolve }),
+      startCapture,
+      transcribe: vi.fn(),
+      onTranscript: vi.fn(),
+      onChange: () => {}
+    })
+
+    const starting = controller.start(DEFAULT_VOICE_PREFERENCES)
+    expect(controller.snapshot().phase).toBe('preparing')
+    await controller.stop()
+    expect(controller.snapshot().phase).toBe('idle')
+
+    resolvePermission({ granted: true, status: 'granted' })
+    expect(await starting).toBe(false)
+    expect(startCapture).not.toHaveBeenCalled()
+    expect(controller.snapshot().phase).toBe('idle')
+
+    // Also verify stop during startCapture immediately stops the newly created handle.
+    let resolveCapture!: (handle: { stop: () => Promise<void> }) => void
+    const stopHandle = vi.fn(async () => {})
+    const controller2 = new VoiceSessionController({
+      ensurePermission: async () => ({ granted: true, status: 'granted' }),
+      startCapture: () => new Promise((resolve) => { resolveCapture = resolve }),
+      transcribe: vi.fn(),
+      onTranscript: vi.fn(),
+      onChange: () => {}
+    })
+    const starting2 = controller2.start(DEFAULT_VOICE_PREFERENCES)
+    await Promise.resolve()
+    await controller2.stop()
+    resolveCapture({ stop: stopHandle })
+    expect(await starting2).toBe(false)
+    expect(stopHandle).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes 60ms volume meter updates only to meter subscribers without re-emitting session state', async () => {
+    const capture: { push?: (frame: Float32Array) => void } = {}
+    const onChange = vi.fn()
+    const onMeter = vi.fn()
+    const controller = new VoiceSessionController({
+      ensurePermission: async () => ({ granted: true, status: 'granted' }),
+      startCapture: async ({ onFrame }) => {
+        capture.push = onFrame
+        return { stop: async () => {} }
+      },
+      transcribe: vi.fn(),
+      onTranscript: vi.fn(),
+      onChange
+    })
+    const unsub = controller.subscribeMeter(onMeter)
+    await controller.start({ ...DEFAULT_VOICE_PREFERENCES, livePreview: false, autoStopSeconds: 0 })
+    const changesAfterStart = onChange.mock.calls.length
+
+    for (let i = 0; i < 6; i++) capture.push?.(tone(0.001))
+    for (let i = 0; i < 8; i++) capture.push?.(tone(0.15))
+
+    expect(onChange.mock.calls.length).toBe(changesAfterStart)
+    expect(onMeter).toHaveBeenCalled()
+    expect(controller.meterSnapshot().speaking).toBe(true)
+    unsub()
+    await controller.cancel()
   })
 
   it('sticks to the working free fallback target for subsequent utterances and exposes fallback notices', async () => {

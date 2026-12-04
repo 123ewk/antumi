@@ -4,7 +4,7 @@ export type HotwordRule = {
   asciiWord: boolean
 }
 
-// Common Whisper/ASR artifacts produced on near-silent audio segments.
+// Unambiguous subtitle/caption boilerplate produced by ASR models on background noise.
 const HALLUCINATION_EXACT = new Set([
   '谢谢观看',
   '谢谢收看',
@@ -14,14 +14,24 @@ const HALLUCINATION_EXACT = new Set([
   '订阅本频道',
   '字幕由社区提供',
   '中文字幕',
-  'thank you',
   'thanks for watching',
   'thank you for watching',
-  'you',
-  'bye',
   'amara.org',
   'subtitles by the amara.org community'
 ])
+
+// Short real replies that Whisper/ASR also hallucinates on near-silent segments;
+// drop them only when the whole segment consists of such a phrase AND its peak volume is very low.
+const LOW_VOLUME_HALLUCINATION_EXACT = new Set([
+  'thank you',
+  'thanks',
+  'you',
+  'bye',
+  'goodbye',
+  '谢谢'
+])
+
+export const LOW_VOLUME_HALLUCINATION_RMS = 0.035
 
 const HALLUCINATION_PATTERNS = [
   /^字幕(由|制作|组)/,
@@ -46,14 +56,36 @@ export function stripSenseVoiceTags(text: string): string {
   return text.replace(SENSE_VOICE_TAG_RE, '').replace(/\s+/g, ' ').trim()
 }
 
-export function isHallucinationText(text: string): boolean {
+// Returns the peak 32 ms frame RMS of an audio segment so hallucination filtering can tell
+// near-silent phantom phrases ("Thank you", "bye") apart from real spoken replies.
+export function segmentPeakRms(samples: Float32Array, frameSize = 512): number {
+  if (samples.length === 0) return 0
+  let peak = 0
+  for (let start = 0; start < samples.length; start += frameSize) {
+    const end = Math.min(samples.length, start + frameSize)
+    let sum = 0
+    for (let i = start; i < end; i++) {
+      const sample = samples[i] ?? 0
+      sum += sample * sample
+    }
+    const rms = Math.sqrt(sum / (end - start))
+    if (rms > peak) peak = rms
+  }
+  return peak
+}
+
+export function isHallucinationText(text: string, peakRms?: number): boolean {
   const cleaned = text.trim()
   if (!cleaned) return true
   const stripped = cleaned.replace(/[.,!?;:，。！？；：、\s"'“”‘’()（）[\]【】…—-]+/g, '')
   if (!stripped) return true
   const lower = cleaned.replace(/[.!?。！？]+$/g, '').trim().toLowerCase()
   if (HALLUCINATION_EXACT.has(lower)) return true
-  return HALLUCINATION_PATTERNS.some((pattern) => pattern.test(cleaned))
+  if (HALLUCINATION_PATTERNS.some((pattern) => pattern.test(cleaned))) return true
+  if (LOW_VOLUME_HALLUCINATION_EXACT.has(lower)) {
+    return peakRms !== undefined && peakRms < LOW_VOLUME_HALLUCINATION_RMS
+  }
+  return false
 }
 
 // Parses user hotword mappings (`SST => STT`, `TPR -> 提 PR`, or `错词 = 正确词`).
@@ -113,11 +145,11 @@ export function normalizeDuplicatePunctuation(text: string): string {
 
 export function cleanTranscriptSegment(
   raw: string,
-  options: { filterHallucinations: boolean; hotwords: readonly HotwordRule[] }
+  options: { filterHallucinations: boolean; hotwords: readonly HotwordRule[]; peakRms?: number }
 ): string {
   let text = stripSenseVoiceTags(raw)
   if (!text) return ''
-  if (options.filterHallucinations && isHallucinationText(text)) return ''
+  if (options.filterHallucinations && isHallucinationText(text, options.peakRms)) return ''
   if (options.hotwords.length > 0) text = applyHotwords(text, options.hotwords)
   return normalizeDuplicatePunctuation(text)
 }

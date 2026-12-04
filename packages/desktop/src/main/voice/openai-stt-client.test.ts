@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { buildSilentTestWav, fetchSiliconFlowQuota, testOpenAiSttConnection, transcribeWithOpenAiApi } from './openai-stt-client'
+import { buildSilentTestWav, testOpenAiSttConnection, transcribeWithOpenAiApi } from './openai-stt-client'
 
 describe('OpenAI-compatible STT client', () => {
   it('posts fixed-length multipart audio/wav with bearer auth and returns transcript text', async () => {
@@ -140,57 +140,5 @@ describe('OpenAI-compatible STT client', () => {
       })
     })
     expect(exhausted).toMatchObject({ ok: false, code: 'quota-exhausted' })
-  })
-
-  it('fetches SiliconFlow /user/info balance and distinguishes free vs exhausted paid models', async () => {
-    const missing = await fetchSiliconFlowQuota({
-      baseUrl: 'https://api.siliconflow.cn/v1',
-      model: 'FunAudioLLM/SenseVoiceSmall',
-      apiKey: '',
-      fetchImpl: vi.fn()
-    })
-    expect(missing).toMatchObject({ ok: false, code: 'api-key-missing' })
-
-    const sfFetch = vi.fn(async (url: string) => {
-      expect(url).toBe('https://api.siliconflow.cn/v1/user/info')
-      return new Response(JSON.stringify({
-        data: { balance: '14.00', chargeBalance: '0.00', totalBalance: '14.00' }
-      }), { status: 200 })
-    })
-    const freeOk = await fetchSiliconFlowQuota({
-      baseUrl: 'https://api.siliconflow.cn/v1',
-      model: 'FunAudioLLM/SenseVoiceSmall',
-      apiKey: 'sk-sf',
-      fetchImpl: sfFetch
-    })
-    expect(freeOk.ok).toBe(true)
-    if (freeOk.ok) {
-      expect(freeOk.quota).toMatchObject({
-        preset: 'siliconflow',
-        freeModel: true,
-        balance: '14.00',
-        totalBalance: '14.00',
-        exhausted: false
-      })
-    }
-
-    const paidEmpty = await fetchSiliconFlowQuota({
-      baseUrl: 'https://api.siliconflow.cn/v1',
-      model: 'TeleAI/TeleSpeechASR',
-      apiKey: 'sk-sf',
-      fetchImpl: async () => new Response(JSON.stringify({
-        data: { balance: '0', chargeBalance: '0', totalBalance: '0' }
-      }), { status: 200 })
-    })
-    expect(paidEmpty.ok).toBe(true)
-    if (paidEmpty.ok) expect(paidEmpty.quota.exhausted).toBe(true)
-
-    const gone = await fetchSiliconFlowQuota({
-      baseUrl: 'https://api.siliconflow.cn/v1',
-      model: 'FunAudioLLM/SenseVoiceSmall',
-      apiKey: 'sk-sf',
-      fetchImpl: async () => new Response('This endpoint is deprecated', { status: 410 })
-    })
-    expect(gone).toEqual({ ok: false, code: 'unsupported', message: '' })
   })
 })

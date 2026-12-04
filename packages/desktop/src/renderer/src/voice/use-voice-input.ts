@@ -15,18 +15,16 @@ import {
   ensureVoicePermission,
   getVoiceInstallState,
   getVoiceSecretState,
-  onVoiceInstallState,
   startVoiceInstall,
   transcribeVoice
 } from './voice-bridge'
 import { startMicrophoneCapture } from './voice-capture'
-import { VoiceSessionController, type VoiceSessionSnapshot } from './voice-controller'
+import { VoiceSessionController, type VoiceMeterSnapshot, type VoiceSessionSnapshot } from './voice-controller'
 import { insertVoiceTranscript, insertVoiceTranscriptIntoTextarea, type VoiceTextSetter } from './voice-editor-insert'
+import { publishVoiceInstallState, publishVoiceSecretState, useVoiceReadiness } from './voice-readiness'
 
 const IDLE: VoiceSessionSnapshot = {
   phase: 'idle',
-  speaking: false,
-  level: 0,
   elapsedSec: 0,
   pendingSegments: 0,
   committedSegments: 0,
@@ -37,6 +35,8 @@ const IDLE: VoiceSessionSnapshot = {
   errorCode: null,
   errorMessage: null
 }
+
+const IDLE_METER: VoiceMeterSnapshot = { level: 0, speaking: false }
 
 export function voiceProviderLabel(target: VoiceApiPreset | VoiceFreeFallbackTarget): string {
   switch (target) {
@@ -108,25 +108,29 @@ export function useVoiceInput({
   textarea,
   setText,
   disabled = false,
+  hidden = false,
   resetKey
 }: {
   input?: RefObject<EditorView | null>
   textarea?: RefObject<HTMLTextAreaElement | null>
   setText: VoiceTextSetter
   disabled?: boolean
+  hidden?: boolean
   resetKey?: string
 }) {
   const voicePrefs = usePreferences((state) => state.voice)
   const supported = canUseVoiceBridge()
-  const visible = supported && voicePrefs.showButton
+  const { ready: engineReady, installState } = useVoiceReadiness(voicePrefs)
+  const visible = supported && voicePrefs.showButton && engineReady
 
   const [snapshot, setSnapshot] = useState<VoiceSessionSnapshot>(IDLE)
-  const [installState, setInstallState] = useState<VoiceInstallState | null>(null)
   const [setupOpen, setSetupOpen] = useState(false)
   const holdingKeyRef = useRef(false)
+  // Monotonic attempt token so releasing hold-to-talk during async preflight aborts starting capture.
+  const startAttemptRef = useRef(0)
 
-  const latestRef = useRef({ input, textarea, setText, voicePrefs, disabled })
-  latestRef.current = { input, textarea, setText, voicePrefs, disabled }
+  const latestRef = useRef({ input, textarea, setText, voicePrefs, disabled, hidden })
+  latestRef.current = { input, textarea, setText, voicePrefs, disabled, hidden }
 
   const controllerRef = useRef<VoiceSessionController | null>(null)
   if (!controllerRef.current) {
@@ -146,60 +150,63 @@ export function useVoiceInput({
     })
   }
 
-  useEffect(() => {
-    if (!supported) return
-    let live = true
-    void getVoiceInstallState(voicePrefs.customModelDir).then((state) => {
-      if (live && state) setInstallState(state)
-    })
-    const unsubscribe = onVoiceInstallState((next) => {
-      if (live) setInstallState(next)
-    })
-    return () => {
-      live = false
-      unsubscribe()
-    }
-  }, [supported, voicePrefs.customModelDir])
-
-  // Stop active capture cleanly whenever switching conversations or unmounting the composer.
+  // Cancel active capture immediately when switching conversations/members or unmounting so
+  // pending permission prompts never open the mic and trailing speech never leaks into another draft.
   useEffect(() => {
     return () => {
       holdingKeyRef.current = false
-      void controllerRef.current?.stop()
+      startAttemptRef.current++
+      void controllerRef.current?.cancel()
     }
   }, [resetKey])
 
+  // Cancel active recording whenever the composer is hidden or voice input is turned off.
+  useEffect(() => {
+    if (!hidden && voicePrefs.showButton) return
+    holdingKeyRef.current = false
+    startAttemptRef.current++
+    setSetupOpen(false)
+    void controllerRef.current?.cancel()
+  }, [hidden, voicePrefs.showButton])
+
   const start = useCallback(async (): Promise<boolean> => {
-    const { voicePrefs: prefs, disabled: isDisabled } = latestRef.current
-    if (!supported || isDisabled) return false
+    const { voicePrefs: prefs, disabled: isDisabled, hidden: isHidden } = latestRef.current
+    if (!supported || isDisabled || isHidden || !prefs.showButton) return false
     const controller = controllerRef.current
     if (!controller || controller.snapshot().phase !== 'idle') return false
 
+    const attempt = ++startAttemptRef.current
     if (prefs.engine === 'local') {
       const state = await getVoiceInstallState(prefs.customModelDir)
-      if (state) setInstallState(state)
+      if (state) publishVoiceInstallState(state, prefs.customModelDir)
+      if (attempt !== startAttemptRef.current) return false
       if (!state?.ready) {
         setSetupOpen(true)
         return false
       }
     } else if (VOICE_API_PRESET_INFO[prefs.apiPreset].requiresKey) {
       const secret = await getVoiceSecretState(prefs.apiPreset)
+      if (secret) publishVoiceSecretState(prefs.apiPreset, secret)
+      if (attempt !== startAttemptRef.current) return false
       if (!secret?.hasApiKey) {
         setSetupOpen(true)
         return false
       }
     }
 
+    if (attempt !== startAttemptRef.current || latestRef.current.disabled || latestRef.current.hidden) return false
     setSetupOpen(false)
     return controller.start(prefs)
   }, [supported])
 
   const stop = useCallback(async () => {
+    startAttemptRef.current++
     await controllerRef.current?.stop()
   }, [])
 
   const cancel = useCallback(async () => {
     holdingKeyRef.current = false
+    startAttemptRef.current++
     await controllerRef.current?.cancel()
   }, [])
 
@@ -216,7 +223,7 @@ export function useVoiceInput({
     const prefs = latestRef.current.voicePrefs
     const next = await startVoiceInstall(prefs.downloadSource, prefs.customModelDir)
     if (next) {
-      setInstallState(next)
+      publishVoiceInstallState(next, prefs.customModelDir)
       if (next.ready) setSetupOpen(false)
     }
   }, [])
@@ -229,14 +236,22 @@ export function useVoiceInput({
     controllerRef.current?.clearError()
   }, [])
 
+  const subscribeMeter = useCallback((listener: () => void) => {
+    return controllerRef.current ? controllerRef.current.subscribeMeter(listener) : () => {}
+  }, [])
+
+  const getMeter = useCallback((): VoiceMeterSnapshot => {
+    return controllerRef.current ? controllerRef.current.meterSnapshot() : IDLE_METER
+  }, [])
+
   const active = snapshot.phase !== 'idle'
 
-  // Composer keydown integration: Esc cancels recording before interrupting a running agent turn;
-  // toggle-voice-input starts/stops dictation according to triggerMode.
+  // Composer keydown integration: Esc cancels any active voice phase (including transcribing)
+  // before interrupting a running agent turn; toggle-voice-input triggers dictation.
   const onKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>): boolean => {
     if (!visible || recordingShortcut()) return false
     const phase = controllerRef.current?.snapshot().phase ?? 'idle'
-    if (event.key === 'Escape' && (phase === 'listening' || phase === 'preparing')) {
+    if (event.key === 'Escape' && phase !== 'idle') {
       event.preventDefault()
       void cancel()
       return true
@@ -286,6 +301,8 @@ export function useVoiceInput({
     engine: voicePrefs.engine,
     errorText: notice?.text ?? null,
     noticeTone: notice?.tone ?? 'warning',
+    subscribeMeter,
+    getMeter,
     start,
     stop,
     cancel,

@@ -23,6 +23,7 @@ import { t } from '../i18n'
 import { currentShortcutLabel } from '../keyboard-shortcuts'
 import { setPreference, usePreferences } from '../preferences'
 import { formatVoiceStage, voiceProviderLabel } from '../voice/use-voice-input'
+import { publishVoiceInstallState, publishVoiceSecretState } from '../voice/voice-readiness'
 import {
   canUseVoiceBridge,
   cancelVoiceInstall,
@@ -174,10 +175,16 @@ export function VoiceSettings() {
     if (!desktopSupported) return
     let live = true
     void getVoiceInstallState(voice.customModelDir).then((state) => {
-      if (live && state) setInstallState(state)
+      if (live && state) {
+        setInstallState(state)
+        publishVoiceInstallState(state, voice.customModelDir)
+      }
     })
     const unsubscribe = onVoiceInstallState((next) => {
-      if (live) setInstallState(next)
+      if (live) {
+        setInstallState(next)
+        publishVoiceInstallState(next, voice.customModelDir)
+      }
     })
     return () => {
       live = false
@@ -195,7 +202,10 @@ export function VoiceSettings() {
     setQuotaError(null)
     void getVoiceSecretState(voice.apiPreset).then((state) => {
       if (!live) return
-      if (state) setSecretState(state)
+      if (state) {
+        setSecretState(state)
+        publishVoiceSecretState(voice.apiPreset, state)
+      }
     })
     void refreshBackupKeys()
     return () => { live = false }
@@ -260,7 +270,10 @@ export function VoiceSettings() {
     setApiKeySaving(true)
     setTestResult(null)
     const state = await saveVoiceApiKey(voice.apiPreset, apiKeyDraft)
-    if (state) setSecretState(state)
+    if (state) {
+      setSecretState(state)
+      publishVoiceSecretState(voice.apiPreset, state)
+    }
     setApiKeyDraft('')
     setApiKeySaving(false)
     await refreshBackupKeys()
@@ -272,7 +285,10 @@ export function VoiceSettings() {
     setQuota(null)
     setQuotaError(null)
     const state = await saveVoiceApiKey(voice.apiPreset, '')
-    if (state) setSecretState(state)
+    if (state) {
+      setSecretState(state)
+      publishVoiceSecretState(voice.apiPreset, state)
+    }
     setApiKeyDraft('')
     setApiKeySaving(false)
     await refreshBackupKeys()
@@ -298,7 +314,10 @@ export function VoiceSettings() {
 
   const onInstallLocal = async () => {
     const next = await startVoiceInstall(voice.downloadSource, voice.customModelDir)
-    if (next) setInstallState(next)
+    if (next) {
+      setInstallState(next)
+      publishVoiceInstallState(next, voice.customModelDir)
+    }
   }
 
   const onUninstallLocal = async () => {
@@ -309,7 +328,10 @@ export function VoiceSettings() {
     })
     if (!ok) return
     const next = await uninstallVoiceLocal()
-    if (next) setInstallState(next)
+    if (next) {
+      setInstallState(next)
+      publishVoiceInstallState(next, voice.customModelDir)
+    }
   }
 
   const onPickCustomModel = async () => {
@@ -547,15 +569,23 @@ export function VoiceSettings() {
             />
             <SettingsRow
               label={t('Voice.apiBaseUrlLabel')}
+              description={voice.apiPreset === 'custom' ? t('Voice.apiBaseUrlCustomHint') : t('Voice.apiBaseUrlLockedHint')}
               control={(labelId) => (
                 <div className="voice-settings-field-row">
                   <input
                     id={labelId}
                     type="url"
                     className="input mono"
-                    value={voice.apiBaseUrl}
+                    readOnly={voice.apiPreset !== 'custom'}
+                    value={voice.apiPreset === 'custom' ? voice.apiBaseUrl : presetInfo.baseUrl}
                     placeholder={presetInfo.baseUrl}
-                    onChange={(event) => patch({ apiBaseUrl: event.target.value })}
+                    onChange={(event) => {
+                      if (voice.apiPreset !== 'custom') return
+                      patch({ apiBaseUrl: event.target.value })
+                      if (secretState?.hasApiKey) {
+                        void onClearApiKey()
+                      }
+                    }}
                   />
                 </div>
               )}
@@ -716,9 +746,13 @@ export function VoiceSettings() {
       <SettingsGroup title={t('Voice.sectionSegmentation')} icon={<SlidersIcon />}>
         <SettingsRow
           label={t('Voice.livePreviewLabel')}
-          description={t('Voice.livePreviewDescription')}
+          description={voice.engine === 'local' ? t('Voice.livePreviewDescription') : t('Voice.apiLivePreviewDescription')}
           control={(labelId) => (
-            <Toggle labelId={labelId} checked={voice.livePreview} onChange={(next) => patch({ livePreview: next })} />
+            <Toggle
+              labelId={labelId}
+              checked={voice.engine === 'local' ? voice.livePreview : voice.apiLivePreview}
+              onChange={(next) => patch(voice.engine === 'local' ? { livePreview: next } : { apiLivePreview: next })}
+            />
           )}
         />
         <SettingsRow

@@ -488,7 +488,7 @@ export function DiscussionView({ id }: { id: string }) {
   const topicsSupported = useDiscussionTopicsSupported()
   // An archived group is read-only until it is taken out again.
   const archived = (discussion?.archivedAt ?? null) !== null
-  const voice = useVoiceInput({ textarea: input, setText, disabled: archived || busy, resetKey: id })
+  const voice = useVoiceInput({ textarea: input, setText, disabled: archived || busy, hidden: archived, resetKey: id })
   const attachments = useDiscussionAttachments(busy || archived)
   // Archived before it loaded is not archived just now.
   const membersEditable = useDiscussionMembersSupported() && !archived && !stepwise(discussion?.format)
@@ -517,7 +517,7 @@ export function DiscussionView({ id }: { id: string }) {
   const steps = stepwise(discussion.format)
   // In a review names wait until nothing is out, so no reviewer sees another's review.
   const mentionBlocked = mentions.length > 0 && checkDiscussionMention(discussion) !== null
-  const canSend = !archived && !busy && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
+  const canSend = !archived && !busy && !voice.active && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
     && (text.trim() !== '' || attachments.hasAttachments) && busyNamed.length === 0 && !mentionBlocked && !(asTopic && topicBlocked)
   const chairId = discussion.chairId
 

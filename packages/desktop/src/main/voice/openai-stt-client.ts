@@ -3,13 +3,11 @@ import { z } from 'zod'
 import {
   VOICE_API_PRESET_INFO,
   isKnownFreeVoiceModel,
-  siliconflowUserInfoUrl,
   transcriptionEndpointUrl,
   validateVoiceBaseUrl,
   type VoiceApiPreset,
   type VoiceApiQuota,
   type VoiceLanguage,
-  type VoiceQuotaQueryResult,
   type VoiceTestApiResult,
   type VoiceTranscribeResult
 } from '../../shared/voice'
@@ -18,16 +16,8 @@ export type VoiceFetch = (input: string, init?: RequestInit) => Promise<Response
 
 const DEFAULT_TIMEOUT_MS = 45_000
 const TEST_TIMEOUT_MS = 15_000
-const QUOTA_TIMEOUT_MS = 10_000
 
 const TranscriptionJson = z.object({ text: z.string() })
-const SiliconFlowUserInfoJson = z.object({
-  data: z.object({
-    balance: z.union([z.string(), z.number()]).optional(),
-    chargeBalance: z.union([z.string(), z.number()]).optional(),
-    totalBalance: z.union([z.string(), z.number()]).optional()
-  })
-})
 
 const QUOTA_DETAIL_RE = /insufficient|balance|quota|credit|exhausted|daily\s+limit|audio\s+seconds|余额不足|额度不足|额度已用尽/i
 
@@ -80,8 +70,8 @@ export function extractRateLimitQuota(
   }
 }
 
-// Builds a single contiguous multipart/form-data buffer with an explicit Content-Length so
-// Electron's net.fetch and proxy servers never stall on chunked FormData streams.
+// Builds a single contiguous multipart/form-data Uint8Array so fetch sends a known fixed
+// payload length without chunked FormData streaming stalls across proxies.
 export function buildMultipartWavBody(fields: readonly [string, string][], wavBytes: Uint8Array): { contentType: string; body: Uint8Array<ArrayBuffer> } {
   const boundary = `----AntumiVoice${randomBytes(12).toString('hex')}`
   const encoder = new TextEncoder()
@@ -263,80 +253,4 @@ export async function testOpenAiSttConnection(options: Omit<OpenAiTranscribeOpti
   return result.ok
     ? { ok: true, latencyMs: result.durationMs, ...(result.quota ? { quota: result.quota } : {}) }
     : { ok: false, code: result.code, message: result.message, ...(result.quota ? { quota: result.quota } : {}) }
-}
-
-function formatMoney(value: string | number | undefined): string | undefined {
-  if (value === undefined) return undefined
-  const num = typeof value === 'number' ? value : Number(value)
-  if (!Number.isFinite(num)) return typeof value === 'string' ? value.trim() || undefined : undefined
-  return num.toFixed(2)
-}
-
-export async function fetchSiliconFlowQuota(options: {
-  baseUrl: string
-  model: string
-  apiKey: string | null
-  fetchImpl: VoiceFetch
-  timeoutMs?: number
-}): Promise<VoiceQuotaQueryResult> {
-  const checkedUrl = validateVoiceBaseUrl(options.baseUrl)
-  if (!checkedUrl.ok) {
-    return { ok: false, code: 'invalid-url', message: `Invalid STT endpoint URL (${checkedUrl.reason})` }
-  }
-  const key = options.apiKey?.trim() || null
-  if (!key) {
-    return { ok: false, code: 'api-key-missing', message: 'API key is not configured for SiliconFlow' }
-  }
-
-  const endpoint = siliconflowUserInfoUrl(checkedUrl.url)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? QUOTA_TIMEOUT_MS)
-  try {
-    const response = await options.fetchImpl(endpoint, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        Accept: 'application/json'
-      },
-      signal: controller.signal
-    })
-    const body = await response.text()
-    if (!response.ok) {
-      const detail = extractErrorDetail(body) || `HTTP ${response.status}`
-      if (response.status === 404 || response.status === 410) {
-        return { ok: false, code: 'unsupported', message: '' }
-      }
-      if (response.status === 401 || response.status === 403) {
-        return { ok: false, code: 'auth-failed', message: detail }
-      }
-      return { ok: false, code: 'network-error', message: `HTTP ${response.status}: ${detail}` }
-    }
-    const parsed = SiliconFlowUserInfoJson.safeParse(JSON.parse(body))
-    if (!parsed.success) {
-      return { ok: false, code: 'network-error', message: 'Unexpected SiliconFlow /user/info payload' }
-    }
-    const balance = formatMoney(parsed.data.data.balance)
-    const chargeBalance = formatMoney(parsed.data.data.chargeBalance)
-    const totalBalance = formatMoney(parsed.data.data.totalBalance)
-    const freeModel = isKnownFreeVoiceModel('siliconflow', options.model)
-    const totalNum = totalBalance !== undefined ? Number(totalBalance) : Number.NaN
-    const exhausted = !freeModel && Number.isFinite(totalNum) && totalNum <= 0
-    return {
-      ok: true,
-      quota: {
-        preset: 'siliconflow',
-        model: options.model.trim(),
-        freeModel,
-        ...(balance !== undefined ? { balance } : {}),
-        ...(chargeBalance !== undefined ? { chargeBalance } : {}),
-        ...(totalBalance !== undefined ? { totalBalance } : {}),
-        exhausted,
-        checkedAt: Date.now()
-      }
-    }
-  } catch (error) {
-    return { ok: false, code: 'network-error', message: error instanceof Error ? error.message : String(error) }
-  } finally {
-    clearTimeout(timer)
-  }
 }

@@ -13,11 +13,15 @@ describe('voice-text-merger', () => {
     expect(stripSenseVoiceTags('<|zh|><|NEUTRAL|><|Speech|><|withitn|>帮我检查一下这个 PR。')).toBe('帮我检查一下这个 PR。')
   })
 
-  it('filters known silence hallucinations while keeping genuine utterances', () => {
-    expect(isHallucinationText('谢谢观看。')).toBe(true)
-    expect(isHallucinationText('Thanks for watching.')).toBe(true)
+  it('filters boilerplate hallucinations unconditionally and short replies only at very low volume', () => {
+    expect(isHallucinationText('谢谢观看。', 0.2)).toBe(true)
+    expect(isHallucinationText('Thanks for watching.', 0.2)).toBe(true)
     expect(isHallucinationText('   ，，。  ')).toBe(true)
-    expect(isHallucinationText('帮我把输入框加上语音功能。')).toBe(false)
+    expect(isHallucinationText('Thank you.', 0.12)).toBe(false)
+    expect(isHallucinationText('bye', 0.12)).toBe(false)
+    expect(isHallucinationText('Thank you.', 0.015)).toBe(true)
+    expect(isHallucinationText('bye', 0.015)).toBe(true)
+    expect(isHallucinationText('帮我把输入框加上语音功能。', 0.01)).toBe(false)
   })
 
   it('applies hotword replacements with ASCII word boundaries and Chinese exact matching', () => {

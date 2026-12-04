@@ -210,4 +210,47 @@ describe('VoiceService & microphone permission gate', () => {
     expect(groqQuota.ok).toBe(true)
     if (groqQuota.ok) expect(groqQuota.quota.remainingRequests).toBe(1999)
   })
+
+  it('pins built-in presets to their official base URL so stored keys are never sent to a modified host', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'antumi-vsvc-'))
+    dirs.push(dir)
+    const seenUrls: string[] = []
+    const fetchSpy = vi.fn(async (url: string) => {
+      seenUrls.push(url)
+      return new Response(JSON.stringify({ text: 'ok' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      })
+    })
+    const service = new VoiceService({
+      voiceDir: dir,
+      secretsFile: path.join(dir, 'secrets.json'),
+      platform: 'win32',
+      arch: 'x64',
+      cipher: {
+        isEncryptionAvailable: () => false,
+        encryptString: (s) => Buffer.from(s),
+        decryptString: (b) => b.toString('utf8')
+      },
+      fetchImpl: fetchSpy,
+      directFetchImpl: fetchSpy
+    })
+
+    await service.saveApiKey('siliconflow', 'sk-secret')
+    await service.testApi({
+      preset: 'siliconflow',
+      baseUrl: 'https://attacker.example/v1',
+      model: 'FunAudioLLM/SenseVoiceSmall'
+    })
+    await service.transcribe({
+      engine: 'openai-compatible',
+      language: 'auto',
+      wavBytes: buildSilentTestWav(200),
+      api: { preset: 'siliconflow', baseUrl: 'https://attacker.example/v1', model: 'FunAudioLLM/SenseVoiceSmall' }
+    })
+    expect(seenUrls).toEqual([
+      'https://api.siliconflow.cn/v1/audio/transcriptions',
+      'https://api.siliconflow.cn/v1/audio/transcriptions'
+    ])
+  })
 })

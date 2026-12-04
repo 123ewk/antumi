@@ -216,7 +216,7 @@ export function DiscussionDraft({ from }: { from: Discussion | null }) {
   const names = members.map((member) => (member.name ?? defaultMemberName(member.agent, member.model ?? null)).trim())
   const clash = names.find((name, index) => names.indexOf(name) !== index)
   const attachments = useDiscussionAttachments(busy)
-  const canStart = !busy && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
+  const canStart = !busy && !voice.active && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
     && (topic.trim() !== '' || attachments.hasAttachments) && members.length >= MIN_DISCUSSION_MEMBERS && !clash && names.every(Boolean)
 
   const update = (index: number, next: Draft) => setMembers(members.map((each, at) => (at === index ? next : each)))

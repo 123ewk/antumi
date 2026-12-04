@@ -33,23 +33,53 @@ export async function startMicrophoneCapture(options: AudioCaptureCallbacks): Pr
   const onTrackEnded = () => options.onEnded?.()
   track?.addEventListener('ended', onTrackEnded)
 
-  // Prefer 16 kHz directly, but fall back to the device native rate if macOS Bluetooth
-  // or Linux PulseAudio/PipeWire rejects an explicit AudioContext sampleRate.
-  let context: AudioContext
-  try {
-    context = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE })
-  } catch {
-    context = new AudioContext()
-  }
-  if (context.state === 'suspended') {
-    await context.resume().catch(() => {})
-  }
-  const source = context.createMediaStreamSource(stream)
+  let context: AudioContext | null = null
+  let source: MediaStreamAudioSourceNode | null = null
   let workletNode: AudioWorkletNode | null = null
+  let processor: ScriptProcessorNode | null = null
   let sink: GainNode | null = null
 
+  const releaseAll = async () => {
+    track?.removeEventListener('ended', onTrackEnded)
+    if (workletNode) {
+      workletNode.port.onmessage = null
+      workletNode.disconnect()
+      workletNode = null
+    }
+    if (processor) {
+      processor.onaudioprocess = null
+      processor.disconnect()
+      processor = null
+    }
+    source?.disconnect()
+    source = null
+    sink?.disconnect()
+    sink = null
+    for (const mediaTrack of stream.getTracks()) mediaTrack.stop()
+    if (context) {
+      const closing = context
+      context = null
+      await closing.close().catch(() => {})
+    }
+  }
+
   try {
-    if (context.audioWorklet) {
+    // Prefer 16 kHz directly, but fall back to the device native rate if macOS Bluetooth
+    // or Linux PulseAudio/PipeWire rejects an explicit AudioContext sampleRate.
+    try {
+      context = new AudioContext({ sampleRate: VOICE_SAMPLE_RATE })
+    } catch {
+      context = new AudioContext()
+    }
+    if (context.state === 'suspended') {
+      await context.resume().catch(() => {})
+    }
+    source = context.createMediaStreamSource(stream)
+
+    try {
+      if (!context.audioWorklet) {
+        throw new Error('audioworklet-unavailable')
+      }
       await context.audioWorklet.addModule(WORKLET_URL)
       workletNode = new AudioWorkletNode(context, 'antumi-voice-capture', {
         numberOfInputs: 1,
@@ -67,57 +97,34 @@ export async function startMicrophoneCapture(options: AudioCaptureCallbacks): Pr
       source.connect(workletNode)
       workletNode.connect(sink)
       sink.connect(context.destination)
-    } else {
-      throw new Error('audioworklet-unavailable')
-    }
-  } catch (error) {
-    // Fallback when AudioWorklet cannot load in an older/restricted host.
-    if (error instanceof Error && error.message !== 'audioworklet-unavailable') {
-      // Only fall back to ScriptProcessor if addModule failed; preserve permission/hardware errors.
-    }
-    const processor = context.createScriptProcessor(2048, 1, 1)
-    let pending = new Float32Array(0)
-    processor.onaudioprocess = (audioEvent) => {
-      const channel = audioEvent.inputBuffer.getChannelData(0)
-      const resampled = downsampleTo16k(channel, context.sampleRate)
-      const merged = new Float32Array(pending.length + resampled.length)
-      merged.set(pending, 0)
-      merged.set(resampled, pending.length)
-      let offset = 0
-      while (offset + VAD_FRAME_SAMPLES <= merged.length) {
-        options.onFrame(merged.slice(offset, offset + VAD_FRAME_SAMPLES))
-        offset += VAD_FRAME_SAMPLES
+    } catch {
+      // Fallback when AudioWorklet cannot load in an older/restricted host.
+      const activeContext = context
+      processor = activeContext.createScriptProcessor(2048, 1, 1)
+      let pending = new Float32Array(0)
+      processor.onaudioprocess = (audioEvent) => {
+        const channel = audioEvent.inputBuffer.getChannelData(0)
+        const resampled = downsampleTo16k(channel, activeContext.sampleRate)
+        const merged = new Float32Array(pending.length + resampled.length)
+        merged.set(pending, 0)
+        merged.set(resampled, pending.length)
+        let offset = 0
+        while (offset + VAD_FRAME_SAMPLES <= merged.length) {
+          options.onFrame(merged.slice(offset, offset + VAD_FRAME_SAMPLES))
+          offset += VAD_FRAME_SAMPLES
+        }
+        pending = merged.slice(offset)
       }
-      pending = merged.slice(offset)
+      sink = activeContext.createGain()
+      sink.gain.value = 0
+      source.connect(processor)
+      processor.connect(sink)
+      sink.connect(activeContext.destination)
     }
-    sink = context.createGain()
-    sink.gain.value = 0
-    source.connect(processor)
-    processor.connect(sink)
-    sink.connect(context.destination)
-    return {
-      async stop() {
-        track?.removeEventListener('ended', onTrackEnded)
-        processor.disconnect()
-        source.disconnect()
-        sink?.disconnect()
-        for (const t of stream.getTracks()) t.stop()
-        await context.close().catch(() => {})
-      }
-    }
-  }
 
-  return {
-    async stop() {
-      track?.removeEventListener('ended', onTrackEnded)
-      if (workletNode) {
-        workletNode.port.onmessage = null
-        workletNode.disconnect()
-      }
-      source.disconnect()
-      sink?.disconnect()
-      for (const t of stream.getTracks()) t.stop()
-      await context.close().catch(() => {})
-    }
+    return { stop: releaseAll }
+  } catch (error) {
+    await releaseAll()
+    throw error
   }
 }

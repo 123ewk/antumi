@@ -45,7 +45,7 @@ function HelperDraft({ parent }: { parent: Conversation }) {
   const offered = helperModes(parent.agent, catalog, model)
   const permissionMode = helperMode(offered, picked)
   const send = async () => {
-    if (busy || !text.trim() || !rpc || catalog === undefined || !await confirmQuota(parent.agent, model)) return
+    if (busy || voice.active || !text.trim() || !rpc || catalog === undefined || !await confirmQuota(parent.agent, model)) return
     setBusy(true)
     const helper = await ensureHelper(parent, { model, effort, permissionMode })
     if (helper) {
@@ -68,7 +68,7 @@ function HelperDraft({ parent }: { parent: Conversation }) {
         <ProviderPicker agent={parent.agent} value={helperProvider(parent) ?? null} disabled onChange={() => {}} />
         <HelperModelPicker catalog={catalog} model={model} effort={effort} disabled={busy} onModel={(model) => setChoice({ model, effort: null })} onEffort={(effort) => setChoice({ model, effort })} />
         <VoiceInputButton voice={voice} />
-        <button type="button" className="chat-input-button" data-tooltip-side="top-end" aria-label={sendLabel} data-tooltip={busy ? t('HelperPanel.startingHelper') : sendLabel} disabled={busy || !text.trim() || catalog === undefined} onClick={() => void send()}>
+        <button type="button" className="chat-input-button" data-tooltip-side="top-end" aria-label={sendLabel} data-tooltip={busy ? t('HelperPanel.startingHelper') : sendLabel} disabled={busy || voice.active || !text.trim() || catalog === undefined} onClick={() => void send()}>
           <EnterIcon />
         </button>
       </div>

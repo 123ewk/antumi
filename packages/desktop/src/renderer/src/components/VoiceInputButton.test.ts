@@ -16,8 +16,6 @@ function stubVoice(patch: Partial<VoiceInputHandle> = {}): VoiceInputHandle {
     disabled: false,
     snapshot: {
       phase: 'idle',
-      speaking: false,
-      level: 0,
       elapsedSec: 0,
       pendingSegments: 0,
       committedSegments: 0,
@@ -35,6 +33,8 @@ function stubVoice(patch: Partial<VoiceInputHandle> = {}): VoiceInputHandle {
     engine: 'local',
     errorText: null,
     noticeTone: 'warning',
+    subscribeMeter: () => () => {},
+    getMeter: () => ({ level: 0, speaking: false }),
     async start() { return true },
     async stop() {},
     async cancel() {},
@@ -56,14 +56,13 @@ describe('VoiceInputButton', () => {
     expect(idle).not.toContain('chat-voice-meter')
   })
 
-  it('renders live 3-bar level meter, elapsed timer and cancel action while listening', () => {
+  it('renders live 3-bar level meter, elapsed timer and cancel action while listening and transcribing', () => {
     const listening = renderToStaticMarkup(createElement(VoiceInputButton, {
       voice: stubVoice({
         active: true,
+        getMeter: () => ({ level: 0.75, speaking: true }),
         snapshot: {
           phase: 'listening',
-          speaking: true,
-          level: 0.75,
           elapsedSec: 65,
           pendingSegments: 0,
           committedSegments: 1,
@@ -80,6 +79,26 @@ describe('VoiceInputButton', () => {
     expect(listening).toContain('chat-voice-meter')
     expect(listening).toContain('1:05')
     expect(listening).toContain('chat-voice-cancel')
+
+    const transcribing = renderToStaticMarkup(createElement(VoiceInputButton, {
+      voice: stubVoice({
+        active: true,
+        snapshot: {
+          phase: 'transcribing',
+          elapsedSec: 5,
+          pendingSegments: 1,
+          committedSegments: 0,
+          interimText: '',
+          fallbackNotice: null,
+          missingFallbackPresets: [],
+          localFallbackReady: null,
+          errorCode: null,
+          errorMessage: null
+        }
+      })
+    }))
+    expect(transcribing).toContain('data-phase="transcribing"')
+    expect(transcribing).toContain('chat-voice-cancel')
   })
 
   it('renders live preview bar only while interim recognition text is available', () => {
@@ -89,8 +108,6 @@ describe('VoiceInputButton', () => {
         active: true,
         snapshot: {
           phase: 'listening',
-          speaking: true,
-          level: 0.5,
           elapsedSec: 3,
           pendingSegments: 0,
           committedSegments: 0,

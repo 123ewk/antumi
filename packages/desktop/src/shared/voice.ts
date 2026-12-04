@@ -289,12 +289,6 @@ export function transcriptionEndpointUrl(baseUrl: string): string {
   return `${clean}/audio/transcriptions`
 }
 
-// Resolve SiliconFlow's /user/info balance endpoint from the configured base URL.
-export function siliconflowUserInfoUrl(baseUrl: string): string {
-  const clean = baseUrl.trim().replace(/\/+$/, '').replace(/\/audio\/transcriptions$/i, '')
-  return `${clean}/user/info`
-}
-
 export function isKnownFreeVoiceModel(preset: VoiceApiPreset, model: string): boolean {
   const normalized = model.trim().toLowerCase()
   if (preset === 'siliconflow') return normalized === 'funaudiollm/sensevoicesmall'
