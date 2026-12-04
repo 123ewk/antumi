@@ -30,7 +30,7 @@ import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE } from './agent-prompt'
+import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -66,7 +66,9 @@ export type ConversationEvent =
   // A running chat agent reported its account's limits.
   | { type: 'usage'; agent: AgentKind; account: string; report: UsageReport }
 
-type UnattendedRun = { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'allow' | 'only' }
+// waits: nobody watches, yet nothing is answered for the user: its agent is held to a mode that
+// asks, which is as far as they let it go, so what it asks waits for them.
+type UnattendedRun = { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'allow' | 'only'; waits?: true }
 type AutomaticInvestigationHooks = { owns(id: string): boolean; takeover(id: string): void; unattended?(id: string): UnattendedRun | null }
 // A saved agent's notes from earlier runs, as its conversation's agent is given them (agent-memory-note.ts).
 // prepare: before a start, the note that process gets, at most `room` long; tools: whether its
@@ -2739,20 +2741,26 @@ export class ConversationService {
   // approved, or the agent is readied in the unattended mode (`ready` starts it: a task's chat goes
   // through its task) and told to go ahead. A turn still running has the message wait behind it.
   // images go with the text; a message of pictures alone is sent as it is, not as the go-ahead.
-  async runScheduled(id: string, text: string, images: readonly string[], mode: UnattendedMode, ready: () => Promise<unknown>, ref: string, references?: ChatReference[]): Promise<void> {
+  // held: a run of an agent that does not go as the mode says: it only reads (what only reads is
+  // let through, the rest refused), or it waits for the user in the mode they hold it to, where
+  // nothing is answered for them and a plan waiting stays theirs to approve.
+  async runScheduled(id: string, text: string, images: readonly string[], mode: UnattendedMode, ready: () => Promise<unknown>, ref: string, references?: ChatReference[],
+    held?: { permission: ChatPermissionMode; reads?: 'only'; waits?: true }): Promise<void> {
     const conversation = this.get(id)
     if (isHelper(conversation)) throw new Rejection('chat-option-invalid', '小助手不能无人值守执行')
     checkUnattended(conversation.agent)
-    const permission = await this.unattendedChatMode(conversation, mode)
-    this.markUnattended(id, mode, permission)
-    const plan = this.waitingPlan(conversation)
+    const permission = held?.permission ?? await this.unattendedChatMode(conversation, mode)
+    if (held) this.unattended.set(id, { permission, ...(held.reads ? { mode: 'acceptEdits', reads: held.reads } : {}), ...(held.waits ? { waits: true } : {}) })
+    else this.markUnattended(id, mode, permission)
+    const note = held?.waits ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE
+    const plan = held?.waits ? null : this.waitingPlan(conversation)
     if (plan) {
       await this.chats.respond(id, plan.requestId, { decision: 'allowForSession' })
       // Carried out in the run's mode, not the one approving leaves it in; bypass only where the
       // stage was started allowing it.
       await this.chats.setOption(id, 'permissionMode', permission).catch(() => {})
       if (text || images.length) {
-        const message = `${UNATTENDED_NOTE}\n\n${text}`.trim()
+        const message = `${note}\n\n${text}`.trim()
         await this.send(id, message, images, true, false, ref, chatReferencesFor(text, message, references))
       }
       return
@@ -2767,10 +2775,10 @@ export class ConversationService {
       await this.stop(id)
     }
     if (this.chats.activity(id) === null) {
-      this.store.setChatOptions(id, { permissionMode: permission, ...(mode === 'bypass' ? { allowBypass: true } : {}) })
+      this.store.setChatOptions(id, { permissionMode: permission, ...(mode === 'bypass' && !held ? { allowBypass: true } : {}) })
       await ready()
     }
-    const message = `${UNATTENDED_NOTE}\n\n${text || (images.length ? '' : SCHEDULED_GO_TEXT)}`.trim()
+    const message = `${note}\n\n${text || (images.length ? '' : SCHEDULED_GO_TEXT)}`.trim()
     await this.send(id, message, images, !this.chats.idle(id), false, ref, chatReferencesFor(text, message, references))
   }
 
@@ -3036,7 +3044,7 @@ export class ConversationService {
   private answerUnattended(conversationId: string, items: readonly ChatItem[]): void {
     if (!items.some((item) => item.kind === 'approval' || item.kind === 'question')) return
     const run = this.unattended.get(conversationId) ?? this.automaticInvestigation?.unattended?.(conversationId)
-    if (!run) return
+    if (!run || run.waits) return
     for (const item of items) {
       if (item.kind !== 'approval' && item.kind !== 'question') continue
       const answer = unattendedAnswer(item, run.mode, run.reads, run.reads && item.kind === 'approval' ? this.approvedCommand(conversationId, items, item) : null)

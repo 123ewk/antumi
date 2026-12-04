@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { nextOccurrence, type AgentKind, type AgentUsage, type Routine, type RoutineFields, type UnattendedMode } from '@antumi/protocol'
-import { UNATTENDED_NOTE } from './agent-prompt'
-import { UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
+import { AgentProfile, heldMode, nextOccurrence, type AgentKind, type AgentPermissions, type AgentUsage, type Routine, type RoutineFields, type UnattendedMode } from '@antumi/protocol'
+import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { READ_ONLY_DENIAL, UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -38,6 +38,8 @@ describe('RoutineService', () => {
   let usage: AgentUsage[]
   let mode: UnattendedMode
   let emitted: Routine[][]
+  // The saved agents a routine may run, as the user has them now.
+  let saved: Map<string, AgentProfile>
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   function serve(): void {
@@ -69,10 +71,12 @@ describe('RoutineService', () => {
         get: (id) => routines.get(id),
         pickAgent: (routine) => routines.pickAgent(routine),
         runChanged: (run) => routines.runChanged(run)
-      }
+      },
+      profiles: { saved: (id) => saved.get(id) ?? null, heldMode: async (profile) => heldMode(profile, ['ask', 'acceptEdits', 'auto', 'bypass']) }
     }, () => clock)
     limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, () => {}, () => clock)
-    routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, emit: (list) => { emitted.push(list) } }, () => clock)
+    routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, profiles: { saved: (id) => saved.get(id) ?? null }, emit: (list) => { emitted.push(list) } }, () => clock)
+    conversations.setProfiles((id) => saved.get(id) ?? null)
   }
 
   function attachments(): AttachmentStore {
@@ -108,7 +112,7 @@ describe('RoutineService', () => {
   }
 
   // A routine due one minute from now, daily.
-  function dailySoon(patch: Partial<RoutineFields['target']> = {}): { routine: Routine; dueAt: number } {
+  function dailySoon(patch: Partial<Extract<RoutineFields['target'], { kind: 'new' }>> = {}): { routine: Routine; dueAt: number } {
     const dueAt = nextOccurrence({ kind: 'daily', time: hhmm(clock + 60_000) }, clock)!
     const routine = routines.create({ title: '日报', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报', ...patch } })
     return { routine, dueAt }
@@ -135,6 +139,7 @@ describe('RoutineService', () => {
     usage = []
     mode = 'acceptEdits'
     emitted = []
+    saved = new Map()
     serve()
   })
 
@@ -434,5 +439,125 @@ describe('RoutineService', () => {
     withTestDatabase(database, (raw) => raw.prepare('UPDATE routines SET next_run_at = ? WHERE id = ?').run(dueAt - 2 * DAY, routine.id))
     routines.start()
     expect(routines.get(routine.id)?.nextRunAt).toBe(dueAt - 2 * DAY)
+  })
+  describe('a routine that runs a saved agent', () => {
+    const ask = { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-1' } }
+    const modeOf = () => daemon.spawns.map((spawn) => spawn.args).filter((args) => args.includes('stream-json')).map((args) => args[args.indexOf('--permission-mode') + 1]).at(-1)
+
+    function agent(fields: { name?: string; capability?: 'readOnly' | 'develop'; permissions?: AgentPermissions; archivedAt?: number; audience?: 'user' | 'channels' } = {}): AgentProfile {
+      const profile = AgentProfile.parse({
+        id: crypto.randomUUID(), name: fields.name ?? '值班', agent: 'claude', capability: fields.capability ?? 'develop', instructions: '先看失败的检查',
+        permissions: fields.permissions ?? null, delegationMode: fields.permissions?.mode ?? null, audience: fields.audience ?? 'user', archivedAt: fields.archivedAt ?? null, createdAt: 0, updatedAt: 0
+      })
+      saved.set(profile.id, profile)
+      return profile
+    }
+
+    // A routine of the agent's, due one minute from now, daily.
+    function dailyFor(profile: AgentProfile, readOnly?: true): { routine: Routine; dueAt: number } {
+      const dueAt = nextOccurrence({ kind: 'daily', time: hhmm(clock + 60_000) }, clock)!
+      const routine = routines.create({ title: '巡视', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'profile', profileId: profile.id, into: 'new', projectPaths: [], text: '看一圈', ...(readOnly ? { readOnly } : {}) } })
+      return { routine, dueAt }
+    }
+
+    it('opens the conversation as the agent, allowed everything where the user holds it to no mode, and answers what it asks', async () => {
+      daemon.reply = (id) => daemon.emit(id, ask)
+      const profile = agent()
+      const { routine, dueAt } = dailyFor(profile)
+      clock = dueAt
+      await tick()
+      const [run] = runs(routine.id)
+      expect(run).toMatchObject({ status: 'started', agent: 'claude', conversationId: run!.id })
+      expect(conversations.get(run!.id)).toMatchObject({ routineId: routine.id, profile: { id: profile.id }, chatOptions: { permissionMode: 'bypass' } })
+      expect(conversations.allowsBypass(run!.id)).toBe(true)
+      expect(conversations.isUnattended(run!.id)).toBe(true)
+      expect(userTexts(run!.id)).toEqual([`${UNATTENDED_NOTE}\n\n看一圈`])
+      // Its instructions go with the start, as in any conversation of the agent's.
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('先看失败的检查')
+      expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'allowed' })
+      // The same for an agent held to allowing everything.
+      const allowed = dailyFor(agent({ name: '放行', permissions: { mode: 'bypass' } }))
+      clock = allowed.dueAt + DAY
+      await tick()
+      expect(conversations.get(runs(allowed.routine.id)[0]!.id).chatOptions).toMatchObject({ permissionMode: 'bypass' })
+    })
+
+    it('runs an agent held to a mode that asks in that mode, waits for the user where it asks, and lets occurrences pass meanwhile', async () => {
+      daemon.reply = (id) => daemon.emit(id, ask)
+      const { routine, dueAt } = dailyFor(agent({ permissions: { mode: 'acceptEdits' } }))
+      clock = dueAt
+      await tick()
+      const [run] = runs(routine.id)
+      expect(modeOf()).toBe('acceptEdits')
+      expect(conversations.allowsBypass(run!.id)).toBe(false)
+      expect(userTexts(run!.id)).toEqual([`${UNATTENDED_WAITS_NOTE}\n\n看一圈`])
+      // Nothing is answered for them: the request stays open and the run is theirs to look at.
+      const approval = conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval')
+      if (approval?.kind !== 'approval') throw new Error('the agent asked nothing')
+      expect(approval).toMatchObject({ resolution: null })
+      expect(runs(routine.id)[0]).toMatchObject({ status: 'started', outcome: 'awaiting' })
+      // Nobody watches it all the same: what it saves to memory would wait.
+      expect(conversations.isUnattended(run!.id)).toBe(true)
+
+      // The next occurrence finds it still waiting and passes, and so does a run asked for by hand.
+      clock = dueAt + DAY
+      await tick()
+      expect(rawRuns().map((each) => [each.status, each.error])).toEqual([['started', null], ['cancelled', 'previous-awaiting']])
+      await expect(routines.runNow(routine.id)).rejects.toMatchObject({ reason: 'previous-awaiting' })
+
+      // The user allows it; the turn ends and the run is settled as any is.
+      daemon.reply = (id) => daemon.emit(id, { type: 'result', subtype: 'success', is_error: false, result: '看完了', duration_ms: 20 })
+      await conversations.respond(run!.id, approval.requestId, { decision: 'allow' })
+      daemon.emit(conversations.get(run!.id).sessionId!, { type: 'result', subtype: 'success', is_error: false, result: '看完了', duration_ms: 20 })
+      await vi.waitFor(() => expect(runs(routine.id).find((each) => each.id === run!.id)).toMatchObject({ outcome: 'completed' }))
+      clock = dueAt + 2 * DAY
+      await tick()
+      expect(runs(routine.id)[0]).toMatchObject({ status: 'started', dueAt: dueAt + 2 * DAY })
+    })
+
+    it('holds a run to reading for an agent that only reads, or where the routine says so: what only reads goes through and the rest is refused', async () => {
+      daemon.reply = (id) => daemon.emit(id, ask)
+      for (const [profile, readOnly] of [[agent({ name: '只读', capability: 'readOnly' }), undefined], [agent({ name: '这次只读', permissions: { mode: 'bypass' } }), true]] as const) {
+        const { routine, dueAt } = dailyFor(profile, readOnly)
+        clock = dueAt
+        await tick()
+        const [run] = runs(routine.id)
+        expect(conversations.get(run!.id), profile.name).toMatchObject({ workspaceReadOnly: true, profile: { id: profile.id } })
+        expect(conversations.allowsBypass(run!.id)).toBe(false)
+        expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval'), profile.name).toMatchObject({ resolution: 'denied' })
+        expect(JSON.stringify(daemon.written(conversations.get(run!.id).sessionId!))).toContain(READ_ONLY_DENIAL)
+        // Its turn over, the agent is free for the next run.
+        daemon.emit(conversations.get(run!.id).sessionId!, { type: 'result', subtype: 'success', is_error: false, result: '只读看完了', duration_ms: 20 })
+        await settle()
+      }
+    })
+
+    it('takes only an agent a routine can run, and not yet its home conversation', () => {
+      const create = (profileId: string, into: 'new' | 'home' = 'new') => () => routines.create({ title: '巡视', schedule: { kind: 'manual' }, target: { kind: 'profile', profileId, into, projectPaths: [], text: '看一圈' } })
+      expect(create(crypto.randomUUID())).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
+      expect(create(agent({ name: '归档', archivedAt: 1 }).id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
+      expect(create(agent({ name: '平台', audience: 'channels' }).id)).toThrow(expect.objectContaining({ reason: 'profile-for-channels' }))
+      expect(create(agent({ name: '主会话' }).id, 'home')).toThrow(expect.objectContaining({ reason: 'routine-home-unsupported' }))
+      expect(create(agent({ name: '可以' }).id)()).toMatchObject({ target: { kind: 'profile', into: 'new' } })
+    })
+
+    it('pauses the routines of an agent that is archived, and one whose agent is gone when it comes due', async () => {
+      const profile = agent()
+      const { routine, dueAt } = dailyFor(profile)
+      const other = dailySoon()
+      expect(routines.pauseFor(profile.id)).toBe(1)
+      expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null })
+      expect(routines.get(other.routine.id)).toMatchObject({ enabled: true })
+      expect(routines.pauseFor(profile.id)).toBe(0)
+
+      // Enabled again and its agent archived behind its back: the run is not made, and says why.
+      routines.update(routine.id, { enabled: true })
+      saved.set(profile.id, { ...profile, archivedAt: 1 })
+      clock = dueAt
+      await tick()
+      expect(rawRuns().filter((each) => each.error !== null).map((each) => [each.status, each.error])).toEqual([['cancelled', 'profile-archived']])
+      expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null })
+      await expect(routines.runNow(routine.id)).rejects.toMatchObject({ reason: 'profile-archived' })
+    })
   })
 })

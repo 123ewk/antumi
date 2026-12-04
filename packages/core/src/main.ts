@@ -665,6 +665,8 @@ const schedules = new ScheduleService(paths.database, {
   conversations,
   usage: standingUsage,
   mode: () => chatSettings.current().unattendedMode,
+  // Made further down; a routine's run reads its agent only once it starts.
+  profiles: { saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile) },
   emit: (runs) => {
     server?.broadcast('schedules.changed', { runs })
     refreshAwake()
@@ -695,6 +697,7 @@ const routines = new RoutineService(paths.database, {
   schedules,
   conversations,
   usage: standingUsage,
+  profiles: { saved: (id) => profiles.saved(id) },
   emit: (list) => server?.broadcast('routines.changed', { routines: list })
 })
 
@@ -721,7 +724,11 @@ const squads = new SquadService(new SquadStore(paths.database), service, convers
   workFailed: notifyWorkFailure
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
-  profile: (profile) => server?.broadcast('agentProfiles.changed', { profile }),
+  profile: (profile) => {
+    server?.broadcast('agentProfiles.changed', { profile })
+    // An archived agent's routines would only fail at their next occurrence.
+    if (profile.archivedAt !== null) routines.pauseFor(profile.id)
+  },
   call: (call) => {
     server?.broadcast('agentCalls.changed', { call })
     conversations.refreshDelegation(call.parentId)

@@ -10471,6 +10471,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .routine-editor-options { flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
 .routine-editor-options .project-picker { font-size: 12px; }
 .routine-editor-quota { font-size: 11px; }
+.routine-editor-reads { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
 /* Templates to start a routine from: rows of the same list the routines are, with what each does
    and when. The tabs above choose between the two lists. */
 .routine-template-when { display: inline-flex; align-items: center; gap: 4px; }

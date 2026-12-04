@@ -30,7 +30,7 @@ export type RoutineAgent = z.infer<typeof RoutineAgent>
 // What a run does: open a conversation for `agent` in these projects and send the text and
 // images. model and effort only with a named agent. text or images must be given (core says
 // routine-no-prompt otherwise).
-export const RoutineTarget = z.object({
+const NewTarget = z.object({
   kind: z.literal('new'),
   agent: RoutineAgent,
   projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS),
@@ -40,6 +40,24 @@ export const RoutineTarget = z.object({
   model: z.string().trim().min(1).max(200).optional(),
   effort: z.string().trim().min(1).max(200).optional()
 })
+// A run of a saved agent (feature routine-profiles): the conversation is opened as the agent, with
+// its instructions, memory, skills and the mode the user holds it to, on its own model, effort and
+// provider. A kind of its own rather than a field on `new`: a client from before parses routines
+// one by one and leaves such a routine out, where a field it did not know would show the routine as
+// a bare agent's and save the agent away with the next edit.
+// into: a conversation of its own each run, or the agent's home conversation (core refuses that
+// until it has one). readOnly: this run only reads, whatever the agent may do elsewhere.
+const ProfileTarget = z.object({
+  kind: z.literal('profile'),
+  profileId: z.string().uuid(),
+  into: z.enum(['new', 'home']),
+  readOnly: z.boolean().optional(),
+  projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS),
+  text: z.string().trim().max(100000),
+  images: z.array(AttachmentId).max(MAX_CHAT_IMAGES).optional()
+})
+export type RoutineProfileTarget = z.infer<typeof ProfileTarget>
+export const RoutineTarget = z.discriminatedUnion('kind', [NewTarget, ProfileTarget])
 export type RoutineTarget = z.infer<typeof RoutineTarget>
 
 export const Routine = z.object({

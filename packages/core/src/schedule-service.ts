@@ -2,21 +2,26 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import {
   agentDescriptor,
+  checkRoutineProfile,
   isPlanApproval,
   limitOf,
   quotaVerdict,
+  routineProfileRun,
   routineRunTitle,
   usageLevel,
   ScheduledRun,
   ScheduledTarget,
   type AgentKind,
+  type AgentProfile,
   type AgentUsage,
   type ChatItem,
+  type ChatPermissionMode,
   type Conversation,
   type LimitRef,
   type RequestedTarget,
   type Routine,
   type RoutineOutcome,
+  type RoutineProfileTarget,
   type ScheduleTaskBlocker,
   type Task,
   type UnattendedMode
@@ -111,6 +116,9 @@ export type ScheduleDeps = {
     pickAgent(routine: Routine): AgentKind
     runChanged(run: ScheduledRun): void
   }
+  // The saved agents a routine may run (AgentProfileService): as each is now, and the mode the
+  // user holds it to as its agent has it. Without them, such a routine's run fails.
+  profiles?: { saved(id: string): AgentProfile | null; heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> }
 }
 
 // Starts what is to start later once its time has come and its agent has quota again: a task the
@@ -327,9 +335,11 @@ export class ScheduleService {
 
   // Whether a run of the routine still has to start, or has started and not ended: the next
   // occurrence waits for it. One waiting on the user (awaiting) has ended as far as this goes.
-  hasBlockingRun(routineId: string): boolean {
+  // awaiting: such a run blocks too. Its agent is one that waits for the user, who may be long in
+  // coming, and each occurrence opening another would fill the agent's places with runs waiting.
+  hasBlockingRun(routineId: string, awaiting = false): boolean {
     const found = this.db.prepare(`SELECT COUNT(*) AS count FROM scheduled_runs WHERE routine_id = ?
-      AND (${OPEN} OR (status = 'started' AND finished_at IS NULL))`).get(routineId)
+      AND (${OPEN} OR (status = 'started' AND (finished_at IS NULL${awaiting ? " OR outcome = 'awaiting'" : ''})))`).get(routineId)
     return Number(found?.count ?? 0) > 0
   }
 
@@ -637,6 +647,7 @@ export class ScheduleService {
     if (!routine) throw new Rejection('routine-not-found')
     if (!routine.enabled) throw new Rejection('routine-paused')
     const { target } = routine
+    if (target.kind === 'profile') return this.fireProfileRoutine(run, routine, target)
     const existing = this.conversation(run.id)
     if (!existing) {
       const permissionMode = await this.deps.conversations.unattendedStartMode(run.agent, mode, target.model, target.modelProvider ?? undefined)
@@ -646,6 +657,33 @@ export class ScheduleService {
     if (run.conversationId !== run.id) this.settle(run, { conversation_id: run.id })
     const ready = () => this.deps.conversations.continue(run.id, bypass)
     await this.deps.conversations.runScheduled(run.id, target.text, target.images ?? [], mode, ready, scheduleRef(run))
+    return run.id
+  }
+
+  // The same for a routine that runs a saved agent: the conversation is the agent's, with its
+  // instructions, memory and model, and goes as the user holds the agent (routineProfileRun). The
+  // agent is read now too: archived or changed since the routine was saved, the run fails saying so
+  // rather than going on as a bare agent would.
+  private async fireProfileRoutine(run: Row, routine: Routine, target: RoutineProfileTarget): Promise<string> {
+    const profile = this.deps.profiles?.saved(target.profileId) ?? null
+    const blocker = checkRoutineProfile(profile, target)
+    if (!profile || blocker) throw new Rejection(blocker ?? 'profile-not-found')
+    const how = routineProfileRun(profile, target)
+    const model = profile.model ?? undefined
+    const modelProvider = profile.modelProvider ?? undefined
+    const permission = how.kind === 'reads' ? agentDescriptor(profile.agent).readOnlyMode
+      : how.kind === 'waits' ? await this.deps.profiles?.heldMode(profile) ?? how.mode
+      : await this.deps.conversations.unattendedStartMode(profile.agent, how.mode, model, modelProvider)
+    const bypass = how.kind === 'allowed' ? true : undefined
+    if (!this.conversation(run.id)) {
+      await this.deps.conversations.create(profile.agent, target.projectPaths, bypass,
+        { permissionMode: permission, model, effort: profile.effort ?? undefined, modelProvider, profile, ...(how.kind === 'reads' ? { readOnly: true } : {}) },
+        { id: routine.id, title: routineRunTitle(routine.title, this.now()) }, run.id)
+    }
+    if (run.conversationId !== run.id) this.settle(run, { conversation_id: run.id })
+    const ready = () => this.deps.conversations.continue(run.id, bypass)
+    await this.deps.conversations.runScheduled(run.id, target.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), undefined,
+      how.kind === 'reads' ? { permission, reads: 'only' } : how.kind === 'waits' ? { permission, waits: true } : undefined)
     return run.id
   }
 
@@ -704,7 +742,7 @@ export class ScheduleService {
       if (run.conversationId) return this.conversation(run.conversationId)?.agent ?? null
       const routine = this.deps.routines.get(target.routineId)
       if (!routine) return null
-      return routine.target.agent === 'auto' ? this.deps.routines.pickAgent(routine) : routine.target.agent
+      return this.deps.routines.pickAgent(routine)
     }
     return this.conversation(target.conversationId)?.agent ?? null
   }
@@ -738,7 +776,8 @@ export class ScheduleService {
     const conversationId = target.kind === 'task' ? task?.conversationId : target.kind === 'routine' ? run.conversationId : target.conversationId
     const conversation = conversationId ? this.conversation(conversationId) : null
     if (conversation) return Boolean(conversation.modelProvider)
-    return Boolean(task?.launch.modelProvider || (target.kind === 'routine' && this.deps.routines.get(target.routineId)?.target.modelProvider))
+    const routine = target.kind === 'routine' ? this.deps.routines.get(target.routineId)?.target : null
+    return Boolean(task?.launch.modelProvider || (routine?.kind === 'new' ? routine.modelProvider : routine && this.deps.profiles?.saved(routine.profileId)?.modelProvider))
   }
 
   private exhausted(agent: AgentKind): { resetsAt: number | null } | null {

@@ -1,5 +1,5 @@
 import { localized, t } from './i18n'
-import { nextOccurrence, type Routine, type RoutineAgent, type RoutineFields, type RoutineSchedule, type ScheduledRun } from '@antumi/protocol'
+import { nextOccurrence, type AgentProfile, type Routine, type RoutineAgent, type RoutineFields, type RoutineSchedule, type ScheduledRun } from '@antumi/protocol'
 import type { Notice } from './attention'
 import { perform } from './core-store'
 import { agentLabel, reasonText } from './labels'
@@ -9,6 +9,12 @@ export const AUTO_AGENT_LABEL = () => t('SettingsPage.automatic_1569')
 
 export function routineAgentLabel(agent: RoutineAgent): string {
   return agent === 'auto' ? AUTO_AGENT_LABEL() : agentLabel(agent)
+}
+
+// Who runs a routine, as its row names them: a saved agent by its name, a bare one by its own.
+export function routineRunnerLabel(routine: Pick<Routine, 'target'>, profiles: Readonly<Record<string, Pick<AgentProfile, 'name'>>>): string {
+  const { target } = routine
+  return target.kind === 'profile' ? profiles[target.profileId]?.name ?? t('routines.agentGone') : routineAgentLabel(target.agent)
 }
 export const WEEKDAY_LABEL = localized(() => ([t('ActivityHeatmap.sun'), t('ActivityHeatmap.mon'), t('routines.tue'), t('ActivityHeatmap.wed'), t('routines.thu'), t('ActivityHeatmap.fri'), t('routines.sat')] as const))
 
@@ -81,6 +87,7 @@ export function runOutcomeText(run: ScheduledRun, now: number): string {
       return t('routines.couldNotStart', { value1: reasonText(run.error ?? '', run.error ?? t('DiscussionView.unknownReason')) })
     case 'cancelled':
       if (run.error === 'previous-running') return t('routines.skippedPreviousRunUnfinished')
+      if (run.error === 'previous-awaiting') return t('routines.skippedPreviousRunAwaiting')
       return run.error ? t('routines.cancelled', { value1: reasonText(run.error, run.error) }) : t('ChatRequestCards.cancelled')
     case 'started': {
       const at = scheduleTime(run.finishedAt ?? run.settledAt ?? now, now)

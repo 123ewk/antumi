@@ -3,6 +3,7 @@ import { create } from 'zustand'
 import type { AgentProfileFields, AgentProfile } from '@antumi/protocol'
 import { agentProfileTemplateSeed, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, selectSquad, useCore } from '../core-store'
+import { askConfirm } from '../confirm-dialog'
 import { agentProfileCopySeed } from '../configuration-copy'
 import { PROFILE_IMPORT_DRAFT_KEY, profileCopyDraftKey, saveProfileDraft } from '../agent-profile-drafts'
 import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '../agent-profile-markdown'
@@ -108,7 +109,11 @@ function ProfilesView() {
     setTab('active')
     useProfileEditor.setState({ profile: saved, seed: null, template: null, copyFrom: null, imported: null })
   }
+  const routines = useCore((state) => state.routines)
   const archive = async (item: AgentProfile) => {
+    // Core pauses the routines that run it; restoring it leaves them paused, for the user to start.
+    const running = item.archivedAt === null ? routines.filter((routine) => routine.enabled && routine.target.kind === 'profile' && routine.target.profileId === item.id).length : 0
+    if (running > 0 && !await askConfirm({ message: t('AgentProfiles.archiveWithRoutines', { name: item.name, count: running }), confirm: t('AgentProfiles.archive') })) return
     setBusy(true)
     const saved = await perform((rpc) => rpc.call('agentProfiles.archive', { id: item.id, archived: item.archivedAt === null }))
     if (saved) useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))

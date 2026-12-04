@@ -4,7 +4,7 @@ import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { agentDescriptor, HOURLY_EVERY, nextOccurrence, RoutineAgent, type Routine, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
+import { agentDescriptor, checkRoutineProfile, HOURLY_EVERY, nextOccurrence, routineProfileRun, RoutineAgent, type Routine, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
 import { dismissError, useChatOptionsSupported, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -12,9 +12,10 @@ import { agentLabel } from '../labels'
 import { isShortcut, useShortcutLabel } from '../keyboard-shortcuts'
 import { createRoutine, AUTO_AGENT_LABEL, updateRoutine, WEEKDAY_LABEL } from '../routines'
 import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
+import { AgentAvatar } from './AgentAvatar'
 import { AgentQuotaHint } from './AgentQuota'
 import { ChatAddMenu, ChatImageStrip, useComposerImages } from './ChatImages'
-import { effortLabel } from './ChatOptionsBar'
+import { effortLabel, modeLabel } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker } from './ChatPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { SettingsLink } from './SchedulePicker'
@@ -22,6 +23,8 @@ import { Segmented } from './SettingsControls'
 import { useOccludesBrowser } from '../browser-occlusion'
 
 type Kind = RoutineSchedule['kind']
+// A saved agent among the picker's values, which are otherwise the bare agents' own names.
+const PROFILE = 'profile:'
 const KIND_OPTIONS: readonly { value: Kind; label: string }[] = localized(() => ([
   { value: 'daily', label: t('RoutineEditor.daily') },
   { value: 'weekdays', label: t('RoutineEditor.weekdays') },
@@ -65,12 +68,20 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
   const installed = useInstalledAgents().filter((agent) => agentDescriptor(agent).capabilities.unattended)
   const [title, setTitle] = useState(routine?.title ?? template?.title ?? '')
   const [text, setText] = useState(routine?.target.text ?? template?.text ?? '')
-  const [agent, setAgent] = useState<RoutineAgent>(routine?.target.agent ?? installed[0] ?? 'auto')
+  // A routine runs a bare agent, or one of the user's saved agents, which brings its own model.
+  const bare = routine?.target.kind === 'new' ? routine.target : null
+  const profiles = useCore((s) => s.agentProfiles)
+  const profilesSupported = rpc?.features.includes('routine-profiles') ?? false
+  const runnable = profilesSupported ? Object.values(profiles).filter((each) => checkRoutineProfile(each, { into: 'new' }) === null).sort((a, b) => a.name.localeCompare(b.name)) : []
+  const [profileId, setProfileId] = useState<string | null>(routine?.target.kind === 'profile' ? routine.target.profileId : null)
+  const [readOnly, setReadOnly] = useState(routine?.target.kind === 'profile' && routine.target.readOnly === true)
+  const profile = runnable.find((each) => each.id === profileId) ?? null
+  const [agent, setAgent] = useState<RoutineAgent>(bare?.agent ?? installed[0] ?? 'auto')
   const [projectPaths, setProjectPaths] = useState<string[]>(routine?.target.projectPaths ?? [])
-  const [model, setModel] = useState<string | null>(routine?.target.model ?? null)
-  const [effort, setEffort] = useState<string | null>(routine?.target.effort ?? null)
-  const [modelProvider, setModelProvider] = useState<string | null>(routine?.target.modelProvider ?? (agent !== 'auto' ? usePreferences.getState().defaultProviders[agent] : null) ?? null)
-  const catalog = useProviderCatalog(agent === 'auto' ? null : agent, modelProvider)
+  const [model, setModel] = useState<string | null>(bare?.model ?? null)
+  const [effort, setEffort] = useState<string | null>(bare?.effort ?? null)
+  const [modelProvider, setModelProvider] = useState<string | null>(bare?.modelProvider ?? (agent !== 'auto' ? usePreferences.getState().defaultProviders[agent] : null) ?? null)
+  const catalog = useProviderCatalog(profileId || agent === 'auto' ? null : agent, modelProvider)
   const given = routine?.schedule ?? template?.schedule
   const [kind, setKind] = useState<Kind>(given?.kind ?? 'daily')
   const [time, setTime] = useState(given && 'time' in given ? given.time : '09:00')
@@ -99,7 +110,11 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
   const chosenEffort = effort && efforts.includes(effort) ? effort : null
   const hasPrompt = text.trim() !== '' || attached.images.length > 0
   const validSchedule = kind === 'manual' || (kind === 'weekly' ? days.length > 0 : true)
-  const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule
+  // The agent a routine named may have gone since, or become one no routine can run.
+  const runnerGone = profileId !== null && profile === null
+  // How its run goes with nobody watching: allowed everything, held to reading, or waiting for the user.
+  const run = profile ? routineProfileRun(profile, { readOnly }) : null
+  const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone
 
   async function submit() {
     if (!canSubmit || submitting.current) return
@@ -109,7 +124,15 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
     const fields: RoutineFields = {
       title: title.trim() || text.trim().split('\n')[0]?.slice(0, 40) || t('OverviewView.routines'),
       schedule,
-      target: {
+      target: profile ? {
+        kind: 'profile',
+        profileId: profile.id,
+        into: 'new',
+        projectPaths,
+        text: text.trim(),
+        ...(attached.images.length ? { images: attached.images.map((image) => image.id) } : {}),
+        ...(readOnly && profile.capability === 'develop' ? { readOnly: true } : {})
+      } : {
         kind: 'new',
         agent,
         projectPaths,
@@ -177,20 +200,25 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
               <ChatAddMenu disabled={busy} onAdd={attached.add} />
               <ChatPicker
                 label="agent"
-                value={agent}
-                placeholder="agent"
+                value={profileId ? `${PROFILE}${profileId}` : agent}
+                placeholder={t('RoutineEditor.pickRunner')}
                 options={[
+                  ...runnable.map((each) => ({ value: `${PROFILE}${each.id}`, label: each.name, description: t('RoutineEditor.savedAgentOn', { agent: agentLabel(each.agent) }), icon: <AgentAvatar id={each.id} /> })),
                   ...installed.map((kind) => ({ value: kind, label: agentLabel(kind) })),
                   { value: 'auto', label: AUTO_AGENT_LABEL(), description: t('RoutineEditor.useAnAgentWithAvailableQuotaWhenDue') }
                 ]}
                 disabled={busy}
                 onChange={(value) => {
+                  if (value.startsWith(PROFILE)) { setProfileId(value.slice(PROFILE.length)); return }
                   const picked = RoutineAgent.safeParse(value)
-                  if (picked.success) { setAgent(picked.data); setModel(null); setEffort(null); setModelProvider(picked.data === 'auto' ? null : usePreferences.getState().defaultProviders[picked.data] ?? null) }
+                  if (picked.success) { setProfileId(null); setAgent(picked.data); setModel(null); setEffort(null); setModelProvider(picked.data === 'auto' ? null : usePreferences.getState().defaultProviders[picked.data] ?? null) }
                 }}
               />
-              {providersSupported && agent !== 'auto' && <ProviderPicker agent={agent} value={modelProvider} disabled={busy} onChange={(value) => { setModelProvider(value); setModel(null); setEffort(null) }} />}
-              {agent !== 'auto' && optionsSupported && catalog && (
+              {profile?.capability === 'develop' && (
+                <label className="routine-editor-reads"><input type="checkbox" checked={readOnly} disabled={busy} onChange={(event) => setReadOnly(event.target.checked)} />{t('RoutineEditor.readOnlyRun')}</label>
+              )}
+              {!profileId && providersSupported && agent !== 'auto' && <ProviderPicker agent={agent} value={modelProvider} disabled={busy} onChange={(value) => { setModelProvider(value); setModel(null); setEffort(null) }} />}
+              {!profileId && agent !== 'auto' && optionsSupported && catalog && (
                 <ChatModelPicker
                   models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
                   model={modelId}
@@ -204,12 +232,14 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
                   onEffort={setEffort}
                 />
               )}
-              {agent !== 'auto' && !modelProvider && <AgentQuotaHint agent={agent} className="routine-editor-quota" />}
+              {profile ? !profile.modelProvider && <AgentQuotaHint agent={profile.agent} className="routine-editor-quota" />
+                : !profileId && agent !== 'auto' && !modelProvider && <AgentQuotaHint agent={agent} className="routine-editor-quota" />}
               <span className="chat-dock-spacer" />
               <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />
             </div>
           </div>
-          {agent === 'auto' && <span className="muted routine-editor-note">{t('RoutineEditor.useWhicheverAgentHasAvailableQuotaWhenDue')}</span>}
+          {!profileId && agent === 'auto' && <span className="muted routine-editor-note">{t('RoutineEditor.useWhicheverAgentHasAvailableQuotaWhenDue')}</span>}
+          {runnerGone && <span className="modal-error routine-editor-note" role="alert">{t('RoutineEditor.runnerGone')}</span>}
         </div>
 
         <div className="modal-field">
@@ -239,7 +269,9 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
           </div>
         </div>
 
-        <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}</p>
+        {run?.kind === 'reads' ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>
+          : run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>
+          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}</p>}
 
         {error && <p className="modal-error" role="alert">{error}<SupportActions error={error} /></p>}
 

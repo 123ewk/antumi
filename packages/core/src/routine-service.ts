@@ -3,14 +3,17 @@ import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import {
   AGENT_KINDS,
   agentDescriptor,
+  checkRoutineProfile,
   isValidSchedule,
   latestOccurrenceAtOrBefore,
   nextOccurrence,
   rankAgents,
+  routineProfileRun,
   Routine,
   RoutineSchedule,
   RoutineTarget,
   type AgentKind,
+  type AgentProfile,
   type AgentUsage,
   type ChatItem,
   type Conversation,
@@ -27,12 +30,24 @@ const SELECT = `SELECT id, title, enabled, schedule, target, next_run_at AS next
 
 type Row = Omit<Routine, 'unread' | 'lastRun'>
 
+// Why a routine cannot run the agent it names, as the user is told.
+const PROFILE_BLOCKED = {
+  'profile-not-found': '这个智能体已经不存在',
+  'profile-archived': '这个智能体已归档',
+  'profile-for-channels': '这个智能体只在聊天平台上回答，不能由例程运行',
+  'agent-unattended-unsupported': '这个智能体用的外部智能体不支持无人值守运行',
+  'agent-read-only-unsupported': '这个智能体用的外部智能体不支持只读运行',
+  'routine-home-unsupported': '还不能把例程发到智能体的主会话'
+} as const
+
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
     | 'markFinished' | 'markSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find'>
   conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine'>
   usage: { list(): AgentUsage[] }
+  // The saved agents a routine may run, each as it is now; without them no routine runs one.
+  profiles?: { saved(id: string): AgentProfile | null }
   emit: (routines: Routine[]) => void
 }
 
@@ -43,6 +58,9 @@ export type RoutineDeps = {
 // turn item named after the run's message (or the resume that carried it on after a usage
 // limit), or by the agent asking something. Where no turn item comes (the agent was lost with
 // the daemon, the resume failed), the run is settled from the conversation's log on the next pass.
+// A routine may run a saved agent in place of a bare one. Its run goes as the user holds the agent:
+// one held to a mode that asks waits for them where it asks, and while it waits the next occurrence
+// is let pass, as it is while a run is at work.
 export class RoutineService {
   private readonly db: DatabaseSync
   private pending: ReturnType<typeof setTimeout> | null = null
@@ -119,7 +137,10 @@ export class RoutineService {
   // while a run of it is still at work.
   async runNow(id: string): Promise<ScheduledRun> {
     const routine = this.found(id)
+    this.checkProfile(routine)
+    const waits = this.waits(routine)
     if (this.deps.schedules.hasBlockingRun(id)) throw new Rejection('previous-running', 'the last run of this routine has not ended')
+    if (waits && this.deps.schedules.hasBlockingRun(id, true)) throw new Rejection('previous-awaiting', 'the last run of this routine still waits for the user')
     const run = this.deps.schedules.insertRoutineRun(routine, this.now(), this.agentFor(routine))
     if (!run) throw new Rejection('schedule-busy', 'a run for this moment already exists')
     this.write(id, { last_fired_at: this.now() })
@@ -143,6 +164,8 @@ export class RoutineService {
   // about to go unused ahead of quota that keeps. Only an agent whose quota Antumi reads: one paid
   // by whatever provider it is set up with (OpenCode) is picked by name, never by chance.
   pickAgent(routine: Routine): AgentKind {
+    // A saved agent's routine runs on that agent's own; one gone meanwhile fails at its start.
+    if (routine.target.kind === 'profile') return this.profile(routine.target.profileId)?.agent ?? 'claude'
     if (routine.target.agent !== 'auto') return routine.target.agent
     const usage = this.deps.usage.list()
     // One that says it is signed out has no quota to run on, however long the others wait.
@@ -165,7 +188,16 @@ export class RoutineService {
       const dueAt = latestOccurrenceAtOrBefore(routine.schedule, now) ?? routine.nextRunAt ?? now
       const described = this.describe(routine)
       const agent = this.agentFor(described)
+      // Its agent gone, or no longer one a routine can run: noted once, and the routine paused
+      // rather than failing at every occurrence until the user looks.
+      const blocker = routine.target.kind === 'profile' ? checkRoutineProfile(this.profile(routine.target.profileId), routine.target) : null
+      if (blocker) {
+        this.deps.schedules.recordSkippedRun(described, dueAt, blocker, agent)
+        this.write(routine.id, { enabled: 0, next_run_at: null, last_fired_at: now })
+        continue
+      }
       if (this.deps.schedules.hasBlockingRun(routine.id)) this.deps.schedules.recordSkippedRun(described, dueAt, 'previous-running', agent)
+      else if (this.waits(described) && this.deps.schedules.hasBlockingRun(routine.id, true)) this.deps.schedules.recordSkippedRun(described, dueAt, 'previous-awaiting', agent)
       else this.deps.schedules.insertRoutineRun(described, dueAt, agent)
       this.write(routine.id, { next_run_at: nextOccurrence(routine.schedule, now), last_fired_at: now })
     }
@@ -214,8 +246,37 @@ export class RoutineService {
     }
   }
 
+  // The routines that run this agent are paused: it was archived, and each would only fail at its
+  // next occurrence. How many there were.
+  pauseFor(profileId: string): number {
+    const running = this.rows('WHERE enabled = 1').filter((routine) => routine.target.kind === 'profile' && routine.target.profileId === profileId)
+    for (const routine of running) {
+      this.write(routine.id, { enabled: 0, next_run_at: null })
+      this.deps.schedules.cancelRoutineRuns(routine.id, 'routine-paused')
+    }
+    if (running.length > 0) this.announce()
+    return running.length
+  }
+
   private agentFor(routine: Routine): AgentKind {
-    return routine.target.agent === 'auto' ? this.pickAgent(routine) : routine.target.agent
+    return this.pickAgent(routine)
+  }
+
+  private profile(id: string): AgentProfile | null {
+    return this.deps.profiles?.saved(id) ?? null
+  }
+
+  // Whether a run of the routine waits for the user where its agent asks (routineProfileRun).
+  private waits(routine: Pick<Routine, 'target'>): boolean {
+    if (routine.target.kind !== 'profile') return false
+    const profile = this.profile(routine.target.profileId)
+    return profile !== null && routineProfileRun(profile, routine.target).kind === 'waits'
+  }
+
+  private checkProfile(routine: Pick<Routine, 'target'>): void {
+    if (routine.target.kind !== 'profile') return
+    const blocker = checkRoutineProfile(this.profile(routine.target.profileId), routine.target)
+    if (blocker) throw new Rejection(blocker, PROFILE_BLOCKED[blocker])
   }
 
   private check(fields: RoutineFields): Pick<RoutineFields, 'title' | 'schedule' | 'target'> {
@@ -223,8 +284,12 @@ export class RoutineService {
     if (!title) throw new Rejection('invalid-params', 'a routine needs a title')
     if (!isValidSchedule(fields.schedule)) throw new Rejection('routine-invalid-schedule', 'the schedule names no time')
     const { target } = fields
-    if (target.agent !== 'auto') checkUnattended(target.agent)
     if (!target.text && !target.images?.length) throw new Rejection('routine-no-prompt', 'a routine needs an instruction or images')
+    if (target.kind === 'profile') {
+      this.checkProfile({ target })
+      return { title, schedule: fields.schedule, target }
+    }
+    if (target.agent !== 'auto') checkUnattended(target.agent)
     // The agent picked at start chooses its own model.
     const cleaned = target.agent === 'auto' ? { ...target, model: undefined, effort: undefined, modelProvider: undefined } : target
     return { title, schedule: fields.schedule, target: cleaned }

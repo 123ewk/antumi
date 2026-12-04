@@ -801,7 +801,7 @@ describe('ScheduleService', () => {
 
   describe("a routine's runs", () => {
     const ROUTINE_ID = '00000000-0000-4000-8000-000000000101'
-    function daily(patch: Partial<Routine['target']> = {}, enabled = true): Routine {
+    function daily(patch: Partial<Extract<Routine['target'], { kind: 'new' }>> = {}, enabled = true): Routine {
       return {
         id: ROUTINE_ID, title: '日报', enabled, schedule: { kind: 'daily', time: '09:00' },
         target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报', ...patch },

@@ -5,7 +5,7 @@ import { unattendedPermission } from './unattended-permission'
 
 // What the rules below read of a profile. delegationMode: the mode set for delegation before there
 // were permissions, which core keeps the same as permissions.mode on every save (savedPermissions).
-type Permitted = { capability?: 'readOnly' | 'develop'; delegationMode?: DelegationMode | null; permissions?: AgentPermissions | null }
+export type Permitted = { capability?: 'readOnly' | 'develop'; delegationMode?: DelegationMode | null; permissions?: AgentPermissions | null }
 
 // Everything as far open as it goes: what allowing an agent everything sets.
 export const ALLOW_EVERYTHING = { mode: 'bypass', channels: 'open', unattendedDelegation: true, memory: 'direct' } as const satisfies AgentPermissions

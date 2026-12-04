@@ -284,6 +284,8 @@ export function knowledgeBaseNote(base: KnowledgeBase): string {
 }
 
 // What a scheduled run is told first: it starts with nobody there to answer.
+// For a run of an agent the user holds to a mode that asks: what it asks waits for them.
+export const UNATTENDED_WAITS_NOTE = '这是我预约的运行，我现在不一定在：需要我确认的操作照常提出，我回来后处理，不要为了绕开确认换一种做法；做完后运行相关的检查和测试，总结做了什么、还有什么没做。'
 export const UNATTENDED_NOTE = '这是我预约的无人值守运行，现在没有人能回答你：不要停下来等我确认，直接做下去；做完后运行相关的检查和测试，总结做了什么、还有什么没做。遇到必须由我决定的问题，写清楚问题和你的建议后停下。'
 
 // The opening request follows the selected mode; a saved plan comes along to be checked against
