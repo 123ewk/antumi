@@ -891,6 +891,17 @@ describe('ConversationService', () => {
     })
   })
 
+  it('starts a run nobody watches in the widest mode of an agent that has none allowing everything', async () => {
+    // Hermes has no such mode: a start asking for it is refused.
+    await expect(service.create('hermes', [], true, { permissionMode: 'bypass', deferStart: true })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    const mode = await service.unattendedStartMode('hermes', 'bypass')
+    expect(mode).toBe('auto')
+    const chat = await service.create('hermes', [], true, { permissionMode: mode, deferStart: true })
+    expect(chat.chatOptions?.permissionMode).toBe('auto')
+    // Where the agent has such a mode, the run starts in it.
+    expect(await service.unattendedStartMode('codex', 'bypass')).toBe('bypass')
+  })
+
   it('synchronizes a turn retry without changing an unattended question or quota resume', async () => {
     const chat = await codexOpens(service.create('codex', [], false, { title: 'Unattended retry' }))
     await withLimits(async (limits, schedules) => {

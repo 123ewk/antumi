@@ -2980,13 +2980,14 @@ export class ConversationService {
 
   // The mode a run nobody watches starts a new chat of `agent` in, by what its model takes there.
   async unattendedStartMode(agent: AgentKind, mode: UnattendedMode, model?: string | null, providerId?: string): Promise<ChatPermissionMode> {
-    if (mode === 'bypass') return 'bypass'
     const configured = providerId ? this.providers?.get(providerId) : null
     const onProvider = Boolean(configured && providerEndpoint(configured, agent))
-    const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
     const backend = await adapterOf(agent).resolveBackend?.(onProvider)
+    // Whether it can allow everything takes no catalog: only auto hangs on the model.
+    if (mode === 'bypass' && startModes(agent, undefined, backend, onProvider).includes('bypass')) return 'bypass'
+    const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
     const permission = unattendedPermission(agent, mode, startModes(agent, models.find((each) => model ? each.id === model : each.isDefault), backend, onProvider))
-    if (!permission) throw new Rejection('chat-option-invalid', `${agent} has no mode a careful unattended run can work in`)
+    if (!permission) throw new Rejection('chat-option-invalid', `${agent} has no mode an unattended run can work in`)
     return permission
   }
 
@@ -3000,11 +3001,14 @@ export class ConversationService {
 
   // The same for a conversation's chat: of the modes its stage offers, else as it would start.
   private async unattendedChatMode(conversation: Conversation, mode: UnattendedMode): Promise<ChatPermissionMode> {
-    if (mode === 'bypass') return 'bypass'
+    const starting = () => this.unattendedStartMode(conversation.agent, mode, this.store.chatOptions(conversation.id)[conversation.agent]?.model, this.catalogProvider(conversation, conversation.agent))
+    // Allowing everything is the agent's to offer, not the running stage's: one started without it
+    // is started again in it (runScheduled).
+    if (mode === 'bypass') return starting()
     const stage = this.store.stages(conversation.id).at(-1)
     const state = stage?.agent === conversation.agent ? this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state') : undefined
     const offered = state?.kind === 'state' ? unattendedPermission(conversation.agent, mode, state.permissionModes) : null
-    return offered ?? this.unattendedStartMode(conversation.agent, mode, this.store.chatOptions(conversation.id)[conversation.agent]?.model, this.catalogProvider(conversation, conversation.agent))
+    return offered ?? starting()
   }
 
   // The user acting in the conversation: what its agent asks from now on waits for them.
