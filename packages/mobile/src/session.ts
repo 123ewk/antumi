@@ -883,6 +883,10 @@ export async function composerLookup<M extends ComposerMethod>(method: M, params
   }
 }
 
+export function searchConversations(query: string) {
+  return call('conversations.search', { query, includeTasks: true })
+}
+
 async function call<M extends RpcMethod>(method: M, params: RpcParams<M>): Promise<RpcResult<M> | null> {
   const link = connection
   if (!link) {

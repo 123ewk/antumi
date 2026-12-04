@@ -1,7 +1,7 @@
-import { useMemo, useState } from 'react'
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
-import { Archive, ArrowDownWideNarrow, ChevronDown, Trash2, ListTodo, MessageSquare, Plus, Settings } from 'lucide-react-native'
-import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, isHelper, type Conversation } from '@antumi/protocol'
+import { useEffect, useMemo, useState } from 'react'
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Archive, ArrowDownWideNarrow, ChevronDown, Trash2, ListTodo, MessageSquare, Plus, Search, Settings, X } from 'lucide-react-native'
+import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, conversationProject, isHelper, type Conversation } from '@antumi/protocol'
 import { canArchiveConversation, canManageConversation } from '../conversation-actions'
 import { ConversationSwipe } from '../components/conversation-swipe'
 import { ProjectConversations } from '../components/conversation-projects'
@@ -14,7 +14,7 @@ import { AgentAvatar, Button, EmptyState, FloatingButton, IconButton, ListGroup,
 import { ago, locale, strings, t } from '../i18n'
 import { folderName, isCommandRequest, relativePath, where } from '../labels'
 import { pop, push } from '../navigation'
-import { archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, setConversationList, useSession } from '../session'
+import { archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, searchConversations, setConversationList, useSession } from '../session'
 import { mono, radius, space, type, useTheme } from '../theme'
 
 // Recent conversations shown at a time; scrolling to the bottom shows as many more.
@@ -22,7 +22,7 @@ const RECENT = 50
 
 // A conversation waiting on the user, as a card: what it asks, and for a plain approval the
 // answer right here.
-function WaitingCard({ conversation, onActions }: { conversation: Conversation; onActions?: () => void }) {
+function WaitingCard({ conversation, snippet, onActions }: { conversation: Conversation; snippet?: string; onActions?: () => void }) {
   const theme = useTheme()
   const [busy, setBusy] = useState<'allow' | 'deny' | null>(null)
   const request = conversation.chat?.request ?? null
@@ -46,6 +46,7 @@ function WaitingCard({ conversation, onActions }: { conversation: Conversation; 
           <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{context} · {ago(conversation.updatedAt)}</Text>
         </View>
       </View>
+      {snippet ? <Text style={[type.secondary, { color: theme.textMuted }]} numberOfLines={2}>{snippet}</Text> : null}
       <View style={[styles.ask, { backgroundColor: theme.waitingSoft }]}>
         <Text style={[type.caption, styles.askLabel, { color: theme.waiting }]}>{request?.kind === 'question' ? t('asksYou') : t('needsApproval')}</Text>
         <Text style={[type.secondary, { color: theme.text }, isCommandRequest(request?.tool) && styles.command]} numberOfLines={3}>{request ? relativePath(request.title, conversation.projectPaths) : t('waitingShort')}</Text>
@@ -65,10 +66,28 @@ export function ConversationsScreen() {
   const conversations = useSession((s) => s.conversations)
   const computer = useSession(computerOf)
   const status = useSession((s) => s.status)
-  const access = useSession((s) => s.welcome?.access)
+  const welcome = useSession((s) => s.welcome)
+  const access = welcome?.access
   const online = status === 'online'
   const supported = useSession((s) => s.welcome?.features.includes('mobile-conversation-actions') ?? false)
   const list = useSession((s) => s.current ? s.settings.conversationLists?.[s.current] ?? DEFAULT_CONVERSATION_LIST : DEFAULT_CONVERSATION_LIST)
+  const [query, setQuery] = useState('')
+  const [searchFocused, setSearchFocused] = useState(false)
+  const needle = query.trim()
+  const searching = needle !== ''
+  const [result, setResult] = useState<{ query: string; owner: typeof welcome; snippets: Map<string, string>; failed: boolean } | null>(null)
+  useEffect(() => {
+    if (!needle || !online || !welcome) return
+    let current = true
+    const timer = setTimeout(() => {
+      void searchConversations(needle).then((hits) => {
+        if (current) setResult({ query: needle, owner: welcome, snippets: new Map(hits?.map((hit) => [hit.conversationId, hit.snippet])), failed: hits === null })
+      })
+    }, 200)
+    return () => { current = false; clearTimeout(timer) }
+  }, [needle, online, welcome])
+  const search = online && result?.query === needle && result.owner === welcome ? result : null
+  const snippets = search?.snippets
   const [sorting, setSorting] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -99,14 +118,20 @@ export function ConversationsScreen() {
   // A delegated member is reached from its caller's chat, but listed while it waits on the user.
   const visible = useMemo(() => Object.values(conversations).filter((conversation) => !isHelper(conversation) && conversation.archivedAt == null
     && (!conversation.parentConversationId || conversationWaiting(conversation) || conversationAsking(conversation))), [conversations])
-  const projects = useMemo(() => conversationsByProject(visible, list.sort, locale), [visible, list.sort])
+  const matching = useMemo(() => {
+    if (!needle) return visible
+    const text = needle.toLocaleLowerCase()
+    return visible.filter((conversation) => [conversation.title, ...conversation.projectPaths.map(folderName), folderName(conversationProject(conversation) ?? '')]
+      .some((value) => value.toLocaleLowerCase().includes(text)) || snippets?.has(conversation.id))
+  }, [visible, needle, snippets])
+  const projects = useMemo(() => conversationsByProject(matching, list.sort, locale), [matching, list.sort])
   const groups = useMemo(() => {
-    const shown = [...visible].sort((a, b) => b.updatedAt - a.updatedAt)
+    const shown = [...matching].sort((a, b) => b.updatedAt - a.updatedAt)
     const waiting = shown.filter((conversation) => conversationWaiting(conversation) || conversationAsking(conversation))
     const running = shown.filter((conversation) => conversationWorking(conversation) && !waiting.includes(conversation))
     const recent = shown.filter((conversation) => !waiting.includes(conversation) && !running.includes(conversation))
     return { waiting, running, recent }
-  }, [visible])
+  }, [matching])
   const more = groups.recent.length > recentShown
   const open = (conversation: Conversation) => push({ name: 'chat', id: conversation.id })
   const pill = online ? <StatusPill label={t('online')} tone="success" /> : status === 'connecting' ? <StatusPill label={t('connecting')} tone="running" /> : <StatusPill label={t('offline')} tone="neutral" />
@@ -132,6 +157,19 @@ export function ConversationsScreen() {
         </Sheet>
       ) : null}
       <UpdateBanner />
+      <View style={[styles.search, { backgroundColor: theme.surface, borderColor: searchFocused ? theme.accent : theme.borderStrong }]}>
+        <Search size={18} color={theme.text3} />
+        <TextInput accessibilityLabel={t('searchConversations')} placeholder={t('searchConversationsPlaceholder')}
+          placeholderTextColor={theme.text3} selectionColor={theme.accent} maxLength={200}
+          value={query} onChangeText={setQuery} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)}
+          autoCapitalize="none" autoCorrect={false} returnKeyType="search" style={[type.body, styles.searchInput, { color: theme.text }]} />
+        {query ? <Pressable accessibilityRole="button" accessibilityLabel={t('clearSearch')} hitSlop={8} onPress={() => setQuery('')} style={styles.clearSearch}>
+          <X size={18} color={theme.textMuted} />
+        </Pressable> : null}
+      </View>
+      {searching && (!online || !search || search.failed) ? <Text accessibilityLiveRegion="polite" style={[type.caption, { color: search?.failed ? theme.danger : theme.textMuted }]}>
+        {t(!online ? 'searchOffline' : search?.failed ? 'searchConversationsFailed' : 'searchingConversations')}
+      </Text> : null}
       <View style={styles.viewBar}>
         <View accessibilityRole="tablist" style={styles.viewTabs}>
           {(['status', 'project'] as const).map((view) => <Pressable key={view} accessibilityRole="tab" accessibilityState={{ selected: list.view === view }}
@@ -158,7 +196,7 @@ export function ConversationsScreen() {
       {list.view === 'project' ? <View>
         {projects.map((group) => <ProjectConversations key={group.key} group={group} sort={list.sort}
           duplicateName={Boolean(group.path) && projects.some((other) => other.key !== group.key && other.path && other.name === group.name)}
-          folded={list.folded.includes(group.key)}
+          folded={!searching && list.folded.includes(group.key)} searching={searching} snippets={snippets}
           onFold={() => void setConversationList({ folded: list.folded.includes(group.key) ? list.folded.filter((key) => key !== group.key) : [...list.folded, group.key] })}
           onOpen={open} actionsFor={actionsFor} />)}
       </View> : <>
@@ -167,7 +205,7 @@ export function ConversationsScreen() {
             <SectionLabel title={t('waiting')} count={groups.waiting.length} />
             {groups.waiting.map((conversation) => (
               <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
-                <WaitingCard conversation={conversation} onActions={actionsFor(conversation)} />
+                <WaitingCard conversation={conversation} snippet={snippets?.get(conversation.id)} onActions={actionsFor(conversation)} />
               </ConversationSwipe>
             ))}
           </View>
@@ -177,7 +215,8 @@ export function ConversationsScreen() {
             {groups.running.map((conversation) => (
               <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
                 <ListRow onLongPress={actionsFor(conversation)} leading={<AgentAvatar agent={conversation.agent} status="running" />} title={conversation.title || t('untitled')}
-                  subtitle={conversation.chat?.doing?.title ?? where(conversation)} subtitleTone="running" chevron={false} onPress={() => open(conversation)} />
+                  subtitle={snippets?.get(conversation.id) ?? conversation.chat?.doing?.title ?? where(conversation)} subtitleLines={snippets?.has(conversation.id) ? 2 : 1}
+                  subtitleTone={snippets?.has(conversation.id) ? 'muted' : 'running'} chevron={false} onPress={() => open(conversation)} />
               </ConversationSwipe>
             ))}
           </ListGroup>
@@ -187,15 +226,16 @@ export function ConversationsScreen() {
             {groups.recent.slice(0, recentShown).map((conversation) => (
               <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
                 <ListRow onLongPress={actionsFor(conversation)} leading={<AgentAvatar agent={conversation.agent} status={conversationCrashed(conversation) ? 'failed' : null} />} title={conversation.title || t('untitled')}
-                  subtitle={where(conversation)} chevron={false} onPress={() => open(conversation)}
+                  subtitle={snippets?.get(conversation.id) ?? where(conversation)} subtitleLines={snippets?.has(conversation.id) ? 2 : 1} chevron={false} onPress={() => open(conversation)}
                   trailing={<Text style={[type.caption, { color: theme.text3 }]}>{ago(conversation.updatedAt)}</Text>} />
               </ConversationSwipe>
             ))}
           </ListGroup>
         ) : null}
       </>}
-      {visible.length === 0 && online ? (
-        <EmptyState icon={MessageSquare} title={t('noConversations')} body={access === 'operate' ? t('noConversationsHint') : undefined} />
+      {matching.length === 0 && online && (!searching || (search && !search.failed)) ? (
+        <EmptyState icon={searching ? Search : MessageSquare} title={t(searching ? 'noSearchMatches' : 'noConversations')}
+          body={!searching && access === 'operate' ? t('noConversationsHint') : undefined} />
       ) : null}
     </Screen>
   )
@@ -203,6 +243,9 @@ export function ConversationsScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  search: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: space.md, borderWidth: 1, borderRadius: radius.md },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: space.sm },
+  clearSearch: { padding: space.sm },
   viewBar: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
   viewTabs: { flexDirection: 'row', gap: space.lg },
   viewTab: { paddingVertical: space.sm, borderBottomWidth: 2 },
