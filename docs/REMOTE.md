@@ -54,7 +54,7 @@ WSL 已经把这条路走通了（[WSL.md](WSL.md)）：后端包、安装、替
 
 ## 自带 Node
 
-后端要 Node 24 以上（WSL.md 说了为什么）。服务器上有就用它；没有，或版本太旧，就装一份固定版本的官方 Node（`linux-backend/managed-node.ts`），WSL 也一样。做法照 VS Code 的远程服务器：
+后端要 Node 24 以上（WSL.md 说了为什么）。服务器上有就用它；没有，或版本太旧，就装一份固定版本的官方 Node（`linux-backend/managed-node.ts`），WSL 也一样。官方 Node 24 的 Linux 包要 glibc 2.28 以上，CentOS 7 这类更老的系统得用它自己提供、能在上面跑的 Node 24；终端组件本身已按 glibc 2.17 编译，不受这条限制。做法照 VS Code 的远程服务器：
 
 - 版本和每个架构的 sha256 写在代码里（`MANAGED_NODE`，取自 nodejs.org 的 `SHASUMS256.txt`），跟着 Electron 里的 Node 升。用 `.tar.gz` 不用 `.tar.xz`：精简的系统未必有 xz。
 - 先让服务器自己下载：依次试 nodejs.org 和 npmmirror（国内访问 nodejs.org 常常很慢），curl 或 wget 都行，按 sha256 校验，所以镜像和原站一样可信。只解出 `bin/node`，放在 `~/.antumi/node/<版本>/`，权限 700。
