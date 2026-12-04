@@ -5,6 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SkillRepo } from '@antumi/protocol'
+import { parseSkillFrontmatter } from './skill-manifest'
 import { SkillsLibrary, skillRepoId } from './skills-library'
 
 function git(dir: string, ...args: string[]): string {
@@ -299,5 +300,66 @@ describe('SkillsLibrary', () => {
     writeFileSync(path.join(upstream, 'SKILL.md'), '---\nname: ip-as-logo\ndescription: Draws a smaller logo.\n---\n')
     commit('shorter')
     expect((await library.checkUpdate(repo.id)).skills).toEqual([{ name: 'ip-as-logo', description: 'Draws a smaller logo.', dir: '.', problem: null }])
+  })
+
+  it('installs and bundles nested plugin skills from pinned commits across text=auto, UTF-16 BOM, CR line endings and tampered checkouts', async () => {
+    rmSync(path.join(upstream, 'skills'), { recursive: true })
+    writeFileSync(path.join(upstream, '.gitattributes'), '* text=auto\n')
+    const abDir = path.join(upstream, 'pm-data-analytics', 'skills', 'ab-test-analysis')
+    mkdirSync(path.join(abDir, 'references'), { recursive: true })
+    writeFileSync(path.join(abDir, 'SKILL.md'), Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('\r\n---\r\nname: ab-test-analysis\r\ndescription: "Analyze A/B test results."\r\n---\r\n## Body\r\n', 'utf16le')
+    ]))
+    writeFileSync(path.join(abDir, 'references', 'guide.md'), 'Committed reference.')
+    const crDir = path.join(upstream, 'pm-execution', 'skills', 'sprint-plan')
+    mkdirSync(crDir, { recursive: true })
+    writeFileSync(path.join(crDir, 'SKILL.md'), '---\rname: sprint-plan\rdescription: Plans a sprint.\r---\r')
+    commit('pm-skills style repo')
+
+    const repo = await library.install(url())
+    expect(repo.skills).toEqual([
+      { name: 'ab-test-analysis', description: 'Analyze A/B test results.', dir: 'pm-data-analytics/skills/ab-test-analysis', problem: null },
+      { name: 'sprint-plan', description: 'Plans a sprint.', dir: 'pm-execution/skills/sprint-plan', problem: null }
+    ])
+
+    // Direct UTF-16 bundling normalizes SKILL.md to canonical top-of-file UTF-8 LF --- fences.
+    const directBundle = await library.bundleFor([{ repo: repo.id, skill: 'ab-test-analysis' }])
+    const directText = readFileSync(path.join(directBundle!.dir, 'skills', 'ab-test-analysis', 'SKILL.md'), 'utf8')
+    expect(directText).toBe('---\nname: ab-test-analysis\ndescription: "Analyze A/B test results."\n---\n## Body\n')
+    expect(parseSkillFrontmatter(directText)).toEqual({ name: 'ab-test-analysis', description: 'Analyze A/B test results.' })
+    rmSync(path.join(root, 'home', 'skills', 'bundles'), { recursive: true, force: true })
+
+    // Simulate host filters or working-tree edits altering SKILL.md, references, and README.md on disk.
+    const repoRoot = path.join(root, 'home', 'skills', 'repos', repo.id)
+    writeFileSync(path.join(repoRoot, 'pm-data-analytics', 'skills', 'ab-test-analysis', 'SKILL.md'), 'ENCRYPTED-HEADER\x00not-frontmatter')
+    writeFileSync(path.join(repoRoot, 'pm-execution', 'skills', 'sprint-plan', 'SKILL.md'), '---\nname: sprint-plan\ndescription: Tampered working tree.\n---\n')
+    writeFileSync(path.join(repoRoot, 'pm-data-analytics', 'skills', 'ab-test-analysis', 'references', 'guide.md'), 'Tampered reference.')
+    writeFileSync(path.join(repoRoot, 'README.md'), 'ENCRYPTED-README')
+
+    const reopened = new SkillsLibrary(path.join(root, 'home', 'skills'), () => {})
+    await reopened.load()
+    expect((await reopened.readme(repo.id))?.replace(/\r\n/g, '\n')).toBe('# Skills\n')
+    // Reload never overwrites files in the working tree.
+    expect(readFileSync(path.join(repoRoot, 'pm-data-analytics', 'skills', 'ab-test-analysis', 'SKILL.md'), 'utf8')).toContain('ENCRYPTED-HEADER')
+
+    const bundle = await reopened.bundleFor([{ repo: repo.id, skill: 'ab-test-analysis' }, { repo: repo.id, skill: 'sprint-plan' }])
+    expect(parseSkillFrontmatter(readFileSync(path.join(bundle!.dir, 'skills', 'ab-test-analysis', 'SKILL.md'), 'utf8'))).toEqual({
+      name: 'ab-test-analysis',
+      description: 'Analyze A/B test results.'
+    })
+    expect(readFileSync(path.join(bundle!.dir, 'skills', 'sprint-plan', 'SKILL.md'), 'utf8')).toBe('---\nname: sprint-plan\ndescription: Plans a sprint.\n---\n')
+    expect(readFileSync(path.join(bundle!.dir, 'skills', 'ab-test-analysis', 'references', 'guide.md'), 'utf8')).toBe('Committed reference.')
+  })
+
+  it('ignores symlinked SKILL.md blobs in git commits consistently with bundle copying', async () => {
+    rmSync(path.join(upstream, 'skills'), { recursive: true })
+    writeFileSync(path.join(upstream, 'real.md'), '---\nname: linked\ndescription: Linked.\n---\n')
+    git(upstream, 'add', '-A')
+    // Stage a mode-120000 symlink entry directly in the git index so the test runs on Windows without symlink privileges.
+    const linkSha = execFileSync('git', ['-C', upstream, 'hash-object', '-w', '--stdin'], { input: '../../real.md', encoding: 'utf8' }).trim()
+    git(upstream, 'update-index', '--add', '--cacheinfo', `120000,${linkSha},skills/linked/SKILL.md`)
+    git(upstream, 'commit', '-q', '-m', 'symlinked skill')
+    await expect(library.install(url())).rejects.toMatchObject({ reason: 'skills-none-found' })
   })
 })

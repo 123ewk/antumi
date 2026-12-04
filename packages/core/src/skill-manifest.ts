@@ -4,6 +4,27 @@ import { SkillName, type SkillEntry } from '@antumi/protocol'
 
 const SKILL_ROOTS = ['skills', '.agents/skills', '.claude/skills', '.codex/skills']
 const MAX_DESCRIPTION = 1024
+const UTF16LE = new TextDecoder('utf-16le')
+const UTF16BE = new TextDecoder('utf-16be')
+const UTF8 = new TextDecoder('utf-8')
+
+export function decodeSkillText(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) return UTF16LE.decode(bytes.subarray(2))
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) return UTF16BE.decode(bytes.subarray(2))
+  return UTF8.decode(bytes)
+}
+
+// Normalize bundled SKILL.md to UTF-8 LF with canonical top-of-file `---` fences so strict
+// downstream parsers (such as Pi's frontmatter reader) accept every manifest Antumi accepts.
+export function normalizeSkillMarkdown(bytes: Uint8Array): string {
+  const text = decodeSkillText(bytes).replace(/^\uFEFF+/, '').replace(/\r+\n|\r/g, '\n')
+  const lines = text.split('\n')
+  const start = lines.findIndex((line) => line.trim() !== '')
+  if (start < 0 || !/^---[ \t]*$/.test(lines[start] ?? '')) return text
+  const end = lines.findIndex((line, index) => index > start && /^(?:---|\.\.\.)[ \t]*$/.test(line))
+  if (end < 0) return text
+  return ['---', ...lines.slice(start + 1, end), '---', ...lines.slice(end + 1)].join('\n')
+}
 
 // A repository's files as one commit holds them: on disk at the pinned commit, or out of git for
 // a commit not checked out.
@@ -23,7 +44,7 @@ export function fileSource(repoDir: string): SkillSource {
         return []
       }
     },
-    read: (file) => readFile(path.join(repoDir, file), 'utf8').catch(() => null)
+    read: (file) => readFile(path.join(repoDir, file)).then(decodeSkillText, () => null)
   }
 }
 
@@ -31,12 +52,13 @@ export function fileSource(repoDir: string): SkillSource {
 // Enough for name and description; a list or a nested map is left out. No YAML library is needed
 // for that, and a stranger file surfaces as a problem rather than a parse error.
 export function parseSkillFrontmatter(text: string): Record<string, string> | null {
-  const lines = text.replace(/^﻿/, '').split(/\r?\n/)
-  if (lines[0]?.trim() !== '---') return null
-  const end = lines.findIndex((line, index) => index > 0 && line.trim() === '---')
+  const lines = text.replace(/^\uFEFF+/, '').split(/\r+\n|\r|\n/)
+  const start = lines.findIndex((line) => line.trim() !== '')
+  if (start < 0 || !/^---[ \t]*$/.test(lines[start] ?? '')) return null
+  const end = lines.findIndex((line, index) => index > start && /^(?:---|\.\.\.)[ \t]*$/.test(line))
   if (end < 0) return null
   const fields: Record<string, string> = {}
-  for (let i = 1; i < end; i++) {
+  for (let i = start + 1; i < end; i++) {
     const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(lines[i] ?? '')
     if (!match) continue
     const key = match[1] ?? ''

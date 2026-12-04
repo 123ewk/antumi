@@ -1,20 +1,52 @@
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, rm } from 'node:fs/promises'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillActivation, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { writeGit } from './git-repository'
-import { gitOrNull } from './git-changes'
+import { git, gitBytesOrNull, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
-import { buildBundle, removeBundlesOf, reposDir, type SkillBundle } from './skill-bundle'
-import { fileSource, readPluginManifest, scanSkills, type SkillSource } from './skill-manifest'
+import { buildBundle, MAX_BUNDLE_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type SkillBundle, type SkillMaterializer } from './skill-bundle'
+import { decodeSkillText, fileSource, normalizeSkillMarkdown, readPluginManifest, scanSkills, type SkillSource } from './skill-manifest'
 import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
 
 const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo) })
 const README_LIMIT = 16 * 1024
+// Keep Antumi's private skill checkouts free of host newline or symlink settings.
+const CLEAN_GIT = ['-c', 'core.autocrlf=false', '-c', 'core.eol=lf', '-c', 'core.symlinks=false'] as const
 const skillAgents = () => AGENT_KINDS.filter((agent) => agentDescriptor(agent).capabilities.skills)
+
+type CommitBlob = { sha: string; size: number; executable: boolean }
+type CommitTree = { folders: Map<string, string[]>; blobs: Map<string, CommitBlob> }
+
+async function loadCommitTree(dir: string, commit: string): Promise<CommitTree> {
+  const listing = await git(dir, ['-c', 'core.quotepath=false', 'ls-tree', '-r', '-t', '-l', '-z', commit])
+  const folders = new Map<string, string[]>()
+  const blobs = new Map<string, CommitBlob>()
+  for (const record of listing.split('\0')) {
+    if (!record) continue
+    const tab = record.indexOf('\t')
+    if (tab < 0) continue
+    const [mode, type, sha, rawSize] = record.slice(0, tab).trim().split(/\s+/)
+    const entryPath = record.slice(tab + 1)
+    if (!entryPath) continue
+    if (mode === '040000' && type === 'tree') {
+      const slash = entryPath.lastIndexOf('/')
+      const parent = slash < 0 ? '.' : entryPath.slice(0, slash)
+      const name = slash < 0 ? entryPath : entryPath.slice(slash + 1)
+      const list = folders.get(parent)
+      if (list) list.push(name)
+      else folders.set(parent, [name])
+    } else if ((mode === '100644' || mode === '100755') && type === 'blob' && sha) {
+      // Regular files only: symlink blobs (120000) and submodules (160000) stay out of scans and bundles.
+      const size = Number(rawSize)
+      blobs.set(entryPath, { sha, size: Number.isFinite(size) && size >= 0 ? size : 0, executable: mode === '100755' })
+    }
+  }
+  return { folders, blobs }
+}
 
 // A repository's name from its URL: its owner and name, as a slug.
 export function skillRepoId(url: string): string {
@@ -50,7 +82,7 @@ export class SkillsLibrary {
       for (const repo of this.repos) {
         const dir = this.repoDir(repo.id)
         if ((await gitOrNull(dir, ['rev-parse', 'HEAD'])) !== repo.commit) {
-          await writeGit(dir, ['checkout', '--detach', '--force', '--quiet', repo.commit]).catch((error: unknown) => console.error('[antumi-core] cannot restore skill pin:', repo.id, error))
+          await writeGit(dir, [...CLEAN_GIT, 'checkout', '--detach', '--force', '--quiet', repo.commit]).catch((error: unknown) => console.error('[antumi-core] cannot restore skill pin:', repo.id, error))
         }
       }
     } catch (error) {
@@ -103,15 +135,15 @@ export class SkillsLibrary {
       await mkdir(reposDir(this.root), { recursive: true, mode: 0o700 })
       const tmp = path.join(reposDir(this.root), `.tmp-${randomBytes(4).toString('hex')}`)
       try {
-        await writeGit(reposDir(this.root), ['clone', '--quiet', '--no-tags', '--no-recurse-submodules', '--', url, tmp])
+        await writeGit(reposDir(this.root), [...CLEAN_GIT, 'clone', '--quiet', '--no-tags', '--no-recurse-submodules', '--', url, tmp])
         const commit = await writeGit(tmp, ['rev-parse', 'HEAD'])
-        await writeGit(tmp, ['checkout', '--detach', '--quiet', commit])
-        const source = fileSource(tmp)
+        await writeGit(tmp, [...CLEAN_GIT, 'checkout', '--detach', '--quiet', commit])
+        const source = this.commitSource(tmp, commit)
         const skills = await scanSkills(source)
         this.requireUsable(skills)
         const plugin = await readPluginManifest(source)
         await rm(this.repoDir(id), { recursive: true, force: true })
-        await rename(tmp, this.repoDir(id))
+        await moveDir(tmp, this.repoDir(id))
         const now = Date.now()
         const repo: SkillRepo = { id, url, commit, previousCommit: null, installedAt: now, updatedAt: now, plugin, skills, activation: { mode: 'selected', skills: [], agents: null } }
         try { await this.save([...this.repos, repo]) }
@@ -156,7 +188,9 @@ export class SkillsLibrary {
 
   async readme(id: string): Promise<string | null> {
     const repo = this.require(id)
-    const text = await readFile(path.join(this.repoDir(repo.id), 'README.md'), 'utf8').catch(() => null)
+    const dir = this.repoDir(repo.id)
+    const text = await this.commitSource(dir, repo.commit).read('README.md')
+      ?? await fileSource(dir).read('README.md')
     return text === null ? null : text.slice(0, README_LIMIT)
   }
 
@@ -175,12 +209,57 @@ export class SkillsLibrary {
   }
 
   private commitSource(dir: string, commit: string): SkillSource {
+    let loaded: Promise<CommitTree | null> | null = null
+    const tree = () => (loaded ??= loadCommitTree(dir, commit).catch(() => null))
     return {
-      folders: async (parent) => {
-        const listing = await gitOrNull(dir, ['ls-tree', '--name-only', '-d', `${commit}:${parent === '.' ? '' : parent}`])
-        return listing ? listing.split('\n').map((line) => line.trim()).filter(Boolean) : []
-      },
-      read: (file) => gitOrNull(dir, ['show', `${commit}:${file}`])
+      folders: async (parent) => (await tree())?.folders.get(parent) ?? [],
+      read: async (file) => {
+        const blob = (await tree())?.blobs.get(file)
+        if (!blob) return null
+        const bytes = await gitBytesOrNull(dir, ['cat-file', 'blob', blob.sha], Math.max(16 * 1024 * 1024, blob.size + 1024))
+        return bytes ? decodeSkillText(bytes) : null
+      }
+    }
+  }
+
+  // Bundles are materialized directly from the pinned commit so host smudge/encryption filters or
+  // modified working-tree checkouts cannot diverge from the commit scanSkills verified.
+  private commitMaterializer(): SkillMaterializer {
+    const trees = new Map<string, Promise<CommitTree>>()
+    return async (repo, skill, targets, budget) => {
+      if (!safeSkillSegments(skill.dir)) throw new Rejection('skills-invalid-dir', '技能目录无效')
+      const dir = this.repoDir(repo.id)
+      const key = `${repo.id}@${repo.commit}`
+      let pending = trees.get(key)
+      if (!pending) {
+        pending = loadCommitTree(dir, repo.commit)
+        trees.set(key, pending)
+      }
+      const tree = await pending.catch(() => { throw new Rejection('skills-corrupt', '无法读取技能提交目录') })
+      const prefix = skill.dir === '.' ? '' : `${skill.dir}/`
+      const files: Array<[string, CommitBlob]> = []
+      for (const [entryPath, blob] of tree.blobs) {
+        if (prefix && !entryPath.startsWith(prefix)) continue
+        const rel = prefix ? entryPath.slice(prefix.length) : entryPath
+        if (safeSkillSegments(rel)) files.push([rel, blob])
+      }
+      if (!files.some(([rel]) => rel === 'SKILL.md')) throw new Rejection('skills-corrupt', '技能缺少已提交的 SKILL.md')
+      for (const target of targets) await mkdir(target, { recursive: true })
+      for (const [rel, blob] of files) {
+        // UTF-16 SKILL.md shrinks by roughly half once normalized to UTF-8, so enforce exact budget on `out`.
+        const precheckLimit = rel === 'SKILL.md' ? MAX_BUNDLE_BYTES * 2 + 4 : budget.left
+        if ((rel === 'SKILL.md' ? blob.size : blob.size * targets.length) > precheckLimit) throw new Rejection('skills-too-large', '技能文件过大')
+        const raw = await gitBytesOrNull(dir, ['cat-file', 'blob', blob.sha], Math.max(16 * 1024 * 1024, blob.size + 1024))
+        if (!raw) throw new Rejection('skills-corrupt', '无法读取技能提交内容')
+        const out = rel === 'SKILL.md' ? Buffer.from(normalizeSkillMarkdown(raw), 'utf8') : raw
+        if (out.byteLength * targets.length > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
+        for (const target of targets) {
+          budget.left -= out.byteLength
+          const dest = path.join(target, ...rel.split('/'))
+          await mkdir(path.dirname(dest), { recursive: true })
+          await writeFile(dest, out, blob.executable ? { mode: 0o755 } : undefined)
+        }
+      }
     }
   }
 
@@ -213,10 +292,10 @@ export class SkillsLibrary {
     const repos = this.repos.map((each) => each.id === id ? moved : each)
     this.requireNoConflicts(repos, id)
     try {
-      await writeGit(dir, ['checkout', '--detach', '--force', '--quiet', commit])
+      await writeGit(dir, [...CLEAN_GIT, 'checkout', '--detach', '--force', '--quiet', commit])
       await this.save(repos)
     } catch (error) {
-      await writeGit(dir, ['checkout', '--detach', '--force', '--quiet', repo.commit])
+      await writeGit(dir, [...CLEAN_GIT, 'checkout', '--detach', '--force', '--quiet', repo.commit])
       throw error
     }
     return moved
@@ -235,7 +314,7 @@ export class SkillsLibrary {
   bundleFor(refs: readonly SkillRef[]): Promise<SkillBundle | null> {
     return this.serially(async () => {
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
-      return buildBundle(this.root, this.repos, refs)
+      return buildBundle(this.root, this.repos, refs, this.commitMaterializer())
     })
   }
 
@@ -253,7 +332,7 @@ export class SkillsLibrary {
       const refs = selected.filter((ref) => counts.get(ref.skill) === 1)
       if (refs.length !== selected.length) console.error('[antumi-core] skipped conflicting skill names for', agent)
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
-      return buildBundle(this.root, this.repos, refs)
+      return buildBundle(this.root, this.repos, refs, this.commitMaterializer())
     })
   }
 }

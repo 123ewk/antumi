@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SkillRepo } from '@antumi/protocol'
+import { parseSkillFrontmatter } from './skill-manifest'
 import { buildBundle, bundleKey, removeBundlesOf } from './skill-bundle'
 
 const COMMIT_A = 'a'.repeat(40)
@@ -65,15 +66,59 @@ describe('buildBundle', () => {
     expect(await buildBundle(root, [repo('r', COMMIT_A, ['notes'])], [{ repo: 'gone', skill: 'x' }])).toBeNull()
   })
 
-  it('refuses two skills of one name, and leaves links behind', async () => {
+  it('refuses two skills of one name, rejects traversal dirs, and leaves links behind', async () => {
     place('r', 'notes')
     place('s', 'notes')
     await expect(buildBundle(root, [repo('r', COMMIT_A, ['notes']), repo('s', COMMIT_B, ['notes'])], [{ repo: 'r', skill: 'notes' }, { repo: 's', skill: 'notes' }])).rejects.toMatchObject({ reason: 'skills-name-conflict' })
     const outside = path.join(root, 'outside')
     mkdirSync(outside)
+    writeFileSync(path.join(outside, 'secret.txt'), 'secret')
     symlinkSync(outside, path.join(root, 'repos', 'r', 'skills', 'notes', 'home'), process.platform === 'win32' ? 'junction' : 'dir')
     const bundle = await buildBundle(root, [repo('r', COMMIT_A, ['notes'])], [{ repo: 'r', skill: 'notes' }])
     expect(existsSync(path.join(bundle!.dir, 'skills', 'notes', 'home'))).toBe(false)
+
+    // A linked skill root or ancestor directory must not copy external files either.
+    rmSync(path.join(root, 'repos', 's', 'skills', 'notes'), { recursive: true, force: true })
+    symlinkSync(outside, path.join(root, 'repos', 's', 'skills', 'notes'), process.platform === 'win32' ? 'junction' : 'dir')
+    const linkedRootBundle = await buildBundle(root, [repo('s', COMMIT_B, ['notes'])], [{ repo: 's', skill: 'notes' }])
+    expect(existsSync(path.join(linkedRootBundle!.dir, 'skills', 'notes', 'secret.txt'))).toBe(false)
+
+    const badRepo: SkillRepo = {
+      ...repo('t', COMMIT_A, ['notes']),
+      skills: [{ name: 'notes', description: 'Traversal.', dir: '../../outside', problem: null }]
+    }
+    await expect(buildBundle(root, [badRepo], [{ repo: 't', skill: 'notes' }])).rejects.toMatchObject({ reason: 'skills-invalid-dir' })
+  })
+
+  it('normalizes UTF-16 and CR SKILL.md files to UTF-8 LF inside built bundles', async () => {
+    const dir = path.join(root, 'repos', 'r', 'skills', 'notes')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(path.join(dir, 'SKILL.md'), Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('\r\n---\r\nname: notes\r\ndescription: UTF-16 skill.\r\n...\r\n', 'utf16le')
+    ]))
+    // A stale v1 manifest at the target key or legacy bundle folder must not bypass v2 normalization.
+    const key = bundleKey([{ repo: 'r', commit: COMMIT_A, skill: 'notes' }])
+    mkdirSync(path.join(root, 'bundles', key, 'skills', 'notes'), { recursive: true })
+    writeFileSync(path.join(root, 'bundles', key, 'skills', 'notes', 'SKILL.md'), 'STALE-V1')
+    writeFileSync(path.join(root, 'bundles', key, 'bundle.json'), JSON.stringify({
+      version: 1,
+      entries: [{ repo: 'r', commit: COMMIT_A, skill: 'notes' }]
+    }))
+    mkdirSync(path.join(root, 'bundles', 'legacy-v1'), { recursive: true })
+    writeFileSync(path.join(root, 'bundles', 'legacy-v1', 'bundle.json'), JSON.stringify({
+      version: 1,
+      entries: [{ repo: 'r', commit: COMMIT_A, skill: 'notes' }]
+    }))
+
+    const bundle = await buildBundle(root, [repo('r', COMMIT_A, ['notes'])], [{ repo: 'r', skill: 'notes' }])
+    const bundled = readFileSync(path.join(bundle!.dir, 'skills', 'notes', 'SKILL.md'), 'utf8')
+    expect(bundled).toBe('---\nname: notes\ndescription: UTF-16 skill.\n---\n')
+    expect(parseSkillFrontmatter(bundled)).toEqual({ name: 'notes', description: 'UTF-16 skill.' })
+
+    await removeBundlesOf(root, 'r')
+    expect(existsSync(bundle!.dir)).toBe(false)
+    expect(existsSync(path.join(root, 'bundles', 'legacy-v1'))).toBe(false)
   })
 
   it('removes the bundles a repository is in', async () => {
