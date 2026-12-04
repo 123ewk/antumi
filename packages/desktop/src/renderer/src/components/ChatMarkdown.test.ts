@@ -57,6 +57,28 @@ describe('HTML and math in replies', () => {
     expect(html).toContain('<code>$K$</code>')
     expect(render('价格是 $100 或 $200，设$x_1$和$x_2$。')).toContain('价格是 $100 或 $200，设<span class="katex">')
   })
+
+  it('keeps links and prose after an unclosed display formula', () => {
+    const html = render('Before\n$$\ntext\n\n[Read the docs](https://example.com/docs)')
+    expect(html).toContain('$$<br/>')
+    expect(html).toContain('href="https://example.com/docs"')
+    expect(html).not.toContain('<math')
+  })
+
+  it('keeps math code fences and overlong formulas readable as text', () => {
+    const source = 'x'.repeat(4097)
+    const html = render('```math\nx^2\n```\n\n$' + source + '$')
+    expect(html).toContain('<code class="language-math">x^2')
+    expect(html).toContain(source)
+    expect(html).not.toContain('<math')
+  })
+
+  it('leaves escaped closing dollars and attributes on unsupported HTML literal', () => {
+    const html = render('A calculation: $x\\$y$.\n\n<br title="a &amp; b">')
+    expect(html).toContain('A calculation: $x$y$.')
+    expect(html).toContain('&lt;br title=&quot;a &amp;amp; b&quot;&gt;')
+    expect(html).not.toContain('<math')
+  })
 })
 
 describe('inline visualization replies', () => {

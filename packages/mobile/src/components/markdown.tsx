@@ -17,10 +17,11 @@ const LINE = 25
 function MathFormula({ token, color, block = false }: { token: MathToken; color: string; block?: boolean }) {
   const { width, fontScale } = useWindowDimensions()
   const svg = useMemo(() => mathSvg(token.text, token.display), [token.text, token.display])
-  if (!svg) return <Text style={block ? [styles.body, { color }] : undefined}>{token.raw}</Text>
+  const fallback = <Text style={block ? [styles.body, { color }] : undefined}>{token.raw}</Text>
+  if (!svg) return fallback
   const size = BODY * fontScale / 2 // MathJax reports the dimensions in ex (half an em).
   const scale = block ? size : Math.min(size, (width - 2 * space.md) / svg.width)
-  const formula = <SvgXml xml={svg.xml} width={svg.width * scale} height={svg.height * scale} color={color} accessibilityRole="image" accessibilityLabel={token.text} />
+  const formula = <SvgXml xml={svg.xml} width={svg.width * scale} height={svg.height * scale} color={color} accessibilityRole="image" accessibilityLabel={token.text} fallback={fallback} />
   return block
     ? <ScrollView horizontal contentContainerStyle={styles.mathBlock}>{formula}</ScrollView>
     : formula

@@ -53,7 +53,8 @@ const PRICE_IN_PROSE = /^\$\d+(?:[.,]\d+)*[\p{Script=Han}，。！？；：、�
 
 export function remarkMathSyntax(this: Processor) {
   remarkMath.call(this)
-  const dollar = this.data().micromarkExtensions?.at(-1)?.text?.[36]
+  const math = this.data().micromarkExtensions?.at(-1)
+  const dollar = math?.text?.[36]
   if (dollar && !Array.isArray(dollar)) {
     const tokenize = dollar.tokenize
     dollar.tokenize = function (effects, ok, nok) {
@@ -61,9 +62,26 @@ export function remarkMathSyntax(this: Processor) {
       return tokenize.call(this, effects, (next) => {
         const raw = this.sliceSerialize(this.events[start]![1])
         // A closing dollar can instead be the start of the next price or formula.
+        if (/[\r\n]/.test(raw) || /(?<!\\)(?:\\\\)*\\\$$/.test(raw)) return nok(next)
         if (!raw.startsWith('$$') && (/^\$\s|\s\$$/.test(raw) || PRICE_IN_PROSE.test(raw) || (next !== null && next >= 48 && next <= 57))) return nok(next)
         return ok(next)
       }, nok)
+    }
+  }
+  const fence = math?.flow?.[36]
+  if (math?.flow && fence && !Array.isArray(fence)) {
+    // The upstream construct is shared between processors.
+    math.flow[36] = {
+      ...fence,
+      tokenize(effects, ok, nok) {
+        const start = this.events.length
+        return fence.tokenize.call(this, effects, (next) => {
+          if (this.interrupt) return ok(next)
+          const fences = this.events.slice(start).filter(([event, token]) =>
+            event === 'enter' && String(token.type) === 'mathFlowFence')
+          return fences.length === 2 ? ok(next) : nok(next)
+        }, nok)
+      }
     }
   }
   return (tree: MarkdownNode, file: { toString(): string }) => {
@@ -80,7 +98,30 @@ export function remarkMathSyntax(this: Processor) {
 }
 
 export function rehypeMath() {
-  return rehypeKatex({ output: 'mathml', trust: false })
+  const render = rehypeKatex({ output: 'mathml', trust: false, maxSize: 50 })
+  type Root = Parameters<typeof render>[0]
+  return (tree: Root, file: Parameters<typeof render>[1]) => {
+    const skipped: (() => void)[] = []
+    const walk = (node: Root | Root['children'][number]): void => {
+      if (node.type === 'element' && node.tagName === 'code') {
+        const classes = node.properties.className
+        if (Array.isArray(classes)) {
+          const math = classes.includes('math-inline') || classes.includes('math-display')
+          const source = node.children[0]
+          // Keep code fences copyable and bound the input sent to KaTeX.
+          if ((!math && classes.includes('language-math')) ||
+              (math && (node.children.length !== 1 || source?.type !== 'text' || source.value.length > 4096))) {
+            node.properties.className = []
+            skipped.push(() => { node.properties.className = classes })
+          }
+        }
+      }
+      if ('children' in node) for (const child of node.children) walk(child)
+    }
+    walk(tree)
+    render(tree, file)
+    for (const restore of skipped) restore()
+  }
 }
 
 // Leave every other raw tag as text. Only these tags become HTML; their attributes cannot come
@@ -91,7 +132,7 @@ const SAFE_CHAT_TAG = /^<(?:br\s*\/?|\/?(?:sup|sub|kbd|summary)\s*|details(?:\s+
 export function remarkChatHtml() {
   const walk = (node: MarkdownNode): void => {
     if (node.type === 'html' && node.value) {
-      node.value = node.value.replace(RAW_TAG, (tag) => SAFE_CHAT_TAG.test(tag) ? tag : tag.replaceAll('<', '&lt;'))
+      node.value = node.value.replace(RAW_TAG, (tag) => SAFE_CHAT_TAG.test(tag) ? tag : tag.replaceAll('&', '&amp;').replaceAll('<', '&lt;'))
     }
     for (const child of node.children ?? []) walk(child)
   }

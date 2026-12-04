@@ -43,6 +43,11 @@ describe('mobile Markdown', () => {
     expect(markdownTokens('Waiting on $K')[0]).toMatchObject({ tokens: [{ type: 'text', text: 'Waiting on $K' }] })
   })
 
+  it('recognizes indented display math while keeping indented code unchanged', () => {
+    expect(markdownTokens('Before\n  $$\nx^2\n  $$')[1]).toMatchObject({ type: 'math', text: 'x^2', display: true })
+    expect(markdownTokens('    $$\n    x^2\n    $$')[0]).toMatchObject({ type: 'code', text: '$$\nx^2\n$$' })
+  })
+
   it('draws formulas as local SVG paths and falls back to text for unsupported commands', () => {
     const inline = mathSvg('E = mc^2', false)
     const display = mathSvg('\\frac{1}{2}', true)
@@ -50,5 +55,13 @@ describe('mobile Markdown', () => {
     expect(display?.height).toBeGreaterThan(inline?.height ?? 0)
     expect(mathSvg('\\unknownMacro{x}', false)).toBeNull()
     expect(mathSvg('\\href{https://example.test}{x}', false)).toBeNull()
+  })
+
+  it('isolates labels between formulas and falls back for oversized input', () => {
+    const noReference = mathSvg('x \\ref{equation}', true)
+    expect(mathSvg('x \\label{equation}', true)).not.toBeNull()
+    expect(mathSvg('y \\label{equation}', true)).not.toBeNull()
+    expect(mathSvg('x \\ref{equation}', true)).toEqual(noReference)
+    expect(mathSvg('x'.repeat(4097), false)).toBeNull()
   })
 })

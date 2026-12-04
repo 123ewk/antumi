@@ -3,7 +3,7 @@ import { Marked, type Token } from 'marked'
 export type MathToken = { type: 'math'; raw: string; text: string; display: boolean }
 
 const INLINE_MATH = /^(\${1,2})(?!\$)((?:\\[^\n]|[^\\$\n])+)\1(?!\$)/
-const BLOCK_MATH = /^\$\$[ \t]*\n([\s\S]+?)\n {0,3}\$\$[ \t]*(?:\n|$)/
+const BLOCK_MATH = /^ {0,3}\$\$[ \t]*\n([\s\S]+?)\n {0,3}\$\$[ \t]*(?:\n|$)/
 const PRICE_IN_PROSE = /^\d+(?:[.,]\d+)*[\p{Script=Han}，。！？；：、（）]/u
 
 function inlineMath(src: string): MathToken | undefined {
@@ -19,8 +19,9 @@ function inlineMath(src: string): MathToken | undefined {
 function blockMath(src: string): MathToken | undefined {
   const match = BLOCK_MATH.exec(src)
   if (match) return { type: 'math', raw: match[0], text: match[1]?.trim() ?? '', display: true }
-  const inline = inlineMath(src)
-  if (inline?.display && /^[ \t]*(?:\n|$)/.test(src.slice(inline.raw.length))) return inline
+  const indent = /^ {0,3}/.exec(src)?.[0] ?? ''
+  const inline = inlineMath(src.slice(indent.length))
+  if (inline?.display && /^[ \t]*(?:\n|$)/.test(src.slice(indent.length + inline.raw.length))) return { ...inline, raw: indent + inline.raw }
 }
 
 const markdown = new Marked({
@@ -32,7 +33,7 @@ const markdown = new Marked({
       name: 'math',
       level: 'block',
       start: (src) => {
-        for (const opening of src.matchAll(/^\$\$/gm)) {
+        for (const opening of src.matchAll(/^ {0,3}\$\$/gm)) {
           if (blockMath(src.slice(opening.index))) return opening.index
         }
       },
