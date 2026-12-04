@@ -853,7 +853,7 @@ export const rpcMethods = {
   'conversations.changes': { params: ConversationRef, result: z.array(FolderChanges) },
   'conversations.diff': { params: ConversationRef.extend({ project: z.string().min(1), file: z.string().min(1) }), result: FileDiff },
   // includeTasks: hits in tasks' chats too, for a client that lists them (feature task-conversation-rows).
-  'conversations.search': { params: z.object({ query: z.string().trim().min(1).max(200), includeTasks: z.boolean().optional() }), result: z.array(ConversationSearchHit) },
+  'conversations.search': { params: z.object({ query: z.string().trim().min(1).max(200), includeTasks: z.boolean().optional(), includeDelegates: z.boolean().optional() }), result: z.array(ConversationSearchHit) },
   // The browser core hosts (feature `browser`). The agent's side, from its MCP tools: every call
   // names the conversation it acts for, and sees only that conversation's tabs. A screenshot is
   // stored as an attachment; snapshots are AI-mode aria snapshots whose refs the actions take.
