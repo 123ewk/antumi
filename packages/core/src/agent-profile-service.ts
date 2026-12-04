@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, homeFollows, isHome, savedPermissions, savedCoordinator, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -316,7 +316,8 @@ export class AgentProfileService {
   }
   private availableTo(caller: AgentProfile | null | undefined): AgentProfile[] {
     const disabled = this.sources.disabled()
-    return this.list().filter((profile) => profile.archivedAt === null && !forChannels(profile) && profile.id !== caller?.id && !disabled.includes(profile.agent)
+    // One that only coordinates takes no delegation.
+    return this.list().filter((profile) => profile.archivedAt === null && !forChannels(profile) && takesWork(profile) && profile.id !== caller?.id && !disabled.includes(profile.agent)
       && (!caller || caller.callableProfiles.includes(profile.id)))
   }
   // Whether the conversation may hand work out now, whoever to.
@@ -384,6 +385,8 @@ export class AgentProfileService {
         return existing
       }
       const profile = typeof target === 'string' ? this.available(id).find((each) => each.id === target) : this.direct(id, target)
+      const named = typeof target === 'string' ? this.store.find(target) : null
+      if (!profile && named && !takesWork(named)) throw new Rejection('profile-coordinator', `「${named.name}」只协调，不接委派；代码活用 antumi_task_dispatch 派给别的智能体`)
       if (!profile) throw new Rejection('agent-call-forbidden', '此会话不能调用这个智能体')
       const quota = this.quota(profile.agent, profile.model, profile.modelProvider)
       if (quota.state === 'exhausted') {
@@ -394,6 +397,10 @@ export class AgentProfileService {
       const readOnlyCaller = callerReadOnly(parent)
       const readOnly = profile.capability === 'readOnly' || readOnlyCaller
       if (scope && readOnly) throw new Rejection('invalid-params', '只读委派不修改文件，不需要 scope')
+      // A caller that only coordinates has no project to share with a member that edits.
+      if (coordinating(parent) && checkCoordinatorCall({ readOnly, workspace })) {
+        throw new Rejection('agent-call-coordinator', '你只协调：要改代码的活不能委派到你的目录或 worktree 里，请用 antumi_task_dispatch 派成任务；只读的分析和审查可以委派')
+      }
       if (readOnly && !agentSupportsReadOnly(profile.agent)) {
         const label = agentDescriptor(profile.agent).label
         throw new Rejection('agent-read-only-unsupported', readOnlyCaller

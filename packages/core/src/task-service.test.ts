@@ -1241,10 +1241,11 @@ describe('TaskService', () => {
     const modeOf = () => { const args = daemon.spawns.at(-1)?.args ?? []; return args[args.indexOf('--permission-mode') + 1] }
     const ask = { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-1' } }
 
-    function agent(fields: { name?: string; agent?: 'claude' | 'codex'; capability?: 'readOnly' | 'develop'; permissions?: AgentPermissions; archivedAt?: number; audience?: 'user' | 'channels'; model?: string } = {}): AgentProfile {
+    function agent(fields: { name?: string; agent?: 'claude' | 'codex'; capability?: 'readOnly' | 'develop'; permissions?: AgentPermissions; archivedAt?: number; audience?: 'user' | 'channels'; model?: string; coordinator?: boolean } = {}): AgentProfile {
       const profile = AgentProfile.parse({
         id: randomUUID(), name: fields.name ?? '实现者', agent: fields.agent ?? 'claude', capability: fields.capability ?? 'develop', instructions: '先写测试再改代码', model: fields.model ?? null,
-        permissions: fields.permissions ?? null, delegationMode: fields.permissions?.mode ?? null, audience: fields.audience ?? 'user', archivedAt: fields.archivedAt ?? null, createdAt: 0, updatedAt: 0
+        permissions: fields.permissions ?? null, delegationMode: fields.permissions?.mode ?? null, audience: fields.audience ?? 'user', archivedAt: fields.archivedAt ?? null, createdAt: 0, updatedAt: 0,
+        ...(fields.coordinator === undefined ? {} : { coordinator: fields.coordinator })
       })
       saved.set(profile.id, profile)
       return profile
@@ -1266,6 +1267,7 @@ describe('TaskService', () => {
       expect(create(agent({ name: '归档', archivedAt: 1 }).id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
       expect(create(agent({ name: '平台', audience: 'channels' }).id)).toThrow(expect.objectContaining({ reason: 'profile-for-channels' }))
       expect(create(agent({ name: '只读', capability: 'readOnly' }).id)).toThrow(expect.objectContaining({ reason: 'profile-read-only' }))
+      expect(create(agent({ name: '协调', coordinator: true }).id)).toThrow(expect.objectContaining({ reason: 'profile-coordinator' }))
       expect(() => service.create({ title: 'T', profileId: agent({ name: '两者' }).id, squadId: randomUUID() })).toThrow(expect.objectContaining({ reason: 'invalid-params' }))
       const developer = agent()
       const task = service.create({ title: 'T', profileId: developer.id })
@@ -1354,6 +1356,9 @@ describe('TaskService', () => {
       await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'profile-archived' })
       saved.set(developer.id, { ...developer, capability: 'readOnly' })
       await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'profile-read-only' })
+      // Given to it before it came to only coordinate, it is the user's to give to another.
+      saved.set(developer.id, { ...developer, coordinator: true })
+      await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'profile-coordinator' })
       saved.delete(developer.id)
       await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'profile-not-found' })
       const moved = { ...developer, agent: 'codex' as const }

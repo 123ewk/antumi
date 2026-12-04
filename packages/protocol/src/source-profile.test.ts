@@ -94,6 +94,16 @@ describe('sourceExecutors', () => {
     expect(sourceExecutors({ ...hub, capability: 'readOnly' }, find).map((each) => each.id)).toEqual([fit.id])
     expect(sourceExecutors(null, find)).toEqual([])
   })
+
+  it('offers a hub that only coordinates the others alone, and no agent that coordinates', () => {
+    const fit = profile()
+    const lead = profile({ coordinator: true })
+    const hub = profile({ coordinator: true, callableProfiles: [fit.id, lead.id] })
+    const saved = new Map([hub, fit, lead].map((each) => [each.id, each]))
+    expect(sourceExecutors(hub, (id) => saved.get(id) ?? null).map((each) => each.id)).toEqual([fit.id])
+    expect(checkExecutorProfile(lead)).toBe('profile-coordinator')
+    expect(checkHubProfile(lead)).toBeNull()
+  })
 })
 
 describe('checkProposalProfile', () => {

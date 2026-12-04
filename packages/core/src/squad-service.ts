@@ -1,6 +1,6 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, agentSupportsReadOnly, agentSupportsSquadPlanning, checkSquadStart, type ChatPermissionMode, SquadFields, squadModes, squadReadOnlyIssues, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadReadOnlyIssue, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { agentDescriptor, agentSupportsReadOnly, takesWork, agentSupportsSquadPlanning, checkSquadStart, type ChatPermissionMode, SquadFields, squadModes, squadReadOnlyIssues, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadReadOnlyIssue, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { readerMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
 import type { TaskService } from './task-service'
@@ -45,6 +45,7 @@ export class SquadService {
       if (!this.profileFor) throw new Rejection('profile-unavailable')
       const profile = this.profileFor(member.profileId)
       if (member.capability === 'develop' && profile.capability !== 'develop') throw new Rejection('agent-call-forbidden', '只读智能体不能作为开发成员')
+      if (!takesWork(profile)) throw new Rejection('profile-coordinator', `「${profile.name}」只协调，不能当团队成员`)
       return { ...member, profile, agent: profile.agent, model: profile.model, effort: profile.effort, modelProvider: profile.modelProvider }
     }) }
   }

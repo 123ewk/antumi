@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { checkCoordinatorCall, coordinates, coordinating, coordinatorAttachFits, fencesReferences, handOutProjects, ownEntry, savedCoordinator, takesWork } from './agent-coordinator'
 import { AgentProfile } from './agent-profile'
 import { AGENT_KINDS } from './agent'
+import { CORE_FEATURES } from './rpc'
 
 const developer = { capability: 'develop', audience: 'user' } as const
 const profile = AgentProfile.parse({ id: '00000000-0000-4000-8000-000000000001', name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, archivedAt: null, createdAt: 1, updatedAt: 1 })
@@ -97,5 +98,11 @@ describe('whose edit tools keep out of the projects it reads', () => {
     const fenced = AGENT_KINDS.filter(fencesReferences)
     expect(fenced).toEqual(expect.arrayContaining(['claude', 'pi', 'omp', 'opencode', 'codearts', 'dsh']))
     expect(fenced).toHaveLength(6)
+  })
+})
+
+describe('the feature', () => {
+  it('is one core names, for clients to offer the setting', () => {
+    expect(CORE_FEATURES).toContain('agent-coordinator')
   })
 })

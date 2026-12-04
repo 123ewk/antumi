@@ -94,6 +94,31 @@ describe('reusable agent roles and delegated work', () => {
     expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', audience: 'channels' })).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
   })
 
+  it('offers no agent that only coordinates to delegate to, and refuses it when named', async () => {
+    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
+    expect(profiles.available(parentId).map((profile) => profile.id)).not.toContain(lead.id)
+    expect(profiles.targets(parentId).map((target) => target.profileId)).not.toContain(lead.id)
+    expect(profiles.draftTargets().map((target) => target.profileId)).not.toContain(lead.id)
+    await expect(profiles.dispatch(parentId, lead.id, 'Fix it')).rejects.toMatchObject({ reason: 'profile-coordinator', message: expect.stringContaining('Lead') })
+    profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: false }, lead.id)
+    expect(profiles.available(parentId).map((profile) => profile.id)).toContain(lead.id)
+  })
+
+  it('lets a coordinator delegate reading, and refuses what would edit in its folder or a worktree', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, callableProfiles: [reviewer.id, developer.id] })
+    const coordinator = (await chats.create('claude', [path.join(root, 'project')], false, { permissionMode: 'ask', profile: profiles.get(lead.id) })).id
+    await expect(profiles.dispatch(coordinator, developer.id, 'Implement it')).rejects.toMatchObject({ reason: 'agent-call-coordinator', message: expect.stringContaining('antumi_task_dispatch') })
+    await expect(profiles.dispatch(coordinator, developer.id, 'Implement it', 'w', 'worktree')).rejects.toMatchObject({ reason: 'agent-call-coordinator' })
+    const read = await profiles.dispatch(coordinator, reviewer.id, 'Find the cause')
+    expect(read).toMatchObject({ readOnly: true, workspace: 'shared' })
+    // Its member reads the projects the coordinator reads.
+    await waitFor(() => store.call(read.id).state === 'running')
+    expect(chats.get(read.conversationId)).toMatchObject({ referencePaths: [path.join(root, 'project')] })
+    // Any other caller delegates as before.
+    expect(await profiles.dispatch(parentId, developer.id, 'Implement it')).toMatchObject({ readOnly: false })
+  })
+
   it('lets an agent that opens chat platforms answer there on any agent that works with nobody watching', () => {
     const open = { channels: 'open' } as const
     const helper = profiles.save({ name: 'OpenCode helper', agent: 'opencode', capability: 'develop', audience: 'channels', permissions: open })

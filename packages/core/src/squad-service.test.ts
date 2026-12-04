@@ -604,6 +604,15 @@ describe('squad execution', () => {
     expect(squads.create(link(id(2))).members[1]?.profileId).toBe(profile.id)
   })
 
+  it('takes no agent that only coordinates as a member', () => {
+    const profile = AgentProfile.parse({ id: id(5), name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, createdAt: 0, updatedAt: 0, archivedAt: null })
+    squads.setProfiles(() => profile)
+    const link = { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, profileId: profile.id } : member) }
+    expect(() => squads.create(link)).toThrow(expect.objectContaining({ reason: 'profile-coordinator' }))
+    squads.setProfiles(() => ({ ...profile, coordinator: false }))
+    expect(squads.create(link).members[1]?.profileId).toBe(profile.id)
+  })
+
   it.each([[id(1), '队长「Lead」'], [id(4), '只读成员「Review」']] as const)('loads a legacy roster and blocks both launch paths before changing the task', async (memberId, role) => {
     const legacy = store.update(squad.id, withAgent(memberId, 'gemini'))
     expect(squads.list()).toEqual([legacy])

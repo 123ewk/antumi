@@ -155,6 +155,8 @@ export class TaskCallService {
     if (input.profileId && input.agent) throw new Rejection('invalid-params', '请只指定 profileId 或 agent 之一')
     if (input.profileId) {
       const profile = this.profiles.available(id).find((each) => each.id === input.profileId)
+      const saved = this.profiles.saved(input.profileId)
+      if (!profile && saved && checkTaskProfile(saved) === 'profile-coordinator') throw new Rejection('profile-coordinator', `「${saved.name}」不能接任务：${PROFILE_UNFIT['profile-coordinator']}`)
       if (!profile) throw new Rejection('task-call-forbidden', '此会话不能把任务交给这个智能体')
       const blocker = checkTaskProfile(this.profiles.saved(profile.id))
       if (blocker) throw new Rejection(blocker, `「${profile.name}」不能接任务：${PROFILE_UNFIT[blocker]}`)
