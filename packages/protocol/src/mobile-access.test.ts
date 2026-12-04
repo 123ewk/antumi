@@ -21,6 +21,11 @@ describe('the phone allowlist', () => {
     expect(mobileMayCall('agentCalls.list', 'view')).toBe(true)
     expect(mobileMayCall('agentCalls.list', 'operate')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentCalls.changed')).toBe(true)
+    expect(mobileMayCall('mobile.chatDefaults', 'view')).toBe(true)
+    expect(mobileMayCall('mobile.chatDefaults', 'operate')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('mobile.chatDefaultsChanged')).toBe(true)
+    expect(mobileMayCall('system.chatSettings', 'operate')).toBe(false)
+    expect(mobileMayCall('system.setChatSettings', 'operate')).toBe(false)
     for (const method of ['agentCalls.cancel', 'agentCalls.resume', 'agentCalls.redirect', 'agentCalls.steer'] as const) {
       expect(mobileMayCall(method, 'view')).toBe(false)
       expect(mobileMayCall(method, 'operate')).toBe(false)

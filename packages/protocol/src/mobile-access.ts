@@ -28,6 +28,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // A phone that only views is told of conversations too.
   'mobile.pushKey': 'view',
   'mobile.setPush': 'view',
+  'mobile.chatDefaults': 'view',
   'conversations.respond': 'operate',
   'conversations.send': 'operate',
   'conversations.cancelQueued': 'operate',
@@ -74,6 +75,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
 }
 
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([
+  'mobile.chatDefaultsChanged',
   'modelProviders.changed',
   'conversations.changed',
   'conversations.workFailed',

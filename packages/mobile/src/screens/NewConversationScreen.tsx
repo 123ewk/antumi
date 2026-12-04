@@ -16,13 +16,15 @@ import { radius, space, type, useTheme } from '../theme'
 // and how it starts follow below.
 export function NewConversationScreen() {
   const theme = useTheme()
-  const { projects, project, agents, agent, setAgent, agentsFailed, retryAgents } = useStartChoices()
+  const { projects, project, agents, agent, backend, setAgent, agentsFailed, retryAgents } = useStartChoices()
   // The primary first; until the user picks, the project the choices start on.
   const [chosen, setChosen] = useState<string[] | null>(null)
   const picked = useMemo(() => chosen ?? (project ? [project] : []), [chosen, project])
   const saved = useSavedCommands(picked)
   const primary = picked[0] ?? null
-  const options = useStartOptions(agent)
+  const defaultPermissionMode = useSession((s) => s.defaultPermissionMode)
+  const status = useSession((s) => s.status)
+  const options = useStartOptions(agent, { defaultMode: defaultPermissionMode, backend })
   const [worktree, setWorktree] = useState(false)
   // What the computer said of each project; one it has not answered for yet counts as git, so the
   // choice does not flicker away while it is asked.
@@ -46,7 +48,7 @@ export function NewConversationScreen() {
   }, [unasked])
   // Core lays out a worktree of every project, so each must be a git repo.
   const worktreeOffered = picked.length > 0 && picked.every((path) => git[path] !== false)
-  const ready = primary !== null && agent !== null && options !== null && text.trim() !== '' && !busy
+  const ready = status === 'online' && defaultPermissionMode !== undefined && primary !== null && agent !== null && options !== null && text.trim() !== '' && !busy
   const start = async () => {
     if (!ready || !agent || !options) return
     confirmTap()
@@ -90,6 +92,7 @@ export function NewConversationScreen() {
           </Pressable>
         </View>
       </View>
+      {status === 'online' && defaultPermissionMode === undefined ? <Muted>{t('syncingPermissionMode')}</Muted> : null}
       {worktree && worktreeOffered ? <Muted>{t(picked.length > 1 ? 'worktreesHint' : 'worktreeHint')}</Muted> : null}
       {worktree && !worktreeOffered ? <Muted>{t('worktreeNeedsGit')}</Muted> : null}
       <AgentPicker title={t('agent')} agents={agents} agent={agent} onPick={setAgent} failed={agentsFailed} onRetry={retryAgents} />

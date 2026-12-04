@@ -28,7 +28,7 @@ export function Sheet({ title, onClose, children, animationType = 'slide' }: { t
 export type Choice = { value: string; label: string; detail?: string | null }
 
 // One question of a sheet: its answers in a card, the current one (or several) checked.
-export function ChoiceList({ title, choices, current, onPick }: { title?: string; choices: readonly Choice[]; current: string | readonly string[] | null; onPick: (value: string) => void }) {
+export function ChoiceList({ title, choices, current, onPick, detailLines = 1 }: { title?: string; choices: readonly Choice[]; current: string | readonly string[] | null; onPick: (value: string) => void; detailLines?: number }) {
   const theme = useTheme()
   if (choices.length === 0) return null
   const checked = (value: string) => (typeof current === 'string' ? value === current : current?.includes(value) ?? false)
@@ -40,7 +40,7 @@ export function ChoiceList({ title, choices, current, onPick }: { title?: string
           <Pressable key={value} onPress={() => { tap(); onPick(value) }} style={[styles.row, index > 0 && { borderTopColor: theme.border, borderTopWidth: StyleSheet.hairlineWidth }]}>
             <View style={styles.flex}>
               <Text style={[type.secondary, { color: theme.text, fontWeight: checked(value) ? '600' : '400' }]}>{label}</Text>
-              {detail ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{detail}</Text> : null}
+              {detail ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={detailLines}>{detail}</Text> : null}
             </View>
             {checked(value) ? <Check size={18} color={theme.accent} /> : null}
           </Pressable>
