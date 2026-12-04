@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest'
+import { AgentProfileFields } from './agent-profile'
+import { ALLOW_EVERYTHING, agentMode, allowsEverything, answersAttended, answersUnattended, delegatesUnattended, opensChannels, savedPermissions, savesMemoryDirectly } from './agent-permissions'
+
+describe('agent permissions', () => {
+  it('leaves them out of a profile saved before there were any, and takes null for none', () => {
+    expect(AgentProfileFields.parse({ name: 'a', agent: 'claude' }).permissions).toBeUndefined()
+    expect(AgentProfileFields.parse({ name: 'a', agent: 'claude', permissions: null }).permissions).toBeNull()
+    expect(AgentProfileFields.safeParse({ name: 'a', agent: 'claude', permissions: { mode: 'plan' } }).success).toBe(false)
+  })
+
+  it('reads the mode the user set, from either field, and none for an agent that only reads', () => {
+    expect(agentMode({ capability: 'develop' })).toBeNull()
+    expect(agentMode({ capability: 'develop', delegationMode: 'acceptEdits' })).toBe('acceptEdits')
+    expect(agentMode({ capability: 'develop', delegationMode: 'acceptEdits', permissions: { mode: 'bypass' } })).toBe('bypass')
+    expect(agentMode({ capability: 'readOnly', delegationMode: 'bypass', permissions: { mode: 'bypass' } })).toBeNull()
+    expect(agentMode({ permissions: { mode: 'bypass' } })).toBeNull()
+  })
+
+  it('answers for the user in a run nobody watches unless the user holds the agent to a mode that asks', () => {
+    expect(answersUnattended({ capability: 'develop' })).toBe(true)
+    expect(answersUnattended({ capability: 'develop', permissions: { mode: 'bypass' } })).toBe(true)
+    expect(answersUnattended({ capability: 'readOnly' })).toBe(true)
+    for (const mode of ['ask', 'acceptEdits', 'auto'] as const) expect(answersUnattended({ capability: 'develop', permissions: { mode } }), mode).toBe(false)
+    expect(answersUnattended({ capability: 'develop', delegationMode: 'ask' })).toBe(false)
+  })
+
+  it('answers where someone watches only for an agent allowed everything that has no mode for it, in its widest', () => {
+    const hermes = { agent: 'hermes', capability: 'develop', permissions: { mode: 'bypass' } } as const
+    const offered = ['ask', 'acceptEdits', 'auto']
+    expect(answersAttended(hermes, 'auto', offered)).toBe(true)
+    // The user turned it down in this conversation.
+    expect(answersAttended(hermes, 'ask', offered)).toBe(false)
+    expect(answersAttended(hermes, null, offered)).toBe(false)
+    // An agent with such a mode is simply started in it.
+    expect(answersAttended({ ...hermes, agent: 'codex' }, 'acceptEdits', ['ask', 'acceptEdits', 'bypass'])).toBe(false)
+    expect(answersAttended({ ...hermes, permissions: { mode: 'auto' } }, 'auto', offered)).toBe(false)
+    expect(answersAttended({ ...hermes, permissions: null }, 'auto', offered)).toBe(false)
+  })
+
+  it('reads each of the rest as closed until the user opens it', () => {
+    for (const read of [opensChannels, delegatesUnattended, savesMemoryDirectly]) {
+      expect(read({})).toBe(false)
+      expect(read({ permissions: null })).toBe(false)
+      expect(read({ permissions: { channels: 'locked', unattendedDelegation: false, memory: 'confirm' } })).toBe(false)
+      expect(read({ permissions: ALLOW_EVERYTHING })).toBe(true)
+    }
+    expect(allowsEverything({ capability: 'develop', permissions: ALLOW_EVERYTHING })).toBe(true)
+    expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, memory: 'confirm' } })).toBe(false)
+    expect(allowsEverything({ capability: 'readOnly', permissions: ALLOW_EVERYTHING })).toBe(false)
+  })
+
+  describe('savedPermissions', () => {
+    const open = { channels: 'open', memory: 'direct' } as const
+
+    it('takes what a writer that knows them names, with both modes the same', () => {
+      expect(savedPermissions(null, { capability: 'develop', delegationMode: null, permissions: ALLOW_EVERYTHING })).toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
+      expect(savedPermissions({ capability: 'develop', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING }, { capability: 'develop', delegationMode: null, permissions: open }))
+        .toEqual({ delegationMode: null, permissions: open })
+      expect(savedPermissions({ capability: 'develop', permissions: ALLOW_EVERYTHING }, { capability: 'develop', delegationMode: null, permissions: null })).toEqual({ delegationMode: null, permissions: null })
+      // Named in delegationMode alone, as an import does.
+      expect(savedPermissions(null, { capability: 'develop', delegationMode: 'acceptEdits', permissions: null })).toEqual({ delegationMode: 'acceptEdits', permissions: { mode: 'acceptEdits' } })
+    })
+
+    it('keeps the agent\'s for a writer that does not know them, which changes the mode alone', () => {
+      const had = { capability: 'develop', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING } as const
+      expect(savedPermissions(had, { capability: 'develop', delegationMode: 'bypass' })).toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
+      expect(savedPermissions(had, { capability: 'develop', delegationMode: 'ask' })).toEqual({ delegationMode: 'ask', permissions: { ...ALLOW_EVERYTHING, mode: 'ask' } })
+      expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+      expect(savedPermissions(null, { capability: 'develop', delegationMode: 'auto' })).toEqual({ delegationMode: 'auto', permissions: { mode: 'auto' } })
+      expect(savedPermissions(null, { capability: 'develop' })).toEqual({ delegationMode: null, permissions: null })
+    })
+
+    it('leaves an agent that only reads no mode', () => {
+      expect(savedPermissions(null, { capability: 'readOnly', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING }))
+        .toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+    })
+  })
+})

@@ -1,0 +1,62 @@
+import type { AgentKind } from './agent'
+import type { AgentPermissions, DelegationMode } from './agent-profile'
+import { unattendedPermission } from './unattended-permission'
+
+// What the rules below read of a profile. delegationMode: the mode set for delegation before there
+// were permissions, which core keeps the same as permissions.mode on every save (savedPermissions).
+type Permitted = { capability?: 'readOnly' | 'develop'; delegationMode?: DelegationMode | null; permissions?: AgentPermissions | null }
+
+// Everything as far open as it goes: what allowing an agent everything sets.
+export const ALLOW_EVERYTHING = { mode: 'bypass', channels: 'open', unattendedDelegation: true, memory: 'direct' } as const satisfies AgentPermissions
+
+export function allowsEverything(profile: Permitted): boolean {
+  return agentMode(profile) === 'bypass' && opensChannels(profile) && delegatesUnattended(profile) && savesMemoryDirectly(profile)
+}
+
+// The mode the user set it to work in, wherever it runs: null where they set none, and it goes by
+// the entry's own rule (the caller's mode when delegated to, the one picked for a conversation or a
+// task, everything allowed in a run nobody watches). One that only reads has none.
+export function agentMode(profile: Permitted): DelegationMode | null {
+  if (profile.capability !== 'develop') return null
+  return profile.permissions?.mode ?? profile.delegationMode ?? null
+}
+
+// Whether Antumi answers for the user in a run of it nobody watches. Not where the user holds it to
+// a mode that asks: that is as far as they let it go, watched or not, so it waits for them.
+export function answersUnattended(profile: Permitted): boolean {
+  const mode = agentMode(profile)
+  return mode === null || mode === 'bypass'
+}
+
+// Whether Antumi answers its approvals for the user where someone does watch: it is set to allow
+// everything, its agent has no mode that does (Hermes asks before a dangerous command in every
+// one), and the conversation is in the widest mode the agent has, so the user has not turned it
+// down there. mode: the conversation's now. offered: the modes its agent has there.
+export function answersAttended(profile: Permitted & { agent: AgentKind }, mode: string | null | undefined, offered: readonly string[]): boolean {
+  return agentMode(profile) === 'bypass' && !offered.includes('bypass') && mode != null && mode === unattendedPermission(profile.agent, 'bypass', offered)
+}
+
+export function opensChannels(profile: Permitted): boolean {
+  return profile.permissions?.channels === 'open'
+}
+
+export function delegatesUnattended(profile: Permitted): boolean {
+  return profile.permissions?.unattendedDelegation === true
+}
+
+export function savesMemoryDirectly(profile: Permitted): boolean {
+  return profile.permissions?.memory === 'direct'
+}
+
+// What a save keeps of an agent's permissions. A writer that knows them names them all, and null
+// takes them away; one that does not (permissions left out) keeps the agent's, and changes the mode
+// alone, through delegationMode, the one field it knows. Either way the two modes come out the
+// same, so a client or core from before reads in delegationMode what the agent is held to. One that
+// only reads has no mode.
+export function savedPermissions(existing: Permitted | null, incoming: Permitted): { delegationMode: DelegationMode | null; permissions: AgentPermissions | null } {
+  const known = incoming.permissions !== undefined
+  const { mode: named, ...rest } = (known ? incoming.permissions : existing?.permissions) ?? {}
+  const mode = incoming.capability === 'develop' ? (known ? named : undefined) ?? incoming.delegationMode ?? null : null
+  const permissions: AgentPermissions = { ...rest, ...(mode ? { mode } : {}) }
+  return { delegationMode: mode, permissions: Object.keys(permissions).length ? permissions : null }
+}

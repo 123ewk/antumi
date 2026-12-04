@@ -9,6 +9,22 @@ export const DELEGATION_MODES = ['ask', 'acceptEdits', 'auto', 'bypass'] as cons
 export const DelegationMode = z.enum(DELEGATION_MODES)
 export type DelegationMode = z.infer<typeof DelegationMode>
 
+// What the user lets an agent do, wherever it runs (feature agent-permissions; the rules read them
+// through agent-permissions.ts). Each one left out, the agent goes as it did before there were any.
+// Only the user sets them: Antumi's MCP tools don't.
+export const AgentPermissions = z.object({
+  // The mode it works in whoever calls it, and whether or not anyone watches. With nobody
+  // watching, one other than bypass waits for the user instead of being answered for them.
+  mode: DelegationMode.optional(),
+  // open: its conversations on a chat platform run as its own do, not locked down.
+  channels: z.enum(['locked', 'open']).optional(),
+  // A run of it nobody watches may delegate and call teams.
+  unattendedDelegation: z.boolean().optional(),
+  // direct: what it saves to its memory takes effect at once, even where it would wait for the user.
+  memory: z.enum(['confirm', 'direct']).optional()
+})
+export type AgentPermissions = z.infer<typeof AgentPermissions>
+
 export const AgentProfileFields = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(2000).default(''),
@@ -26,7 +42,11 @@ export const AgentProfileFields = z.object({
   callableProfiles: z.array(z.string().uuid()).max(100).default([]),
   callableSquads: z.array(z.string().uuid()).max(100).default([]),
   // Entry points share a role; channel runs always have their own restricted capabilities.
-  audience: z.enum(['user', 'channels', 'both']).default('user')
+  audience: z.enum(['user', 'channels', 'both']).default('user'),
+  // Left out by a writer that does not know them (a client from before, an import), which keeps
+  // what the agent has; null takes them all away. Core keeps mode and delegationMode the same
+  // (savedPermissions). Older cores leave it out.
+  permissions: AgentPermissions.nullable().optional()
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 
