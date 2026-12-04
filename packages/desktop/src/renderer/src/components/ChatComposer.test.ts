@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
-import { ChatComposer } from './ChatComposer'
+import { ChatComposer, steerShortcutMode } from './ChatComposer'
 import { ChatSurfaceContext, conversationSurface } from './chat-surface'
 
 vi.hoisted(() => {
@@ -99,5 +99,14 @@ describe('commands on stopped and running chat surfaces', () => {
     expect(middleHtml).not.toContain('/prefix-only')
     expect(middleHtml).not.toContain('/compact')
     expect(middleHtml).toContain('/cached-review')
+  })
+})
+
+describe('Mod+Enter shortcut mode', () => {
+  it('sends directly when idle or editing a previous message, and steers or interrupts while working', () => {
+    expect(steerShortcutMode({ working: false, editing: false, canInterruptSend: false })).toBe('send')
+    expect(steerShortcutMode({ working: true, editing: true, canInterruptSend: false })).toBe('send')
+    expect(steerShortcutMode({ working: true, editing: false, canInterruptSend: false })).toBe('steer')
+    expect(steerShortcutMode({ working: true, editing: false, canInterruptSend: true })).toBe('interrupt-send')
   })
 })

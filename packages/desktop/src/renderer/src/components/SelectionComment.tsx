@@ -123,6 +123,7 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
         return
       }
       if (document.activeElement === input.current || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable="true"]')) return
       if (event.key === 'Escape') setDraft(null)
       else if (event.key.length === 1 || event.key === 'Process') input.current?.focus()
     }
@@ -156,14 +157,19 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
       if (event.button === 2 && event.target instanceof Node && container.current?.contains(event.target)) return
       if (!(event.target instanceof Element && event.target.closest('.selection-comment-box'))) close()
     }
+    const focusMoved = (event: FocusEvent) => {
+      if (event.target instanceof Element && !event.target.closest('.selection-comment-box')) close()
+    }
     // A box with nothing written yet goes with a scroll; one being written follows its passage.
     const scrolled = () => (comment ? setMoved((count) => count + 1) : close())
     const element = container.current
     document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', focusMoved, true)
     element?.addEventListener('scroll', scrolled)
     window.addEventListener('resize', close)
     return () => {
       document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', focusMoved, true)
       element?.removeEventListener('scroll', scrolled)
       window.removeEventListener('resize', close)
     }
@@ -181,7 +187,14 @@ export function SelectionComment({ conversationId, container, region, sourceOf, 
   return (
     <>
       {draft && place && !hidden && createPortal(
-        <div className="selection-comment-box" style={{ left: place.left, top: place.top }} role="dialog" aria-label={label}>
+        <div
+          className="selection-comment-box"
+          style={{ left: place.left, top: place.top }}
+          role="dialog"
+          data-non-modal=""
+          data-quote-chord={reply ? '' : undefined}
+          aria-label={label}
+        >
           <ChatIcon />
           <input
             ref={input}
