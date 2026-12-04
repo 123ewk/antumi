@@ -211,7 +211,7 @@ xattr -dr com.apple.quarantine /Applications/Antumi.app
 | [**MiniMax Code**](docs/MINIMAX-CODE.md) | 询问 · 自动 · 全部放行 | — | — | — | — |
 
 - 「只读委派」为 — 的，只能以可改代码的方式被委派。
-- 你自己聊的会话里，「全部放行」不会默认选中。定时和预约这类无人值守运行，新安装默认「全部放行」，可在设置 → 权限改成更谨慎的「稳妥」。
+- 你自己聊的会话里，「全部放行」不会默认选中。定时和预约这类无人值守运行一律「全部放行」：什么都不问，能一口气做完。
 - ZCode 用桌面版（装在默认位置即可，不需要命令行）或 `zcode-app-cli`；Antigravity 在设置 → 外部智能体里下载。那一页还会列出 Antumi 认识、但尚未接入的 Agent CLI。
 - 每种 Agent 是怎么接进来的，见[技术架构](docs/ARCHITECTURE.md)和[接入新的 Agent](docs/ADDING-AN-AGENT.md)。
 

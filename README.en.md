@@ -206,7 +206,7 @@ Seventeen: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravi
 | [**MiniMax Code**](docs/MINIMAX-CODE.md) | Ask · Auto · Full access | — | — | — | — |
 
 - An agent marked — for read-only delegation can only be delegated work that may change code.
-- In conversations you run yourself, Allow everything is never selected by default. Unattended runs such as routines and scheduled sends default to Allow everything on a fresh install; switch to the more cautious Careful under Settings → Permissions.
+- In conversations you run yourself, Allow everything is never selected by default. Unattended runs such as routines and scheduled sends always allow everything: they ask nothing, so a run can finish on its own.
 - ZCode uses the desktop app (installed where its installer puts it; no command needed) or `zcode-app-cli`; Antigravity is downloaded under Settings → External agents. That page also lists agent CLIs Antumi recognises but does not drive yet.
 - How each agent is connected is in [Architecture](docs/ARCHITECTURE.md) (Chinese) and [Adding a new Agent](docs/ADDING-AN-AGENT.en.md).
 
