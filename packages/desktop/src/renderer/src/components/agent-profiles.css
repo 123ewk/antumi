@@ -62,3 +62,5 @@
 .agent-card .agent-profile-resources { gap: 0; }
 .agent-card .agent-profile-resources > .squad-block { padding: 0 20px; border-left: 1px solid var(--border); }
 .agent-card .agent-profile-resources > .squad-block:first-child { padding-left: 0; border-left: 0; }
+/* The colour the composer gives the mode that asks nothing. */
+.squad-card-member.agent-profile-allowed { color: var(--danger); }

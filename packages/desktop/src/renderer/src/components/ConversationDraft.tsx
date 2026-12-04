@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import { agentDescriptor, ChatPermissionMode, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { agentDescriptor, ChatPermissionMode, heldMode, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
 import { OtherProjectsHint } from './OtherProjectsHint'
@@ -173,7 +173,8 @@ export function ConversationDraft() {
   // A mode the model or settings no longer allow falls back to that agent's available default.
   const activeBackend = useAgentBackend(agent, Boolean(provider))
   const offeredModes = agent ? startModes(agent, model, activeBackend, Boolean(provider)) : []
-  const chosenMode = agent ? modes[agent] ?? (issue ? undefined : remembered?.mode) : undefined
+  // An agent the user holds to a mode starts in it, ahead of the mode last used with its engine.
+  const chosenMode = agent ? modes[agent] ?? (profile ? heldMode(profile, offeredModes) : null) ?? (issue ? undefined : remembered?.mode) : undefined
   const investigationModes = usePreferences((s) => s.investigationModes)
   const reading = agent && issue ? investigationMode(agent, offeredModes, investigationModes[agent]) : null
   const mode = profile?.capability === 'readOnly' && agent ? agentDescriptor(agent).readOnlyMode : agent ? (chosenMode && offeredModes.includes(chosenMode) ? chosenMode : reading ?? defaultStartMode(agent, offeredModes)) : null

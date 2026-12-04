@@ -22,6 +22,17 @@ export function agentMode(profile: Permitted): DelegationMode | null {
   return profile.permissions?.mode ?? profile.delegationMode ?? null
 }
 
+// Most to least left to the agent.
+const WIDEST_FIRST = ['bypass', 'auto', 'acceptEdits', 'ask'] as const
+
+// The mode it is held to as its agent has it there: that one, or the next one down where the agent
+// lacks it (Hermes, allowed everything, gets the widest it has). Null where the user set none, or
+// the agent offers nothing that far down. offered: the modes its agent can start in.
+export function heldMode(profile: Permitted, offered: readonly string[]): DelegationMode | null {
+  const mode = agentMode(profile)
+  return mode ? WIDEST_FIRST.slice(WIDEST_FIRST.indexOf(mode)).find((each) => offered.includes(each)) ?? null : null
+}
+
 // Whether Antumi answers for the user in a run of it nobody watches. Not where the user holds it to
 // a mode that asks: that is as far as they let it go, watched or not, so it waits for them.
 export function answersUnattended(profile: Permitted): boolean {

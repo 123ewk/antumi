@@ -1597,6 +1597,10 @@ export function useProfileDelegationModeSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-profile-delegation-mode') ?? false)
 }
 
+export function useAgentPermissionsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-permissions') ?? false)
+}
+
 // A core that keeps a memory for each saved agent (agentMemories.*).
 export function useAgentMemorySupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-memory') ?? false)

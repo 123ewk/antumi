@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProfileFields } from './agent-profile'
-import { ALLOW_EVERYTHING, agentMode, allowsEverything, answersAttended, answersUnattended, delegatesUnattended, opensChannels, savedPermissions, savesMemoryDirectly } from './agent-permissions'
+import { ALLOW_EVERYTHING, agentMode, allowsEverything, answersAttended, answersUnattended, delegatesUnattended, heldMode, opensChannels, savedPermissions, savesMemoryDirectly } from './agent-permissions'
 
 describe('agent permissions', () => {
   it('leaves them out of a profile saved before there were any, and takes null for none', () => {
@@ -15,6 +15,15 @@ describe('agent permissions', () => {
     expect(agentMode({ capability: 'develop', delegationMode: 'acceptEdits', permissions: { mode: 'bypass' } })).toBe('bypass')
     expect(agentMode({ capability: 'readOnly', delegationMode: 'bypass', permissions: { mode: 'bypass' } })).toBeNull()
     expect(agentMode({ permissions: { mode: 'bypass' } })).toBeNull()
+  })
+
+  it('holds it to the mode set where its agent has it, and to the next one down where it does not', () => {
+    const allowed = { capability: 'develop', permissions: { mode: 'bypass' } } as const
+    expect(heldMode(allowed, ['ask', 'acceptEdits', 'plan', 'bypass'])).toBe('bypass')
+    expect(heldMode(allowed, ['ask', 'acceptEdits', 'auto'])).toBe('auto')
+    expect(heldMode({ capability: 'develop', permissions: { mode: 'auto' } }, ['ask', 'acceptEdits', 'bypass'])).toBe('acceptEdits')
+    expect(heldMode({ capability: 'develop', permissions: { mode: 'ask' } }, ['acceptEdits', 'plan'])).toBeNull()
+    expect(heldMode({ capability: 'develop' }, ['ask', 'bypass'])).toBeNull()
   })
 
   it('answers for the user in a run nobody watches unless the user holds the agent to a mode that asks', () => {

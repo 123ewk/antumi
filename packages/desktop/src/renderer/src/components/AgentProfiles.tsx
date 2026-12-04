@@ -19,7 +19,7 @@ import { AgentProfileTemplatesDialog } from './AgentProfileTemplates'
 import { AgentProfileMarkdownDialog, type ImportedAgentMarkdown } from './AgentProfileMarkdownDialog'
 import { channelStateText } from './AgentChannels'
 import { useChannels } from '../channels'
-import { channelPlatform, forChannels, allowsChannels } from '@antumi/protocol'
+import { agentMode, channelPlatform, forChannels, allowsChannels } from '@antumi/protocol'
 import { usePreferences } from '../preferences'
 import { newAgentConversation, pinAgent } from '../pinned-agents'
 import { AgentProfileEditor, type ProfileEditorSection } from './AgentProfileEditor'
@@ -129,6 +129,7 @@ function ProfilesView() {
             <span className="squad-card-top"><span className="squad-card-icon"><AgentAvatar id={item.id} /></span><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
             <span className="squad-card-description" data-empty={!item.description || undefined}>{item.description || t('Squads.noDescription')}</span>
             <span className="squad-card-members">{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
+              {!forChannels(item) && agentMode(item) === 'bypass' && <span className="squad-card-member agent-profile-allowed">{t('ChatPlan.allowEverything')}</span>}
               {allowsChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('AgentProfiles.audienceChannels')}</span>}
               {channels.filter((channel) => channel.profileId === item.id).map((channel) => <span key={channel.id} className="squad-card-member agent-profile-channel" title={t('AgentChannels.onPlatform', { platform: channelPlatform(channel.platform).label, state: channelStateText(channel) })}>
                 <span className="agent-channel-dot" data-state={channel.enabled ? channel.state : 'off'} aria-hidden="true" /><ChannelPlatformIcon platform={channel.platform} />{channelPlatform(channel.platform).label}</span>)}</span>
