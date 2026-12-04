@@ -7,6 +7,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { checkTerminal } from './check-linux-pty.mjs'
 import { assertLinuxBindingCompatible } from './linux-binding-compatibility.mjs'
 
 assert.equal(process.platform, 'linux', 'Run this check on Linux')
@@ -33,7 +34,7 @@ try {
   const check = JSON.parse(execFileSync(process.execPath, [path.join(backend, 'backend-control.mjs'), 'check'], { env, encoding: 'utf8', timeout: 30_000 }))
   assert.equal(check.pty, true, 'Packaged node-pty loads')
   assert.equal(check.arch, process.arch)
-  await checkTerminal(createRequire(import.meta.url)(ptyRoot), home)
+  await checkTerminal(createRequire(import.meta.url)(ptyRoot), home, env)
 
   for (const name of ['daemon', 'core']) {
     const child = spawn(process.execPath, [path.join(backend, `${name}.mjs`)], { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -54,26 +55,6 @@ try {
 } finally {
   for (const child of children.reverse()) await stop(child)
   await rm(home, { recursive: true, force: true })
-}
-
-function checkTerminal(pty, cwd) {
-  return new Promise((resolve, reject) => {
-    const terminal = pty.spawn('/bin/sh', ['-c', 'read -r line; stty size; printf "PTY:%s\\n" "$line"'], { name: 'xterm-256color', cols: 80, rows: 24, cwd, env })
-    let output = ''
-    const timer = setTimeout(() => { terminal.kill(); reject(new Error('PTY check timed out')) }, 10_000)
-    terminal.onData((data) => { output += data })
-    terminal.onExit(({ exitCode }) => {
-      clearTimeout(timer)
-      try {
-        assert.equal(exitCode, 0)
-        assert.ok(output.includes('32 96'), `PTY resize: ${output}`)
-        assert.ok(output.includes('PTY:ANTUMI_SMOKE'), `PTY input/output: ${output}`)
-        resolve()
-      } catch (error) { reject(error) }
-    })
-    terminal.resize(96, 32)
-    terminal.write('ANTUMI_SMOKE\r')
-  })
 }
 
 async function waitForCore(home, children) {

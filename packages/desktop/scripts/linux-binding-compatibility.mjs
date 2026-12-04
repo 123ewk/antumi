@@ -8,9 +8,8 @@ const BASELINES = {
 }
 
 export function assertLinuxBindingCompatible(bytes, baseline = 'desktop') {
-  const chosen = BASELINES[baseline]
-  if (!chosen) throw new Error(`[linux-binding] unknown Linux baseline ${baseline}`)
-  const { name, limits } = chosen
+  if (!Object.hasOwn(BASELINES, baseline)) throw new Error(`[linux-binding] unknown Linux baseline ${baseline}`)
+  const { name, limits } = BASELINES[baseline]
   const symbols = bytes.toString('latin1')
   for (const [family, limit] of Object.entries(limits)) {
     const versions = [...symbols.matchAll(new RegExp(`\\b${family}_(\\d+(?:\\.\\d+)+)\\b`, 'g'))]

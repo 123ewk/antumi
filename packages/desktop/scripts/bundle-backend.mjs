@@ -83,8 +83,8 @@ const platform = platformFlag === -1 ? process.platform : process.argv[platformF
 const bindingFlag = process.argv.indexOf('--pty-binding')
 const bindingArg = bindingFlag === -1 ? null : process.argv[bindingFlag + 1]
 const givenBinding = bindingArg ? path.resolve(bindingArg) : null
-if (bindingFlag !== -1 && (!givenBinding || platform !== 'linux' || !existsSync(givenBinding))) {
-  throw new Error('[bundle-backend] --pty-binding takes an existing binding for a Linux package')
+if (bindingFlag !== -1 && (!givenBinding || platform !== 'linux' || !forLinuxBackend.length || !existsSync(givenBinding))) {
+  throw new Error('[bundle-backend] --pty-binding takes an existing binding for a Linux remote backend')
 }
 const PREBUILDS = { darwin: ['prebuilds/darwin-arm64', 'prebuilds/darwin-x64'], win32: ['prebuilds/win32-x64'], linux: ['build/Release/pty.node'] }
 const prebuilds = PREBUILDS[platform]

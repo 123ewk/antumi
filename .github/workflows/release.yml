@@ -109,7 +109,8 @@ jobs:
         with:
           node-version: '24'
       - uses: pnpm/action-setup@v6
-      - run: pnpm install --frozen-lockfile
+      # The container builds the binding from the locked package sources.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: node packages/desktop/scripts/build-linux-pty.mjs --arch ${{ matrix.arch }} --out packages/desktop/build/linux-pty
       - uses: actions/upload-artifact@v7
         with:
