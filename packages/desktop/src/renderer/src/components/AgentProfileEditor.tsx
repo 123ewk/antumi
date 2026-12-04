@@ -1,9 +1,10 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, allowsChannels, heldMode, opensChannels, savesMemoryDirectly, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, allowsChannels, heldMode, opensChannels, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
-import { perform, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
+import { perform, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
+import { coordinatesNow, coordinatorFence, newlyCoordinating } from '../agent-coordinator-fields'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, channelBlockerText } from '../labels'
 import { t } from '../i18n'
@@ -58,6 +59,8 @@ const ALLOWED = 'allowed'
 const REFUSED = 'refused'
 const CHANNELS_OPEN = 'open'
 const CHANNELS_LOCKED = 'locked'
+const HANDS = 'hands'
+const COORDINATES = 'coordinates'
 
 // How an agent open on chat platforms runs there, in words (openChannelRun): an agent held to no
 // mode runs everything allowed, which a bare "in its permission mode" would hide.
@@ -99,6 +102,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const hasProviders = agentDescriptor(fields.agent).capabilities.modelProviders.length > 0
   const modeSupported = useProfileDelegationModeSupported()
   const permissionsSupported = useAgentPermissionsSupported()
+  const coordinatorSupported = useAgentCoordinatorSupported()
   const homes = useAgentHomeSupported()
   // The agent as core has it now, which names its home conversation once one is open.
   const home = useCore((state) => { const current = profile ? state.agentProfiles[profile.id] : null; return current ? agentHome(current, state.conversations) : null })
@@ -162,6 +166,11 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     if (!(permissionsSupported && opening.everything) && opensChannelsNow && !await askConfirm({
       message: t('AgentPermissions.confirmChannelsOpen', { name: parsed.data.name, how: openChannelRunText(parsed.data) }), confirm: t('AgentPermissions.channelsOpen')
     })) return
+    // Coming to only coordinate changes where its conversations work and what it takes, said once;
+    // going back to doing the work itself is not asked about.
+    if (coordinatorSupported && newlyCoordinating(profile, parsed.data) && !await askConfirm({
+      message: t('AgentCoordinator.confirm', { name: parsed.data.name }), confirm: t('AgentCoordinator.coordinates')
+    })) return
     if (saving.current || !form.current) return
     saving.current = true
     setBusy(true)
@@ -192,7 +201,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const targets = [
     {
       field: 'callableProfiles', label: t('AgentProfiles.callable'), hint: t('AgentProfiles.callableHint'), empty: t('ProfileEditor.noAgents'),
-      records: profiles, available: Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && item.id !== profile?.id)
+      records: profiles, available: Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && takesWork(item) && item.id !== profile?.id)
     },
     {
       field: 'callableSquads', label: t('TeamCalls.callable'), hint: null, empty: t('ProfileEditor.noTeams'),
@@ -230,6 +239,19 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   // What this core has come to read beyond the mode and the memory: offered once there is an entry that reads it.
   const offers = { unattendedDelegation: useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false), channels: channelOpen }
   const delegating = delegatesUnattended(fields)
+  // How it works, for a developing agent of the user's own: doing the work too, or coordinating only.
+  const workModes = coordinatorSupported && develops && !toChannels
+  const coordinating = workModes && coordinatesNow(fields)
+  // Left out where the agent never had it, so picking it and back again is no change.
+  const setCoordinating = (on: boolean) => {
+    const { coordinator: _none, ...rest } = fields
+    setFields(on || profile?.coordinator !== undefined ? { ...rest, coordinator: on } : rest)
+  }
+  const coordinatorHint = coordinating ? [
+    t('AgentCoordinator.coordinatesHint'),
+    t(coordinatorFence(fields.agent) === 'tools' ? 'AgentCoordinator.fencedHint' : 'AgentCoordinator.unfencedHint', { agent: agentLabel(fields.agent) }),
+    ...(offers.unattendedDelegation && !delegating ? [t('AgentCoordinator.unattendedHint')] : [])
+  ].join('') : t('AgentCoordinator.handsHint')
   const everything = develops && everythingAllowed(fields, offers)
   const widest = heldMode({ capability: 'develop', permissions: { mode: 'bypass' } }, Object.keys(agentDescriptor(fields.agent).modes))
   const ownBypass = 'bypass' in agentDescriptor(fields.agent).modes
@@ -297,11 +319,15 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         {modeSupported && !permissionsSupported && !lockedDown && fields.capability === 'develop' && <div className="squad-field">{t('AgentProfiles.delegationMode')}<ChatPicker label={t('AgentProfiles.delegationMode')} value={fields.delegationMode ?? CALLER_MODE} placeholder="" size="field" placement="below"
           options={[{ value: CALLER_MODE, label: t('AgentProfiles.delegationModeCaller') }, ...modeOptions(fields.agent, delegationModes(fields.agent))]}
           onChange={(value) => setFields({ ...fields, delegationMode: delegationModes(fields.agent).find((mode) => mode === value) ?? null })} /></div>}
+        {workModes && <div className="squad-field">{t('AgentCoordinator.workMode')}<ChatPicker label={t('AgentCoordinator.workMode')} value={coordinating ? COORDINATES : HANDS} placeholder="" size="field" placement="below"
+          options={[{ value: HANDS, label: t('AgentCoordinator.hands') }, { value: COORDINATES, label: t('AgentCoordinator.coordinates') }]}
+          onChange={(value) => setCoordinating(value === COORDINATES)} /></div>}
       </div>
       {blocker && <p className="modal-error" role="alert">{channelBlockerText(blocker, channelOpen)}</p>}
       {template && <p className="squad-block-hint muted">{t('AgentTemplates.modelHint')}</p>}
       {lockedDown ? <p className="squad-block-hint muted">{t('AgentProfiles.channelsRunHint')}</p> : <p className="squad-block-hint muted" role={readOnlyUnsupported ? 'alert' : undefined}>{t(readOnlyUnsupported ? 'AgentTemplates.readOnlyUnsupported' : fields.capability !== 'develop' ? 'AgentTemplates.readOnlyHint'
         : permissionsSupported ? 'AgentPermissions.developHint' : !modeSupported || !fields.delegationMode ? 'AgentTemplates.developHint' : fields.delegationMode === 'bypass' ? 'AgentTemplates.developBypassHint' : 'AgentTemplates.developModeHint')}</p>}
+      {workModes && <p className="squad-block-hint muted">{coordinatorHint}</p>}
       </section>
       {homes && !toChannels && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><ChatIcon /></span><div><h3>{t('AgentHome.title')}</h3><p>{t('AgentHome.hint')}</p></div></header>
         <div className="squad-field">{t('AgentHome.projects')}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>

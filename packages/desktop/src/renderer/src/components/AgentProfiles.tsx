@@ -20,7 +20,7 @@ import { AgentProfileTemplatesDialog } from './AgentProfileTemplates'
 import { AgentProfileMarkdownDialog, type ImportedAgentMarkdown } from './AgentProfileMarkdownDialog'
 import { channelStateText } from './AgentChannels'
 import { useChannels } from '../channels'
-import { agentMode, channelPlatform, forChannels, allowsChannels } from '@antumi/protocol'
+import { agentMode, channelPlatform, coordinates, forChannels, allowsChannels } from '@antumi/protocol'
 import { usePreferences } from '../preferences'
 import { newAgentConversation, pinAgent } from '../pinned-agents'
 import { openAgentHome, useAgentHomeSupported } from '../agent-home'
@@ -137,6 +137,7 @@ function ProfilesView() {
             <span className="squad-card-description" data-empty={!item.description || undefined}>{item.description || t('Squads.noDescription')}</span>
             <span className="squad-card-members">{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
               {!forChannels(item) && agentMode(item) === 'bypass' && <span className="squad-card-member agent-profile-allowed">{t('ChatPlan.allowEverything')}</span>}
+              {coordinates(item) && <span className="squad-card-member">{t('AgentCoordinator.coordinates')}</span>}
               {allowsChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('AgentProfiles.audienceChannels')}</span>}
               {channels.filter((channel) => channel.profileId === item.id).map((channel) => <span key={channel.id} className="squad-card-member agent-profile-channel" title={t('AgentChannels.onPlatform', { platform: channelPlatform(channel.platform).label, state: channelStateText(channel) })}>
                 <span className="agent-channel-dot" data-state={channel.enabled ? channel.state : 'off'} aria-hidden="true" /><ChannelPlatformIcon platform={channel.platform} />{channelPlatform(channel.platform).label}</span>)}</span>

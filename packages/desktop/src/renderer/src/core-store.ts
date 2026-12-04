@@ -1605,6 +1605,11 @@ export function useAgentPermissionsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-permissions') ?? false)
 }
 
+// A core that lets a saved agent only coordinate (AgentProfileFields.coordinator).
+export function useAgentCoordinatorSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-coordinator') ?? false)
+}
+
 // A core that keeps a memory for each saved agent (agentMemories.*).
 export function useAgentMemorySupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-memory') ?? false)

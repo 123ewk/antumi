@@ -318,6 +318,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'profile-not-found': t('labels.profileNotFound'),
   'profile-archived': t('labels.profileArchivedForRoutine'),
   'profile-read-only': t('labels.profileReadOnly'),
+  'profile-coordinator': t('labels.profileCoordinator'),
   'profile-managed': t('labels.profileManaged'),
   'routine-home-unsupported': t('labels.routineHomeUnsupported'),
   'routine-home-read-only': t('labels.routineHomeReadOnly'),

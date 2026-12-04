@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { t, tr } from '../i18n'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { agentSupportsReadOnly, forChannels, AgentKind, SquadFields, SquadMember, squadReadOnlyIssues, type Squad } from '@antumi/protocol'
+import { agentSupportsReadOnly, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadReadOnlyIssues, type Squad } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -210,10 +210,11 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
   const readOnlyUnsupported = (leader || member.capability === 'readOnly') && !supportsReadOnly
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
+    : !takesWork(profile) ? 'Squads.coordinatorMemberProfile'
     : readOnlyUnsupported || (member.capability === 'develop' && profile.capability !== 'develop') ? 'Squads.conflictingMemberProfile' : null
   const referenceName = profile?.name ?? member.profileId ?? ''
   const offered = agents.includes(effectiveAgent) ? agents : [...agents, effectiveAgent]
-  const profileOptions = Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item)
+  const profileOptions = Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && takesWork(item)
     && (item.id === member.profileId ? !referenceIssue : item.capability === 'readOnly' ? agentSupportsReadOnly(item.agent) : !leader))
   return (
     <li className="squad-member-edit" data-open={open || undefined}>

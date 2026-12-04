@@ -252,6 +252,18 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 
 **手上的活**（core 声明 `agent-work-tools`）：能委派的会话有只读的 `antumi_work_list`，列出它派出的委派、团队和任务，每项标明在等谁（`handedOutItems`：用户、调用者、进行中、交回待验收、已结束），以智能体身份运行的再加上该智能体的「工作」。调用者每一轮开始前，派出的活和上次告诉它的不一样时，消息前面带一段情况说明（`workNote`：等用户的排最前，然后等它回答的、进行中的、交回未验收的；全部结束时说一句），没变就不带；上次说到哪儿按会话记在 `caller_work_notes`，重启后不重复。插进进行中回合的消息不带。说明随消息走，显示时由 `withoutMessageNotes` 去掉。启动说明里告诉调用者：对还开着的活的后续要求发给原来的成员或任务，派出后结束回合。
 
+#### 只协调
+
+（core 声明 `agent-coordinator`。）开发能力的智能体可以设成只协调（`AgentProfileFields.coordinator`，界面叫「工作方式」：「自己也动手」默认、「只协调」）。和权限一样只有用户能设：管理工具不接受这个字段，不认识它的写入方（旧桌面端、导入的 `.md`）保存时保留原值（`savedCoordinator`），改成只读或只接聊天平台时清掉。规则都在 `protocol/src/agent-coordinator.ts`。
+
+- **挂法**：它自己的会话（主会话、用户开的会话、定时任务的运行、放开的平台会话；`coordinating`，委派成员、团队、任务、群聊、小助手和事项分析不算）在 `ConversationService.create` 里把项目全部挂成参考目录（`referencePaths`），没有可写项目，工作目录是会话自己的 `<sessionsRoot>/<id>/workspace`，可以写笔记和脚本；要求的 worktree 和分支切换不做。它按自己的权限模式运行，不是只读会话（`callerReadOnly` 为否）。延迟布置的工作区布置时保留参考目录；这类会话再加项目也是加成参考目录。
+- **哪里还算它的项目**：派出的任务、团队，以及项目范围的记忆，在会话没有自己的项目时用它读的那些（`handOutProjects`，记忆的 `place` 同理）。
+- **拦不拦得住编辑**：外部智能体启动时带规则、所有模式下都拦编辑工具的，描述符写 `capabilities.fencesReferences`：Claude Code（禁止编辑的规则）、Pi 和 omp（扩展里的不可编辑目录）、DeepSeek（运行时的不可编辑目录，并因此不提供全部放行）、OpenCode（各个 agent 的编辑禁止规则）、码道（权限插件）。其余的（Codex、Cursor、Antigravity、ZCode 和走 ACP 的 Gemini、CodeBuddy、Kimi、Hermes、TRAE、WorkBuddy、MiniMax Code）只在发来编辑审批时由 Antumi 拒绝（`reference-paths.ts`），不询问就改文件的模式下拦不住；Codex 在全部放行以外的模式里另有沙箱挡着工作区外的写入。运行命令写文件哪个都拦不住。拦不住的地方只靠启动说明，编辑器的「工作方式」下面写明。
+- **启动说明**（`coordinatorNote`，紧挨调用者的说明）：项目在哪、只读；每件互不相关的代码活派成带验收标准的任务；分析和审查派只读委派或自己读；在自己目录里改文件的开发委派和 worktree 委派派不出去；后续要求发给原来的活；派出后结束回合；不是代码的事自己做。这里不能委派时（例如没开「没人看着时委派」的定时任务和平台会话）改说只看、只汇报。
+- **派不出的**：在调用者目录里改文件的开发委派和 `workspace: 'worktree'` 的委派被拒绝（`checkCoordinatorCall`，`agent-call-coordinator`），说明改派任务。只读委派、团队、任务照旧。
+- **不接活**：`checkTaskProfile` 多一种原因 `profile-coordinator`（旧客户端拿到的是字符串，显示 core 带的说明），所以看板任务、平台的「任务交给」、事项自动化方案的执行者都不能是它；已经交给它、还没开始的任务在开始时失败，进行中的不受影响。它不出现在可委派的名单里，点名委派时拒绝；团队不能用它当成员（`SquadService.resolve`）。它可以当事项自动化的中枢，中枢流程不变，只是不把自己列为执行者。
+- **改了设置**：主会话的进程按工作目录续接会话，所以有项目的主会话在改成只协调或改回来之后不再是主会话（`homeFollows` 比对挂法），下次打开时另开一条，旧的照原样留着；没有项目的主会话挂法不变，照常跟随，下一条消息前面的配置说明里带上新的工作方式。
+
 ### 智能体记忆
 
 每个已保存的智能体有一份记忆，由 core 保存（`agent_memories` 表，`AgentMemoryStore`；规则全在 `AgentMemoryService`），不是外部智能体 CLI 编辑的文件：智能体跑在十几种 CLI 里，有的只读，core 也可能在另一台机器上。core 是唯一的写入方，所以只读智能体同样能记；条目级的写入也让同一个智能体的几个并行委派不会互相覆盖。
