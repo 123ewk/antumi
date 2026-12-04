@@ -16,17 +16,16 @@ export function resolveStartPermissionMode(input: {
   fromMode?: string | null
   defaultMode?: ChatPermissionMode | null
   loading: boolean
+  backend?: string | null
   onProvider?: boolean
 }): StartPermissionResolution {
-  const { agent, offeredModes, pickedMode, fromMode, defaultMode, loading, onProvider } = input
-  if (pickedMode !== undefined) {
-    return { mode: offeredModes.includes(pickedMode) ? pickedMode : defaultStartMode(agent, offeredModes), fallbackFrom: null }
-  }
+  const { agent, offeredModes, pickedMode, fromMode, defaultMode, loading, backend, onProvider } = input
+  if (pickedMode && offeredModes.includes(pickedMode)) return { mode: pickedMode, fallbackFrom: null }
   const inherited = offeredModes.find((mode) => mode === fromMode)
   if (inherited) return { mode: inherited, fallbackFrom: null }
-  if (defaultMode) {
+  if (defaultMode && pickedMode === undefined) {
     const resolved = resolveDefaultPermissionMode(agent, defaultMode, offeredModes)
-    const waitingCatalog = loading && needsCatalogForMode(agent, defaultMode, undefined, Boolean(onProvider))
+    const waitingCatalog = loading && needsCatalogForMode(agent, defaultMode, backend, Boolean(onProvider))
     return { mode: resolved.mode, fallbackFrom: resolved.fallback && !waitingCatalog ? defaultMode : null }
   }
   return { mode: defaultStartMode(agent, offeredModes), fallbackFrom: null }

@@ -72,9 +72,10 @@ type State = {
   conversations: Record<string, Conversation>
   tasks: Record<string, Task>
   chats: Record<string, ChatView>
-  // Each agent's usage limits on this computer; null until it says, or when it cannot.
   providers: ModelProvider[]
-  defaultPermissionMode: ChatPermissionMode | null
+  // Undefined until the current connection supplies its default; null means no global default.
+  defaultPermissionMode: ChatPermissionMode | null | undefined
+  // Each agent's usage limits on this computer; null until it says, or when it cannot.
   usage: AgentUsage[] | null
   // What the user wrote in a chat and has not sent, by conversation, while the app runs.
   drafts: Record<string, Draft>
@@ -96,7 +97,7 @@ export const useSession = create<State>()(() => ({
   tasks: {},
   chats: {},
   providers: [],
-  defaultPermissionMode: null,
+  defaultPermissionMode: undefined,
   usage: null,
   drafts: {},
   deliveries: {},
@@ -128,6 +129,8 @@ let taskUpdates = new LiveListUpdates<Task>()
 type TaskNotice = { target: ConversationNoticeTarget; alert: 'finished' | 'finishedAsking'; title: string }
 const taskNotices = new Map<string, TaskNotice[]>()
 let refreshId = 0
+// A refresh must leave any setting change received while its snapshot was in flight intact.
+let chatDefaultsRevision = 0
 let routeTarget: NotificationTarget | null = null
 let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
@@ -532,7 +535,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
   handshake = abort
   if (switching || explicit) attempt = 0
   if (switching) stopBackground()
-  useSession.setState({ current: computerKey, status: 'connecting', ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, usage: null, drafts: {}, deliveries: {} } : {}) })
+  useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, ...(switching ? { welcome: null, conversations: {}, tasks: {}, chats: {}, providers: [], usage: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
   if (switching) {
     watched.clear()
@@ -639,7 +642,9 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   })
   if (welcome.features.includes('default-permission-mode')) {
     link.on('mobile.chatDefaultsChanged', ({ defaultPermissionMode }) => {
-      if (connection === link) useSession.setState({ defaultPermissionMode })
+      if (connection !== link) return
+      chatDefaultsRevision++
+      useSession.setState({ defaultPermissionMode })
     })
   }
   link.on('tasks.reviewReady', (notice) => {
@@ -677,7 +682,9 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     void updateComputers((computers) => computers.map((each) => each.key === computer.key ? { ...each, lastOnlineAt: Date.now() } : each)).catch(() => {})
     retryLater(computer.key)
   })
-  useSession.setState({ status: 'online', welcome })
+  useSession.setState({
+    status: 'online', welcome, defaultPermissionMode: welcome.features.includes('default-permission-mode') ? undefined : null
+  })
   link.startReceiving()
   scheduleProbe(link)
   void syncPush(link, computer, true, () => connection === link).catch(() => {})
@@ -748,15 +755,16 @@ export async function refresh(): Promise<void> {
   const id = ++refreshId
   const merge = conversationUpdates.snapshot()
   try {
+    if (link.welcome.features.includes('default-permission-mode')) {
+      const revision = chatDefaultsRevision
+      const defaults = await call('mobile.chatDefaults', {})
+      if (defaults && connection === link && id === refreshId && revision === chatDefaultsRevision) {
+        useSession.setState({ defaultPermissionMode: defaults.defaultPermissionMode })
+      }
+    }
     if (useSession.getState().welcome?.features.includes('provider-selection-v2')) {
       const providers = await link.call('modelProviders.list', {})
       if (connection === link) useSession.setState({ providers })
-    }
-    if (useSession.getState().welcome?.features.includes('default-permission-mode')) {
-      const { defaultPermissionMode } = await link.call('mobile.chatDefaults', {})
-      if (connection === link && id === refreshId) useSession.setState({ defaultPermissionMode })
-    } else if (connection === link && id === refreshId) {
-      useSession.setState({ defaultPermissionMode: null })
     }
     // Delegated members too: one waiting on the user is answered here, as on the computer.
     const list = await link.call('conversations.list', { includeTasks: true, includeDelegates: true })
@@ -1158,12 +1166,15 @@ export async function isGitProject(path: string): Promise<boolean | null> {
   }
 }
 
-export async function readyAgents(): Promise<AgentKind[] | null> {
+export async function readyAgents() {
   const environment = await call('system.environment', {})
   if (!environment) return null
-  return AGENT_KINDS.filter((agent) => {
-    const readiness = agentReadiness(agent, environment, [], useSession.getState().providers)
-    return ['ready', 'unknown-auth', 'authorize-on-use'].includes(readiness.state)
+  const providers = useSession.getState().providers
+  return AGENT_KINDS.flatMap((agent) => {
+    const readiness = agentReadiness(agent, environment, [], providers)
+    if (!['ready', 'unknown-auth', 'authorize-on-use'].includes(readiness.state)) return []
+    const backend = environment.checks.find((check) => check.tool === agent)?.runtime?.active ?? null
+    return [{ agent, backend }]
   })
 }
 
@@ -1201,6 +1212,7 @@ export async function startConversation(options: {
   agent: Conversation['agent']; projectPaths: readonly string[]; worktree: boolean; text: string; images: readonly string[]
   permissionMode: ChatPermissionMode; model?: string; effort?: string; modelProvider?: string | null
 }): Promise<string | null> {
+  if (connection && useSession.getState().defaultPermissionMode === undefined) return null
   const created = await call('conversations.create', {
     agent: options.agent, projectPaths: [...options.projectPaths], deferStart: true, allowBypass: true, permissionMode: options.permissionMode,
     ...(options.modelProvider ? { modelProvider: options.modelProvider } : {}),

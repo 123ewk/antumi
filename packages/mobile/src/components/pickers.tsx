@@ -28,25 +28,28 @@ export function useStartChoices() {
 }
 
 export function useReadyAgents(exclude?: AgentKind) {
-  const [agents, setAgents] = useState<AgentKind[] | null>(null)
-  const [agent, setAgent] = useState<AgentKind | null>(null)
-  const [agentsFailed, setFailed] = useState(false)
+  const welcome = useSession((state) => state.welcome)
+  const [result, setResult] = useState<{ welcome: typeof welcome; agents: Awaited<ReturnType<typeof readyAgents>> } | null>(null)
+  const [pickedAgent, setAgent] = useState<AgentKind | null>(null)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
-    setAgents(null)
-    setAgent(null)
-    setFailed(false)
-    void readyAgents().then((list) => {
-      if (!live) return
-      setFailed(list === null)
-      const offered = list?.filter((each) => each !== exclude) ?? null
-      setAgents(offered)
-      setAgent(offered?.[0] ?? null)
+    if (welcome) void readyAgents().then((agents) => {
+      if (live) setResult({ welcome, agents })
     })
     return () => { live = false }
-  }, [exclude, attempt])
-  return { agents, agent, setAgent, agentsFailed, retryAgents: () => setAttempt((current) => current + 1) }
+  }, [welcome, attempt])
+  const current = result?.welcome === welcome ? result : null
+  const offered = current?.agents?.filter(({ agent }) => agent !== exclude)
+  const selected = offered?.find(({ agent }) => agent === pickedAgent) ?? offered?.[0]
+  return {
+    agents: offered?.map(({ agent }) => agent) ?? null,
+    agent: selected?.agent ?? null,
+    backend: selected?.backend ?? null,
+    setAgent,
+    agentsFailed: current?.agents === null,
+    retryAgents: () => { setResult(null); setAttempt((current) => current + 1) }
+  }
 }
 
 export function AgentPicker({ title, agents, agent, onPick, failed = false, onRetry, empty = t('noAgents') }: { title: string; agents: readonly AgentKind[] | null; agent: AgentKind | null; onPick: (agent: AgentKind) => void; failed?: boolean; onRetry?: () => void; empty?: string }) {
@@ -126,7 +129,7 @@ type StartPick = { model?: string; effort?: string; mode?: ChatPermissionMode }
 // picked, and an effort only once picked (the model's own otherwise). Picks are kept per agent, so
 // switching back finds them; a mode or effort the picked model does not take falls back. A handoff
 // passes the chat's provider, and its mode, which an agent offering it takes over in unless picked.
-export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null } = {}) {
+export function useStartOptions(agent: AgentKind | null, from: { modelProvider?: string | null; mode?: string | null; defaultMode?: ChatPermissionMode | null; backend?: string | null } = {}) {
   const defaults = useSession((state) => state.settings.defaultProviders?.[state.current ?? ''] ?? EMPTY_PROVIDER_DEFAULTS)
   const providers = useSession((state) => state.providers)
   const [providerPicks, setProviderPicks] = useState<Partial<Record<AgentKind, string | null>>>({})
@@ -147,7 +150,8 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const pick = picks[key] ?? {}
   const models = catalogs[key]?.models ?? []
   const model = models.find((each) => each.id === pick.model) ?? models.find((each) => each.isDefault) ?? models[0] ?? null
-  const modes = startModes(agent, model ?? undefined, undefined, Boolean(providerId))
+  const onProvider = Boolean(selected && providerEndpoint(selected, agent))
+  const modes = startModes(agent, model ?? undefined, from.backend, onProvider)
   const efforts = model?.efforts ?? []
   const loading = !(key in catalogs)
   const resolvedMode = resolveStartPermissionMode({
@@ -157,7 +161,8 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
     fromMode: from.mode,
     defaultMode: from.defaultMode,
     loading,
-    onProvider: Boolean(providerId)
+    backend: from.backend,
+    onProvider
   })
   const set = (next: StartPick) => setPicks((current) => ({ ...current, [key]: { ...current[key], ...next } }))
   return {

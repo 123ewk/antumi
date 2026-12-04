@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type Conversation, type Task } from '@antumi/protocol'
+import { AgentCall, RpcError, base64Url, createRpcClient, encodeChatLink, encodePairingCode, MOBILE_PROTOCOL_VERSION, type ChatPermissionMode, type Conversation, type Task } from '@antumi/protocol'
 import type { MobileConnection, MobileConnectOptions } from '@antumi/protocol/mobile'
 import type { NotificationTarget } from './conversation-notifications'
 
@@ -1429,6 +1429,60 @@ describe('phone link ownership', () => {
     expect(called).not.toContain('mobile.chatDefaults')
     expect(session.useSession.getState().defaultPermissionMode).toBeNull()
     await session.disconnect()
+  })
+
+  it('waits for the new default on reconnect and keeps a live change ahead of the snapshot', async () => {
+    const first = link()
+    first.connection.welcome.features.push('default-permission-mode')
+    first.call.mockImplementation(async (method) => method === 'mobile.chatDefaults' ? { defaultPermissionMode: 'bypass' } : [])
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce(first.connection)
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().defaultPermissionMode).toBe('bypass'))
+    await session.disconnect()
+
+    const next = link()
+    next.connection.welcome.features.push('default-permission-mode')
+    const snapshot = deferred<{ defaultPermissionMode: ChatPermissionMode }>()
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const reply = (result: unknown) => rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      if (method === 'mobile.chatDefaults') void snapshot.promise.then(reply)
+      else reply([])
+    })
+    const request = vi.spyOn(rpc, 'call')
+    transport.mockResolvedValueOnce({ ...next.connection, ...rpc })
+    const reconnect = session.connect(computer.key)
+    try {
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('mobile.chatDefaults', {}))
+      expect(session.useSession.getState()).toMatchObject({ status: 'online', defaultPermissionMode: undefined })
+      expect(await session.startConversation({ agent: 'codex', projectPaths: ['/project'], worktree: false, text: 'first', images: [], permissionMode: 'bypass' })).toBeNull()
+      expect(request).not.toHaveBeenCalledWith('conversations.create', expect.anything())
+
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.chatDefaultsChanged', params: { defaultPermissionMode: 'readOnly' } }))
+      snapshot.resolve({ defaultPermissionMode: 'ask' })
+      await reconnect
+      expect(session.useSession.getState().defaultPermissionMode).toBe('readOnly')
+    } finally {
+      snapshot.resolve({ defaultPermissionMode: 'ask' })
+      await session.disconnect()
+      await reconnect
+    }
+  })
+
+  it('reports the active backend when listing ready agents', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    const check = { tool: 'antigravity', status: 'ok', signedIn: true, runtime: { active: 'agy-cli', available: ['agy-cli', 'managed-acp'] } }
+    phone.call.mockImplementation(async (method) => method === 'system.environment' ? { checks: [check] } : [])
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    try {
+      expect(await session.readyAgents()).toEqual([{ agent: 'antigravity', backend: 'agy-cli' }])
+    } finally {
+      await session.disconnect()
+    }
   })
 
   it('opens ntfy and local notification taps through the App entry point', async () => {

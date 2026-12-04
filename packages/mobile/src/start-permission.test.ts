@@ -18,6 +18,21 @@ describe('resolveStartPermissionMode', () => {
     expect(resolveStartPermissionMode({ agent: 'codex', offeredModes: codexModes, defaultMode: 'bypass', fromMode: 'plan', loading: false })).toEqual({ mode: 'plan', fallbackFrom: null })
   })
 
+  it('keeps the inherited handoff mode when a model change makes the picked mode unavailable', () => {
+    expect(resolveStartPermissionMode({ agent: 'claude', offeredModes: claudeModes, pickedMode: 'auto', fromMode: 'plan', loading: false }))
+      .toEqual({ mode: 'plan', fallbackFrom: null })
+  })
+
+  it.each(['plan', 'auto'] as const)('uses %s on Antigravity only when its backend offers it', (defaultMode) => {
+    const agent = 'antigravity'
+    const native = startModes(agent, undefined, 'agy-cli')
+    const standalone = startModes(agent, undefined, 'managed-acp')
+    expect(resolveStartPermissionMode({ agent, offeredModes: native, defaultMode, loading: false, backend: 'agy-cli' }))
+      .toEqual({ mode: defaultMode, fallbackFrom: null })
+    expect(resolveStartPermissionMode({ agent, offeredModes: standalone, defaultMode, loading: true, backend: 'managed-acp' }))
+      .toEqual({ mode: 'ask', fallbackFrom: defaultMode })
+  })
+
   it('falls back to the agent\'s default with fallbackFrom when the global default is unsupported', () => {
     expect(resolveStartPermissionMode({ agent: 'codex', offeredModes: codexModes, defaultMode: 'auto', loading: false })).toEqual({ mode: 'acceptEdits', fallbackFrom: 'auto' })
     expect(resolveStartPermissionMode({ agent: 'claude', offeredModes: claudeModes, defaultMode: 'auto', loading: true })).toEqual({ mode: 'ask', fallbackFrom: null })

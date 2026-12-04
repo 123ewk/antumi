@@ -48,6 +48,7 @@ const zh = {
   worktreeHint: '在新分支上改，原目录不受影响',
   newWorktree: '新 worktree',
   agentDefault: '默认',
+  syncingPermissionMode: '正在同步默认权限模式…',
   defaultPermissionFallback: '默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」',
   defaultPermissionFallbackWithDescription: '默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」：{description}',
   permissionModeNames: {
@@ -432,6 +433,7 @@ const en: Strings = {
   worktreeHint: 'Works on a new branch; the folder stays as it is',
   newWorktree: 'New worktree',
   agentDefault: 'Default',
+  syncingPermissionMode: 'Syncing the default permission mode…',
   defaultPermissionFallback: 'Default “{requested}” is not supported by {agent}; using “{actual}”',
   defaultPermissionFallbackWithDescription: 'Default “{requested}” is not supported by {agent}; using “{actual}”: {description}',
   permissionModeNames: {
