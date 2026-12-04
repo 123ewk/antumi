@@ -1,10 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { z } from 'zod'
 import { CommitSha, SkillName, SkillRepoId, type SkillEntry, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { Rejection } from './rejection'
-import { normalizeSkillMarkdown } from './skill-manifest'
 
 // The one plugin every bundle is, so a skill keeps its name (antumi-skills:<skill>) and the
 // agent's prompt its text from one start to the next.
@@ -28,7 +27,11 @@ export function safeSkillSegments(dir: string): string[] | null {
   if (dir === '.') return []
   if (!dir || dir.includes('\0') || dir.includes('\\') || dir.startsWith('/') || dir.endsWith('/') || dir.includes(':')) return null
   const parts = dir.split('/')
-  return parts.every((part) => part && part !== '.' && part !== '..' && part !== '.git') ? parts : null
+  if (parts.some((part) => !part || part === '.' || part === '..' || part.toLowerCase() === '.git')) return null
+  if (process.platform === 'win32' && parts.some((part) =>
+    /[<>"|?*\x00-\x1f]|[. ]$/.test(part) || /^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(part)
+  )) return null
+  return parts
 }
 
 // Windows indexers and recently exited git subprocesses can briefly lock a directory handle on rename.
@@ -54,52 +57,12 @@ export function bundleKey(entries: readonly Entry[]): string {
   return createHash('sha256').update(`${BUNDLE_PLUGIN.name}@v${BUNDLE_FORMAT_VERSION}\n${pinned}`).digest('hex').slice(0, 16)
 }
 
-async function resolveUnlinkedSkillDir(repoRoot: string, dir: string): Promise<string | null> {
-  const parts = safeSkillSegments(dir)
-  if (!parts) throw new Rejection('skills-invalid-dir', '技能目录无效')
-  let current = repoRoot
-  const rootInfo = await lstat(current)
-  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) return null
-  for (const part of parts) {
-    current = path.join(current, part)
-    const info = await lstat(current)
-    if (info.isSymbolicLink() || !info.isDirectory()) return null
-  }
-  return current
-}
-
-// Files and folders only: a link in a repository could point a bundle anywhere on the machine. Git's
-// own folder stays out, there whenever a skill is the whole repository.
-async function copyTree(from: string, to: string, budget: { left: number }, atSkillRoot = true): Promise<void> {
-  if ((await lstat(from)).isSymbolicLink()) return
-  await mkdir(to, { recursive: true })
-  for (const entry of await readdir(from, { withFileTypes: true })) {
-    if (entry.name === '.git') continue
-    const source = path.join(from, entry.name)
-    const target = path.join(to, entry.name)
-    if (entry.isDirectory()) await copyTree(source, target, budget, false)
-    else if (entry.isFile()) {
-      const size = (await stat(source)).size
-      if (atSkillRoot && entry.name === 'SKILL.md') {
-        if (size > MAX_BUNDLE_BYTES * 2 + 4) throw new Rejection('skills-too-large', '技能文件过大')
-        const out = Buffer.from(normalizeSkillMarkdown(await readFile(source)), 'utf8')
-        budget.left -= out.byteLength
-        if (budget.left < 0) throw new Rejection('skills-too-large', '技能文件过大')
-        await writeFile(target, out)
-      } else {
-        budget.left -= size
-        if (budget.left < 0) throw new Rejection('skills-too-large', '技能文件过大')
-        await copyFile(source, target)
-      }
-    }
-  }
-}
-
 // The folder an agent is given for these skills: the Agent Skills layout under .agents/skills,
 // which Cursor reads from a folder it is given, and the same skills as a Claude Code plugin.
-// Built once per key, then reused; two starts asking at once build twice and keep one.
-export async function buildBundle(root: string, repos: readonly SkillRepo[], refs: readonly SkillRef[], materialize?: SkillMaterializer): Promise<SkillBundle | null> {
+// SkillsLibrary serializes builds and removal, so a stale cache can be replaced before publishing.
+export async function buildBundle(root: string, repos: readonly SkillRepo[], refs: readonly SkillRef[], materialize: SkillMaterializer): Promise<SkillBundle | null> {
   const entries: Entry[] = []
+  const selected: Array<{ repo: SkillRepo; skill: SkillEntry }> = []
   const skills: SkillRef[] = []
   const missing: SkillRef[] = []
   for (const ref of refs) {
@@ -108,6 +71,7 @@ export async function buildBundle(root: string, repos: readonly SkillRepo[], ref
     if (!repo || !skill) { missing.push(ref); continue }
     if (entries.some((entry) => entry.skill === ref.skill)) throw new Rejection('skills-name-conflict', `两个仓库都有技能 ${ref.skill}`)
     entries.push({ repo: repo.id, commit: repo.commit, skill: skill.name })
+    selected.push({ repo, skill })
     skills.push(ref)
   }
   if (entries.length === 0) return null
@@ -117,29 +81,15 @@ export async function buildBundle(root: string, repos: readonly SkillRepo[], ref
   const tmp = path.join(bundlesDir(root), `.tmp-${randomBytes(4).toString('hex')}`)
   try {
     const budget = { left: MAX_BUNDLE_BYTES }
-    for (const entry of entries) {
-      const repo = repos.find((each) => each.id === entry.repo)
-      const skill = repo?.skills.find((each) => each.name === entry.skill && each.problem === null)
-      if (!repo || !skill) continue
-      const targets = [path.join(tmp, 'skills', entry.skill), path.join(tmp, '.agents', 'skills', entry.skill)]
-      if (materialize) {
-        await materialize(repo, skill, targets, budget)
-      } else {
-        const source = await resolveUnlinkedSkillDir(path.join(reposDir(root), entry.repo), skill.dir)
-        for (const target of targets) {
-          await mkdir(target, { recursive: true })
-          if (source) await copyTree(source, target, budget)
-        }
-      }
+    for (const { repo, skill } of selected) {
+      const targets = [path.join(tmp, 'skills', skill.name), path.join(tmp, '.agents', 'skills', skill.name)]
+      await materialize(repo, skill, targets, budget)
     }
     await mkdir(path.join(tmp, '.claude-plugin'), { recursive: true })
     await writeFile(path.join(tmp, '.claude-plugin', 'plugin.json'), `${JSON.stringify(BUNDLE_PLUGIN, null, 2)}\n`)
     await writeFile(path.join(tmp, 'bundle.json'), `${JSON.stringify({ version: BUNDLE_FORMAT_VERSION, entries, builtAt: Date.now() }, null, 2)}\n`)
-    if (await manifestMatches(dir, entries)) await rm(tmp, { recursive: true, force: true })
-    else {
-      await rm(dir, { recursive: true, force: true })
-      await moveDir(tmp, dir)
-    }
+    await rm(dir, { recursive: true, force: true })
+    await moveDir(tmp, dir)
   } catch (error) {
     await rm(tmp, { recursive: true, force: true })
     throw error
@@ -166,7 +116,7 @@ export async function removeBundlesOf(root: string, repoId: string): Promise<voi
   }
   for (const name of names) {
     const dir = path.join(bundlesDir(root), name)
-    const manifest = await readFile(path.join(dir, 'bundle.json'), 'utf8').then((text) => AnyManifest.safeParse(JSON.parse(text)), () => null)
+    const manifest = await readFile(path.join(dir, 'bundle.json'), 'utf8').then((text) => AnyManifest.safeParse(JSON.parse(text))).catch(() => null)
     if (manifest?.success && manifest.data.entries.some((entry) => entry.repo === repoId)) await rm(dir, { recursive: true, force: true })
   }
 }

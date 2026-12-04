@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SkillRepo } from '@antumi/protocol'
 import { parseSkillFrontmatter } from './skill-manifest'
 import { SkillsLibrary, skillRepoId } from './skills-library'
@@ -136,7 +136,7 @@ describe('SkillsLibrary', () => {
     const check = await library.checkUpdate(repo.id)
     expect(check.skills).toEqual([{ name: 'tdd', description: 'Updated testing.', dir: 'plugins/testing/skills/tdd', problem: null }])
     expect(library.list()[0]?.commit).toBe(first)
-    expect(existsSync(path.join(root, 'home', 'skills', 'repos', repo.id, 'skills', 'engineering', 'tdd', 'SKILL.md'))).toBe(true)
+    expect(existsSync(path.join(root, 'home', 'skills', 'repos', repo.id, 'skills'))).toBe(false)
     expect((await library.update(repo.id, second)).skills).toEqual(check.skills)
     const updatedBundle = await library.bundleFor([{ repo: repo.id, skill: 'tdd' }])
     expect(readFileSync(path.join(updatedBundle?.dir ?? '', 'skills', 'tdd', 'SKILL.md'), 'utf8')).toContain('Updated testing.')
@@ -332,6 +332,8 @@ describe('SkillsLibrary', () => {
 
     // Simulate host filters or working-tree edits altering SKILL.md, references, and README.md on disk.
     const repoRoot = path.join(root, 'home', 'skills', 'repos', repo.id)
+    mkdirSync(path.join(repoRoot, 'pm-data-analytics', 'skills', 'ab-test-analysis', 'references'), { recursive: true })
+    mkdirSync(path.join(repoRoot, 'pm-execution', 'skills', 'sprint-plan'), { recursive: true })
     writeFileSync(path.join(repoRoot, 'pm-data-analytics', 'skills', 'ab-test-analysis', 'SKILL.md'), 'ENCRYPTED-HEADER\x00not-frontmatter')
     writeFileSync(path.join(repoRoot, 'pm-execution', 'skills', 'sprint-plan', 'SKILL.md'), '---\nname: sprint-plan\ndescription: Tampered working tree.\n---\n')
     writeFileSync(path.join(repoRoot, 'pm-data-analytics', 'skills', 'ab-test-analysis', 'references', 'guide.md'), 'Tampered reference.')
@@ -350,6 +352,43 @@ describe('SkillsLibrary', () => {
     })
     expect(readFileSync(path.join(bundle!.dir, 'skills', 'sprint-plan', 'SKILL.md'), 'utf8')).toBe('---\nname: sprint-plan\ndescription: Plans a sprint.\n---\n')
     expect(readFileSync(path.join(bundle!.dir, 'skills', 'ab-test-analysis', 'references', 'guide.md'), 'utf8')).toBe('Committed reference.')
+  })
+
+  it('installs and moves pins without invoking a required smudge filter', async () => {
+    writeFileSync(path.join(upstream, '.gitattributes'), '*.md filter=antumi-test\n')
+    const first = commit('configure filter')
+    vi.stubEnv('GIT_CONFIG_COUNT', '2')
+    vi.stubEnv('GIT_CONFIG_KEY_0', 'filter.antumi-test.required')
+    vi.stubEnv('GIT_CONFIG_VALUE_0', 'true')
+    vi.stubEnv('GIT_CONFIG_KEY_1', 'filter.antumi-test.smudge')
+    vi.stubEnv('GIT_CONFIG_VALUE_1', 'antumi-test-missing-filter')
+    try {
+      const repo = await library.install(url())
+      expect(repo.commit).toBe(first)
+      const dir = path.join(root, 'home', 'skills', 'repos', repo.id)
+      await library.update(repo.id, git(upstream, 'rev-parse', 'HEAD~1'))
+      expect((await library.rollback(repo.id)).commit).toBe(first)
+      expect(existsSync(path.join(dir, 'skills'))).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('does not show an untracked README when the pinned commit has none', async () => {
+    rmSync(path.join(upstream, 'README.md'))
+    commit('remove readme')
+    const repo = await library.install(url())
+    writeFileSync(path.join(root, 'home', 'skills', 'repos', repo.id, 'README.md'), 'Untracked.')
+    expect(await library.readme(repo.id)).toBeNull()
+  })
+
+  it('rejects bundles over the shared size limit without leaving a partial cache', async () => {
+    const asset = path.join(upstream, 'skills', 'notes', 'asset.bin')
+    writeFileSync(asset, '')
+    truncateSync(asset, 16 * 1024 * 1024 + 1)
+    commit('oversized bundle')
+    const repo = await library.install(url())
+    await expect(library.bundleFor([{ repo: repo.id, skill: 'notes' }])).rejects.toMatchObject({ reason: 'skills-too-large' })
   })
 
   it('ignores symlinked SKILL.md blobs in git commits consistently with bundle copying', async () => {

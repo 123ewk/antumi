@@ -14,20 +14,27 @@ export function decodeSkillText(bytes: Uint8Array): string {
   return UTF8.decode(bytes)
 }
 
-// Normalize bundled SKILL.md to UTF-8 LF with canonical top-of-file `---` fences so strict
-// downstream parsers (such as Pi's frontmatter reader) accept every manifest Antumi accepts.
-export function normalizeSkillMarkdown(bytes: Uint8Array): string {
-  const text = decodeSkillText(bytes).replace(/^\uFEFF+/, '').replace(/\r+\n|\r/g, '\n')
-  const lines = text.split('\n')
-  const start = lines.findIndex((line) => line.trim() !== '')
-  if (start < 0 || !/^---[ \t]*$/.test(lines[start] ?? '')) return text
-  const end = lines.findIndex((line, index) => index > start && /^(?:---|\.\.\.)[ \t]*$/.test(line))
-  if (end < 0) return text
-  return ['---', ...lines.slice(start + 1, end), '---', ...lines.slice(end + 1)].join('\n')
+function normalizedLineEndings(text: string): string {
+  return text.replace(/^\uFEFF+/, '').replace(/\r+\n|\r/g, '\n')
 }
 
-// A repository's files as one commit holds them: on disk at the pinned commit, or out of git for
-// a commit not checked out.
+function frontmatterFences(text: string) {
+  const opening = /^(?:[^\S\n]*\n)*---[ \t]*\n/.exec(text)
+  if (!opening) return null
+  const closing = /(?<=\n)(?:---|\.\.\.)[ \t]*(?=\n|$)/g
+  closing.lastIndex = opening[0].length
+  const end = closing.exec(text)
+  return end && { start: opening[0].length, end: end.index, body: closing.lastIndex }
+}
+
+// Keep the YAML and Markdown intact while giving strict readers canonical fences.
+export function normalizeSkillMarkdown(bytes: Uint8Array): string {
+  const text = normalizedLineEndings(decodeSkillText(bytes))
+  const fences = frontmatterFences(text)
+  return fences ? `---\n${text.slice(fences.start, fences.end)}---${text.slice(fences.body)}` : text
+}
+
+// A repository's files, either on disk or from a pinned commit.
 export type SkillSource = {
   // Names of the folders in a folder (relative to the repository root); [] where it is not one.
   folders(dir: string): Promise<string[]>
@@ -52,13 +59,12 @@ export function fileSource(repoDir: string): SkillSource {
 // Enough for name and description; a list or a nested map is left out. No YAML library is needed
 // for that, and a stranger file surfaces as a problem rather than a parse error.
 export function parseSkillFrontmatter(text: string): Record<string, string> | null {
-  const lines = text.replace(/^\uFEFF+/, '').split(/\r+\n|\r|\n/)
-  const start = lines.findIndex((line) => line.trim() !== '')
-  if (start < 0 || !/^---[ \t]*$/.test(lines[start] ?? '')) return null
-  const end = lines.findIndex((line, index) => index > start && /^(?:---|\.\.\.)[ \t]*$/.test(line))
-  if (end < 0) return null
+  const normalized = normalizedLineEndings(text)
+  const fences = frontmatterFences(normalized)
+  if (!fences) return null
+  const lines = normalized.slice(fences.start, fences.end).split('\n')
   const fields: Record<string, string> = {}
-  for (let i = start + 1; i < end; i++) {
+  for (let i = 0; i < lines.length; i++) {
     const match = /^([A-Za-z0-9_-]+):(?:\s+(.*))?$/.exec(lines[i] ?? '')
     if (!match) continue
     const key = match[1] ?? ''
@@ -66,7 +72,7 @@ export function parseSkillFrontmatter(text: string): Record<string, string> | nu
     const block = /^([|>])[+-]?$/.exec(value)
     if (block) {
       const kept: string[] = []
-      while (i + 1 < end && (/^\s/.test(lines[i + 1] ?? '') || (lines[i + 1] ?? '').trim() === '')) kept.push((lines[++i] ?? '').trim())
+      while (i + 1 < lines.length && (/^\s/.test(lines[i + 1] ?? '') || (lines[i + 1] ?? '').trim() === '')) kept.push((lines[++i] ?? '').trim())
       fields[key] = (block[1] === '|' ? kept.join('\n') : kept.join(' ')).trim()
     } else if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
       fields[key] = value.slice(1, -1)

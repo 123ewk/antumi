@@ -59,9 +59,9 @@ export async function gitOrNull(dir: string, args: readonly string[]): Promise<s
   }
 }
 
-export async function gitBytesOrNull(dir: string, args: readonly string[], maxBuffer = MAX_BUFFER): Promise<Buffer | null> {
+export async function gitBytesOrNull(dir: string, args: readonly string[], maxBuffer: number): Promise<Buffer | null> {
   try {
-    const { stdout } = await readSlot(() => execFileBufferAsync('git', ['--no-optional-locks', '-C', dir, ...args], { maxBuffer }))
+    const { stdout } = await readSlot(() => execFileBufferAsync('git', ['--no-optional-locks', '-C', dir, ...args], { maxBuffer, timeout: 30_000 }))
     return stdout
   } catch {
     return null
