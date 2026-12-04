@@ -53,7 +53,27 @@ const FIND_ACTIONS = /^-(delete|exec|execdir|ok|okdir|fprint|fprint0|fprintf|fls
 let mode = MODES.has(config.mode) ? config.mode : 'ask'
 
 function readOnlyCommand(command) {
-  if (typeof command !== 'string' || /[;&|<>\`$\\n\\\\]/.test(command)) return false
+  if (typeof command !== 'string' || command.includes('\\n') || command.includes('\\r')) return false
+  let quote = ''
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i]
+    if (quote === "'") {
+      if (ch === "'") quote = ''
+      continue
+    }
+    if (ch === '\\\\') {
+      if (++i >= command.length) return false
+      continue
+    }
+    if (quote === '"') {
+      if (ch === '"') quote = ''
+      else if (ch === '\`' || ch === '$') return false
+      continue
+    }
+    if (ch === "'" || ch === '"') { quote = ch; continue }
+    if (';&|<>\`$'.includes(ch)) return false
+  }
+  if (quote) return false
   const words = command.trim().split(/\\s+/)
   if (words[0] === 'git') return GIT_READS.has(words[1]) && (words[1] !== 'branch' || words.length === 2)
   if (words[0] === 'find') return !words.some((word) => FIND_ACTIONS.test(word))

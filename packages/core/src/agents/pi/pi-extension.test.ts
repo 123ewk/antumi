@@ -95,8 +95,8 @@ describe('Antumi extension for Pi', () => {
   it('refuses in plan mode what would change anything', async () => {
     const { blocked } = await load({ ...CONFIG, mode: 'plan' })
     for (const tool of ['read', 'grep', 'find', 'ls', 'mcp__antumi__show_preview']) expect(await blocked(tool, { path: 'a' })).toBeNull()
-    for (const command of ['git log --oneline', 'rg TODO src', 'ls -la', 'find . -name "*.ts"']) expect(await blocked('bash', { command })).toBeNull()
-    for (const command of ['rm a', 'git commit -m x', 'cat a > b', 'ls; rm a', 'find . -delete', 'echo $(rm a)', 'git branch new']) expect(await blocked('bash', { command })).toMatch(/规划模式/)
+    for (const command of ['git log --oneline', 'rg TODO src', 'ls -la', 'find . -name "*.ts"', 'rg -n "alpha|beta" README.md', "rg -n 'alpha|beta' README.md", 'grep -E "a|b" file', 'rg "a>b" file', "rg 'a;b' file", 'rg "a&&b" file', "rg 'a$b' file"]) expect(await blocked('bash', { command })).toBeNull()
+    for (const command of ['rm a', 'git commit -m x', 'cat a > b', 'ls; rm a', 'find . -delete', 'echo $(rm a)', 'git branch new', 'rg foo | head', 'rg "foo" | sh', 'rg foo > out.txt', 'rg foo < in.txt', 'rg "a" ; rm x', 'rg "a $HOME"', 'rg "a `whoami`"', 'rg "unterminated', 'rg foo \\']) expect(await blocked('bash', { command })).toMatch(/规划模式/)
     expect(await blocked('edit', { path: 'a' })).toMatch(/规划模式/)
     expect(await blocked('mcp__antumi__terminal_run', { command: 'ls' })).toMatch(/规划模式/)
   })
