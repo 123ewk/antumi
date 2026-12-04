@@ -113,6 +113,52 @@ it('keeps the phone project view and folded paths separate for each paired compu
   expect(saveSettings).toHaveBeenLastCalledWith(session.useSession.getState().settings)
 })
 
+describe('conversation search on the phone', () => {
+  const hits = [{ conversationId: '11111111-1111-4111-8111-111111111111', snippet: 'Fix the search input' }]
+
+  it('searches with view access, including tasks and delegated members', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.call.mockImplementation(async (method) => method === 'conversations.search' ? hits : [])
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    expect(await session.searchConversations('search')).toEqual(hits)
+    expect(phone.call).toHaveBeenCalledWith('conversations.search', { query: 'search', includeTasks: true, includeDelegates: true })
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+
+  it('discards a reply from the previous computer after switching', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer, { ...computer, key: otherKey }] })
+    const first = link(), second = link()
+    const pending = deferred<typeof hits>()
+    first.call.mockImplementation(async (method) => method === 'conversations.search' ? pending.promise : [])
+    transport.mockResolvedValueOnce(first.connection).mockResolvedValueOnce(second.connection)
+    await session.connect(computer.key)
+    const searching = session.searchConversations('search')
+    await session.connect(otherKey)
+    pending.resolve(hits)
+    expect(await searching).toBeNull()
+    expect(session.useSession.getState().current).toBe(otherKey)
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+
+  it('returns search failures to the screen without a global notice', async () => {
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    const phone = link()
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'conversations.search') throw new RpcError('search unavailable', -32000, null)
+      return []
+    })
+    transport.mockResolvedValueOnce(phone.connection)
+    await session.connect(computer.key)
+    expect(await session.searchConversations('search')).toBeNull()
+    expect(session.useSession.getState().notice).toBeNull()
+  })
+})
+
 describe('delegation progress on the phone', () => {
   const delegated = AgentCall.parse({
     id: '11111111-1111-4111-8111-111111111111', parentId: '22222222-2222-4222-8222-222222222222', conversationId: '33333333-3333-4333-8333-333333333333',
