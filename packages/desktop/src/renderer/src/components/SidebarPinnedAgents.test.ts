@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AgentProfile, Conversation } from '@antumi/protocol'
+import { AgentProfile, Conversation, Task } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { usePreferences } from '../preferences'
 import { SidebarPinnedAgents } from './SidebarPinnedAgents'
@@ -46,4 +46,19 @@ it('shows an agent with no conversation, and hides unpinned, archived or missing
   expect(renderToStaticMarkup(createElement(SidebarPinnedAgents))).toBe('')
   useCore.setState({ agentProfiles: {} })
   expect(renderToStaticMarkup(createElement(SidebarPinnedAgents))).toBe('')
+})
+
+it('rings the agent by all it has going, waiting first, and marks what is unread', () => {
+  const idle = { ...conversation, chat: { turn: 'idle' as const } }
+  useCore.setState({ conversations: { [idle.id]: idle } })
+  const html = () => renderToStaticMarkup(createElement(SidebarPinnedAgents))
+  expect(html()).toContain('data-glyph="idle"')
+  expect(html()).not.toContain('sidebar-pinned-agent-unread')
+  // A task given to it that waits for a reply, though its last chat is idle.
+  useCore.setState({ tasks: { t1: Task.parse({ id: 't1', title: '修登录', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', profileId: id, awaitingInput: true, createdAt: 0, updatedAt: 0 }) } })
+  expect(html()).toContain('data-glyph="awaiting"')
+  expect(html()).toContain('aria-label="在等你"')
+  useCore.setState({ unseen: { [idle.id]: true } })
+  expect(html()).toContain('sidebar-pinned-agent-unread')
+  expect(html()).toContain('aria-label="在等你 · 有未读"')
 })

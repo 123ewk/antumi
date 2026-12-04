@@ -1,0 +1,28 @@
+import type { Conversation, Routine, Task, TaskCall } from '@antumi/protocol'
+import { conversationGlyph } from './conversation-state'
+import { tasksToReview, tasksWaitingOnYou } from './task-calls'
+
+export type PinnedAgentState = 'awaiting' | 'running' | 'idle'
+export type PinnedAgentStatus = { state: PinnedAgentState; unread: boolean }
+
+// What a pinned agent's row says of it, from all it has going: its conversations (its home, its
+// chats, the delegations to it, its routines' runs, its threads on chat platforms and the chats of
+// tasks given to it all run as it), the tasks given to it, what its home handed out, and its
+// routines. Anything waiting on the user wins over anything at work.
+export function pinnedAgentStatus(profileId: string, facts: {
+  conversations: readonly Conversation[]
+  tasks: Readonly<Record<string, Task | undefined>>
+  handedOut: readonly TaskCall[]
+  routines: readonly Pick<Routine, 'target' | 'unread'>[]
+  unseen: Readonly<Record<string, true | undefined>>
+}): PinnedAgentStatus {
+  const own = facts.conversations.filter((conversation) => conversation.profile?.id === profileId && conversation.archivedAt == null)
+  const glyphs = own.map((conversation) => conversationGlyph(conversation, false))
+  const tasks = Object.values(facts.tasks).filter((task): task is Task => task?.profileId === profileId)
+  const awaiting = glyphs.includes('awaiting')
+    || tasks.some((task) => task.status === 'running' && task.awaitingInput)
+    || tasksWaitingOnYou(facts.handedOut).length > 0 || tasksToReview(facts.handedOut, facts.tasks).length > 0
+  const unread = own.some((conversation) => facts.unseen[conversation.id])
+    || facts.routines.some((routine) => routine.target.kind === 'profile' && routine.target.profileId === profileId && routine.unread > 0)
+  return { state: awaiting ? 'awaiting' : glyphs.includes('running') ? 'running' : 'idle', unread }
+}

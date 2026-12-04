@@ -10,3 +10,5 @@
 .sidebar-pinned-agent-open:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .sidebar-pinned-agent-menu { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); opacity: 0; }
 .sidebar-pinned-agent:is(:hover, :focus-within, [data-menu-open]) .sidebar-pinned-agent-menu { opacity: 1; }
+/* Something of the agent's is unread, whatever its ring says: the accent, as an unseen conversation's dot. */
+.sidebar-pinned-agent-unread { flex-shrink: 0; width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--accent); }
