@@ -110,6 +110,12 @@ const zh = {
   reconnect: '重新连接',
   settingsSaveFailed: '无法保存本机设置',
   conversationAlerts: '会话通知',
+  offlineAlerts: '电脑掉线通知',
+  offlineRecoveryAlerts: '恢复时提示',
+  offlineAlertsLocal: 'App 保持后台连接时提醒；App 被系统结束后收不到',
+  offlineNoticesBlocked: 'Android 当前未允许显示电脑掉线通知',
+  offlineNoticeBody: '手机目前连不上电脑，上次在线 {when}',
+  offlineNoticeRecovered: '电脑已恢复连接',
   noticeWaiting: '在等你确认或回答',
   noticeCrashed: 'Agent 意外退出了',
   noticeFinished: '本轮结束了',
@@ -507,6 +513,12 @@ const en: Strings = {
   reconnect: 'Reconnect',
   settingsSaveFailed: 'Could not save settings on this phone',
   conversationAlerts: 'Conversation notifications',
+  offlineAlerts: 'Computer offline notifications',
+  offlineRecoveryAlerts: 'Notify when it is back',
+  offlineAlertsLocal: 'Shown while the app keeps its background connection; not after the system stops it.',
+  offlineNoticesBlocked: 'Android is blocking computer offline notifications',
+  offlineNoticeBody: 'The phone can\'t reach the computer right now, last seen {when}',
+  offlineNoticeRecovered: 'Computer is back online',
   noticeWaiting: 'Waiting for your answer',
   noticeCrashed: 'The agent exited unexpectedly',
   noticeFinished: 'Turn finished',
@@ -803,6 +815,11 @@ export function t(key: Key, values: Record<string, string | number> = {}): strin
 // A template's {names} filled in; one with no value stays as written.
 export function fill(template: string, values: Record<string, string | number> = {}): string {
   return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in values ? String(values[name]) : match))
+}
+
+// A short absolute time for a notice that outlives the moment ("last seen 14:32").
+export function clock(at: number): string {
+  return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(at))
 }
 
 export function ago(at: number, now = Date.now()): string {
