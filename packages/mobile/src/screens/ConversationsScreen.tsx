@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native'
-import { Archive, Trash2, ListTodo, MessageSquare, Plus, Settings } from 'lucide-react-native'
+import { Archive, Bot, Trash2, ListTodo, MessageSquare, Plus, Settings } from 'lucide-react-native'
 import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, isHelper, type Conversation } from '@antumi/protocol'
 import { canArchiveConversation, canManageConversation } from '../conversation-actions'
 import { ConversationSwipe } from '../components/conversation-swipe'
@@ -11,7 +11,7 @@ import { AgentAvatar, Button, EmptyState, FloatingButton, IconButton, ListGroup,
 import { ago, t } from '../i18n'
 import { folderName, isCommandRequest, relativePath, where } from '../labels'
 import { pop, push } from '../navigation'
-import { archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, useSession } from '../session'
+import { agentsSupported, archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, useSession } from '../session'
 import { mono, radius, space, type, useTheme } from '../theme'
 
 // Recent conversations shown at a time; scrolling to the bottom shows as many more.
@@ -65,6 +65,7 @@ export function ConversationsScreen() {
   const access = useSession((s) => s.welcome?.access)
   const online = status === 'online'
   const supported = useSession((s) => s.welcome?.features.includes('mobile-conversation-actions') ?? false)
+  const agents = useSession(agentsSupported)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const selected = selectedId ? conversations[selectedId] : undefined
@@ -113,6 +114,7 @@ export function ConversationsScreen() {
       onRefresh={online ? refresh : undefined}
       onEndReached={more ? () => setRecentShown((count) => count + RECENT) : undefined}
       actions={<>
+        {agents ? <IconButton icon={Bot} label={t('agents')} onPress={() => push({ name: 'agents' })} /> : null}
         <IconButton icon={ListTodo} label={t('tasks')} onPress={() => push({ name: 'tasks' })} />
         <IconButton icon={Settings} label={t('settings')} onPress={() => push({ name: 'settings' })} />
       </>}

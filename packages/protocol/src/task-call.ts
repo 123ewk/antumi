@@ -4,7 +4,7 @@ import { AgentCallWorktreeOutcome } from './agent-profile'
 import { answerToSend, CallerQuestion, MAX_CALLER_QUESTIONS, openQuestion } from './caller-question'
 import { ChatPermissionMode } from './chat'
 import { ModelProviderId } from './model-provider'
-import type { TaskStatus } from './task'
+import { checkMove, type Task, type TaskStatus } from './task'
 
 // A board task a conversation handed out (feature task-calls): an ordinary task in its own
 // worktree and branch, whose outcome comes back to the conversation that handed it out.
@@ -45,6 +45,21 @@ export type TaskCall = z.infer<typeof TaskCall>
 
 export function taskCallOpen(call: Pick<TaskCall, 'state'>): boolean {
   return ['queued', 'starting', 'running', 'awaiting'].includes(call.state)
+}
+
+// Those whose agent waits on the user (an approval, a question of its agent's own), answered
+// beside the caller's composer as a member's are. One waiting on the caller's answer is not.
+export function taskCallsWaitingOnUser<C extends Pick<TaskCall, 'state' | 'attempt' | 'questions' | 'conversationId'>>(calls: readonly C[]): (C & { conversationId: string })[] {
+  return calls.flatMap((call) => taskCallOpen(call) && call.state === 'awaiting' && !openQuestion(call) && call.conversationId ? [{ ...call, conversationId: call.conversationId }] : [])
+}
+
+// Those back for the user to accept or send back, by the task's own rules: its task is under
+// review. acceptable: the task may be moved to done now.
+export function taskCallsToReview<C extends Pick<TaskCall, 'state' | 'taskId' | 'updatedAt'>>(calls: readonly C[], tasks: Readonly<Record<string, Task | undefined>>): { call: C; task: Task; acceptable: boolean }[] {
+  return calls.flatMap((call) => {
+    const task = tasks[call.taskId]
+    return call.state === 'review' && task?.status === 'review' ? [{ call, task, acceptable: checkMove(task, 'done') === null }] : []
+  }).sort((a, b) => a.call.updatedAt - b.call.updatedAt)
 }
 
 export const TASK_CALL_TOOLS = {

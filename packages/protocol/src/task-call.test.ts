@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { CallerQuestion } from './caller-question'
+import { Task } from './task'
 import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcSchemas } from './rpc'
-import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TaskCall, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText, type TaskCallFacts } from './task-call'
+import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TaskCall, taskCallOpen, taskCallsToReview, taskCallsWaitingOnUser, taskCallStep, taskFollowUpMessage, taskOutcomeText, type TaskCallFacts } from './task-call'
 
 const ID = '22222222-2222-4222-8222-222222222222'
 const call = (over: Partial<TaskCall> = {}): TaskCall => TaskCall.parse({
@@ -85,6 +86,27 @@ describe('a task a conversation handed out', () => {
     expect(taskOutcomeText([{ path: '/work/app', branch: 'antumi/fix-login', base: 'def', outcome }])).toBe('（app：分支 `antumi/fix-login`，2 个提交，1 个未提交文件）')
     expect(taskOutcomeText([{ path: '/work/app', branch: 'b', base: null, outcome: { ...outcome, branch: 'main', commits: 0, changes: 0 } }])).toBe('（app：分支 `b`，0 个提交，0 个未提交文件，没有改动，当前在分支 `main`）')
     expect(taskOutcomeText([])).toBe('（任务没有可读的分支。）')
+  })
+
+  it.each([
+    ['one waiting on an approval of its own', call({ state: 'awaiting', conversationId: '33333333-3333-4333-8333-333333333333' }), true],
+    ['one waiting on the caller\'s answer', call({ state: 'awaiting', conversationId: '33333333-3333-4333-8333-333333333333', questions: [question()] }), false],
+    ['one awaiting with no conversation yet', call({ state: 'awaiting' }), false],
+    ['one at work', call({ conversationId: '33333333-3333-4333-8333-333333333333' }), false],
+    ['one back for review', call({ state: 'review', conversationId: '33333333-3333-4333-8333-333333333333' }), false]
+  ])('waits on the user above the caller\'s composer: %s', (_name, each, waits) => {
+    expect(taskCallsWaitingOnUser([each]).length > 0).toBe(waits)
+  })
+
+  it('comes back for acceptance while its task is under review, oldest first, by the task\'s own rules', () => {
+    const task = (status: Task['status']) => Task.parse({ id: 'task-1', title: '修登录', details: '', status, repos: [], dependsOn: [], agent: 'claude', createdAt: 0, updatedAt: 0 })
+    const later = call({ id: '44444444-4444-4444-8444-444444444444', taskId: 'task-2', state: 'review', updatedAt: 9 })
+    expect(taskCallsToReview([later, call({ state: 'review' })], { 'task-1': task('review'), 'task-2': { ...task('review'), id: 'task-2' } }).map((each) => [each.call.taskId, each.acceptable]))
+      .toEqual([['task-1', true], ['task-2', true]])
+    // Sent back or accepted on the board meanwhile, it no longer waits here.
+    expect(taskCallsToReview([call({ state: 'review' })], { 'task-1': task('running') })).toEqual([])
+    expect(taskCallsToReview([call({ state: 'review' })], {})).toEqual([])
+    expect(taskCallsToReview([call()], { 'task-1': task('review') })).toEqual([])
   })
 
   it('is a feature of its own, on phones only to see and to send back (agent-mobile)', () => {
