@@ -92,7 +92,7 @@ export function PetDetailModal({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return
+      if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return
       event.preventDefault()
       onClose()
     }
@@ -109,7 +109,6 @@ export function PetDetailModal({
     : target.kind === 'installed'
       ? target.catalog?.preview
       : undefined
-  const canInstall = target.kind === 'community' || target.kind === 'catalog' || Boolean(target.catalog)
 
   const loadedInstalled = usePetResource(
     id,
@@ -355,7 +354,7 @@ export function PetDetailModal({
               <button type="button" className="button primary" disabled={isActive || busy} onClick={() => onUse(id)}>
                 {isActive ? t('Pet.inUse') : t('Pet.useNow')}
               </button>
-            ) : canInstall ? (
+            ) : target.kind !== 'installed' ? (
               <button type="button" className="button primary" disabled={busy} onClick={onInstall}>
                 {t('Pet.communityInstall')}
               </button>

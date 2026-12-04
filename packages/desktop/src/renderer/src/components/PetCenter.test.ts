@@ -273,7 +273,7 @@ describe('Pet Center and dual-format skin integration', () => {
       })
     )
     expect(html).toContain(`src="${preview}"`)
-    expect(html).toContain('安装并使用')
+    expect(html).not.toContain('安装并使用')
     expect(html).not.toContain('正在加载社区预览')
   })
 
