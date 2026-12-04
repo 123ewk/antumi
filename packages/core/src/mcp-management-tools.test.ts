@@ -244,6 +244,11 @@ describe('Antumi management MCP', () => {
     const created = routines.list()[0]!
     expect((await use(MANAGEMENT_TOOLS.routineUpdate, { id: created.id, enabled: false })).isError).toBe(false)
     expect(routines.list()[0]).toMatchObject({ id: created.id, title: routine.title, schedule: routine.schedule, enabled: false, nextRunAt: null })
+
+    // Which routine is an agent's patrol is the user's to say, on the agent's page.
+    expect((await use(MANAGEMENT_TOOLS.routineCreate, { ...routine, patrol: true })).isError).toBe(true)
+    expect((await use(MANAGEMENT_TOOLS.routineUpdate, { id: created.id, patrol: true })).isError).toBe(true)
+    expect(routines.list().some((each) => each.patrol)).toBe(false)
   })
 
   it('returns scheduled status and routine next-run time from the existing services', async () => {

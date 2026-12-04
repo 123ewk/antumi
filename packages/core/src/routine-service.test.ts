@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, agentMode, heldMode, nextOccurrence, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type UnattendedMode } from '@antumi/protocol'
+import { AgentProfile, agentMode, heldMode, nextOccurrence, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
 import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { READ_ONLY_DENIAL, UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
 import { AttachmentStore } from './attachment-store'
@@ -568,6 +568,18 @@ describe('RoutineService', () => {
       const routine = routines.create({ title: '巡视', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'profile', profileId: profile.id, into: 'new', projectPaths: [], text: '看一圈', ...(readOnly ? { readOnly } : {}) } })
       return { routine, dueAt }
     }
+
+    it('keeps the patrol mark through edits that leave it out, and drops it once the routine runs a bare agent', () => {
+      const profile = agent()
+      const target: RoutineProfileTarget = { kind: 'profile', profileId: profile.id, into: 'new', readOnly: true, projectPaths: [], text: '看一圈' }
+      const patrol = routines.create({ title: '值班 · 巡视', schedule: { kind: 'weekdays', time: '10:00' }, target, patrol: true })
+      expect(patrol).toMatchObject({ patrol: true, enabled: true })
+      expect(routines.update(patrol.id, { title: '早上看一圈', enabled: false })).toMatchObject({ patrol: true, title: '早上看一圈', enabled: false })
+      expect(routines.update(patrol.id, { target: { ...target, readOnly: false } })).toMatchObject({ patrol: true })
+      expect(routines.update(patrol.id, { target: { kind: 'new', agent: 'claude', projectPaths: [], text: '看一圈' } }).patrol).toBeUndefined()
+      expect(routines.create({ title: 'x', schedule: { kind: 'manual' }, target: { kind: 'new', agent: 'claude', projectPaths: [], text: 'go' }, patrol: true }).patrol).toBeUndefined()
+      expect(dailyFor(profile).routine.patrol).toBeUndefined()
+    })
 
     it('opens the conversation as the agent, allowed everything where the user holds it to no mode, and answers what it asks', async () => {
       daemon.reply = (id) => daemon.emit(id, ask)

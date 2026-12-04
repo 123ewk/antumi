@@ -76,6 +76,9 @@ export const Routine = z.object({
   // runs can no longer run); null or absent while it runs, or once the user paused or resumed it.
   // A plain string, so a reason a client does not know still reads.
   pausedReason: z.string().nullable().optional(),
+  // The patrol the user turned on for the agent it runs (feature agent-patrol): how the switch on the
+  // agent's page finds its routine again, whatever it has been renamed or changed to since.
+  patrol: z.boolean().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })
@@ -90,7 +93,7 @@ export const RoutineList = z.array(z.unknown()).transform((routines) =>
 )
 
 // What the user may set; core keeps the rest.
-export const RoutineFields = Routine.pick({ title: true, schedule: true, target: true, enabled: true }).partial({ enabled: true })
+export const RoutineFields = Routine.pick({ title: true, schedule: true, target: true, enabled: true, patrol: true }).partial({ enabled: true })
 export type RoutineFields = z.infer<typeof RoutineFields>
 
 // Times are local to the machine core runs on, built only through the Date(y, m, d, h, mi)

@@ -29,7 +29,7 @@ import { Rejection } from './rejection'
 import type { ScheduleService } from './schedule-service'
 
 const SELECT = `SELECT id, title, enabled, schedule, target, next_run_at AS nextRunAt, last_fired_at AS lastFiredAt,
-  paused_reason AS pausedReason, created_at AS createdAt, updated_at AS updatedAt FROM routines`
+  paused_reason AS pausedReason, patrol, created_at AS createdAt, updated_at AS updatedAt FROM routines`
 // How far back a routine's history is read for failures in a row: far more than pausing takes.
 const FAILURE_HISTORY = 50
 
@@ -59,6 +59,11 @@ export type RoutineDeps = {
   // any of a conversation's waits on the user. A run waits on them as on its members.
   handedOut?: { by(conversation: Conversation): string | null; ownerWaits(callerId: string): boolean }
   emit: (routines: Routine[]) => void
+}
+
+// Only a routine that runs a saved agent is one's patrol; the mark goes once it runs a bare agent.
+function patrols(patrol: boolean | undefined, target: RoutineTarget): boolean {
+  return patrol === true && target.kind === 'profile'
 }
 
 // Rules that start a run on a schedule. Each time one comes due, a run is made for the latest
@@ -113,9 +118,9 @@ export class RoutineService {
     const enabled = fields.enabled ?? true
     const id = randomUUID()
     const at = this.now()
-    this.db.prepare(`INSERT INTO routines (id, title, enabled, schedule, target, next_run_at, last_fired_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
-      .run(id, title, Number(enabled), JSON.stringify(schedule), JSON.stringify(target), enabled ? nextOccurrence(schedule, at) : null, at, at)
+    this.db.prepare(`INSERT INTO routines (id, title, enabled, schedule, target, next_run_at, last_fired_at, patrol, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
+      .run(id, title, Number(enabled), JSON.stringify(schedule), JSON.stringify(target), enabled ? nextOccurrence(schedule, at) : null, Number(patrols(fields.patrol, target)), at, at)
     this.announce()
     return this.found(id)
   }
@@ -130,6 +135,7 @@ export class RoutineService {
     if (patch.schedule !== undefined || patch.enabled !== undefined) values.next_run_at = enabled ? nextOccurrence(schedule, this.now()) : null
     if (enabled !== current.enabled) values.paused_reason = null
     if (enabled && !current.enabled) values.resumed_at = this.now()
+    values.patrol = Number(patrols(patch.patrol ?? current.patrol, target))
     this.write(id, values)
     if (current.enabled && !enabled) this.deps.schedules.cancelRoutineRuns(id, 'routine-paused')
     this.announce()
@@ -418,6 +424,7 @@ export class RoutineService {
         id: String(raw.id), title: String(raw.title), enabled: Boolean(raw.enabled), schedule: schedule.data, target: target.data,
         nextRunAt: raw.nextRunAt === null ? null : Number(raw.nextRunAt), lastFiredAt: raw.lastFiredAt === null ? null : Number(raw.lastFiredAt),
         pausedReason: raw.pausedReason === null || raw.pausedReason === undefined ? null : String(raw.pausedReason),
+        ...(raw.patrol ? { patrol: true } : {}),
         createdAt: Number(raw.createdAt), updatedAt: Number(raw.updatedAt)
       }]
     })

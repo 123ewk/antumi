@@ -597,7 +597,9 @@ export const MIGRATIONS = [
   // Why core paused a routine by itself (Routine.pausedReason), and when the user last resumed it:
   // runs that failed before then do not count towards pausing it again.
   `ALTER TABLE routines ADD COLUMN paused_reason TEXT;
-   ALTER TABLE routines ADD COLUMN resumed_at INTEGER;`
+   ALTER TABLE routines ADD COLUMN resumed_at INTEGER;`,
+  // The routine an agent's patrol switch turned on (Routine.patrol).
+  `ALTER TABLE routines ADD COLUMN patrol INTEGER NOT NULL DEFAULT 0;`
 ]
 
 

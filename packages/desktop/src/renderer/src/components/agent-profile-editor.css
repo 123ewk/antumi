@@ -92,3 +92,5 @@
   .profile-editor-draft { display: none; }
 }
 .profile-editor-connection { border: 0; padding: 0; margin: 0; min-width: 0; }
+.agent-patrol-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.agent-patrol-switch .button { flex-shrink: 0; }

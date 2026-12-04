@@ -29,6 +29,8 @@ import { AgentMemories } from './AgentMemories'
 import { ProjectPicker } from './ProjectPicker'
 import { agentHome, openAgentHome, resetAgentHome, useAgentHomeSupported } from '../agent-home'
 import { useAgentMemories } from '../agent-memories'
+import { useAgentPatrolSupported } from '../agent-patrol'
+import { AgentPatrol } from './AgentPatrol'
 import './agent-profile-editor.css'
 
 // A skill as the checklist names it, and the skills of each repository as its groups.
@@ -104,6 +106,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const permissionsSupported = useAgentPermissionsSupported()
   const coordinatorSupported = useAgentCoordinatorSupported()
   const homes = useAgentHomeSupported()
+  const patrols = useAgentPatrolSupported()
   // The agent as core has it now, which names its home conversation once one is open.
   const home = useCore((state) => { const current = profile ? state.agentProfiles[profile.id] : null; return current ? agentHome(current, state.conversations) : null })
   // Left out where the agent never had any, so a form opened and closed again is not a change.
@@ -338,6 +341,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           <button type="button" className="button" onClick={() => void openAgentHome(profile.id)}>{t('AgentHome.open')}</button>
         </div>}
       </section>}
+      {patrols && profile && !toChannels && <AgentPatrol profile={profile} />}
     </div>
     <div hidden={section !== 'tools'}>
       {lockedDown && <p className="profile-editor-note">{t('ProfileEditor.channelToolsNotice')}</p>}
