@@ -38,14 +38,14 @@ export type ZCodeRuntime = { path: string; command: string; leadingArgs: string[
 type DesktopRuntime = { executable: string; script: string; builtinProviders: string; infoPlist?: string }
 export function desktopRuntimes(platform: NodeJS.Platform, home = os.homedir(), env: NodeJS.ProcessEnv = process.env): DesktopRuntime[] {
   if (platform === 'darwin') {
-    return ['/Applications', path.join(home, 'Applications')].map((dir) => {
-      const contents = path.join(dir, 'ZCode.app', 'Contents')
-      const resources = path.join(contents, 'Resources')
+    return ['/Applications', path.posix.join(home, 'Applications')].map((dir) => {
+      const contents = path.posix.join(dir, 'ZCode.app', 'Contents')
+      const resources = path.posix.join(contents, 'Resources')
       return {
-        executable: path.join(contents, 'MacOS', 'ZCode'),
-        script: path.join(resources, 'glm', 'zcode.cjs'),
-        builtinProviders: path.join(resources, 'config', 'provider', 'zcode-builtin.json'),
-        infoPlist: path.join(contents, 'Info.plist')
+        executable: path.posix.join(contents, 'MacOS', 'ZCode'),
+        script: path.posix.join(resources, 'glm', 'zcode.cjs'),
+        builtinProviders: path.posix.join(resources, 'config', 'provider', 'zcode-builtin.json'),
+        infoPlist: path.posix.join(contents, 'Info.plist')
       }
     })
   }
