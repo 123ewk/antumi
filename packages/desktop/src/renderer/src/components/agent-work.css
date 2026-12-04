@@ -12,6 +12,9 @@
 .agent-work-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .agent-work-row:disabled { cursor: default; }
 .agent-work-row > .status-icon { flex-shrink: 0; }
+/* The platform's own logo, as the agent's connections show it. */
+.agent-work-platform { display: grid; flex-shrink: 0; place-items: center; width: 16px; height: 16px; }
+.agent-work-platform .channel-mark { width: 14px; height: 14px; }
 .agent-work-body { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
 .agent-work-title { flex: 1; min-width: 0; overflow: hidden; font-size: 14px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .agent-work-body > .agent-work-title { flex: none; }

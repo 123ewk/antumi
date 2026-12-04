@@ -1,5 +1,5 @@
 import { getLocale, localized, t } from './i18n'
-import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestHostKind, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
+import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type ChannelProfileBlocker, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestHostKind, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
 
 export const STATUS_LABEL: Record<TaskStatus, string> = localized(() => ({
   pending: t('labels.pending'),
@@ -459,5 +459,16 @@ export function channelProblemText(error: string): string {
     case 'wecom-invalid-delivery': return t('AgentChannels.wecom-invalid-delivery')
     case 'wecom-rejected': return t('AgentChannels.wecom-rejected')
     default: return error
+  }
+}
+
+// Why an agent cannot answer on chat platforms on its agent kind (checkChannelProfile). A core that
+// cannot open them has only the one reason, said as it always was.
+export function channelBlockerText(blocker: ChannelProfileBlocker, openSupported: boolean): string {
+  if (!openSupported) return t('ProfileEditor.unsupportedPlatformAgent')
+  switch (blocker) {
+    case 'agent-no-lockdown': return t('ProfileEditor.platformNoLockdown')
+    case 'agent-unattended-unsupported': return t('ProfileEditor.platformUnattendedUnsupported')
+    case 'agent-read-only-unsupported': return t('ProfileEditor.platformReadOnlyUnsupported')
   }
 }

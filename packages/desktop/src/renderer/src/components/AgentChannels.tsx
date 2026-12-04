@@ -1,15 +1,15 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
-  CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, agentDescriptor, channelPlatform, translatedText,
-  type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
+  CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelPlatform, translatedText,
+  type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelProfileBlocker, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
 } from '@antumi/protocol'
-import { setChannels, useChannelFollowUpsSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
+import { setChannels, useChannelFollowUpsSupported, useChannelOpenSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
 import { askConfirm } from '../confirm-dialog'
 import { timeAgo } from '../conversation-state'
 import { perform, useCore } from '../core-store'
 import { t, useLocale } from '../i18n'
-import { agentLabel, channelProblemText } from '../labels'
+import { agentLabel, channelBlockerText, channelProblemText } from '../labels'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { CopyButton } from './CopyButton'
 import { ChannelRequestDetail } from './ChannelRequestDetail'
@@ -35,14 +35,18 @@ export function channelStateText(channel: Pick<Channel, 'state' | 'error' | 'ten
   return t(channel.state === 'connecting' ? 'AgentChannels.stateConnecting' : 'AgentChannels.stateOff')
 }
 
-export function AgentChannels({ profileId, agent, hasProvider }: { profileId: string | null; agent: AgentKind; hasProvider: boolean }) {
+// blocker: what keeps the agent off chat platforms on its agent kind (checkChannelProfile), as this
+// core reads it. opened: whether it is open there, which a core that cannot open them never says;
+// how: then how it runs there, in words.
+export function AgentChannels({ profileId, agent, hasProvider, blocker, open: opened, how }: { profileId: string | null; agent: AgentKind; hasProvider: boolean; blocker: ChannelProfileBlocker | null; open: boolean; how: string }) {
   const supported = useChannelsSupported()
+  const openSupported = useChannelOpenSupported()
   const all = useChannels()
   const readiness = useChannelReadiness()
   const [open, setOpen] = useState<{ id: string | null; platform: ChannelPlatform; view: 'edit' | 'requests' } | null>(null)
   if (!supported) return null
   const channels = all.filter((each) => each.profileId === profileId)
-  const able = Boolean(agentDescriptor(agent).capabilities.lockdown)
+  const able = blocker === null
   const remove = async (channel: Channel) => {
     if (!await askConfirm({ message: t('AgentChannels.removeConfirm'), confirm: t('AgentChannels.remove'), danger: true })) return
     const left = await perform((rpc) => rpc.call('channels.remove', { id: channel.id }))
@@ -59,12 +63,14 @@ export function AgentChannels({ profileId, agent, hasProvider }: { profileId: st
     <header className="agent-card-head">
       <span className="agent-card-icon"><ChatIcon /></span>
       <div>
-        <h3 className="agent-profile-resource-heading">{t('AgentChannels.title')}<span className="agent-profile-info" tabIndex={0} aria-label={t('AgentChannels.hintDetail')} data-tooltip={t('AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
+        <h3 className="agent-profile-resource-heading">{t('AgentChannels.title')}<span className="agent-profile-info" tabIndex={0} aria-label={t(opened ? 'AgentChannels.hintDetailOpen' : 'AgentChannels.hintDetail')} data-tooltip={t(opened ? 'AgentChannels.hintDetailOpen' : 'AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
         <p>{t('AgentChannels.hint')}</p>
+        {openSupported && able && <p>{opened ? t('AgentChannels.openLine', { how }) : t('AgentChannels.lockedLine')}</p>}
       </div>
       {able && profileId && missing.map((platform) =>
         <button key={platform} type="button" className="button" onClick={() => setOpen({ id: null, platform, view: 'edit' })}><PlusIcon />{t('AgentChannels.add', { platform: channelPlatform(platform).label })}</button>)}
     </header>
+    {blocker && <p className="agent-channel-warning" role="alert">{channelBlockerText(blocker, openSupported)}</p>}
     {able && readiness?.daemon === 'outdated' && <p className="agent-channel-warning" role="alert">{t('AgentChannels.daemonOutdated', { pid: readiness.pid ?? '?' })}</p>}
     {able && !profileId && <p className="agent-channel-empty">{t('AgentChannels.saveFirst')}</p>}
     {able && profileId && channels.length === 0 && <p className="agent-channel-empty">{t('AgentChannels.none')}</p>}
@@ -78,7 +84,7 @@ export function AgentChannels({ profileId, agent, hasProvider }: { profileId: st
         {open?.id === channel.id && open.view === 'requests' && <ChannelRequests channel={channel} />}
       </li>)}
     </ul>}
-    {able && profileId && open?.view === 'edit' && <ChannelDialog key={open.id ?? open.platform} profileId={profileId} platform={open.platform} agent={agent} hasProvider={hasProvider}
+    {able && profileId && open?.view === 'edit' && <ChannelDialog key={open.id ?? open.platform} profileId={profileId} platform={open.platform} agent={agent} hasProvider={hasProvider} opened={opened}
       channel={channels.find((each) => each.id === open.id) ?? null} onClose={() => setOpen(null)} />}
   </section>
 }
@@ -155,10 +161,25 @@ type Draft = {
   tools: string[]; docKind: DocLocation['kind']; docValue: string; docAccess: DocAccess
   followUps: boolean
   dailyPerUser: string; dailyTotal: string; maxConcurrent: string; turnTimeoutSec: string
+  // An open agent's own limit: as the answer's, none, or these minutes.
+  openTimeout: 'follow' | 'none' | 'minutes'; openTimeoutMinutes: string
+}
+
+// Minutes typed, as seconds: anything under the least a limit may be is no number, so the save says
+// which field is wrong rather than taking an empty box for no limit at all.
+function openTimeoutSeconds(minutes: string): number {
+  const seconds = Math.round(Number(minutes) * 60)
+  return minutes.trim() && seconds >= 30 ? seconds : Number.NaN
+}
+
+// openTurnTimeoutSec as the dialog holds it: absent or null follows turnTimeoutSec, 0 is no limit.
+function openTimeoutDraft(seconds: number | null | undefined): Pick<Draft, 'openTimeout' | 'openTimeoutMinutes'> {
+  if (seconds == null) return { openTimeout: 'follow', openTimeoutMinutes: String(CHANNEL_DEFAULTS.turnTimeoutSec / 60) }
+  return seconds === 0 ? { openTimeout: 'none', openTimeoutMinutes: String(CHANNEL_DEFAULTS.turnTimeoutSec / 60) } : { openTimeout: 'minutes', openTimeoutMinutes: String(seconds / 60) }
 }
 
 // Its own view, with its own save: a channel is kept apart from the agent's form.
-function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClose }: { profileId: string; platform: ChannelPlatform; channel: Channel | null; agent: AgentKind; hasProvider: boolean; onClose: () => void }) {
+function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opened, onClose }: { profileId: string; platform: ChannelPlatform; channel: Channel | null; agent: AgentKind; hasProvider: boolean; opened: boolean; onClose: () => void }) {
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -192,7 +213,8 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
     followUps: channel?.followUps ?? false,
     tools: channel?.platformTools ?? [], docKind: channel?.docLocation?.kind ?? 'wikiNode', docValue: channel?.docLocation?.value ?? '', docAccess: channel?.docAccess ?? 'edit',
     dailyPerUser: String(channel?.dailyPerUser ?? CHANNEL_DEFAULTS.dailyPerUser), dailyTotal: String(channel?.dailyTotal ?? CHANNEL_DEFAULTS.dailyTotal),
-    maxConcurrent: String(channel?.maxConcurrent ?? CHANNEL_DEFAULTS.maxConcurrent), turnTimeoutSec: String(channel?.turnTimeoutSec ?? CHANNEL_DEFAULTS.turnTimeoutSec)
+    maxConcurrent: String(channel?.maxConcurrent ?? CHANNEL_DEFAULTS.maxConcurrent), turnTimeoutSec: String(channel?.turnTimeoutSec ?? CHANNEL_DEFAULTS.turnTimeoutSec),
+    ...openTimeoutDraft(channel?.openTurnTimeoutSec)
   }))
   useEffect(() => {
     void perform((rpc) => rpc.call('projects.recent', {})).then((recent) => setProjects(recent ?? []))
@@ -220,7 +242,9 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
         ownerUsers: lines(draft.owners),
         taskCards: draft.cards ? { start: draft.cardStart, review: draft.cardReview === 'none' ? null : draft.cardReview } : null
       } : {}),
-      dailyPerUser: Number(draft.dailyPerUser), dailyTotal: Number(draft.dailyTotal), maxConcurrent: Number(draft.maxConcurrent), turnTimeoutSec: Number(draft.turnTimeoutSec)
+      dailyPerUser: Number(draft.dailyPerUser), dailyTotal: Number(draft.dailyTotal), maxConcurrent: Number(draft.maxConcurrent), turnTimeoutSec: Number(draft.turnTimeoutSec),
+      // Left out where it is not offered, which keeps what the channel has.
+      ...(opened ? { openTurnTimeoutSec: draft.openTimeout === 'follow' ? null : draft.openTimeout === 'none' ? 0 : openTimeoutSeconds(draft.openTimeoutMinutes) } : {})
     })
     if (!parsed.success) { setError(t('AgentChannels.invalid', { field: parsed.error.issues[0]?.path.join('.') ?? '' })); return }
     setBusy(true); setError(null)
@@ -270,7 +294,7 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
       </div>
     </div>
     <div className="agent-channel-step">
-      {heading(3, t('AgentChannels.step3'), t('AgentChannels.projectsHint'), draft.projectPaths.length > 0 && <span className="agent-channel-step-count">{t('AgentChannels.projectsPicked', { count: draft.projectPaths.length })}</span>)}
+      {heading(3, t('AgentChannels.step3'), t(opened ? 'AgentChannels.projectsHintOpen' : 'AgentChannels.projectsHint'), draft.projectPaths.length > 0 && <span className="agent-channel-step-count">{t('AgentChannels.projectsPicked', { count: draft.projectPaths.length })}</span>)}
       {offered.length > FILTER_FROM && <input className="input" type="search" value={filter} onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }} onChange={(event) => setFilter(event.target.value)} placeholder={t('AgentChannels.filterProjects')} aria-label={t('AgentChannels.filterProjects')} />}
       {offered.length === 0 ? <p className="squad-block-hint muted">{t('AgentChannels.noProjects')}</p> : <div className="agent-channel-projects">
         {shown.map((project) => <label key={project} className="agent-profile-check" title={project}>
@@ -391,6 +415,18 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
         {number('maxConcurrent', t('AgentChannels.maxConcurrent'), 1, 5)}
         {number('turnTimeoutSec', t('AgentChannels.turnTimeout'), 30, 1800)}
       </div>
+      {opened && <div className="agent-channel-grid agent-channel-limits">
+        <div className="squad-field">
+          <span className="agent-channel-option"><label htmlFor={`${formId}-openTimeout`}>{t('AgentChannels.openTimeout')}</label><Info text={t('AgentChannels.openTimeoutHint')} /></span>
+          <select id={`${formId}-openTimeout`} className="input" value={draft.openTimeout} onChange={(event) => setDraft({ ...draft, openTimeout: event.target.value === 'none' || event.target.value === 'minutes' ? event.target.value : 'follow' })}>
+            <option value="follow">{t('AgentChannels.openTimeoutFollow')}</option>
+            <option value="minutes">{t('AgentChannels.openTimeoutCustom')}</option>
+            <option value="none">{t('AgentChannels.openTimeoutNone')}</option>
+          </select>
+        </div>
+        {draft.openTimeout === 'minutes' && <div className="squad-field"><label htmlFor={`${formId}-openTimeoutMinutes`}>{t('AgentChannels.openTimeoutMinutes')}</label>
+          <input id={`${formId}-openTimeoutMinutes`} className="input" type="number" min={1} max={MAX_OPEN_TURN_TIMEOUT_SEC / 60} value={draft.openTimeoutMinutes} onKeyDown={onEnter} onChange={(event) => setDraft({ ...draft, openTimeoutMinutes: event.target.value })} /></div>}
+      </div>}
       {!hasProvider && <p className="squad-block-hint muted">{t('AgentChannels.quotaHint', { agent: agentLabel(agent) })}</p>}
     </div>
     <ul className="agent-channel-notes muted">

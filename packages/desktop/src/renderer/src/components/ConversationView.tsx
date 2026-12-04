@@ -11,6 +11,7 @@ import { agentLabel } from '../labels'
 import { primaryProjectName } from './ProjectPicker'
 import { BranchStatus } from './BranchStatus'
 import { SourceLink } from './SourceLink'
+import { ChannelOrigin } from './ChannelOrigin'
 import { SourceTaskDraftLink } from './SourceTaskDraftButton'
 import { ConversationChat } from './ConversationChat'
 import { ConversationInspector } from './ConversationInspector'
@@ -148,6 +149,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
         {conversation.parentConversationId && <button type="button" className="link-button" onClick={() => selectConversation(conversation.parentConversationId ?? null)}>{t('AgentProfiles.parent')}</button>}
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
+        {conversation.channel && <span className="muted conversation-origin"><ChannelOrigin conversation={conversation} full /></span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
         {conversation.autoInvestigationId && conversation.source && !archived && <SourceTaskDraftLink key={id} id={id} source={conversation.source} />}

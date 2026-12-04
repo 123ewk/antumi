@@ -1235,6 +1235,9 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .conversation-source-icon svg { width: 14px; height: 14px; }
 .task-row-meta[data-source] { display: flex; align-items: center; gap: 4px; }
 .conversation-source-info { flex-shrink: 0; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A chat platform's asker: the platform's own logo, as the agent's connections show it, then who. */
+.channel-origin { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: -2px; }
+.channel-origin .channel-mark { width: 12px; height: 12px; flex-shrink: 0; }
 .task-row-meta[data-source] .conversation-agent { flex-shrink: 0; margin: 0; }
 .task-row-meta[data-source] .conversation-projects { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-row-meta[data-source] .conversation-live { flex-shrink: 0; min-width: 0; max-width: 36%; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

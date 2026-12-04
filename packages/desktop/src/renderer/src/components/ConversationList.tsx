@@ -34,6 +34,7 @@ import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
 import { TitleEditor } from './TitleEditor'
 import { renameProject } from '../project-names'
 import { ContextUsage } from './ContextUsage'
+import { ChannelOrigin } from './ChannelOrigin'
 
 type GroupBy = Preferences['conversationGroup']
 type SortBy = Preferences['conversationSort']
@@ -122,6 +123,8 @@ function ConversationMeta({ conversation, heading = 'none' }: { conversation: Co
   return (
     <>
       {conversation.source && <><span className="conversation-source-info" title={sourceLabel(conversation.source)}>{sourceLabel(conversation.source)}</span><span aria-hidden="true">·</span></>}
+      {/* Opened for a chat platform's asker, which the title alone does not say. */}
+      {conversation.channel && <><span className="conversation-source-info"><ChannelOrigin conversation={conversation} /></span><span aria-hidden="true">·</span></>}
       {conversation.autoInvestigationId && <span className="conversation-auto-label">{t('AutoInvestigation.automatic')}</span>}
       {/* The source or a saved agent's avatar can take the main icon's place. */}
       {heading !== 'agent' && (conversation.profile || conversation.source) && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>}
@@ -379,7 +382,7 @@ export function ConversationList() {
             <ConversationIdentity profile={conversation.profile} />
             <TitleEditor title={conversation.title} label={t('ConversationList.conversationTitle')} onSave={(title) => void renameConversation(conversation.id, title)} onDone={() => setRenamingId(null)} />
           </span>
-          <span className="task-row-meta" data-source={Boolean(conversation.source) || undefined}><ConversationMeta conversation={conversation} heading={heading} /></span>
+          <span className="task-row-meta" data-source={Boolean(conversation.source || conversation.channel) || undefined}><ConversationMeta conversation={conversation} heading={heading} /></span>
         </div>
         : <button
           type="button"
@@ -410,7 +413,7 @@ export function ConversationList() {
               : <span className="conversation-age">{timeAgo(conversation.updatedAt, now)}</span>}
             {conversation.context && <ContextUsage context={conversation.context} showTokens shape="meter" />}
           </span>
-          <span className="task-row-meta" data-source={Boolean(conversation.source) || undefined}><ConversationMeta conversation={conversation} heading={heading} /></span>
+          <span className="task-row-meta" data-source={Boolean(conversation.source || conversation.channel) || undefined}><ConversationMeta conversation={conversation} heading={heading} /></span>
           {snippet && <span className="conversation-snippet"><Highlighted text={snippet} query={needle} /></span>}
         </button>}
     </li>

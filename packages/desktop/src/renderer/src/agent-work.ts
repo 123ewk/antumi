@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AgentWork } from '@antumi/protocol'
+import type { AgentWork, Conversation } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { t } from './i18n'
 
@@ -19,6 +19,9 @@ export function useAgentWork(profileId: string | null, shown: boolean): AgentWor
   const rpc = useCore((s) => s.rpc)
   const supported = useAgentWorkSupported()
   const tasks = useCore((s) => (shown ? s.tasks : null))
+  // Its open threads on chat platforms are conversations: asked again as one of them comes, goes,
+  // or starts or stops working or waiting.
+  const threads = useCore((s) => (shown ? openThreadsKey(s.conversations) : ''))
   const [work, setWork] = useState<{ profileId: string; work: AgentWork } | null>(null)
   useEffect(() => {
     if (!rpc || !supported || !profileId) return
@@ -30,13 +33,20 @@ export function useAgentWork(profileId: string | null, shown: boolean): AgentWor
       current = false
       clearTimeout(timer)
     }
-  }, [rpc, supported, profileId, shown, tasks])
+  }, [rpc, supported, profileId, shown, tasks, threads])
   return work && work.profileId === profileId ? work.work : null
+}
+
+// What of the conversations would change an agent's open threads, as one string to compare.
+export function openThreadsKey(conversations: Record<string, Conversation>): string {
+  return Object.values(conversations).filter((conversation) => conversation.channel?.open)
+    .map((conversation) => [conversation.id, conversation.chat?.turn ?? '', conversation.chat?.request ? 1 : 0, conversation.archivedAt ?? ''].join(':')).sort().join(',')
 }
 
 // How many of them wait on the user or are under way: what the section says of itself.
 export function openWork(work: AgentWork): number {
   return work.tasks.filter((task) => task.status === 'pending' || task.status === 'running' || task.status === 'review').length + work.calls.length
+    + (work.threads ?? []).filter((thread) => thread.awaiting || thread.working).length
 }
 
 // Where a delegation to it stands, in a word.

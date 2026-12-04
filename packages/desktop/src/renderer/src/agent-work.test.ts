@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { AgentWork } from '@antumi/protocol'
-import { openWork, workCallText, workRunText } from './agent-work'
+import { AgentWork, Conversation } from '@antumi/protocol'
+import { openThreadsKey, openWork, workCallText, workRunText } from './agent-work'
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 
@@ -14,6 +14,26 @@ describe('openWork', () => {
     })
     expect(openWork(work)).toBe(4)
     expect(openWork({ tasks: [], calls: [], runs: [] })).toBe(0)
+  })
+
+  it('counts its open threads on chat platforms that work or wait, from a core that lists them', () => {
+    const thread = (n: number, awaiting: boolean, working: boolean) => ({ conversationId: id(n), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting, working, updatedAt: n })
+    const work = AgentWork.parse({ tasks: [], calls: [], runs: [], threads: [thread(1, true, false), thread(2, false, true), thread(3, false, false)] })
+    expect(openWork(work)).toBe(2)
+  })
+})
+
+describe('openThreadsKey', () => {
+  const conversation = (n: number, fields: Partial<Conversation> = {}) => Conversation.parse({
+    id: id(n), title: 't', titleLocked: false, agent: 'claude', workspacePath: '/p', projectPaths: [], managedWorkspace: true, sessionId: 's', createdAt: 0, updatedAt: 0,
+    channel: { channelId: id(9), platform: 'slack', asker: 'U1', place: 'C1', open: true }, ...fields
+  })
+  it('changes as an open thread starts or stops working, and not for any other conversation', () => {
+    const idle = { [id(1)]: conversation(1), [id(2)]: conversation(2, { channel: null }) }
+    const before = openThreadsKey(idle)
+    expect(openThreadsKey({ ...idle, [id(2)]: conversation(2, { channel: null, chat: { turn: 'running' } }) })).toBe(before)
+    expect(openThreadsKey({ ...idle, [id(1)]: conversation(1, { chat: { turn: 'running' } }) })).not.toBe(before)
+    expect(openThreadsKey({ ...idle, [id(1)]: conversation(1, { updatedAt: 5 }) })).toBe(before)
   })
 })
 

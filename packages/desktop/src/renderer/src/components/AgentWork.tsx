@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import type { AgentProfile, AgentWork as Work } from '@antumi/protocol'
+import { channelPlatform, type AgentProfile, type AgentWork as Work } from '@antumi/protocol'
 import { workCallText, workRunText } from '../agent-work'
 import { timeAgo } from '../conversation-state'
 import { selectConversation, selectTask, setRoutinesOpen, useCore } from '../core-store'
@@ -7,11 +7,13 @@ import { t } from '../i18n'
 import { STATUS_LABEL } from '../labels'
 import { useNow } from '../usage-format'
 import { StatusIcon } from './StatusIcon'
+import { ChannelPlatformIcon } from './icons'
 import './agent-work.css'
 
 // What a saved agent has on its hands, in its own page: the tasks given to it and those its chat
-// platform connections collected, the delegations to it still under way, and how its routines'
-// latest runs went. Each row opens what it names; nothing is changed from here.
+// platform connections collected, the delegations to it still under way, how its routines' latest
+// runs went, and the threads it holds open on chat platforms. Each row opens what it names; nothing
+// is changed from here.
 
 // Finished tasks pile up; the latest few say enough until more are asked for.
 const DONE_SHOWN = 5
@@ -57,20 +59,37 @@ function RunRow({ run, now }: { run: Work['runs'][number]; now: number }) {
   </button></li>
 }
 
+// A thread an asker holds with it on a chat platform, opened for the agent there (channels: open).
+function ThreadRow({ thread, now }: { thread: NonNullable<Work['threads']>[number]; now: number }) {
+  const listed = useCore((s) => Boolean(s.conversations[thread.conversationId]))
+  const platform = channelPlatform(thread.platform).label
+  return <li><button type="button" className="agent-work-row" disabled={!listed} onClick={() => selectConversation(thread.conversationId)}>
+    <span className="agent-work-platform" role="img" aria-label={platform} title={platform}><ChannelPlatformIcon platform={thread.platform} /></span>
+    <span className="agent-work-body">
+      <span className="agent-work-title">{thread.title}</span>
+      <span className="agent-work-detail">{t('ChannelConversation.origin', { platform, asker: thread.asker, place: thread.place })}</span>
+    </span>
+    {(thread.awaiting || thread.working) && <span className="agent-work-state" data-waiting={thread.awaiting || undefined}>{t(thread.awaiting ? 'AgentWork.awaiting' : 'AgentWork.running')}</span>}
+    <span className="agent-work-time">{timeAgo(thread.updatedAt, now)}</span>
+  </button></li>
+}
+
 export function AgentWork({ profile, work }: { profile: AgentProfile; work: Work | null }) {
   const headingId = useId()
   const now = useNow(60_000)
   const [allDone, setAllDone] = useState(false)
   const open = work?.tasks.filter((task) => task.status !== 'done') ?? []
   const done = work?.tasks.filter((task) => task.status === 'done') ?? []
+  const threads = work?.threads ?? []
   return <section className="agent-work" aria-labelledby={headingId}>
     <div className="profile-editor-section-heading">
       <h3 id={headingId}>{t('ProfileEditor.work')}</h3>
       <p>{t('AgentWork.hint', { name: profile.name })}</p>
     </div>
     {!work ? <p className="agent-work-empty muted">{t('DashboardPanel.loading')}</p>
-      : work.tasks.length + work.calls.length + work.runs.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>
+      : work.tasks.length + work.calls.length + work.runs.length + threads.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>
         {open.length > 0 && <Group title={t('AgentWork.tasks')} count={open.length}>{open.map((task) => <TaskRow key={task.id} task={task} now={now} />)}</Group>}
+        {threads.length > 0 && <Group title={t('AgentWork.threads')} count={threads.length}>{threads.map((thread) => <ThreadRow key={thread.conversationId} thread={thread} now={now} />)}</Group>}
         {work.calls.length > 0 && <Group title={t('AgentWork.calls')} count={work.calls.length}>{work.calls.map((call) => <CallRow key={call.id} call={call} now={now} />)}</Group>}
         {work.runs.length > 0 && <Group title={t('AgentWork.runs')} count={work.runs.length}>{work.runs.map((run) => <RunRow key={run.id} run={run} now={now} />)}</Group>}
         {done.length > 0 && <Group title={t('AgentWork.done')} count={done.length}>

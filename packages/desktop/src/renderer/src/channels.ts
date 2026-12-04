@@ -31,6 +31,12 @@ export function useChannelTaskCardsSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channel-task-cards') ?? false)
 }
 
+// Whether an agent can be opened on chat platforms (permissions.channels): without it, every agent
+// there is locked down, whatever its permissions say.
+export function useChannelOpenSupported(): boolean {
+  return useCore((state) => state.rpc?.features.includes('channel-open') ?? false)
+}
+
 export function useChannelTaskProfileSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channel-task-profile') ?? false)
 }
