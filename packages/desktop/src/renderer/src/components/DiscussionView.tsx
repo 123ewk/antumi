@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } f
 import { checkDiscussionAction, checkDiscussionMention, checkEditDiscussionProjects, checkNewDiscussionTopic, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ReviewStep, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost } from '@antumi/protocol'
 import { openDiscussionDraft, openDiscussionDraftWith, openOverview, perform, selectDiscussion, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionProjectsSupported, useDiscussionTopicsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, newDiscussionTopic, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, mentionedMembers, postToDiscussion, renameDiscussion, useDiscussionPosts } from '../discussions'
+import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from '../discussion-composer-drafts'
 import { agentLabel, messageTime, reasonText } from '../labels'
 import { setPreference, usePreferences } from '../preferences'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -473,23 +474,39 @@ function Rounds({ discussion, posts }: { discussion: Discussion; posts: readonly
 }
 
 export function DiscussionView({ id }: { id: string }) {
+  return <DiscussionViewBody key={id} id={id} />
+}
+
+function DiscussionViewBody({ id }: { id: string }) {
   const sendLabel = useShortcutHint('send-message', t('ChatComposer.send'))
   const discussion = useCore((s) => s.discussions[id])
   const posts = useDiscussionPosts((all) => all[id])
   const width = usePreferences((s) => s.chatWidth)
   const typeface = useChatTypeface()
   const [renaming, setRenaming] = useState(false)
-  const [text, setText] = useState('')
+  const [initialDraft] = useState(() => discussionComposerDraft(id))
+  const [text, setText] = useState(initialDraft.text)
   const [busy, setBusy] = useState(false)
   // The next send moves the group on to a new topic rather than adding to this one.
-  const [asTopic, setAsTopic] = useState(false)
+  const [asTopic, setAsTopic] = useState(initialDraft.asTopic)
   const input = useRef<HTMLTextAreaElement>(null)
-  const mentionMenu = useDiscussionMentionMenu({ text, setText, members: asTopic ? [] : discussion?.members ?? [], input })
   const topicsSupported = useDiscussionTopicsSupported()
+  const steps = stepwise(discussion?.format)
+  const sendAsTopic = asTopic && topicsSupported && !steps
+  const mentionMenu = useDiscussionMentionMenu({ text, setText, members: sendAsTopic ? [] : discussion?.members ?? [], input })
   // An archived group is read-only until it is taken out again.
   const archived = (discussion?.archivedAt ?? null) !== null
   const voice = useVoiceInput({ textarea: input, setText, disabled: archived || busy, hidden: archived, resetKey: id })
-  const attachments = useDiscussionAttachments(busy || archived)
+  const attachments = useDiscussionAttachments(busy || archived, initialDraft)
+  useEffect(() => {
+    if (busy) return
+    saveDiscussionComposerDraft(id, {
+      text,
+      asTopic,
+      images: attachments.images,
+      files: attachments.files
+    })
+  }, [id, busy, text, asTopic, attachments.images, attachments.files])
   // Archived before it loaded is not archived just now.
   const membersEditable = useDiscussionMembersSupported() && !archived && !stepwise(discussion?.format)
   // A group begun without projects has none to change.
@@ -509,16 +526,15 @@ export function DiscussionView({ id }: { id: string }) {
   }, [posts, find.open])
 
   if (!discussion) return null
-  const mentions = asTopic ? [] : mentionedMembers(text, discussion.members)
+  const mentions = sendAsTopic ? [] : mentionedMembers(text, discussion.members)
   const busyNamed = discussion.members.filter((member) => mentions.includes(member.id) && member.status !== 'idle')
   const topicBlocked = checkNewDiscussionTopic(discussion) !== null
   const review = discussion.format === 'review'
   const research = discussion.format === 'research'
-  const steps = stepwise(discussion.format)
   // In a review names wait until nothing is out, so no reviewer sees another's review.
   const mentionBlocked = mentions.length > 0 && checkDiscussionMention(discussion) !== null
   const canSend = !archived && !busy && !voice.active && !attachments.waiting && (!attachments.hasAttachments || attachments.enabled)
-    && (text.trim() !== '' || attachments.hasAttachments) && busyNamed.length === 0 && !mentionBlocked && !(asTopic && topicBlocked)
+    && (text.trim() !== '' || attachments.hasAttachments) && busyNamed.length === 0 && !mentionBlocked && !(sendAsTopic && topicBlocked)
   const chairId = discussion.chairId
 
   const act = async (action: DiscussionAction) => {
@@ -531,15 +547,27 @@ export function DiscussionView({ id }: { id: string }) {
   const send = async () => {
     if (!canSend) return
     const said = text.trim()
+    const sentAsTopic = sendAsTopic
+    const sentImages = attachments.images
+    const sentFiles = attachments.files
     setBusy(true)
     setText('')
     pinned.current = true
-    const sent = asTopic ? await newDiscussionTopic(id, said, attachments.value) : await postToDiscussion(id, said, mentions, attachments.value)
-    setBusy(false)
+    const sent = sentAsTopic ? await newDiscussionTopic(id, said, attachments.value) : await postToDiscussion(id, said, mentions, attachments.value)
     if (sent) {
+      saveDiscussionComposerDraft(id, EMPTY_DISCUSSION_DRAFT)
+      setBusy(false)
       setAsTopic(false)
       attachments.clear()
-    } else setText((current) => current || said)
+    } else {
+      // If the user switched away while sending failed, keep the unsent draft recoverable.
+      const stored = discussionComposerDraft(id)
+      if (!stored.text && !stored.images.length && !stored.files.length) {
+        saveDiscussionComposerDraft(id, { text: said, asTopic: sentAsTopic, images: sentImages, files: sentFiles })
+      }
+      setBusy(false)
+      setText((current) => current || said)
+    }
   }
   const mention = (member: DiscussionMember) => {
     const tag = `@${member.name} `
@@ -634,7 +662,7 @@ export function DiscussionView({ id }: { id: string }) {
                   ? discussion.state === 'done' || discussion.state === 'paused' ? t('DiscussionView.reviewComposerStopped') : t('DiscussionView.reviewComposerRunning')
                   : research
                   ? discussion.state === 'done' || discussion.state === 'paused' ? t('DiscussionView.researchComposerStopped') : t('DiscussionView.researchComposerRunning')
-                  : asTopic
+                  : sendAsTopic
                   ? t('DiscussionView.writeANewTopicIndependentAnswersUpTo', { value1: discussion.maxRounds })
                   : discussion.state === 'done' || discussion.state === 'paused'
                   ? t('DiscussionView.addThoughtsOrQuestionsForAnotherRoundMember')
@@ -658,13 +686,13 @@ export function DiscussionView({ id }: { id: string }) {
                 {topicsSupported && !steps && (
                   <div className="segmented discussion-send-mode" role="radiogroup" aria-label={t('DiscussionView.sentMessages')}>
                     {SEND_MODES.map(({ topic, label, hint }) => {
-                      const blocked = topic && topicBlocked && !asTopic
+                      const blocked = topic && topicBlocked && !sendAsTopic
                       return (
                         <button
                           key={label}
                           type="button"
                           role="radio"
-                          aria-checked={asTopic === topic}
+                          aria-checked={sendAsTopic === topic}
                           aria-disabled={blocked || undefined}
                           disabled={busy}
                           data-tooltip={blocked ? t('DiscussionView.membersAreStillSpeakingPauseOrWaitUntil') : hint}
@@ -680,7 +708,7 @@ export function DiscussionView({ id }: { id: string }) {
                     })}
                   </div>
                 )}
-                {asTopic && topicBlocked && <span className="chat-options-note muted">{t('DiscussionView.membersAreStillSpeakingPauseOrWaitUntil_917')}</span>}
+                {sendAsTopic && topicBlocked && <span className="chat-options-note muted">{t('DiscussionView.membersAreStillSpeakingPauseOrWaitUntil_917')}</span>}
                 {mentionBlocked && <span className="chat-options-note muted">{t('DiscussionView.namesWaitForTheReview')}</span>}
                 {busyNamed.length > 0 && <span className="chat-options-note muted">{tr('DiscussionView.isStillSpeakingWaitBeforeAskingAgain', { value1: busyNamed.map((member) => member.name).join('、') })}</span>}
                 <span className="chat-dock-spacer" />

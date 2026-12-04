@@ -1,6 +1,7 @@
 import { getLocale, t, tr } from '../i18n'
-import { createContext, Fragment, useEffect, useMemo, useState } from 'react'
+import { createContext, Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { addQuote, removeQuote, useQuotes, type ChatQuote } from '../chat-quotes'
+import { diffCommentDraft, resolveDiffCommentDraft, saveDiffCommentDraft, type DiffCommentDraft } from '../diff-comment-drafts'
 import { diffQuoteText, diffRowId } from '../unified-diff'
 import { useDiffHighlight, type HighlightedDiffRow } from '../diff-highlight'
 import { splitRows, type SplitCell } from '../split-diff'
@@ -10,9 +11,6 @@ import { CloseIcon } from './icons'
 // The chat a diff's comments go to, from the inspector that shows it; null where there is none
 // (a terminal task), and the diff stays read-only.
 export const DiffCommentConversation = createContext<string | null>(null)
-
-// The rows picked to comment on: where the pick began and where it reaches, in one hunk.
-type LinePick = { hunk: number; origin: number; reach: number }
 
 // A diff whose lines take comments: a line's number picks it, Shift picks on to another in its hunk,
 // and what the user says joins the chat's quotes, to go with their next message. diffKey names the
@@ -29,9 +27,18 @@ export function CommentableDiff({ patch, path, conversationId, diffKey, split = 
   const ids = useMemo(() => rows.map(diffRowId), [rows, getLocale()])
   const quotes = useQuotes(conversationId)
   const comments = quotes.filter((quote) => quote.anchor?.diff === diffKey)
-  const [pick, setPick] = useState<LinePick | null>(null)
-  const [note, setNote] = useState('')
-  useEffect(() => setPick(null), [patch])
+  const scope = `${conversationId}\0${diffKey}`
+  const prevScope = useRef(scope)
+  const [draft, setDraft] = useState<DiffCommentDraft | null>(() => diffCommentDraft(conversationId, diffKey))
+  const [focusDraft, setFocusDraft] = useState(false)
+  const draftInput = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    if (prevScope.current === scope) return
+    prevScope.current = scope
+    setDraft(diffCommentDraft(conversationId, diffKey))
+    setFocusDraft(false)
+  }, [scope, conversationId, diffKey])
 
   const commented = new Set(comments.flatMap((quote) => quote.anchor?.rows ?? []))
   // Each comment shows under the last line it is on, while that line is still in the diff.
@@ -41,25 +48,45 @@ export function CommentableDiff({ patch, path, conversationId, diffKey, split = 
     const at = last === undefined ? -1 : ids.indexOf(last)
     if (at >= 0) below.set(at, [...below.get(at) ?? [], quote])
   }
+  const pick = resolveDiffCommentDraft(draft, rows, ids)
+  const note = draft?.note ?? ''
   const from = pick ? Math.min(pick.origin, pick.reach) : -1
   const to = pick ? Math.max(pick.origin, pick.reach) : -1
 
+  const clearDraft = () => {
+    setDraft(null)
+    setFocusDraft(false)
+    saveDiffCommentDraft(conversationId, diffKey, null)
+  }
+
   const choose = (index: number, extend: boolean) => {
     const hunk = rows[index]?.hunk
-    if (hunk === null || hunk === undefined) return
-    if (extend && pick && pick.hunk === hunk) {
-      setPick({ ...pick, reach: index })
+    const rowId = ids[index] ?? null
+    if (hunk === null || hunk === undefined || rowId === null) return
+    if (extend && draft && pick && pick.hunk === hunk) {
+      const next: DiffCommentDraft = { ...draft, reachId: rowId }
+      setDraft(next)
+      saveDiffCommentDraft(conversationId, diffKey, next)
+      setFocusDraft(true)
+      draftInput.current?.focus()
       return
     }
-    setPick({ hunk, origin: index, reach: index })
-    setNote('')
+    if (draft && pick && draft.originId === rowId && draft.reachId === rowId) {
+      setFocusDraft(true)
+      draftInput.current?.focus()
+      return
+    }
+    setDraft({ originId: rowId, reachId: rowId, note: '' })
+    saveDiffCommentDraft(conversationId, diffKey, null)
+    setFocusDraft(true)
+    draftInput.current?.focus()
   }
   const submit = () => {
     const chosen = rows.slice(from, to + 1).filter((row) => row.hunk !== null)
     if (chosen.length === 0) return
     const anchored = chosen.flatMap((row) => diffRowId(row) ?? [])
     addQuote(conversationId, null, diffQuoteText(path, chosen), note, { diff: diffKey, rows: anchored })
-    setPick(null)
+    clearDraft()
   }
 
   // A line's number, which picks the line to comment on; line is the number its side shows.
@@ -92,14 +119,19 @@ export function CommentableDiff({ patch, path, conversationId, diffKey, split = 
           </button>
         </div>
       ))}
-      {pick && indexes.includes(to) && (
+      {pick && draft && indexes.includes(to) && (
         <div className="diff-comment diff-comment-draft">
           <input
-            autoFocus
+            ref={draftInput}
+            autoFocus={focusDraft}
             value={note}
             placeholder={from === to ? t('DiffComments.commentOnLine_794', { line: rows[to]?.newLine ?? rows[to]?.oldLine }) : t('DiffComments.commentOnTheseLines')}
             aria-label={t('DiffComments.comments')}
-            onChange={(event) => setNote(event.target.value)}
+            onChange={(event) => {
+              const next: DiffCommentDraft = { ...draft, note: event.target.value }
+              setDraft(next)
+              saveDiffCommentDraft(conversationId, diffKey, next)
+            }}
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return
               if (event.key === 'Enter') {
@@ -108,11 +140,11 @@ export function CommentableDiff({ patch, path, conversationId, diffKey, split = 
               } else if (event.key === 'Escape') {
                 event.preventDefault()
                 event.stopPropagation()
-                setPick(null)
+                clearDraft()
               }
             }}
           />
-          <button type="button" className="link-button" onClick={() => setPick(null)}>{t('ChatCommandSettings.cancel')}</button>
+          <button type="button" className="link-button" onClick={clearDraft}>{t('ChatCommandSettings.cancel')}</button>
           <button type="button" className="link-button" onClick={submit}>{t('DiffComments.comments')}</button>
         </div>
       )}

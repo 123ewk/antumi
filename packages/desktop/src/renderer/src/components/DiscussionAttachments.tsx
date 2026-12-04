@@ -10,10 +10,13 @@ import { CloseIcon, DocumentIcon } from './icons'
 const ACCEPT = [...IMAGE_MIME_TYPES, ...DISCUSSION_TEXT_EXTENSIONS].join(',')
 const image = (file: File) => IMAGE_MIME_TYPES.some((mime) => file.type === mime)
 
-export function useDiscussionAttachments(busy: boolean) {
+export function useDiscussionAttachments(
+  busy: boolean,
+  initial?: { images?: readonly ChatImage[]; files?: readonly DiscussionTextFile[] }
+) {
   const enabled = useCore((state) => state.rpc?.features.includes('discussion-attachments') ?? false)
-  const pictures = useComposerImages()
-  const [files, setFiles] = useState<DiscussionTextFile[]>([])
+  const pictures = useComposerImages(initial?.images)
+  const [files, setFiles] = useState<DiscussionTextFile[]>(() => [...(initial?.files ?? [])])
   const [uploading, setUploading] = useState(false)
   const waiting = uploading || pictures.uploading > 0
 
@@ -58,6 +61,8 @@ export function useDiscussionAttachments(busy: boolean) {
   }
   return {
     enabled, waiting,
+    images: pictures.images,
+    files,
     hasAttachments: pictures.images.length > 0 || files.length > 0,
     value: { ...(pictures.images.length ? { images: pictures.images.map(({ id }) => id) } : {}), ...(files.length ? { files } : {}) },
     clear: () => { pictures.setImages([]); setFiles([]) },
