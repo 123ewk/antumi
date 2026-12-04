@@ -3304,6 +3304,18 @@ export const MESSAGES = {
     "zh": "改文件、跑命令前都问",
     "en": "Ask before editing files or running commands"
   },
+  "Schedules.unattendedWidenedTitle": {
+    "zh": "无人值守的运行现在一律全部放行",
+    "en": "Unattended runs now allow everything"
+  },
+  "Schedules.unattendedWidened": {
+    "zh": "预约的任务和会话、例程，以及事项自动化新建的任务，到点后什么都不问、不受沙箱限制，可以运行任何命令、修改项目之外的文件。原来的「稳妥」模式已取消。不想让某条预约或例程这样运行，可以暂停或删除它。",
+    "en": "Scheduled tasks and conversations, routines, and tasks opened by issue automation now ask nothing and bypass the sandbox once they start: they can run any command and change files outside the project. The “Careful” mode is gone. Pause or delete a scheduled run or routine you do not want to run this way."
+  },
+  "Schedules.unattendedWidenedLater": {
+    "zh": "稍后提醒",
+    "en": "Remind me later"
+  },
   "Schedules.careful": {
     "zh": "稳妥",
     "en": "Careful"
@@ -8572,6 +8584,10 @@ export const MESSAGES = {
   "SettingsPage.confirmUnattendedBypass": {
     "zh": "让无人值守的运行全部放行？到点后 Agent 什么都不问、不受沙箱限制，可以运行任何命令、修改项目之外的文件。只在你信任这些预约和例程时开启；Agent 向你提问时仍会先提醒你。",
     "en": "Let unattended runs allow everything? Once a run starts, agents ask nothing and bypass the sandbox: they can run any command and change files outside the project. Turn this on only for scheduled runs and routines you trust; agents still notify you before going on without an answer to a question."
+  },
+  "SettingsPage.unattendedRunsAllowEverything": {
+    "zh": "预约的任务、会话和例程到点后，以及事项自动化新建的任务，无人值守时一律全部放行：什么都不问、不受沙箱限制，能一口气做完。Agent 向你提问时会先提醒你，10 分钟没人回答就按合理的假设继续。",
+    "en": "Scheduled tasks, conversations and routines, and tasks opened by issue automation, always allow everything when they run unattended: they ask nothing and bypass the sandbox, so a run can finish on its own. When an agent asks you something, you are notified first; with no answer in 10 minutes it goes on with its best assumption."
   },
   "SettingsPage.suggestNextStepsAfterEachTurn": {
     "zh": "回合结束后建议下一步",

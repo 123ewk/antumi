@@ -407,12 +407,21 @@ async function chooseUnattendedMode(unattendedMode: UnattendedMode): Promise<voi
 // What an agent may do while nobody answers it, and what of the user's it may reach.
 function PermissionSettings() {
   const chatSettings = useCore((s) => s.chatSettings)
+  // A core that allows every such run everything has nothing left to choose here.
+  const allowed = useCore((s) => s.rpc?.features.includes('unattended-allowed') ?? false)
   // The mode careful means for each agent here, as it is when the model allows it.
   const careful = useInstalledAgents().filter((agent) => agentDescriptor(agent).capabilities.unattended)
     .map((agent) => t('SettingsPage.carefulModeOf', { value1: agentLabel(agent), value2: modeLabel(agent, agentDescriptor(agent).unattendedModes?.[0] ?? 'acceptEdits') }))
   return (
     <>
-      {chatSettings?.unattendedMode && (
+      {chatSettings?.unattendedMode && allowed && (
+        <SettingsRow
+          label={t('SettingsPage.scheduledRunPermissions')}
+          description={t('SettingsPage.unattendedRunsAllowEverything')}
+          control={() => <span className="muted">{UNATTENDED_LABEL.bypass}</span>}
+        />
+      )}
+      {chatSettings?.unattendedMode && !allowed && (
         <SettingsRow
           label={t('SettingsPage.scheduledRunPermissions')}
           description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(careful) }) : '' })}

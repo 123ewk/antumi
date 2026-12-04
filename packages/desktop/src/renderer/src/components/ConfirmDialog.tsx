@@ -24,7 +24,7 @@ function ConfirmForm() {
   }, [])
   if (!asking) return null
   const { message, confirm, cancel, danger, option, answer } = asking
-  const { title, body } = confirmParts(message)
+  const { title, body } = asking.title ? { title: asking.title, body: message } : confirmParts(message)
   return <dialog ref={dialog} className="modal confirm-dialog" data-danger={danger || undefined} aria-labelledby="confirm-dialog-title" aria-describedby={body ? 'confirm-dialog-body' : undefined} onCancel={(event) => { event.preventDefault(); answer(false) }}>
     <form className="confirm-dialog-body" onSubmit={(event) => { event.preventDefault(); answer(true, ticked) }}>
       {danger && <span className="confirm-dialog-icon" aria-hidden="true"><WarningIcon /></span>}
