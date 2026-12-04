@@ -3082,6 +3082,7 @@ export const MESSAGES = {
     "zh": "粘贴的文本 · {lines} 行",
     "en": "Pasted text · {lines} {lines, plural, one {line} other {lines}}"
   },
+  "ChatMentionField.removeFile": {"zh": "移除 {name}", "en": "Remove {name}"},
   "composerFiles.pasteLost": {
     "zh": "粘贴的长文本在重新打开后已不在，请删掉「粘贴的文本」再粘贴一次",
     "en": "The long paste was lost when the app reopened; remove “Pasted text” and paste it again"

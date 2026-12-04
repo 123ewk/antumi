@@ -7,7 +7,9 @@ import { invertedEffects } from '@codemirror/commands'
 import { ChatReference, validChatReferences } from '@antumi/protocol'
 import { LinkMark, ReferenceMark, useOpenReference } from './ChatReference'
 import { textLinks } from '../text-links'
-import { CLIPBOARD_TYPE, shiftMentions, type Mention, type MentionedText, type MentionTarget } from '../chat-mentions'
+import { CLIPBOARD_TYPE, mentionLabel, shiftMentions, type Mention, type MentionedText, type MentionTarget } from '../chat-mentions'
+import { t } from '../i18n'
+import { CloseIcon } from './icons'
 
 const EMPTY: MentionedText = { text: '', mentions: [] }
 // How many of the texts the input held are kept with their mentions, for undo to find again.
@@ -64,20 +66,32 @@ const referenceState = StateField.define<readonly Mention[]>({
 })
 
 const widgetRoots = new WeakMap<HTMLElement, Root>()
-function WidgetContent({ target, view, open }: { target: MentionTarget; view: EditorView; open: (target: MentionTarget) => void }) {
+function WidgetContent({ mention, readOnly, view, open }: { mention: Mention; readOnly: boolean; view: EditorView; open: (target: MentionTarget) => void }) {
   useLayoutEffect(() => { view.requestMeasure() }, [view])
-  return <ReferenceMark target={target} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={() => open(target)} />
+  const { target, start, end } = mention
+  const mark = <ReferenceMark target={target} tabIndex={-1} onMouseDown={(event) => event.preventDefault()} onClick={() => open(target)} />
+  if (readOnly || (target.kind !== 'file' && target.kind !== 'directory')) return mark
+  const label = t('ChatMentionField.removeFile', { name: mentionLabel(target) })
+  return <span className="chat-reference chat-reference-draft">
+    {mark}
+    <button type="button" className="chat-reference-remove" title={label} aria-label={label}
+      onMouseDown={(event) => event.preventDefault()} onClick={() => {
+        if (view.state.readOnly) return
+        view.dispatch({ changes: { from: start, to: end }, selection: { anchor: start }, userEvent: 'delete' })
+        view.focus()
+      }}><CloseIcon /></button>
+  </span>
 }
 
 class ReferenceWidget extends WidgetType {
-  constructor(readonly target: MentionTarget, readonly open: (target: MentionTarget) => void) { super() }
-  override eq(other: ReferenceWidget): boolean { return JSON.stringify(this.target) === JSON.stringify(other.target) }
+  constructor(readonly mention: Mention, readonly readOnly: boolean, readonly open: (target: MentionTarget) => void) { super() }
+  override eq(other: ReferenceWidget): boolean { return this.readOnly === other.readOnly && JSON.stringify(this.mention) === JSON.stringify(other.mention) }
   override toDOM(view: EditorView): HTMLElement {
     const element = document.createElement('span')
     element.className = 'cm-reference'
     const root = createRoot(element)
     widgetRoots.set(element, root)
-    root.render(<WidgetContent target={this.target} view={view} open={this.open} />)
+    root.render(<WidgetContent mention={this.mention} readOnly={this.readOnly} view={view} open={this.open} />)
     return element
   }
   override destroy(element: HTMLElement): void {
@@ -156,7 +170,7 @@ export function MentionField({ value, setValue, input, onSelectionChange, placeh
       update: (_, transaction) => {
         const mentions = transaction.state.field(referenceState)
         return Decoration.set([...mentions.map((mention) =>
-          Decoration.replace({ widget: new ReferenceWidget(mention.target, (target) => handlers.current.open(target)) }).range(mention.start, mention.end)),
+          Decoration.replace({ widget: new ReferenceWidget(mention, transaction.state.readOnly, (target) => handlers.current.open(target)) }).range(mention.start, mention.end)),
         ...linkRanges(transaction.state, mentions)], true)
       },
       provide: (field) => [EditorView.decorations.from(field), EditorView.atomicRanges.of((view) => view.state.field(field))]

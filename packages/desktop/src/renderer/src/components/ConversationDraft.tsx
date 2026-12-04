@@ -394,8 +394,8 @@ export function ConversationDraft() {
                 placeholder={!agent ? t('ConversationDraft.chooseAnAgentAboveFirst') : issue ? t('ConversationDraft.additionalInstructionsOptionalEnterToInvestigate', { send: sendHint }) : t('ConversationDraft.sendTheFirstMessageToEnterToSend', { value1: profile?.name ?? agentLabel(agent), send: sendHint })}
                 onPasteCapture={(event) => {
                   commandMenu.onPaste(event.clipboardData.getData('text/plain'))
-                  if (imagesSupported && !busy) attached.handlers.onPaste(event)
                   files.onPasteCapture(event)
+                  if (!event.defaultPrevented && imagesSupported && !busy) attached.handlers.onPaste(event)
                 }}
                 onKeyDownCapture={(event) => {
                   if (commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event) || !sendsMessage(event)) return
