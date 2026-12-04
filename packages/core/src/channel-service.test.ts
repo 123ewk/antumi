@@ -600,6 +600,17 @@ describe('ChannelService', () => {
       expect(posts()).not.toContain('echo: 主人插话')
     })
 
+    it('posts the reply to a member\'s question in the thread, where the caller may put it to the asker', async () => {
+      profiles = [developer]
+      const first = await ask()
+      const conversation = await answered()
+      await deliverAll()
+      await conversations.send(conversation.id, '成员问：用哪个分支？', [], false, false, 'agent-question:55555555-5555-4555-8555-555555555555#1')
+      await vi.waitFor(() => expect(posts()).toContain('echo: 成员问：用哪个分支？'))
+      await deliverAll()
+      expect(sent('deliver').findLast((message) => message.text === 'echo: 成员问：用哪个分支？')).toMatchObject({ place: 'C1', thread: first.messageId })
+    })
+
     it('posts no returned result once its asker is no longer let in', async () => {
       profiles = [developer]
       await ask()

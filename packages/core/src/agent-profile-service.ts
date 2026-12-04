@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, agentMode, homeFollows, isHome, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, homeFollows, isHome, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -18,6 +18,12 @@ const configured = ({ updatedAt: _at, ...profile }: AgentProfile) => JSON.string
 // The message each go of a call is sent as: a call taken up again is sent anew, and its turn is the
 // one after that message, not one of an earlier go.
 const refOf = (call: Pick<AgentCall, 'id' | 'attempt'>) => call.attempt > 0 ? `agent-call:${call.id}#${call.attempt}` : `agent-call:${call.id}`
+// The message the member's current step went as: the answer to its latest question of this go,
+// once given, or else the call's own. The step's turn ending is what ends the call.
+const stepRef = (call: AgentCall) => {
+  const answered = answerToSend(call)
+  return answered ? `agent-reply:${call.id}#${answered.number}` : refOf(call)
+}
 
 // An agent ready to be called as it is, and the provider it runs on when not on its own account.
 export type ReadyAgent = { agent: AgentKind; modelProvider: string | null }
@@ -268,6 +274,30 @@ export class AgentProfileService {
       writing: (id) => this.store.calls(id).some((call) => !call.readOnly && underway(call) && call.workspace !== 'worktree' && !call.scope)
     }
   }
+  // A member's open question, handed to its caller after the caller's turn, as a result is, but in
+  // a message of its own (agent-question:<callId>#<n>); once, across restarts too.
+  questionSource(): DelegationResultSource {
+    const asking = (calls: readonly AgentCall[]) => calls.flatMap((call) => {
+      const asked = openQuestion(call)
+      return asked && !asked.question.delivered ? [{ call, ...asked }] : []
+    })
+    return {
+      name: 'agent-question', parents: () => [...new Set(asking(this.store.calls()).map(({ call }) => call.parentId))],
+      pending: (id) => asking(this.store.calls(id)).map(({ call, question, number }) => ({
+        source: 'agent-question', key: call.id, version: number,
+        body: { kind: 'agent-question', callId: call.id, name: call.profile.name, questionId: question.id, number, question: question.text, options: question.options }
+      })),
+      acknowledge: (entries) => {
+        for (const entry of entries) {
+          const call = this.store.call(entry.key)
+          const asked = openQuestion(call)
+          if (asked?.number === entry.version && !asked.question.delivered) this.patch(call.id, { questions: delivered(call, asked.question.id) })
+        }
+      },
+      active: () => false,
+      writing: () => false
+    }
+  }
   // By the caller's agent as it is saved now: whether a run of it nobody watches may delegate is the
   // user's to give and to take back, not what the conversation froze when it started.
   private canDelegate(parent: Conversation): boolean {
@@ -319,7 +349,12 @@ export class AgentProfileService {
   // returned, so it is not sent again, with a turn of the caller's for it.
   read(id: string): Promise<AgentCall[]> {
     return this.serially(async () => {
-      for (const call of this.calls(id)) if (!agentCallOpen(call) && !call.delivered) this.patch(call.id, { delivered: true })
+      for (const call of this.calls(id)) {
+        if (!agentCallOpen(call) && !call.delivered) this.patch(call.id, { delivered: true })
+        // An open question it sees there is not handed to it again.
+        const asked = openQuestion(call)
+        if (asked && !asked.question.delivered) this.patch(call.id, { questions: delivered(call, asked.question.id) })
+      }
       return this.store.calls(id)
     })
   }
@@ -463,7 +498,7 @@ export class AgentProfileService {
     const parent = this.lookup(parentId)
     const since = call.endedAt ?? call.updatedAt
     // The user's own turns since it stopped; a delivery of results is Antumi's, not theirs.
-    const turnsSince = parent ? this.chats.messages(parent.id).filter((message) => message.role === 'user' && message.createdAt > since && !message.eventKey.includes('agent-result:')).length : 0
+    const turnsSince = parent ? this.chats.messages(parent.id).filter((message) => message.role === 'user' && message.createdAt > since && !message.eventKey.includes('agent-result:') && !message.eventKey.includes('agent-question:')).length : 0
     const redoneBy = this.store.calls(parentId).find((other) => other.id !== call.id && other.createdAt > since && other.state === 'completed'
       && other.profile.agent === call.profile.agent && other.profile.id === call.profile.id && other.instruction === call.instruction)?.id ?? null
     return { blocker: this.resumeBlocker(call, parent), turnsSince, redoneBy }
@@ -492,6 +527,44 @@ export class AgentProfileService {
       })
       this.tick()
       return resumed
+    })
+  }
+
+  // A member asks its caller (checkAskCaller): the call waits with the question open until it is
+  // answered or the call ends, whatever the member's turn does meanwhile; the question goes to the
+  // caller once that one's turn is over. conversationId: the member's own.
+  async ask(conversationId: string, text: string, options: readonly string[] = []): Promise<CallerQuestion> {
+    return this.serially(async () => {
+      if (this.closed) throw new Rejection('core-stopping')
+      const member = this.chats.get(conversationId)
+      const call = member.agentCallId ? this.store.call(member.agentCallId) : null
+      const blocker = checkAskCaller(call)
+      if (blocker || !call) throw new Rejection(`agent-call-ask-${blocker ?? 'not-delegated'}`, ASK_BLOCKED[blocker ?? 'not-delegated'])
+      const question = CallerQuestion.parse({ id: randomUUID(), text: text.trim(), options: options.map((option) => option.trim()), askedAt: Date.now(), attempt: call.attempt })
+      this.patch(call.id, { state: 'awaiting', questions: [...(call.questions ?? []), question] })
+      return question
+    })
+  }
+
+  // The caller's answer, or the user's from the card, to a member's open question (checkAnswerQuestion).
+  // The member goes on in its own conversation with it, queued as a call taken up again is, so it
+  // waits its turn for a slot and for the caller's directories as any member does.
+  async reply(parentId: string, callId: string, answer: string, by: CallerQuestionAnswerer, questionId?: string): Promise<AgentCall> {
+    return this.serially(async () => {
+      if (this.closed) throw new Rejection('core-stopping')
+      const call = this.store.call(callId)
+      if (call.parentId !== parentId) throw new Rejection('agent-call-forbidden')
+      const parent = this.lookup(parentId)
+      const blocker = checkAnswerQuestion(call, questionId ?? null, by, parent && parent.archivedAt == null ? { readOnly: callerReadOnly(parent) } : null)
+      const question = questionId ? call.questions?.find((each) => each.id === questionId) : latestQuestion(call)?.question
+      if (blocker === 'answered' && question) throw new Rejection('agent-call-reply-answered', `这个问题已经由${question.answeredBy === 'user' ? '用户' : '主会话'}回答过：${question.answer ?? ''}`)
+      if (blocker || !question) throw new Rejection(`agent-call-reply-${blocker ?? 'not-found'}`, REPLY_BLOCKED[blocker ?? 'not-found'])
+      if (!this.lookup(call.conversationId)) throw new Rejection('agent-call-reply-gone', RESUME_BLOCKED.gone)
+      const at = Date.now()
+      const questions = (call.questions ?? []).map((each) => each.id === question.id ? { ...each, answer: answer.trim(), answeredAt: at, answeredBy: by, delivered: true } : each)
+      const answered = this.patch(call.id, { state: 'queued', waiting: null, questions })
+      this.tick()
+      return answered
     })
   }
 
@@ -600,13 +673,18 @@ export class AgentProfileService {
         if (call.state !== 'awaiting') this.patch(call.id, { state: 'awaiting' })
         continue
       }
+      // Asked its caller: it waits for the answer, whatever its turn does meanwhile.
+      if (openQuestion(call)) {
+        if (call.state !== 'awaiting') this.patch(call.id, { state: 'awaiting' })
+        continue
+      }
       // Answered, it is back at work until its turn ends.
       if (call.state === 'awaiting') this.patch(call.id, { state: 'running' })
       if (this.working(child)) continue
       // The user's message into its turn may yet run on as one more turn: that one's end is the call's.
       if (this.chats.steerUnsettled(child.id)) continue
       const items = this.chats.chatPage(child.id).items
-      const at = items.findIndex((item) => item.id === `u:${refOf(call)}`)
+      const at = items.findIndex((item) => item.id === `u:${stepRef(call)}`)
       const sent = at >= 0
       const ended = sent ? items.slice(at + 1).findLast((item) => item.kind === 'turn') : null
       if (ended?.kind === 'turn') {
@@ -620,7 +698,7 @@ export class AgentProfileService {
         const { worktree } = finished
         if (finished.result && worktree?.outcome) this.patch(call.id, { result: `${finished.result}\n\n${describeWorktreeOutcome(worktree.branch, worktree.outcome)}` })
       } else if (!sent && child.sessionId) {
-        await this.chats.send(child.id, this.prompt(call, parent), [], false, false, refOf(call))
+        await this.chats.send(child.id, this.message(call, parent), [], false, false, stepRef(call))
         this.patch(call.id, { state: 'running' })
       } else if (!child.sessionId && !child.starting) {
         await this.stopChild(call)
@@ -639,6 +717,9 @@ export class AgentProfileService {
     this.waitOn(held, 'parent')
     const queued = waiting.filter((call) => !held.includes(call))
     for (const call of queued) {
+      // Answered while its turn still runs: the answer goes once that turn is over.
+      const asker = answerToSend(call) ? this.lookup(call.conversationId) : null
+      if (asker && this.working(asker)) continue
       // What it would edit, against every edit under way: another member's, or a conversation's
       // (a member's own conversation stands in the caller's directories; its call says where it edits).
       const roots = this.writableRoots(call, current)
@@ -649,7 +730,8 @@ export class AgentProfileService {
         this.waitOn([call], 'writer')
         continue
       }
-      if (!this.chats.capacityAvailable(call.profile.agent)) {
+      // An answered member whose agent is still up already holds its slot.
+      if (!this.chats.capacityAvailable(call.profile.agent, asker ? call.conversationId : null)) {
         // The slot the caller holds frees when its turn ends: then the turn is what it waits for.
         this.waitOn([call], working && this.chats.capacityAvailable(call.profile.agent, current.id) ? 'parent' : 'capacity')
         continue
@@ -664,7 +746,8 @@ export class AgentProfileService {
         this.patch(call.id, { state: 'starting' })
         try {
           await this.chats.continue(call.conversationId)
-          await this.chats.send(call.conversationId, this.prompt(this.store.call(call.id), current), [], false, false, refOf(call))
+          const now = this.store.call(call.id)
+          await this.chats.send(call.conversationId, this.message(now, current), [], false, false, stepRef(now))
           this.patch(call.id, { state: 'running' })
         } catch (error) {
           await this.stopChild(call)
@@ -673,11 +756,11 @@ export class AgentProfileService {
         continue
       }
       this.patch(call.id, { state: 'starting' })
-      // Taken up again: its own conversation goes on, its agent's session with it where it can.
-      if (call.attempt > 0 && this.lookup(call.conversationId)) {
+      // Taken up again, or answered: its own conversation goes on, its agent's session with it where it can.
+      if ((call.attempt > 0 || answerToSend(call)) && this.lookup(call.conversationId)) {
         try {
           await this.chats.continue(call.conversationId)
-          await this.chats.send(call.conversationId, this.prompt(call, current), [], false, false, refOf(call))
+          await this.chats.send(call.conversationId, this.message(call, current), [], false, false, stepRef(call))
           this.patch(call.id, { state: 'running' })
         } catch (error) {
           await this.stopChild(call)
@@ -768,6 +851,11 @@ export class AgentProfileService {
     if (!setup || !setups.length || !topLevel) { this.patch(call.id, { worktree: { ...worktree, stage: 'ready' } }); return }
     this.runSetup(call.id, call.conversationId, setup, { topLevel, dir: worktree.dir }, setups)
   }
+  // What the member's current step is sent: the answer to its question, or else its task.
+  private message(call: AgentCall, parent: Conversation): string {
+    const answered = answerToSend(call)
+    return answered ? callerAnswerMessage(answered.question) : this.prompt(call, parent)
+  }
   // A member that edits is told what other agents left running in the same directories (a dev
   // server, a watcher): its edits may meet them, and they are not its to stop. One in a worktree
   // of its own meets no file of theirs, but shares their ports and services.
@@ -816,6 +904,28 @@ const RESUME_BLOCKED: Record<NonNullable<AgentCallResumeCheck['blocker']>, strin
   'parent-gone': '主会话已不在或已归档',
   quota: '这个智能体的额度已用完，请等额度恢复后再继续',
   gone: '这项委派的子会话已不在，请重新委派'
+}
+
+const ASK_BLOCKED: Record<AskCallerBlocker, string> = {
+  'not-delegated': '只有被委派的成员能向主会话提问',
+  closed: '这项委派已经结束',
+  'not-working': '成员还没开始工作',
+  asking: '上一个问题还没有回答，先结束这一轮等回答',
+  limit: `这项委派已经问了太多问题，按最合理的假设继续，并在结果里写明`
+}
+
+const REPLY_BLOCKED: Record<AnswerQuestionBlocker, string> = {
+  'not-found': '这项委派没有在等回答的问题',
+  answered: '这个问题已经回答过',
+  closed: '这项委派已经结束',
+  superseded: '成员已经接着做了，这个问题不用再回答',
+  'parent-gone': '主会话已不在或已归档',
+  'read-only': '主会话现在只读，不能让会修改文件的委派接着做'
+}
+
+// The call's questions with this one marked handed to the caller.
+function delivered(call: AgentCall, questionId: string): CallerQuestion[] {
+  return (call.questions ?? []).map((each) => each.id === questionId ? { ...each, delivered: true } : each)
 }
 
 const REDIRECT_BLOCKED: Record<AgentCallRedirectBlocker, string> = {

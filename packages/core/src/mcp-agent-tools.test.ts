@@ -1,10 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { createRpcClient, type RpcConnection } from '@antumi/protocol'
-import { agentToolsOverCore } from './mcp-agent-tools'
+import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
 import { createMcpHandler } from './mcp-server'
 
 describe('agent delegation MCP', () => {
+  it('lets a caller answer and a member ask only on a core that takes questions, as who each is', async () => {
+    const Frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() })
+    const sent: { method: string; params: unknown }[] = []
+    const client = createRpcClient((text) => {
+      const frame = Frame.parse(JSON.parse(text))
+      sent.push(frame)
+      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: 1, message: 'stop here' } })))
+    })
+    const id = '00000001-0000-4000-8000-000000000000'
+    const callId = '00000003-0000-4000-8000-000000000000'
+    const connected = (features: string[]): RpcConnection => ({ ...client, features, close: () => {}, closed: new Promise(() => {}) })
+    const names = (features: string[]) => agentToolsOverCore(async (action) => action(connected(features)), id, features).map((tool) => tool.spec.name)
+    expect(names(['agent-profiles'])).not.toContain('antumi_agent_reply')
+    const agents = agentToolsOverCore(async (action) => action(connected(['agent-profiles', 'agent-call-questions'])), id, ['agent-call-questions'])
+    await agents.find((tool) => tool.spec.name === 'antumi_agent_reply')!.run({ callId, answer: 'main' })
+    expect(sent.at(-1)).toMatchObject({ method: 'agentCalls.reply', params: { id, callId, answer: 'main', by: 'caller' } })
+    const [ask] = askCallerToolOverCore(async (action) => action(connected(['agent-call-questions'])), id)
+    expect((await ask!.run({ question: '' })).isError).toBe(true)
+    const refused = await ask!.run({ question: 'Which branch?', options: ['main'] })
+    expect(sent.at(-1)).toMatchObject({ method: 'conversations.askCaller', params: { id, text: 'Which branch?', options: ['main'] } })
+    expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('stop here') }] })
+  })
   it('exposes scoped delegation in a read-only caller and rejects invalid arguments', async () => {
     const client = createRpcClient(() => {})
     const rpc: RpcConnection = { ...client, features: ['agent-profiles'], close: () => {}, closed: new Promise(() => {}) }

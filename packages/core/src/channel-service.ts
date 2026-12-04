@@ -9,6 +9,7 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_CHANNEL_IMAGES,
   agentDescriptor,
+  agentQuestionCallIds,
   agentResultCallIds,
   allowsChannels,
   channelPlatform,
@@ -623,7 +624,8 @@ export class ChannelService {
     this.enqueue(answering.channel, request.id, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
   }
 
-  // The replies of the turns returned results brought (delegations', teams'), each posted once to
+  // The replies of the turns returned results brought (delegations', teams'), or a member's
+  // question, which the caller may put to the thread in its own words, each posted once to
   // the thread as an answer is, addressed as its latest question was. Nothing is charged and no
   // question's record changes; only while its channel is on and that asker and chat are let in.
   private async postResults(conversationId: string, items: readonly ChatItem[]): Promise<void> {
@@ -634,8 +636,8 @@ export class ChannelService {
     for (const turn of ended) {
       const at = page.findIndex((item) => item.id === turn.id && item.stageId === turn.stageId)
       const asked = at < 0 ? undefined : page.slice(0, at).findLast((item) => item.kind === 'user')
-      // Only a turn a result began: not the owner's, nor a question's.
-      if (!asked || agentResultCallIds(asked).length === 0) continue
+      // Only a turn a result or a member's question began: not the owner's, nor an asker's.
+      if (!asked || (agentResultCallIds(asked).length === 0 && agentQuestionCallIds(asked).length === 0)) continue
       await this.postResult(conversationId, asked.id.slice('u:'.length))
     }
   }

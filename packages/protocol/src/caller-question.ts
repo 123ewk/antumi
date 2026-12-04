@@ -72,9 +72,10 @@ export type AnswerQuestionBlocker = 'not-found' | 'answered' | 'closed' | 'super
 // Whether this answer may be given: to a question that is still open, by the caller while it is
 // there, or by the user from the card even when it is not. Answering goes on with the member, so
 // one that edits goes on only while its caller may still edit, as going on after a stop does.
-// caller: null when the conversation that handed the work out is gone or archived.
+// caller: null when the conversation that handed the work out is gone or archived. questionId:
+// null, the latest of the current go, so an unnamed answer to one gone by is told why.
 export function checkAnswerQuestion(work: QuestionedWork, questionId: string | null, by: CallerQuestionAnswerer, caller: { readOnly: boolean } | null): AnswerQuestionBlocker | null {
-  const question = questionId ? work.questions?.find((each) => each.id === questionId) : openQuestion(work)?.question
+  const question = questionId ? work.questions?.find((each) => each.id === questionId) : latestQuestion(work)?.question
   if (!question) return 'not-found'
   if (question.answer !== null) return 'answered'
   if (!OPEN_STATES.includes(work.state)) return 'closed'

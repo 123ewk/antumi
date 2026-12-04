@@ -30,7 +30,7 @@ import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -2230,8 +2230,10 @@ export class ConversationService {
     }
     if (delegates) {
       notes.push(agentCallsNote(tool, this.agentMemory ? MEMORY_NOTE_TOOL : null))
+      notes.push(callerQuestionsNote(tool))
       notes.push(teamCallsNote(tool))
     }
+    if (conversation.agentCallId) notes.push(askCallerNote(tool))
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
   }

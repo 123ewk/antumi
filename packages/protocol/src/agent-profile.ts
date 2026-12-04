@@ -215,5 +215,7 @@ export type AgentCallResumeCheck = z.infer<typeof AgentCallResumeCheck>
 
 export const AGENT_CALL_TOOLS = {
   list: 'antumi_agent_list', dispatch: 'antumi_agent_dispatch', status: 'antumi_agent_status', cancel: 'antumi_agent_cancel', resume: 'antumi_agent_resume',
-  steer: 'antumi_agent_steer'
+  steer: 'antumi_agent_steer',
+  // agent-call-questions: the caller answers a member's question; the member asks with askCaller.
+  reply: 'antumi_agent_reply', askCaller: 'antumi_ask_caller'
 } as const

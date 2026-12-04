@@ -5,6 +5,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AgentProfile, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, type Conversation } from '@antumi/protocol'
 import { AgentMemoryNotes, MEMORY_NOTE_FRESH_MS, memoryLine, memoryNote } from './agent-memory-note'
+import { askCallerNote } from './agent-prompt'
+import { adapterOf } from './agents'
 import { AgentMemoryService, type MemoryDeps } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentProfileService } from './agent-profile-service'
@@ -161,7 +163,8 @@ describe('the notes an agent starts with', () => {
     await opens(agent, chats.create(agent, [project], false, { profile }))
     expect(told()).toBe(expected)
     await opens(agent, chats.create(agent, [project], false, { profile, parentId: plain.id, callId: randomUUID(), readOnly: true }))
-    expect(told()).toBe(expected)
+    // A member is told how it asks its caller too, ahead of its notes.
+    expect(told()).toBe([AS_REVIEWER, askCallerNote((name) => adapterOf(agent).mcpToolName?.(name) ?? name), memoryNote(memories.inUse({ profileId: reviewer.id, project }), undefined, true)].join('\n\n'))
     await opens(agent, chats.create(agent, [project], false, { profile }, null, randomUUID(), null, { runId: randomUUID(), readOnly: false }))
     expect(told()).toBe(expected)
   })

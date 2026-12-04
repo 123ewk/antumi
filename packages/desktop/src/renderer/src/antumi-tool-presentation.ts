@@ -32,6 +32,8 @@ const definitions = {
   [AGENT_CALL_TOOLS.cancel]: { label: 'antumiTools.agentCancel', icon: 'agent', subject: 'delegation' },
   [AGENT_CALL_TOOLS.resume]: { label: 'antumiTools.agentResume', icon: 'agent', subject: 'delegation' },
   [AGENT_CALL_TOOLS.steer]: { label: 'antumiTools.agentSteer', icon: 'agent', subject: 'text' },
+  [AGENT_CALL_TOOLS.reply]: { label: 'antumiTools.agentReply', icon: 'agent', subject: 'delegation' },
+  [AGENT_CALL_TOOLS.askCaller]: { label: 'antumiTools.agentAskCaller', icon: 'agent', subject: 'text' },
   [SQUAD_TOOL_NAMES.roster]: { label: 'antumiTools.squadRoster', icon: 'agent', subject: null },
   [SQUAD_TOOL_NAMES.dispatch]: { label: 'antumiTools.squadDispatch', icon: 'agent', subject: 'member' },
   [SQUAD_TOOL_NAMES.finish]: { label: 'antumiTools.squadFinish', icon: 'agent', subject: 'summary' },

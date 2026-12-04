@@ -60,6 +60,33 @@ describe('durable delegation result delivery', () => {
     delivery.tick(); await delivery.close()
     expect(accepted.size).toBe(1)
   })
+  it('hands members\' questions over in a message of their own, before results, and once across a restart', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    delivery.register(source('agent-question'))
+    const callId = randomUUID()
+    const asked: DelegationEntry = { source: 'agent-question', key: callId, version: 2,
+      body: { kind: 'agent-question', callId, name: 'Reviewer', questionId: randomUUID(), number: 2, question: '用哪个分支？', options: [] } }
+    entries = [result('agent'), asked]
+    acknowledgeFails = true
+    delivery.tick()
+    await expect.poll(() => error.mock.calls.length).toBe(1)
+    expect([...accepted.keys()]).toEqual([`agent-question:${callId}#2`])
+    expect(accepted.get(`agent-question:${callId}#2`)).toContain('antumi_agent_reply')
+    // Restarted after it went: acknowledged by its receipt, not sent again; the result follows.
+    await delivery.close()
+    acknowledgeFails = false
+    delivery = openDelivery()
+    delivery.register(source('agent-question'))
+    now += 2_000
+    delivery.tick()
+    await expect.poll(() => entries.length).toBe(1)
+    expect(accepted.size).toBe(1)
+    delivery.tick()
+    await expect.poll(() => accepted.size).toBe(2)
+    expect([...accepted.keys()][1]).toMatch(/^agent-result:/)
+    expect(entries).toEqual([])
+    error.mockRestore()
+  })
   it('keeps results from a caller something else stopped until it is lifted', async () => {
     let held = true
     delivery.hold(() => held)

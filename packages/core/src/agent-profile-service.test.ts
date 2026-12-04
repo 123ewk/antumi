@@ -30,7 +30,7 @@ describe('reusable agent roles and delegated work', () => {
   let delivery: DelegationDeliveryService
   const bindDelivery = () => {
     delivery = new DelegationDeliveryService(path.join(root, 'antumi.db'), chats)
-    delivery.register(profiles.deliverySource()); delivery.tick()
+    delivery.register(profiles.deliverySource()); delivery.register(profiles.questionSource()); delivery.tick()
   }
   let reviewer: AgentProfile
   let parentId: string
@@ -534,6 +534,73 @@ describe('reusable agent roles and delegated work', () => {
     await waitFor(() => store.call(call.id).delivered)
     expect(store.call(call.id).state).toBe('failed')
     expect(chats.messages(parentId).some((message) => message.text.includes('"state":"failed"'))).toBe(true)
+  })
+  describe('a member asking its caller', () => {
+    const questionsBack = () => chats.chatPage(parentId).items.filter((item) => item.kind === 'user' && item.id.startsWith('u:agent-question:')).map((item) => item.id)
+    const asking = async () => {
+      await chats.send(parentId, 'Get the module reviewed')
+      const call = await profiles.dispatch(parentId, reviewer.id, 'Review the module')
+      complete(chats.get(parentId).sessionId!, 'delegated')
+      await waitFor(() => store.call(call.id).state === 'running')
+      const child = chats.get(call.conversationId)
+      const question = await profiles.ask(child.id, 'Which branch?', ['main', 'dev'])
+      complete(child.sessionId!, 'Asked the caller')
+      return { call, child, question }
+    }
+
+    it('waits with the question open, hands it to the caller once, and goes on with the caller\'s answer', async () => {
+      const { call, child, question } = await asking()
+      await waitFor(() => questionsBack().length === 1)
+      expect(questionsBack()).toEqual([`u:agent-question:${call.id}#1`])
+      // The member's turn ended on asking: that ends nothing.
+      expect(store.call(call.id)).toMatchObject({ state: 'awaiting', result: null, delivered: false, questions: [{ id: question.id, text: 'Which branch?', options: ['main', 'dev'], answer: null, delivered: true }] })
+      const back = chats.messages(parentId).find((message) => message.eventKey.includes('agent-question:'))!
+      expect(back.text).toContain('"questionId":"' + question.id + '"')
+      expect(back.text).toContain('antumi_agent_reply')
+      await expect(profiles.ask(child.id, 'Again?')).rejects.toMatchObject({ reason: 'agent-call-ask-asking' })
+      complete(chats.get(parentId).sessionId!, 'answering')
+      await profiles.reconcile()
+      expect(questionsBack()).toHaveLength(1)
+      const answered = await profiles.reply(parentId, call.id, 'main', 'caller')
+      expect(answered.questions?.[0]).toMatchObject({ answer: 'main', answeredBy: 'caller' })
+      await waitFor(() => sent(chats.get(child.id).sessionId ?? '').some((text) => text.includes('主会话回答了你的问题') && text.includes('回答：main')))
+      await waitFor(() => store.call(call.id).state === 'running')
+      await expect(profiles.reply(parentId, call.id, 'dev', 'user', question.id)).rejects.toMatchObject({ reason: 'agent-call-reply-answered', message: expect.stringContaining('主会话回答过：main') })
+      complete(chats.get(child.id).sessionId!, 'Reviewed main')
+      await waitFor(() => store.call(call.id).delivered)
+      expect(store.call(call.id)).toMatchObject({ state: 'completed', result: 'Reviewed main' })
+    })
+
+    it('takes the user\'s answer from the card, and hands the caller nothing more', async () => {
+      const { call, child } = await asking()
+      // Answered before the caller's turn had it.
+      await profiles.reply(parentId, call.id, 'dev', 'user')
+      await waitFor(() => sent(chats.get(child.id).sessionId ?? '').some((text) => text.startsWith('用户回答了你的问题')))
+      await profiles.reconcile()
+      expect(questionsBack()).toEqual([])
+      expect(store.call(call.id).questions?.[0]).toMatchObject({ answer: 'dev', answeredBy: 'user' })
+    })
+
+    it('ends an open question with the call, and hands over none the caller read in its status', async () => {
+      const first = await asking()
+      await waitFor(() => questionsBack().length === 1)
+      await profiles.cancel(parentId, first.call.id)
+      await expect(profiles.reply(parentId, first.call.id, 'main', 'caller')).rejects.toMatchObject({ reason: 'agent-call-reply-closed' })
+      // Asked again by another member, and seen through the status tool before its turn could have it.
+      const call = await profiles.dispatch(parentId, reviewer.id, 'Review again')
+      await waitFor(() => store.call(call.id).state === 'running')
+      const busy = chats.get(parentId).sessionId
+      if (busy) complete(busy, 'busy')
+      await profiles.ask(call.conversationId, 'Which file?')
+      expect((await profiles.read(parentId)).find((each) => each.id === call.id)?.questions?.[0]?.delivered).toBe(true)
+      complete(chats.get(call.conversationId).sessionId!, 'Asked')
+      await profiles.reconcile()
+      expect(questionsBack()).toHaveLength(1)
+    })
+
+    it('lets only a member at work ask', async () => {
+      await expect(profiles.ask(parentId, 'Anyone?')).rejects.toMatchObject({ reason: 'agent-call-ask-not-delegated' })
+    })
   })
   describe('an agent\'s home conversation', () => {
     const modeOf = () => daemon.spawns.map((spawn) => spawn.args).filter((args) => args.includes('stream-json')).map((args) => args[args.indexOf('--permission-mode') + 1]).at(-1)
