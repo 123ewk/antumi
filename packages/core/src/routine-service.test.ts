@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -243,6 +243,61 @@ describe('RoutineService', () => {
 
     expect(runs(routine.id)[0]).toMatchObject({ id: second.id, status: 'started', conversationId: first.conversationId, outcome: 'completed' })
     expect(userTexts(first.conversationId!)).toHaveLength(2)
+  })
+
+  it.each([false, true])('recovers the reply after restarting (agent still running: %s)', async (live) => {
+    const { routine } = dailySoon()
+    routines.update(routine.id, { conversationMode: 'reuse' })
+    const first = await routines.runNow(routine.id)
+    await settle()
+    const conversationId = first.conversationId!
+    if (!live) await conversations.stop(conversationId)
+    withTestDatabase(database, (raw) => raw.prepare(`UPDATE scheduled_runs
+      SET status = 'starting', settled_at = NULL, finished_at = NULL, outcome = NULL, result = NULL WHERE id = ?`).run(first.id))
+    await schedules.stop()
+    routines.stop()
+    serve()
+    schedules.start()
+    const { sessions } = await daemon.request('list', {})
+    await conversations.reconcile(sessions)
+    await tick()
+
+    expect(conversations.get(conversationId).chat?.turn ?? null).toBe(live ? 'idle' : null)
+    expect(runs(routine.id)[0]).toMatchObject({
+      id: first.id, status: 'started', outcome: 'completed', result: expect.stringContaining('写今天的日报')
+    })
+    expect(userTexts(conversationId)).toHaveLength(1)
+  })
+
+  it.each([false, true])('handles a project change before retry (message sent: %s)', async (sent) => {
+    const { routine } = dailySoon()
+    routines.update(routine.id, { conversationMode: 'reuse' })
+    const runScheduled = conversations.runScheduled.bind(conversations)
+    const send = vi.spyOn(conversations, 'runScheduled').mockImplementationOnce(async (...args) => {
+      if (sent) await runScheduled(...args)
+      throw new Rejection('chat-busy')
+    })
+    await expect(routines.runNow(routine.id)).rejects.toMatchObject({ reason: 'chat-busy' })
+    send.mockRestore()
+    const waiting = runs(routine.id)[0]!
+    expect(waiting).toMatchObject({ status: 'waiting', conversationId: expect.any(String) })
+    const project = path.join(root, 'replacement-project')
+    mkdirSync(project)
+    const updated = routines.update(routine.id, {
+      schedule: { kind: 'manual' },
+      target: { ...routine.target, projectPaths: [project] }
+    })
+    clock += 60_000
+    await tick()
+
+    const conversationId = sent ? waiting.conversationId! : updated.conversationId!
+    expect(runs(routine.id)[0]).toMatchObject({ id: waiting.id, status: 'started', conversationId })
+    expect(userTexts(conversationId)).toHaveLength(1)
+    if (sent) expect(store.get(updated.conversationId!)).toBeNull()
+    else {
+      expect(userTexts(waiting.conversationId!)).toHaveLength(0)
+      expect(conversations.get(conversationId).projectPaths).toEqual([realpathSync(project)])
+    }
   })
 
   it('settles a quota resume as part of its own run even when two runs share a conversation', async () => {

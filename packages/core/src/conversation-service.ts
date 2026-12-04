@@ -2796,8 +2796,8 @@ export class ConversationService {
   }
 
   // Whether a message with this ref went to the agent in a chat stage still open at `since` or later.
-  sentRef(id: string, ref: string, since: number, executionOnly = false): boolean {
-    return this.checkSentRef(id, ref, since, false, executionOnly)
+  sentRef(id: string, ref: string, since: number, executionOnly = false, requireCertain = false): boolean {
+    return this.checkSentRef(id, ref, since, requireCertain, executionOnly)
   }
 
   delegationReceipt(id: string, ref: string): ReturnType<typeof chatDeliveryStatus> {

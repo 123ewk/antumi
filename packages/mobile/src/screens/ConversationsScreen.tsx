@@ -16,7 +16,7 @@ import { folderName, isCommandRequest, relativePath, where } from '../labels'
 import { pop, push } from '../navigation'
 import { archiveConversation, deleteConversation, canOperate, computerOf, refresh, respond, searchConversations, setConversationList, useSession } from '../session'
 import { mono, radius, space, type, useTheme } from '../theme'
-import { runStatusLabel } from '../routines'
+import { groupedUnderRoutine, runStatusLabel } from '../routines'
 
 // Recent conversations shown at a time; scrolling to the bottom shows as many more.
 const RECENT = 50
@@ -123,7 +123,7 @@ export function ConversationsScreen() {
     && (!conversation.parentConversationId || conversationWaiting(conversation) || conversationAsking(conversation))), [conversations])
   const routineIds = useMemo(() => new Set(routines?.map((routine) => routine.id)), [routines])
   const matching = useMemo(() => {
-    if (!needle) return visible.filter((conversation) => !conversation.routineId || !routineIds.has(conversation.routineId))
+    if (!needle) return visible.filter((conversation) => !groupedUnderRoutine(conversation, routineIds))
     const text = needle.toLocaleLowerCase()
     return visible.filter((conversation) => [conversation.title, ...conversation.projectPaths.map(folderName), folderName(conversationProject(conversation) ?? '')]
       .some((value) => value.toLocaleLowerCase().includes(text)) || snippets?.has(conversation.id))

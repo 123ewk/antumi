@@ -20,6 +20,7 @@ import {
   type ScheduledRun
 } from '@antumi/protocol'
 import { adapterOf, checkUnattended } from './agents'
+import { turnReply } from './chat-items'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
 import type { ScheduleService } from './schedule-service'
@@ -213,8 +214,7 @@ export class RoutineService {
       if (limited) continue
       const run = this.deps.schedules.routineRunForTurn(conversationId, item.id)
       if (!run || (run.finishedAt != null && run.outcome !== 'awaiting')) continue
-      const result = this.deps.conversations.turnReply(conversationId, item).slice(0, RESULT_CHARS)
-      this.deps.schedules.markFinished(run.id, item.state, item.at, item.state === 'completed' ? null : item.error, result || null)
+      this.finishTurn(run.id, item, this.deps.conversations.turnReply(conversationId, item))
     }
   }
 
@@ -233,8 +233,8 @@ export class RoutineService {
     this.announce()
   }
 
-  // Started runs that have not settled, whose agent is gone with no resume coming: settled from
-  // the log where a scheduled turn ended, else as lost.
+  // Recover turns saved to the log before the run was settled. Mark them lost only if their
+  // agent is gone and no resume is coming.
   private reconcile(): void {
     for (const run of this.deps.schedules.unfinishedRoutineRuns()) {
       const conversation = run.conversationId ? this.conversation(run.conversationId) : null
@@ -242,14 +242,19 @@ export class RoutineService {
         this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'conversation-not-found')
         continue
       }
-      if (conversation.chat) continue
-      if (this.deps.schedules.openFor(conversation.id).some((each) => each.target.kind === 'resume')) continue
+      if (conversation.chat && conversation.chat.turn !== 'idle') continue
+      if (this.deps.schedules.openFor(conversation.id).some(({ target }) =>
+        target.kind === 'resume' || (target.kind === 'conversation' && target.resumes))) continue
       const items = this.deps.conversations.chatPage(conversation.id).items
       const ended = items.findLast((item) => item.kind === 'turn' && item.id.startsWith('turn:schedule:')
         && this.deps.schedules.routineRunForTurn(conversation.id, item.id)?.id === run.id)
-      if (ended?.kind === 'turn') this.deps.schedules.markFinished(run.id, ended.state, ended.at, ended.state === 'completed' ? null : ended.error)
-      else this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'agent-lost')
+      if (ended?.kind === 'turn') this.finishTurn(run.id, ended, turnReply(items, ended))
+      else if (!conversation.sessionId) this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'agent-lost')
     }
+  }
+
+  private finishTurn(id: string, turn: Extract<ChatItem, { kind: 'turn' }>, reply: string): void {
+    this.deps.schedules.markFinished(id, turn.state, turn.at, turn.state === 'completed' ? null : turn.error, reply.slice(0, RESULT_CHARS) || null)
   }
 
   private previousRunning(routine: Routine): boolean {

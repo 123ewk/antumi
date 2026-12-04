@@ -1,5 +1,10 @@
-import type { ScheduledRun } from '@antumi/protocol'
+import { conversationAsking, conversationWaiting, type Conversation, type ScheduledRun } from '@antumi/protocol'
 import { locale, strings, t } from './i18n'
+
+export function groupedUnderRoutine(conversation: Conversation, routineIds: ReadonlySet<string>): boolean {
+  return Boolean(conversation.routineId && routineIds.has(conversation.routineId)
+    && !conversationWaiting(conversation) && !conversationAsking(conversation))
+}
 
 export function runStatus(run: ScheduledRun) {
   if (run.status === 'cancelled' && run.error === 'previous-running') return 'skipped'

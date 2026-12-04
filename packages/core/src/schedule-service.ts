@@ -670,6 +670,12 @@ export class ScheduleService {
     const routine = this.deps.routines.get(routineId)
     if (!routine) throw new Rejection('routine-not-found')
     if (!routine.enabled) throw new Rejection('routine-paused')
+    const previous = run.conversationId ? this.conversation(run.conversationId) : null
+    // An edit can redirect an unsent retry. Check the old chat before moving the message.
+    if (previous && this.deps.conversations.sentRef(previous.id, scheduleRef(run), run.createdAt, false, true)) {
+      if (previous.agent !== run.agent) this.settle(run, { agent: previous.agent })
+      return previous.id
+    }
     const { target } = routine
     const id = this.routineConversationId(run, routine)
     const reuse = id !== run.id
@@ -734,7 +740,7 @@ export class ScheduleService {
   }
 
   private routineConversationId(run: Row, routine = run.target.kind === 'routine' ? this.deps.routines.get(run.target.routineId) : null): string {
-    return run.conversationId ?? routine?.conversationId ?? run.id
+    return routine?.conversationId ?? run.id
   }
 
   // Whose quota the run spends now: a conversation may have been handed to the other agent. A
