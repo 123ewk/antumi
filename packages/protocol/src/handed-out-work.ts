@@ -10,7 +10,7 @@ import type { TaskCall } from './task-call'
 // accepted; ended, nothing more to come.
 export type HandedOutWaits = 'owner' | 'caller' | 'running' | 'review' | 'ended'
 export type HandedOutKind = 'agent' | 'team' | 'task'
-export type HandedOutItem = { kind: HandedOutKind; id: string; name: string; title: string; state: string; waits: HandedOutWaits }
+export type HandedOutItem = { kind: HandedOutKind; id: string; name: string; title: string; state: string; waits: HandedOutWaits; updatedAt: number }
 
 const titleOf = (text: string) => {
   const line = text.trim().split('\n')[0] ?? ''
@@ -19,11 +19,11 @@ const titleOf = (text: string) => {
 
 export function handedOutItems({ calls = [], teams = [], tasks = [] }: { calls?: readonly AgentCall[]; teams?: readonly SquadCall[]; tasks?: readonly TaskCall[] }): HandedOutItem[] {
   return [
-    ...calls.map((call): HandedOutItem => ({ kind: 'agent', id: call.id, name: call.profile.name, title: titleOf(call.instruction), state: call.state,
+    ...calls.map((call): HandedOutItem => ({ kind: 'agent', id: call.id, name: call.profile.name, title: titleOf(call.instruction), state: call.state, updatedAt: call.updatedAt,
       waits: call.state === 'awaiting' ? (openQuestion(call) ? 'caller' : 'owner') : ['queued', 'starting', 'running'].includes(call.state) ? 'running' : 'ended' })),
-    ...teams.map((call): HandedOutItem => ({ kind: 'team', id: call.id, name: call.squad.name, title: titleOf(call.instruction), state: call.state,
+    ...teams.map((call): HandedOutItem => ({ kind: 'team', id: call.id, name: call.squad.name, title: titleOf(call.instruction), state: call.state, updatedAt: call.updatedAt,
       waits: call.state === 'awaiting' || call.state === 'paused' ? 'owner' : call.state === 'review' ? 'review' : ['queued', 'starting', 'running'].includes(call.state) ? 'running' : 'ended' })),
-    ...tasks.map((call): HandedOutItem => ({ kind: 'task', id: call.id, name: call.name, title: titleOf(call.title), state: call.state,
+    ...tasks.map((call): HandedOutItem => ({ kind: 'task', id: call.id, name: call.name, title: titleOf(call.title), state: call.state, updatedAt: call.updatedAt,
       waits: call.state === 'awaiting' ? (openQuestion(call) ? 'caller' : 'owner') : call.state === 'review' ? 'review' : ['queued', 'starting', 'running'].includes(call.state) ? 'running' : 'ended' }))
   ]
 }

@@ -1,5 +1,6 @@
 import { teamToolsOverCore } from './mcp-team-tools'
 import { agentToolsOverCore, askCallerToolOverCore } from './mcp-agent-tools'
+import { workToolsOverCore } from './mcp-work-tools'
 import { bookmarkToolsOverCore } from './mcp-bookmark-tools'
 import { imageToolsOverCore } from './mcp-image-tools'
 import { videoToolsOverCore } from './mcp-video-tools'
@@ -101,6 +102,8 @@ export type McpTools = {
   history?: HistoryTools
   teams?: ReturnType<typeof teamToolsOverCore>
   agents?: ReturnType<typeof agentToolsOverCore>
+  // What the conversation handed out, there where it may delegate on a core that lists it.
+  work?: ReturnType<typeof workToolsOverCore>
   // A delegated member's question to its caller, there for a member on a core that takes them.
   askCaller?: ReturnType<typeof askCallerToolOverCore>
   squad?: SquadTools
@@ -144,7 +147,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, askCaller, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, work, askCaller, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: previewDirectory ? {
@@ -222,6 +225,7 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
   }
   if (squad) entries.push(...squad)
   if (agents) entries.push(...agents)
+  if (work) entries.push(...work)
   // Asking changes nothing: a read-only member asks too.
   if (askCaller) entries.push(...askCaller)
   if (teams) entries.push(...teams)
@@ -393,6 +397,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     ...(conversationId && scope?.run ? { squad: squadToolsOverCore(withCore, conversationId, scope.run) } : {}),
     ...(conversationId && scope?.delegate && scope.features.includes('squad-calls') ? { teams: teamToolsOverCore(withCore, conversationId) } : {}),
     ...(conversationId && scope?.delegate ? { agents: agentToolsOverCore(withCore, conversationId, scope.features) } : {}),
+    ...(conversationId && scope?.delegate && scope.features.includes('agent-work-tools') ? { work: workToolsOverCore(withCore, conversationId) } : {}),
     ...(conversationId && scope?.asks ? { askCaller: askCallerToolOverCore(withCore, conversationId) } : {}),
     initialized,
     ...(listed ? { listed } : {}),

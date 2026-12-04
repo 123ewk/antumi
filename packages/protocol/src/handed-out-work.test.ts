@@ -43,7 +43,7 @@ describe('what a conversation handed out', () => {
   })
 })
 
-const item = (over: Partial<HandedOutItem>): HandedOutItem => ({ kind: 'task', id: 'a', name: 'Claude Code', title: '修登录', state: 'running', waits: 'running', ...over })
+const item = (over: Partial<HandedOutItem>): HandedOutItem => ({ kind: 'task', id: 'a', name: 'Claude Code', title: '修登录', state: 'running', waits: 'running', updatedAt: 1, ...over })
 
 describe('the note a caller\'s message carries', () => {
   it.each<[string, HandedOutItem[], string | null, boolean]>([
