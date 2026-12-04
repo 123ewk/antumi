@@ -288,6 +288,25 @@ describe('ConversationService', () => {
     expect(service.list()).toEqual([])
   })
 
+  it('keeps consuming agent output and saves its latest offset after a SQLite write lock clears', async () => {
+    const conversation = await service.create('claude', [])
+    const stage = service.stages(conversation.id).at(-1)!
+    const sessionId = conversation.sessionId!
+    const lock = new DatabaseSync(path.join(root, 'antumi.db'))
+    try {
+      const onDisk = () => lock.prepare('SELECT chat_offset AS offset FROM conversation_stages WHERE id = ?').get(stage.id)?.offset
+      const before = onDisk()
+      lock.exec('BEGIN IMMEDIATE')
+      daemon.print(sessionId, 'first warning\n')
+      daemon.print(sessionId, 'second warning\n')
+      const end = daemon.sessions.get(sessionId)!.output.length
+      expect(onDisk()).toBe(before)
+      expect(store.chatOffset(stage.id)).toBe(end)
+      lock.exec('COMMIT')
+      await vi.waitFor(() => expect(onDisk()).toBe(end), { timeout: 2500 })
+    } finally { lock.close() }
+  })
+
   it('publishes context changes to the list without waiting for activity to change', async () => {
     const events: ConversationEvent[] = []
     service = serve((event) => events.push(event))

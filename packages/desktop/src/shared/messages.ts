@@ -1414,6 +1414,8 @@ export const MESSAGES = {
   "Pet.communityInstalled": { "zh": "已安装", "en": "Installed" },
   "Pet.communityPreviewLoading": { "zh": "加载预览…", "en": "Loading…" },
   "Pet.communityPreviewFailed": { "zh": "预览不可用", "en": "Preview unavailable" },
+  "Pet.communityDisclaimer": { "zh": "以下宠物由 Petdex 社区用户上传，Antumi 不审核，也不代表角色版权方授权。", "en": "These pets are uploaded by Petdex community users. Antumi does not review them and is not affiliated with or licensed by any character rights holders." },
+  "Pet.communityTakedown": { "zh": "申请下架", "en": "Request takedown" },
   "Pet.authorBy": { "zh": "作者：{author}", "en": "By {author}" },
   "Pet.licenseLabel": { "zh": "授权", "en": "License" },
   "Pet.licenseUnspecified": { "zh": "未声明（遵循原作者与来源社区约定）", "en": "Not specified (follows author and source terms)" },
@@ -3082,6 +3084,7 @@ export const MESSAGES = {
     "zh": "粘贴的文本 · {lines} 行",
     "en": "Pasted text · {lines} {lines, plural, one {line} other {lines}}"
   },
+  "ChatMentionField.removeFile": {"zh": "移除 {name}", "en": "Remove {name}"},
   "composerFiles.pasteLost": {
     "zh": "粘贴的长文本在重新打开后已不在，请删掉「粘贴的文本」再粘贴一次",
     "en": "The long paste was lost when the app reopened; remove “Pasted text” and paste it again"
@@ -9936,6 +9939,10 @@ export const MESSAGES = {
     "zh": "正在连接 Antumi core，断开后会自动重连",
     "en": "Connecting to Antumi core; reconnects automatically after disconnection"
   },
+  "StatusBar.lastConnectionFailure": {
+    "zh": "上次失败：{value1}",
+    "en": "Last attempt failed: {value1}"
+  },
   "StatusBar.noRunningAntumiCoreFoundStartPnpmDev": {
     "zh": "没有找到正在运行的 Antumi core，先启动 pnpm dev:core",
     "en": "No running Antumi core found. Start pnpm dev:core first"
@@ -14554,6 +14561,8 @@ export const MESSAGES = {
   "BackendLocation.problemSshAuthFix": {"zh": "Antumi 只能用不需要输入的方式登录：把密钥加进 ssh-agent（ssh-add），或在 ~/.ssh/config 里给它配好密钥。在终端里 ssh 能不问密码直接登录后，重启 Antumi。ssh 的输出：", "en": "Antumi can only log in without being asked anything: add your key to ssh-agent (ssh-add), or set the key for this host in ~/.ssh/config. Once ssh logs in from a terminal without asking, restart Antumi. ssh said:"},
   "BackendLocation.problemSshUnreachable": {"zh": "连不上「{host}」。", "en": "Could not connect to {host}."},
   "BackendLocation.problemSshUnreachableFix": {"zh": "检查地址、网络和 ~/.ssh/config，过一会儿重启 Antumi 再试。ssh 的输出：", "en": "Check the address, the network and ~/.ssh/config, then restart Antumi in a moment. ssh said:"},
+  "BackendLocation.problemSshSharedStorage": {"zh": "「{host}」上的 Antumi 数据位于共享文件系统（{filesystem}）。", "en": "Antumi data on {host} is on a shared filesystem ({filesystem})."},
+  "BackendLocation.problemSshSharedStorageFix": {"zh": "请固定连接一台服务器，将 {home} 或自定义的 Antumi 数据目录放在该服务器的本地持久磁盘上，再重试。", "en": "Connect to a specific server and put {home} or your custom Antumi data folder on that server’s local persistent storage, then retry."},
   "BackendLocation.problemOs": {"zh": "「{host}」运行的是 {os}，后端只能运行在 Linux 上。", "en": "{host} runs {os}; the backend runs on Linux only."},
   "BackendLocation.problemArchSsh": {"zh": "「{host}」是 {arch}，后端只有 x86_64 和 aarch64 的。", "en": "{host} is {arch}; the backend is built for x86_64 and aarch64 only."},
   "BackendLocation.problemLinger": {"zh": "「{host}」会在 ssh 断开时结束你的所有进程。", "en": "{host} ends all your processes when ssh disconnects."},
