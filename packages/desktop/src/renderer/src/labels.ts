@@ -317,6 +317,8 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'previous-awaiting': t('labels.previousRunAwaitsYou'),
   'profile-not-found': t('labels.profileNotFound'),
   'profile-archived': t('labels.profileArchivedForRoutine'),
+  'profile-read-only': t('labels.profileReadOnly'),
+  'profile-managed': t('labels.profileManaged'),
   'routine-home-unsupported': t('labels.routineHomeUnsupported'),
   'routine-home-read-only': t('labels.routineHomeReadOnly'),
   'routine-invalid-schedule': t('labels.recurringRuleHasNoTimeSpecified'),

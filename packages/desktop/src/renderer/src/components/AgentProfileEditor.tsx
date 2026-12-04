@@ -13,7 +13,9 @@ import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '
 import { askConfirm } from '../confirm-dialog'
 import { allowingEverything, everythingAllowed, newlyAllowed, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
 import { AgentAvatar } from './AgentAvatar'
-import { AgentIcon, BookmarkIcon, ChatIcon, CheckIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
+import { AgentIcon, BoardIcon, BookmarkIcon, ChatIcon, CheckIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
+import { openWork, useAgentWork, useAgentWorkSupported } from '../agent-work'
+import { AgentWork } from './AgentWork'
 import { AgentModelPicker } from './AgentModelPicker'
 import { ChatPicker } from './ChatPicker'
 import { modeLabel, modeOptions } from './ChatOptionsBar'
@@ -55,7 +57,7 @@ const MEMORY_DIRECT = 'direct'
 const ALLOWED = 'allowed'
 const REFUSED = 'refused'
 
-export type ProfileEditorSection = 'basics' | 'tools' | 'permissions' | 'channels' | 'memory'
+export type ProfileEditorSection = 'basics' | 'tools' | 'permissions' | 'channels' | 'memory' | 'work'
 
 function markdownWarningText(warning: AgentProfileMarkdownWarning): string {
   if (warning.kind === 'truncated') {
@@ -193,6 +195,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const waiting = memory?.memories.filter((each) => each.status === 'pending').length ?? 0
   const memorySummary = !memory ? t('ProfileEditor.memoryHint') : !memory.enabled ? t('ProfileEditor.memoryOff')
     : waiting > 0 ? t('ProfileEditor.memoryCountWaiting', { count: memory.memories.length - waiting, waiting }) : t('ProfileEditor.memoryCount', { count: memory.memories.length })
+  // What it has on its hands is read from what is saved, so an agent being made has none to show.
+  const working = useAgentWorkSupported() ? profile : null
+  const work = useAgentWork(working?.id ?? null, picked === 'work')
+  const underWay = work ? openWork(work) : 0
   // What the user lets it do, wherever it runs. An agent that only reads has no mode to be held to.
   const develops = fields.capability === 'develop'
   const mode = agentMode(fields)
@@ -209,7 +215,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     { id: 'tools', title: t('ProfileEditor.tools'), detail: t('ProfileEditor.toolsHint'), icon: PlugIcon } as const,
     ...(permissionsSupported && !toChannels ? [{ id: 'permissions', title: t('AgentPermissions.title'), detail: permissionSummary, icon: LockIcon } as const] : []),
     ...(channelsSupported ? [{ id: 'channels', title: t('ProfileEditor.channels'), detail: channelSummary, icon: GroupChatIcon } as const] : []),
-    ...(remembering ? [{ id: 'memory', title: t('ProfileEditor.memory'), detail: memorySummary, icon: BookmarkIcon } as const] : [])
+    ...(remembering ? [{ id: 'memory', title: t('ProfileEditor.memory'), detail: memorySummary, icon: BookmarkIcon } as const] : []),
+    ...(working ? [{ id: 'work', title: t('ProfileEditor.work'), detail: underWay > 0 ? t('ProfileEditor.workUnderWay', { count: underWay }) : t('ProfileEditor.workHint'), icon: BoardIcon } as const] : [])
   ]
   // A section this agent does not have, or no longer has, shows the first.
   const section = sections.some((item) => item.id === picked) ? picked : 'basics'
@@ -345,10 +352,11 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       </>}
   </section>
   {remembering && <div hidden={section !== 'memory'}><AgentMemories profile={remembering} /></div>}
+  {working && <div hidden={section !== 'work'}><AgentWork profile={working} work={work} /></div>}
       </div>
     </div>
     <footer className="profile-editor-save">
-      <div role="status">{problem ? <p className="modal-error" role="alert">{problem}<SupportActions error={problem} /></p> : <><strong>{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</strong><p>{draft.dirty ? t(copyFrom || imported ? 'ProfileEditor.unsavedNewDiscarded' : draft.persisted ? 'ProfileEditor.draftRetained' : 'ProfileEditor.draftMemory') : t(section === 'channels' ? 'ProfileEditor.independentSave' : section === 'memory' ? 'ProfileEditor.memorySaveHint' : 'ProfileEditor.saveHint')}</p></>}</div>
+      <div role="status">{problem ? <p className="modal-error" role="alert">{problem}<SupportActions error={problem} /></p> : <><strong>{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</strong><p>{draft.dirty ? t(copyFrom || imported ? 'ProfileEditor.unsavedNewDiscarded' : draft.persisted ? 'ProfileEditor.draftRetained' : 'ProfileEditor.draftMemory') : t(section === 'channels' ? 'ProfileEditor.independentSave' : section === 'memory' ? 'ProfileEditor.memorySaveHint' : section === 'work' ? 'ProfileEditor.workSaveHint' : 'ProfileEditor.saveHint')}</p></>}</div>
       <button type="button" className="button ghost" disabled={busy || (!fields.name.trim() && !(fields.instructions ?? '').trim())} onClick={() => downloadAgentProfileMarkdown(fields)}><DownloadIcon />{t('AgentMarkdown.exportShort')}</button>
       {copyFrom && <button type="button" className="button ghost" disabled={busy} onClick={onCancelCopy}>{t('ChatCommandSettings.cancel')}</button>}
       {!copyFrom && draft.dirty && <button type="button" className="button ghost" disabled={busy} onClick={() => void discard()}>{t('ProfileEditor.discard')}</button>}

@@ -297,7 +297,8 @@ export function chatStartPrompt(
   previous: PreviousAttempt | null = null,
   images: PromptImages = NO_IMAGES,
   plan: Pick<TaskPlan, 'markdown'> | null = null,
-  unattended = false,
+  // waits: nobody watches, but what the agent asks waits for the user (a saved agent held to a mode that asks).
+  unattended: boolean | 'waits' = false,
   mode = 'plan'
 ): string {
   const sections = [
@@ -306,7 +307,7 @@ export function chatStartPrompt(
       ? `依赖的任务完成之前，我们已经定下了下面的计划。先对照现在的代码核对一遍，需要调整的地方说明原因：\n<saved-plan>\n${plan.markdown.trim()}\n</saved-plan>`
       : null,
     unattended
-      ? `先阅读相关代码，${plan ? '按上面的计划' : '按任务要求'}实现。${UNATTENDED_NOTE}`
+      ? `先阅读相关代码，${plan ? '按上面的计划' : '按任务要求'}实现。${unattended === 'waits' ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE}`
       : mode === 'plan'
         ? '请先阅读相关代码，有不清楚的地方先问我，然后给出实现计划；我确认之后再开始修改代码。'
         : mode === 'readOnly'

@@ -155,6 +155,16 @@ GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实�
 
 桌面端：智能体卡片上有「主会话」，侧栏固定的智能体点开就是它（`pinned-agents.ts` 的 `openPinnedAgent`，没有这个 feature 的 core 仍打开最近的普通会话），固定项的状态圈也取自主会话；编辑器「基础配置」里设常驻项目、打开和重开（`agent-home.ts`）。旧客户端把它当一条置顶会话。
 
+**任务交给智能体**（feature `task-profiles`）：`Task.profileId` 指定执行它的智能体，和 `squadId` 互斥；core 同时把 `agent` 写成智能体所用的外部智能体，所以旧客户端照常显示和启动。谁能接任务由纯函数 `checkTaskProfile`（`protocol/src/task-profile.ts`）判断：不存在、已归档、只接聊天平台、只读的都不行。新建和改交时查一次；`checkStart` 多一个可选参数（任务所指的智能体现在的样子），桌面端传它来决定按钮，core 开始任务时自己再读一次（`TaskService.givenTo`），不信客户端。排在「规划会话还开着」之后，所以智能体归档了规划仍然能看。
+
+任务不冻结智能体的配置，每次开始按当时保存的来：服务商始终是智能体的；模型和推理强度在任务没有单独选模型时取智能体的；任务的会话带上配置（`Conversation.profile`），工作指令、记忆、技能和 MCP 因此都是它的。`Task.launch` 只留用户为这个任务单独选的：模型选了才记，权限模式和智能体的一样就不记，改了智能体之后重做任务会跟着变。手动开始时权限模式默认取用户限定的那一档（`heldMode`），没限定就先规划，依赖没完成时只能规划；全部放行记在智能体上，这次开始不必带 `allowBypass`。没人看着的开始（依赖完成后自动执行、预约、聊天平台卡片）和定时任务跑智能体同一套规则（`routineProfileRun`）：没限定或限定为全部放行就全部放行，不看「预约运行的权限」；限定在会问的模式就按那一档运行、不代答，启动指令里说明停下等用户（`UNATTENDED_WAITS_NOTE`）。
+
+任务开始后不能改交，也不能移交给别的外部智能体（`profile-managed`）。未开始时可以改：改交别的智能体或裸的外部智能体，为原来那个选的模型和模式一并清掉，已有的规划会话去掉配置快照（`ConversationService.dropProfile`）；交给团队时去掉 `profileId`，团队没能开始就放回去。智能体换了外部智能体，未开始的任务跟着换（`TaskService.profileChanged`）。归档智能体不动它的任务：未开始的保留 `profileId`，开始时报 `profile-archived`，由用户改交；进行中的会话带着快照继续。
+
+聊天平台的接入可以指定建出的任务交给谁（`Channel.taskProfileId`，feature `channel-task-profile`，界面叫「任务交给」）：`createChannelTask` 把它写进任务的 `profileId`，任务仍然等主人点开始。`channels.save` 不传这个字段就保留原值；指定的智能体之后不能接任务了，任务照建，只是不交给它。
+
+`agentProfiles.work`（feature `agent-work`）返回一个智能体手上的工作，全从现有数据算，不加表（`core/src/agent-work.ts`）：交给它的和它的接入建的任务、派给它还没结束的委派、目标是它的定时任务最近几次运行。桌面端在编辑器的「工作」分区显示，点一项就打开对应的任务或会话；执行者选择器（新建任务、看板快速添加、任务详情、开始对话框）在外部智能体之上列出能接任务的智能体，看板可按智能体筛选，卡片上显示它的头像。
+
 **不带外部智能体自带的记忆**：以智能体身份运行的会话启动时关掉外部智能体 CLI 自己的记忆，不读也不写用户自己的会话在那里攒下的内容。范围是带智能体配置的会话（智能体的直接会话、委派子会话，包括直接委派外部智能体时临时生成的配置）、团队的成员和队长、聊天平台会话：`startChat` 按 `Conversation.profile`、`squadRunId`、是否是团队的队长和是否锁死给 `AgentLaunch.nativeMemory: 'off'`。队长跑在任务自己的会话里，会话上没有 `squadRunId`，内联配置的队长也没有 `profile`，所以单独问 `SquadService.leads`：任务交给了团队（`Task.squadId`），它的会话就是队长的，先规划时和带队时都算。不挂智能体的普通会话、单 Agent 任务（包括交给团队之前由单个 Agent 做的规划）、群聊和小助手照旧。怎么关由适配器决定。Claude Code 用 `--settings` 传 `autoMemoryEnabled: false` 和 `env.CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`：命令行设置压过用户和项目的 `settings.json`，而只在进程环境里设这个变量，会被这两个文件的 `env` 块改回去（在 2.1.310 上实测）；命令行上只能有这一个 `--settings`，再加一个会顶掉它。Codex 用 `-c features.memories=false`、`memories.generate_memories=false`、`memories.use_memories=false`，压过 `config.toml`；锁死的 Codex 本来就关着这个功能。TRAE CLI 的开关和 Codex 同名，同样用这三个 `-c` 压过 `traecli.toml`（0.217.0 不关 `use_memories` 时会把它的记忆摘要放进发给模型的请求，关掉后没有，用本地模拟模型实测）。仓库里的 `CLAUDE.md`、`AGENTS.md` 是项目文件，不算记忆，照常加载。其余外部智能体的 CLI 没有这样的开关，它们若自带记忆，这里管不到，所以是部分隔离。`lockdown-live.test.ts` 用真实的 Claude Code 验证：同一份预置记忆，不关时读得到，关掉后读不到。
 
 新会话页只让人选外部智能体，不在这里挑智能体：从智能体卡片的「开始会话」进来时带上它（页上一个可以 × 掉的标签），发送第一条消息时创建。团队成员可引用智能体，运行开始时解析最新配置并冻结完整快照；修改智能体不改变正在运行的会话或团队。旧团队的独立成员配置照常工作。

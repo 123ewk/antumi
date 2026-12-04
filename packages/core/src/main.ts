@@ -728,6 +728,7 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
     server?.broadcast('agentProfiles.changed', { profile })
     // An archived agent's routines would only fail at their next occurrence.
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
+    service.profileChanged(profile)
   },
   call: (call) => {
     server?.broadcast('agentCalls.changed', { call })
@@ -759,6 +760,7 @@ browser.onPageServed((conversationId) => memories.readOutside(conversationId))
 const memoryNotes = new AgentMemoryNotes(memories)
 conversations.setAgentMemory(memoryNotes)
 service.setSquads(squads)
+service.setProfiles({ saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile) })
 conversations.setSquadGuard((conversation, byUser) => { squads.guardMember(conversation); return profiles.guard(conversation, byUser) })
 conversations.setSquadLeader((conversation) => squads.leads(conversation))
 squads.setProfiles((id) => profiles.get(id))

@@ -77,6 +77,8 @@ export * from './agent-profile'
 export * from './agent-permissions'
 export * from './agent-home'
 export * from './agent-update'
+export * from './agent-work'
+export * from './task-profile'
 export * from './agent-memory'
 export * from './pull-request'
 

@@ -4,7 +4,7 @@ import {
   CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, agentDescriptor, channelPlatform, translatedText,
   type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
 } from '@antumi/protocol'
-import { setChannels, useChannelFollowUpsSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
+import { setChannels, useChannelFollowUpsSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
 import { askConfirm } from '../confirm-dialog'
 import { timeAgo } from '../conversation-state'
 import { perform, useCore } from '../core-store'
@@ -16,6 +16,7 @@ import { ChannelRequestDetail } from './ChannelRequestDetail'
 import { ChatPicker } from './ChatPicker'
 import { ChannelPlatformIcon, ChatIcon, CloseIcon, InfoIcon, PlusIcon } from './icons'
 import { Toggle } from './SettingsControls'
+import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
 import './agent-channels.css'
 
 // An agent's channels on chat platforms, in its own page: where colleagues may ask it, who, and
@@ -149,6 +150,7 @@ type Draft = {
   projectPaths: string[]; users: string; places: string; allowDirect: boolean; allowTaskCreation: boolean
   // undefined until chosen: turning task creation on then ticks it.
   reportTasks: boolean | undefined
+  taskProfileId: string | null
   cards: boolean; owners: string; cardStart: boolean; cardReview: TaskCardReview | 'none'
   tools: string[]; docKind: DocLocation['kind']; docValue: string; docAccess: DocAccess
   followUps: boolean
@@ -171,6 +173,8 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
   const [projects, setProjects] = useState<string[]>([])
   const taskCreationSupported = useChannelTasksSupported() && descriptor.features.tasks !== false
   const reportsSupported = useChannelTaskReportsSupported() && taskCreationSupported
+  const taskProfileSupported = useChannelTaskProfileSupported() && taskCreationSupported
+  const taskProfiles = useTaskProfiles()
   const cardsSupported = useChannelTaskCardsSupported() && descriptor.features.cards
   const toolCatalog = useChannelPlatformToolsSupported() ? descriptor.tools : undefined
   const followUpsSupported = useChannelFollowUpsSupported() && descriptor.features.followUps
@@ -181,6 +185,7 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
     credentials: {},
     projectPaths: channel?.projectPaths ?? [], users: (channel?.allowedUsers ?? []).join('\n'), places: (channel?.allowedPlaces ?? []).join('\n'), allowDirect: channel?.allowDirect ?? false, allowTaskCreation: channel?.allowTaskCreation ?? false,
     reportTasks: channel?.reportTasks,
+    taskProfileId: channel?.taskProfileId ?? null,
     cards: !!channel?.taskCards, owners: (channel?.ownerUsers ?? []).join('\n'),
     cardStart: channel?.taskCards?.start ?? true,
     cardReview: channel?.taskCards ? channel.taskCards.review ?? 'none' : 'ownerOrAsker',
@@ -204,6 +209,7 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
       ...(channel ? { id: channel.id } : {}), profileId, platform, enabled: channel?.enabled ?? true, credentials,
       projectPaths: draft.projectPaths, allowedUsers: lines(draft.users), allowedPlaces: lines(draft.places), allowDirect: draft.allowDirect, allowTaskCreation: draft.allowTaskCreation,
       ...(reportsSupported && draft.reportTasks !== undefined ? { reportTasks: draft.reportTasks } : {}),
+      ...(taskProfileSupported ? { taskProfileId: draft.taskProfileId } : {}),
       ...(followUpsSupported ? { followUps: draft.followUps } : {}),
       ...(toolCatalog ? {
         platformTools: draft.tools,
@@ -291,6 +297,19 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, onClo
     {taskCreationSupported && <div className="agent-channel-step">
       {heading(5, t('AgentChannels.stepTasks'), t('AgentChannels.stepTasksHint'))}
       <Option checked={draft.allowTaskCreation} onChange={(allowTaskCreation) => setDraft({ ...draft, allowTaskCreation, reportTasks: draft.reportTasks ?? (allowTaskCreation || undefined) })} label={t('AgentChannels.allowTaskCreation')} info={t('AgentChannels.taskCreationHint')} />
+      {/* The one set stays in view with collecting off, so it can be seen and taken off. */}
+      {taskProfileSupported && (draft.allowTaskCreation || draft.taskProfileId) && (taskProfiles.length > 0 || draft.taskProfileId) && <div className="squad-field agent-channel-task-profile">
+        <span className="agent-channel-option"><span>{t('AgentChannels.taskProfile')}</span><Info text={t('AgentChannels.taskProfileHint')} /></span>
+        <ChatPicker label={t('AgentChannels.taskProfile')} value={executorValue({ agent: null, profileId: draft.taskProfileId })} placeholder={t('AgentChannels.taskProfileGone')} size="field" placement="below"
+          options={[
+            { value: '', label: t('AgentChannels.taskProfileNone'), description: t('AgentChannels.taskProfileNoneHint') },
+            ...profileOptions(taskProfiles, draft.taskProfileId)
+          ]}
+          onChange={(value) => {
+            const picked = pickedExecutor(value)
+            setDraft({ ...draft, taskProfileId: picked.kind === 'profile' ? picked.id : null })
+          }} />
+      </div>}
       {/* Still there with collecting off: tasks collected before go on reporting until it is turned off. */}
       {reportsSupported && (draft.allowTaskCreation || draft.reportTasks) && <Option checked={draft.reportTasks ?? false} onChange={(reportTasks) => setDraft({ ...draft, reportTasks })} label={t('AgentChannels.reportTasks')} info={t('AgentChannels.reportTasksHint')} />}
       {/* Cards are a kind of report: with reports off there is nothing to put on them. */}

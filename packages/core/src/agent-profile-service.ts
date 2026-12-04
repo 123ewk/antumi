@@ -310,6 +310,8 @@ export class AgentProfileService {
     return quotaVerdict(this.sources.usage().find((entry) => entry.agent === agent), Date.now(), model)
   }
   calls(id: string): AgentCall[] { this.chats.get(id); return this.store.calls(id) }
+  // The delegations to a saved agent that have not ended, whoever called.
+  openCallsTo(profileId: string): AgentCall[] { return this.store.calls().filter((call) => call.profile.id === profileId && agentCallOpen(call)) }
   // The calls as the caller's own status tool reads them: a finished result it sees there counts as
   // returned, so it is not sent again, with a turn of the caller's for it.
   read(id: string): Promise<AgentCall[]> {

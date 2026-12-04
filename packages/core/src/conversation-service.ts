@@ -3015,8 +3015,16 @@ export class ConversationService {
   }
 
   // A run nobody watches starting here, or going on (see unattended).
-  markUnattended(id: string, mode: UnattendedMode, permission: ChatPermissionMode): void {
-    this.unattended.set(id, { mode, permission })
+  // waits: its agent is one the user holds to a mode that asks, so nothing is answered for them.
+  markUnattended(id: string, mode: UnattendedMode, permission: ChatPermissionMode, waits = false): void {
+    this.unattended.set(id, waits ? { permission, waits: true } : { mode, permission })
+  }
+
+  // A task's chat no longer runs as the saved agent it began as: the task was given to another, or to none.
+  dropProfile(id: string): void {
+    if (!this.get(id).profile) return
+    this.store.clearProfile(id)
+    this.changed(this.get(id))
   }
 
   // Whether nobody watches the run it is in now: what its agent decides there, the user has not seen.

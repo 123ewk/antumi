@@ -123,13 +123,15 @@ describe('ChannelService', () => {
     keepImage = (bytes) => attachments.put(bytes)
     reported = []
     clicked = []
+    const taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, conversations)
+    taskService.setProfiles({ saved: (id) => profiles.find((each) => each.id === id) ?? null, heldMode: async () => null })
     channels = new ChannelService(store, {
       reports: { posted: (id) => reported.push(id), list: () => [], answered: () => {} },
       // As core's main picks it: the agent the owner last set to work.
       taskAgent: () => 'codex',
       cards: { click: async (event) => { clicked.push(event); return { kind: 'success', text: '已开始执行。' } }, feedback: () => [], continueTask: async () => [] },
       conversations, credentials,
-      tasks: new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, conversations),
+      tasks: taskService,
       profile: (id) => profiles.find((each) => each.id === id) ?? null,
       recentProjects: () => projects.recent(),
       isRepo: async (dir) => dir === repo,
@@ -726,6 +728,38 @@ describe('ChannelService', () => {
     const newer = channels.requests(channel.id, null, 1).items[0]!
     expect((await channels.callTool(newer.conversationId!, 'task_create', input)).isError).toBe(false)
     expect(tasks.list()).toHaveLength(1)
+  })
+
+  it('gives the tasks it collects to the saved agent it names, and to none once that agent takes no task', async () => {
+    const developer = AgentProfile.parse({ ...profile, id: '22222222-2222-4222-8222-222222222222', name: '实现者', capability: 'develop', audience: 'user' })
+    profiles = [profile, developer]
+    // Only an agent that takes a task: the one answering here answers chat platforms alone.
+    await expect(channels.save({ ...channel, taskProfileId: profile.id })).rejects.toMatchObject({ reason: 'profile-for-channels' })
+    channel = await channels.save({ ...channel, allowTaskCreation: true, taskProfileId: developer.id })
+    expect(channel.taskProfileId).toBe(developer.id)
+    // A client from before saves without the field, and the choice stays.
+    const { taskProfileId: _unknown, ...older } = channel
+    channel = await channels.save(older)
+    expect(channel.taskProfileId).toBe(developer.id)
+
+    daemon.reply = () => {}
+    await ask({ text: '修复登录失败。' })
+    const [request] = channels.requests(channel.id, null, 1).items
+    expect((await channels.callTool(request!.conversationId!, 'task_create', { title: '修复登录失败', details: '登录失败时显示正确提示。', projects: ['app'] })).isError).toBe(false)
+    expect(tasks.list()[0]).toMatchObject({ profileId: developer.id, agent: 'claude', status: 'pending', autoRun: false })
+
+    // Archived since, it is given the next one no longer: that goes to the agent new work takes.
+    profiles = [profile, { ...developer, archivedAt: now }]
+    daemon.emit(conversations.get(request!.conversationId!).sessionId!, { type: 'result', subtype: 'success', is_error: false, result: '已记录', terminal_reason: 'completed', duration_ms: 5 })
+    await settle()
+    now += 1
+    await ask({ text: '再修一个。' })
+    const next = channels.requests(channel.id, null, 1).items[0]!
+    expect((await channels.callTool(next.conversationId!, 'task_create', { title: '再修一个', details: '另一处。', projects: ['app'] })).isError).toBe(false)
+    expect(tasks.list().find((each) => each.title === '再修一个')).toMatchObject({ agent: 'codex' })
+    expect(tasks.list().find((each) => each.title === '再修一个')?.profileId ?? null).toBeNull()
+    channel = await channels.save({ ...channel, taskProfileId: null })
+    expect(channel.taskProfileId ?? null).toBeNull()
   })
 
   it('refuses task collection unless enabled, scoped to projects and owned by an active allowed request', async () => {

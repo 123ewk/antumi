@@ -49,6 +49,9 @@ export const ChannelFields = z.object({
   allowDirect: z.boolean().default(false),
   // Only collecting work; never permission to start it.
   allowTaskCreation: z.boolean().optional(),
+  // The saved agent a task collected here is given to (feature channel-task-profile), one that
+  // develops. Absent or null, the task takes the agent new work takes, as before.
+  taskProfileId: z.string().uuid().nullable().optional(),
   // A task collected here is followed back in the thread it came from: started, handed in, done.
   // Absent is off, so a channel saved before this keeps posting what it did.
   reportTasks: z.boolean().optional(),

@@ -1,0 +1,24 @@
+import { z } from 'zod'
+import { RoutineOutcome, ScheduleStatus } from './schedule'
+import { TaskStatus } from './task'
+
+// What a saved agent has on its hands (agentProfiles.work, feature agent-work), read from what is
+// there already: nothing is kept for it.
+// - tasks: those given to it (via assigned), and those a chat platform connection of its collected
+//   (via channel), cancelled ones left out.
+// - calls: the delegations to it that have not ended.
+// - runs: the latest runs of the routines that run it.
+export const AgentWork = z.object({
+  tasks: z.array(z.object({
+    id: z.string(), title: z.string(), status: TaskStatus, awaitingInput: z.boolean(), via: z.enum(['assigned', 'channel']), updatedAt: z.number()
+  })),
+  calls: z.array(z.object({
+    id: z.string().uuid(), parentId: z.string().uuid(), parentTitle: z.string(), conversationId: z.string().uuid(),
+    instruction: z.string(), state: z.string(), updatedAt: z.number()
+  })),
+  runs: z.array(z.object({
+    id: z.string(), routineId: z.string(), title: z.string(), status: ScheduleStatus.catch('cancelled'), outcome: RoutineOutcome.nullable().catch(null),
+    conversationId: z.string().nullable(), at: z.number()
+  }))
+})
+export type AgentWork = z.infer<typeof AgentWork>

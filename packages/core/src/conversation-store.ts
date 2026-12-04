@@ -158,6 +158,10 @@ export class ConversationStore {
     this.db.prepare('UPDATE conversations SET agent_profile = ?, parent_conversation_id = ?, agent_call_id = ? WHERE id = ?').run(JSON.stringify(profile), parentId, callId, id)
   }
 
+  clearProfile(id: string): void {
+    this.db.prepare('UPDATE conversations SET agent_profile = NULL WHERE id = ?').run(id)
+  }
+
   // A squad's read-only member is told to read, not fenced: it works in its run's mode.
   setSquad(id: string, runId: string | null, readOnly: boolean): void {
     this.db.prepare('UPDATE conversations SET squad_run_id = ?, workspace_read_only = ?, read_only_by_instruction = ? WHERE id = ?').run(runId, Number(readOnly), Number(readOnly), id)

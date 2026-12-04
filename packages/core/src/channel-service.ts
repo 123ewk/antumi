@@ -11,6 +11,7 @@ import {
   agentDescriptor,
   allowsChannels,
   channelPlatform,
+  checkTaskProfile,
   type AgentKind,
   type AgentProfile,
   type Channel,
@@ -246,6 +247,13 @@ export class ChannelService {
     if (!profile || profile.archivedAt != null) throw new Rejection('agent-profile-not-found', 'the agent is gone')
     if (!allowsChannels(profile)) throw new Rejection('profile-not-for-channels', 'the agent is not set to answer from chat platforms')
     if (!agentDescriptor(profile.agent).capabilities.lockdown) throw new Rejection('agent-no-lockdown', `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
+    // The agent its tasks are given to is one that takes tasks; one named before that no longer
+    // does stays named, and its tasks then go to no saved agent (TaskService.createChannelTask).
+    const taskProfileId = fields.taskProfileId !== undefined ? fields.taskProfileId : existing?.taskProfileId
+    if (taskProfileId && taskProfileId !== existing?.taskProfileId) {
+      const unfit = checkTaskProfile(this.options.profile(taskProfileId))
+      if (unfit) throw new Rejection(unfit, 'the agent its tasks are given to cannot take a task')
+    }
     // One it already reads stays though it has fallen out of the recent list, or every later save would fail.
     const recent = new Set([...this.options.recentProjects(), ...(existing?.projectPaths ?? [])])
     const projectPaths = [...new Set(fields.projectPaths ?? [])]
@@ -290,6 +298,7 @@ export class ChannelService {
       taskCards: fields.taskCards !== undefined ? fields.taskCards : existing?.taskCards,
       // A client from before it leaves it out: what was chosen stays.
       reportTasks: fields.reportTasks ?? existing?.reportTasks,
+      ...(taskProfileId ? { taskProfileId } : {}),
       dailyPerUser: fields.dailyPerUser ?? 20, dailyTotal: fields.dailyTotal ?? 200, maxConcurrent: fields.maxConcurrent ?? 2,
       turnTimeoutSec: fields.turnTimeoutSec ?? 300,
       tenant: botId ? `wecom:${botId}` : reconnects ? null : existing.tenant, tenantName: reconnects ? null : existing.tenantName, botUserId: reconnects ? null : existing.botUserId,
@@ -519,7 +528,7 @@ export class ChannelService {
           const allowed = projectsOf({ roots: current.projectPaths })
           const repos = projects.map((name) => allowed.find((project) => project.name === name)?.root)
           if (repos.some((repo) => repo === undefined)) throw new ChannelToolError('只能为当前授权项目创建任务。')
-          const task = tasks.createChannelTask({ title, details, repos: repos.filter((repo) => repo !== undefined), agent: this.options.taskAgent?.() ?? null, source: {
+          const task = tasks.createChannelTask({ title, details, repos: repos.filter((repo) => repo !== undefined), agent: this.options.taskAgent?.() ?? null, profileId: current.taskProfileId ?? null, source: {
             channelId: channel.id, requestId: request.id, conversationId, platform: channel.platform,
             tenant: request.tenant, asker: request.asker, place: request.place, messageId: request.messageId,
             thread: this.store.threadById(request.threadId)?.replyThread ?? null, direct: request.direct, text: request.text, createdAt: request.createdAt
