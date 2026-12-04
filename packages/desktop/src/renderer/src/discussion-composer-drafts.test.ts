@@ -24,7 +24,7 @@ vi.mock('zustand', async (importOriginal) => {
 
 import { DiscussionView } from './components/DiscussionView'
 import { useCore } from './core-store'
-import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
+import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft, sendDiscussionDraft, uploadDiscussionDraft, useDiscussionComposer } from './discussion-composer-drafts'
 import { setLocale } from './i18n'
 
 const IMAGE = { id: `${'a'.repeat(64)}.png`, width: 640, height: 480 }
@@ -73,6 +73,46 @@ describe('discussion composer drafts', () => {
     saveDiscussionComposerDraft('disc-1', EMPTY_DISCUSSION_DRAFT)
     expect(discussionComposerDraft('disc-1')).toEqual(EMPTY_DISCUSSION_DRAFT)
     expect(discussionComposerDraft('disc-2').text).toBe('另一个群聊草稿')
+  })
+
+  it('keeps an in-flight send unique and preserves text typed before it finishes', async () => {
+    const draft = { text: ' first ', asTopic: true, images: [IMAGE], files: [TEXT_FILE] }
+    saveDiscussionComposerDraft('disc-1', draft)
+    const result = Promise.withResolvers<boolean>()
+    const send = vi.fn(() => result.promise)
+    const pending = sendDiscussionDraft('disc-1', discussionComposerDraft('disc-1'), send)
+
+    expect(useDiscussionComposer.getState().sending.has('disc-1')).toBe(true)
+    await sendDiscussionDraft('disc-1', discussionComposerDraft('disc-1'), send)
+    expect(send).toHaveBeenCalledTimes(1)
+    saveDiscussionComposerDraft('disc-1', { ...draft, text: 'next message' })
+    result.resolve(true)
+    await pending
+
+    expect(useDiscussionComposer.getState().sending.has('disc-1')).toBe(false)
+    expect(discussionComposerDraft('disc-1')).toEqual({ ...EMPTY_DISCUSSION_DRAFT, text: 'next message' })
+  })
+
+  it('keeps the exact draft after a failed send and clears it after a successful retry', async () => {
+    const draft = { text: ' first ', asTopic: true, images: [IMAGE], files: [TEXT_FILE] }
+    saveDiscussionComposerDraft('disc-1', draft)
+    await sendDiscussionDraft('disc-1', discussionComposerDraft('disc-1'), async () => null)
+    expect(discussionComposerDraft('disc-1')).toEqual(draft)
+    await sendDiscussionDraft('disc-1', discussionComposerDraft('disc-1'), async () => true)
+    expect(discussionComposerDraft('disc-1')).toEqual(EMPTY_DISCUSSION_DRAFT)
+  })
+
+  it('blocks sending while an attachment upload is pending across mounts', async () => {
+    const draft = { ...EMPTY_DISCUSSION_DRAFT, text: 'with attachment' }
+    saveDiscussionComposerDraft('disc-1', draft)
+    const result = Promise.withResolvers<void>()
+    const pending = uploadDiscussionDraft('disc-1', () => result.promise)
+    const send = vi.fn(async () => true)
+    await sendDiscussionDraft('disc-1', discussionComposerDraft('disc-1'), send)
+    expect(send).not.toHaveBeenCalled()
+    result.resolve()
+    await pending
+    expect(useDiscussionComposer.getState().uploading.has('disc-1')).toBe(false)
   })
 
   it('restores persisted drafts and ignores corrupt entries after module reload', async () => {

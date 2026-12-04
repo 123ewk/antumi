@@ -1,11 +1,11 @@
 import { useShortcutHint } from '../keyboard-shortcuts'
 import { localized, t, tr } from '../i18n'
 import { useChatTypeface } from '../chat-typeface'
-import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react'
 import { checkDiscussionAction, checkDiscussionMention, checkEditDiscussionProjects, checkNewDiscussionTopic, checkRemoveDiscussionMember, currentTopic, MAX_DETAILS_LENGTH, memberLetter, researchRound, researchSteps, reviewRound, reviewSteps, stepwise, type ReviewStep, type Discussion, type DiscussionAction, type DiscussionMember, type DiscussionPost } from '@antumi/protocol'
 import { openDiscussionDraft, openDiscussionDraftWith, openOverview, perform, selectDiscussion, selectTask, useCore, useDiscussionFormatsSupported, useDiscussionMembersSupported, useDiscussionProjectsSupported, useDiscussionTopicsSupported } from '../core-store'
 import { archiveDiscussion, controlDiscussion, discussionProgress, EVERYONE, loadDiscussionPosts, newDiscussionTopic, removeDiscussionMember, setDiscussionProjects, MEMBER_STATUS_LABEL, mentionedMembers, postToDiscussion, renameDiscussion, useDiscussionPosts } from '../discussions'
-import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from '../discussion-composer-drafts'
+import { discussionComposerDraft, EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft, sendDiscussionDraft, uploadDiscussionDraft, useDiscussionComposer, type DiscussionComposerDraft } from '../discussion-composer-drafts'
 import { agentLabel, messageTime, reasonText } from '../labels'
 import { setPreference, usePreferences } from '../preferences'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -484,11 +484,18 @@ function DiscussionViewBody({ id }: { id: string }) {
   const width = usePreferences((s) => s.chatWidth)
   const typeface = useChatTypeface()
   const [renaming, setRenaming] = useState(false)
-  const [initialDraft] = useState(() => discussionComposerDraft(id))
-  const [text, setText] = useState(initialDraft.text)
-  const [busy, setBusy] = useState(false)
-  // The next send moves the group on to a new topic rather than adding to this one.
-  const [asTopic, setAsTopic] = useState(initialDraft.asTopic)
+  const draft = useDiscussionComposer((state) => state.drafts.get(id) ?? EMPTY_DISCUSSION_DRAFT)
+  const sending = useDiscussionComposer((state) => state.sending.has(id))
+  const uploading = useDiscussionComposer((state) => state.uploading.has(id))
+  const [acting, setActing] = useState(false)
+  const busy = acting || sending
+  const { text, asTopic } = draft
+  const updateDraft = <Field extends keyof DiscussionComposerDraft>(field: Field, change: SetStateAction<DiscussionComposerDraft[Field]>) => {
+    if (!useCore.getState().discussions[id]) return
+    const current = discussionComposerDraft(id)
+    saveDiscussionComposerDraft(id, { ...current, [field]: typeof change === 'function' ? change(current[field]) : change })
+  }
+  const setText = (change: SetStateAction<string>) => updateDraft('text', change)
   const input = useRef<HTMLTextAreaElement>(null)
   const topicsSupported = useDiscussionTopicsSupported()
   const steps = stepwise(discussion?.format)
@@ -497,16 +504,14 @@ function DiscussionViewBody({ id }: { id: string }) {
   // An archived group is read-only until it is taken out again.
   const archived = (discussion?.archivedAt ?? null) !== null
   const voice = useVoiceInput({ textarea: input, setText, disabled: archived || busy, hidden: archived, resetKey: id })
-  const attachments = useDiscussionAttachments(busy || archived, initialDraft)
-  useEffect(() => {
-    if (busy) return
-    saveDiscussionComposerDraft(id, {
-      text,
-      asTopic,
-      images: attachments.images,
-      files: attachments.files
-    })
-  }, [id, busy, text, asTopic, attachments.images, attachments.files])
+  const attachments = useDiscussionAttachments(busy || archived, {
+    images: draft.images,
+    files: draft.files,
+    setImages: (change) => updateDraft('images', change),
+    setFiles: (change) => updateDraft('files', change),
+    uploading,
+    upload: (run) => uploadDiscussionDraft(id, run)
+  })
   // Archived before it loaded is not archived just now.
   const membersEditable = useDiscussionMembersSupported() && !archived && !stepwise(discussion?.format)
   // A group begun without projects has none to change.
@@ -538,36 +543,17 @@ function DiscussionViewBody({ id }: { id: string }) {
   const chairId = discussion.chairId
 
   const act = async (action: DiscussionAction) => {
-    setBusy(true)
+    setActing(true)
     await controlDiscussion(id, action)
-    setBusy(false)
+    setActing(false)
   }
-  // The input empties as the words go, as a chat app's does; refused, they come back, unless
-  // something new was typed meanwhile.
   const send = async () => {
     if (!canSend) return
-    const said = text.trim()
-    const sentAsTopic = sendAsTopic
-    const sentImages = attachments.images
-    const sentFiles = attachments.files
-    setBusy(true)
-    setText('')
     pinned.current = true
-    const sent = sentAsTopic ? await newDiscussionTopic(id, said, attachments.value) : await postToDiscussion(id, said, mentions, attachments.value)
-    if (sent) {
-      saveDiscussionComposerDraft(id, EMPTY_DISCUSSION_DRAFT)
-      setBusy(false)
-      setAsTopic(false)
-      attachments.clear()
-    } else {
-      // If the user switched away while sending failed, keep the unsent draft recoverable.
-      const stored = discussionComposerDraft(id)
-      if (!stored.text && !stored.images.length && !stored.files.length) {
-        saveDiscussionComposerDraft(id, { text: said, asTopic: sentAsTopic, images: sentImages, files: sentFiles })
-      }
-      setBusy(false)
-      setText((current) => current || said)
-    }
+    const said = text.trim()
+    await sendDiscussionDraft(id, draft, () => sendAsTopic
+      ? newDiscussionTopic(id, said, attachments.value)
+      : postToDiscussion(id, said, mentions, attachments.value))
   }
   const mention = (member: DiscussionMember) => {
     const tag = `@${member.name} `
@@ -698,7 +684,7 @@ function DiscussionViewBody({ id }: { id: string }) {
                           data-tooltip={blocked ? t('DiscussionView.membersAreStillSpeakingPauseOrWaitUntil') : hint}
                           onClick={() => {
                             if (blocked) return
-                            setAsTopic(topic)
+                            updateDraft('asTopic', topic)
                             input.current?.focus()
                           }}
                         >
