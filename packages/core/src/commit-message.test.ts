@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanCommitMessage, commitContext, commitMessagePrompt, commitRules } from './commit-message'
+import * as gitChanges from './git-changes'
 
 const RULES = '# Antumi\n\n## Style\n\nKeep it short.\n\n## Commits\n\nAngular style: `<type>(<scope>): <summary>`.\n\n### Body\n\nSay why.\n\n## Verify\n\npnpm test\n'
 
@@ -20,7 +21,10 @@ describe('commit messages', () => {
     git('add', '-A')
     git('commit', '-q', '-m', 'feat: add the answer')
   })
-  afterEach(() => rmSync(repo, { recursive: true, force: true }))
+  afterEach(() => {
+    vi.restoreAllMocks()
+    rmSync(repo, { recursive: true, force: true })
+  })
 
   it('takes the section on commits, down to the next heading as high', () => {
     expect(commitRules(RULES)).toBe('## Commits\n\nAngular style: `<type>(<scope>): <summary>`.\n\n### Body\n\nSay why.')
@@ -54,6 +58,18 @@ describe('commit messages', () => {
     for (const file of files) writeFileSync(path.join(repo, file), 'New file contents.\n')
     const context = await commitContext(repo)
     for (const file of files) expect(context.changes).toContain(`新文件 ${file}：\nNew file contents.`)
+  })
+
+  it('keeps the tracked diff when listing untracked files fails', async () => {
+    writeFileSync(path.join(repo, 'app.ts'), 'export const answer = 42\n')
+    const run = gitChanges.git
+    vi.spyOn(gitChanges, 'git').mockImplementation(async (dir, args) => {
+      if (args[0] === 'ls-files') throw new Error('stdout maxBuffer length exceeded')
+      return run(dir, args)
+    })
+
+    const context = await commitContext(repo)
+    expect(context.changes).toContain('-export const answer = 41\n+export const answer = 42')
   })
 
   it('takes a message out of the fence a model may wrap it in', () => {

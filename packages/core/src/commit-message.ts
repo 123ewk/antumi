@@ -57,7 +57,7 @@ export async function commitContext(dir: string): Promise<CommitContext> {
   const [stat, diff, untracked, log] = await Promise.all([
     head ? git(root, ['diff', 'HEAD', '--no-color', '--stat']) : Promise.resolve(''),
     head ? git(root, ['diff', 'HEAD', '--no-color']) : Promise.resolve(''),
-    git(root, ['ls-files', '--others', '--exclude-standard', '-z']),
+    git(root, ['ls-files', '--others', '--exclude-standard', '-z']).catch(() => ''),
     head ? gitOrNull(root, ['log', '-15', '--format=%s']) : Promise.resolve(null)
   ])
   const added = untracked.split('\0').filter(Boolean)
