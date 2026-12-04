@@ -18,7 +18,7 @@ import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
 import { DelegationDeliveryService } from './delegation-delivery-service'
 import { investigationRef, SourceInvestigationService } from './source-investigation-service'
-import { hubAgent, sourceHubLaunch } from './source-hub'
+import { hubAgent, proposalExecutor, sourceExecutorStart, sourceHubLaunch } from './source-hub'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
 import { Rejection } from './rejection'
 import { SourceUpdates, type SourceUpdateOwner } from './source-updates'
@@ -39,7 +39,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -1133,6 +1133,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   reportOutcome: (id) => writeback.draft({ kind: 'conversation', id })?.outcome,
   finishTask: (id, status) => service.finishInvestigationTask(id, status),
   createTask: (proposal, run) => { if (!sourceFixes) throw new Rejection('invalid-configuration', '新建任务尚未就绪'); return sourceFixes.create(run, proposal) },
+  executor: (proposal, run) => proposalExecutor(proposal, run.config?.profileId, profiles),
   takeoverFix: (id) => sourceFixes?.takeover(id),
   fixHalted: (id) => {
     const taskId = conversationsStore.get(id)?.taskId
@@ -1148,6 +1149,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   }
 })
 sources.automatic = sourceInvestigations
+sources.setExecutors((hubProfileId) => sourceExecutors(profiles.saved(hubProfileId), (id) => profiles.saved(id)))
 conversations.setAutomaticInvestigation(sourceInvestigations)
 
 const sourceFixRevision = async (task: Task): Promise<string> => JSON.stringify(await Promise.all(task.repos.filter((repo) => !repo.reference).map(async (repo) => {
@@ -1161,12 +1163,15 @@ const sourceFixRevision = async (task: Task): Promise<string> => JSON.stringify(
 })))
 
 async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: InvestigationRun): Promise<void> {
-  const check = environment.current()?.checks.find((entry) => entry.tool === proposal.agent)
-  if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(proposal.agent)) throw new Rejection('agent-unavailable', '中枢选择的执行 Agent 当前不可用')
-  if (proposal.modelProvider) {
-    const resolved = modelProviders.resolve(proposal.modelProvider)
+  // Given to a saved agent, it is checked as the agent is saved now, on its agent and provider.
+  const start = await sourceExecutorStart(proposal, chatSettings.current().unattendedMode, profiles, (agent, mode, model, provider) => conversations.unattendedStartMode(agent, mode, model, provider))
+  const { agent, modelProvider } = start
+  const check = environment.current()?.checks.find((entry) => entry.tool === agent)
+  if (!check || check.status !== 'ok' || check.problem || chatSettings.current().disabledAgents?.includes(agent)) throw new Rejection('agent-unavailable', '中枢选择的执行 Agent 当前不可用')
+  if (modelProvider) {
+    const resolved = modelProviders.resolve(modelProvider)
     if (!resolved) throw new Rejection('model-provider-unavailable', '中枢选择的服务商不存在或没有 API Key')
-    if (!providerEndpoint(resolved.provider, proposal.agent)) throw new Rejection('model-provider-agent-unsupported', '中枢选择的服务商不支持这个执行 Agent')
+    if (!providerEndpoint(resolved.provider, agent)) throw new Rejection('model-provider-agent-unsupported', '中枢选择的服务商不支持这个执行 Agent')
   }
   const known = new Set(await Promise.all([...projects.recent(), ...(run.config?.projectPaths ?? [])].map((folder) => realpath(folder).catch(() => folder))))
   const picked = new Set<string>()
@@ -1183,8 +1188,7 @@ async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: Inv
   const writable = proposal.repos.filter((repo) => !repo.reference).map((repo) => repo.path)
   const setups = await worktreeSetup.requireTrusted(writable)
   for (const folder of writable) if (!setups.find((setup) => setup.repoPath === folder)?.config.check) throw new Rejection('project-check-missing', '所选开发仓库尚未配置并信任交付检查')
-  const permissionMode = await conversations.unattendedStartMode(proposal.agent, chatSettings.current().unattendedMode, proposal.model, proposal.modelProvider ?? undefined)
-  await conversations.validateStartOptions(proposal.agent, { permissionMode, model: proposal.model, effort: proposal.effort }, proposal.modelProvider ?? undefined)
+  await conversations.validateStartOptions(agent, { permissionMode: start.permissionMode, model: start.model, effort: start.effort }, modelProvider)
 }
 
 sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
@@ -1193,7 +1197,7 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
-  capacity: (proposal, conversationId) => conversations.capacityAvailable(proposal.agent, conversationId),
+  capacity: (proposal, conversationId) => conversations.capacityAvailable(proposal.profileId ? profiles.saved(proposal.profileId)?.agent ?? proposal.agent : proposal.agent, conversationId),
   canClaim: (run) => sourceInvestigations?.owns(run.id) === true,
   reservedTask: (id) => {
     const task = service.taskForInvestigation(id)
@@ -1226,10 +1230,11 @@ sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   }),
   create: async (_run, context, proposal, link) => {
     return service.createLinkedTask({
-      title: proposal.title, agent: proposal.agent, squadId: null,
+      title: proposal.title, agent: proposal.agent, squadId: null, profileId: proposal.profileId ?? null,
       details: proposal.details,
       dependsOn: proposal.dependsOn,
-      launch: { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
+      // Given to a saved agent, it takes the agent's own at each start.
+      launch: proposal.profileId ? {} : { model: proposal.model ?? null, effort: proposal.effort ?? null, modelProvider: proposal.modelProvider ?? null },
       repos: proposal.repos.map((repo) => ({ path: repo.path, worktreePath: null, branch: null, startRef: repo.startRef ?? null, start: null, reference: repo.reference ?? false })),
       source: context.source, sourceSnapshot: context.snapshot
     }, link)

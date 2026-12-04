@@ -13,6 +13,7 @@ import { SourceQuestionLoop } from './source-question-loop'
 import { SourceQuestionStore } from './source-question-store'
 import { REPLY_WINDOW_MS } from './source-question'
 import type { StoredComment } from './source-update-store'
+import { proposalExecutor } from './source-hub'
 
 const issue = (key: string): SourceIssue => ({ key, title: `Bug ${key}`, url: `https://example.test/${key}`, status: 'Open', statusCategory: 'todo', type: 'Bug', priority: null, updatedAt: null })
 const enabled = AutoInvestigationConfig.parse({ enabled: true, agent: 'cursor', projectPaths: ['/project'], note: 'Check related tests', model: 'model', effort: 'high' })
@@ -85,6 +86,7 @@ describe('automatic source investigations', () => {
       reportOutcome: (id) => reports.get(id),
       finishTask: (id, status) => tasks.update(tasks.taskForInvestigation(id)!.id, { status }),
       createTask,
+      executor: (proposal, run) => proposalExecutor(proposal, run.config?.profileId, { saved: (id) => profiles.get(id) ?? null }),
       takeoverFix: (id) => { takenOverFixes.push(id) },
       fixHalted: (id) => haltedFixes.has(id),
       changed: () => {},
@@ -632,6 +634,30 @@ describe('automatic source investigations', () => {
       const id = launched[0]!.id
       service.failure(id, 'profile-archived', '中枢智能体已归档')
       expect(store.run(id)).toMatchObject({ status: 'failed', reason: 'profile-archived', retryAt: null })
+    })
+
+    it('gives the task to an agent the hub is offered, on its own agent, in a task or a draft, and refuses one it is not', async () => {
+      const executor = saveAgent({ name: 'Fixer', agent: 'codex' })
+      const stranger = saveAgent({ name: 'Stranger' })
+      const hub = saveAgent({ callableProfiles: [executor.id] })
+      await service.save('demo', 'default', { ...enabled, profileId: hub.id, autoFix: { enabled: true } })
+      await discover('D-1', 'D-2')
+      const id = launched[0]!.id
+      await begin(id)
+      const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', model: 'sonnet', repos: [{ path: '/api' }] }
+      await expect(service.createTask(id, { ...proposal, profileId: stranger.id })).rejects.toMatchObject({ reason: 'profile-not-offered' })
+      expect(createTask).not.toHaveBeenCalled()
+      await service.createTask(id, { ...proposal, profileId: executor.id })
+      expect(createTask).toHaveBeenLastCalledWith({ title: 'Fix API', details: 'Repair and test.', agent: 'codex', profileId: executor.id, repos: [{ path: '/api' }] }, expect.objectContaining({ id }))
+      // A draft, once the user took the analysis over, is given the same way.
+      await service.save('demo', 'default', { ...enabled, profileId: hub.id })
+      const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-2', url: issue('D-2').url }
+      edit(id, { source })
+      service.takeover(id)
+      await expect(service.proposeTask(id, { ...proposal, profileId: stranger.id })).rejects.toMatchObject({ reason: 'profile-not-offered' })
+      await service.proposeTask(id, { ...proposal, profileId: executor.id })
+      expect(service.taskDraft(id)?.task).toMatchObject({ agent: 'codex', profileId: executor.id })
+      expect(service.taskDraft(id)?.task.model).toBeUndefined()
     })
 
     it.each([

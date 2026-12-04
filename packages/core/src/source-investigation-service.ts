@@ -35,6 +35,8 @@ type Deps = {
   reportOutcome?(id: string): SourceOutcome | undefined
   finishTask?(id: string, status: 'done' | 'abandoned'): void
   createTask?(proposal: SourceTaskProposal, run: InvestigationRun): Promise<Task>
+  // The proposal as the saved agent it names would carry it out, or why that one cannot (source-hub.ts).
+  executor?(proposal: SourceTaskProposal, run: InvestigationRun): SourceTaskProposal
   // The user going on with a conversation themselves: stops a task core advances there.
   takeoverFix?(id: string): void
   // Whether the task core advances in this conversation is stopped for its issue's change.
@@ -431,7 +433,7 @@ export class SourceInvestigationService {
     if (!ACTIVE.has(run.status)) throw new Rejection('invalid-configuration', '这个会话已不是进行中的自动分析，不能新建任务')
     if (!this.store.setting(run.provider, run.instance)?.config.autoFix?.enabled) throw new Rejection('invalid-configuration', '这个来源的事项自动化不允许新建任务')
     if (!this.deps.createTask) throw new Rejection('invalid-configuration', '新建任务尚未就绪')
-    return this.deps.createTask(proposal, run)
+    return this.deps.createTask(this.deps.executor?.(proposal, run) ?? proposal, run)
   }
   async proposeTask(id: string, proposal: SourceTaskProposal): Promise<RpcResult<'sources.proposeTask'>> {
     const run = this.require(id)
@@ -449,7 +451,7 @@ export class SourceInvestigationService {
     }
     const repos = proposal.repos.map((repo) => ({ ...repo, path: normalizeRepoPath(repo.path) }))
     if (new Set(repos.map(({ path }) => path)).size !== repos.length) throw new Rejection('invalid-params', '任务项目重复')
-    const taskDraft = { id: randomUUID(), task: { ...proposal, repos } }
+    const taskDraft = { id: randomUUID(), task: { ...(this.deps.executor?.(proposal, run) ?? proposal), repos } }
     const reply = this.repairReplies.get(id)
     const startsAfterReply = reply && !reply.completed
     if (startsAfterReply) reply.draftId = taskDraft.id

@@ -551,6 +551,11 @@ export class SourceService {
     return task
   }
 
+  // The saved agents an automatic investigation's hub may give its task to (sourceExecutors), by the
+  // saved agent the hub runs as.
+  private executors: ((hubProfileId: string) => readonly AgentProfile[]) | undefined
+  setExecutors(executors: (hubProfileId: string) => readonly AgentProfile[]): void { this.executors = executors }
+
   private investigationTask: ((conversation: Conversation, snapshot?: SourceSnapshot) => void) | undefined
   setInvestigationTask(ensure: (conversation: Conversation, snapshot?: SourceSnapshot) => void): void { this.investigationTask = ensure }
 
@@ -676,7 +681,8 @@ export class SourceService {
         title,
         brief: investigationBrief(source, snapshot, images, later ? text.deferred : 0, Boolean(auto && this.automatic?.owns(conversationId))),
         readable: images.flatMap((image) => (image.path ? [image.path] : []))
-      }, auto ? automaticInstructions(auto.config?.note ?? '', !manual && (this.automatic?.allowsTasks(source.provider, source.instance) ?? false)) : pending?.note || `分析 ${source.name} ${source.key}：${title}`, pending?.references, pending?.images, auto ? investigationRef(auto.id) : undefined)
+      }, auto ? automaticInstructions(auto.config?.note ?? '', !manual && (this.automatic?.allowsTasks(source.provider, source.instance) ?? false),
+        auto.config?.profileId ? this.executors?.(auto.config.profileId) ?? [] : []) : pending?.note || `分析 ${source.name} ${source.key}：${title}`, pending?.references, pending?.images, auto ? investigationRef(auto.id) : undefined)
       if (auto) this.automatic?.submitted(auto.id)
       this.investigating.delete(conversationId)
       this.emitInbox(source.provider, source.instance)

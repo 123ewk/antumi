@@ -36,4 +36,12 @@ describe('automaticInstructions', () => {
     expect(refused).toContain('source_task_create 提交执行方案')
     for (const text of [allowed, refused]) expect(text).toContain('source_report')
   })
+
+  it('lists the saved agents the hub may give the task to, and none for a bare hub', () => {
+    const executors = [{ id: 'b6f1c1d2-0000-4000-8000-000000000001', name: '修复', description: '只改后端', agent: 'codex' as const }]
+    const listed = automaticInstructions('', true, executors)
+    expect(listed).toContain('profileId')
+    expect(listed).toContain('- 修复（profileId：b6f1c1d2-0000-4000-8000-000000000001，agent：codex）：只改后端')
+    expect(automaticInstructions('', true)).not.toContain('profileId')
+  })
 })

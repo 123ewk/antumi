@@ -1,4 +1,7 @@
-import { agentDescriptor, checkHubProfile, sourceHubRun, type AgentKind, type AgentProfile, type AutoInvestigationConfig, type ChatPermissionMode, type SourceHubBlocker } from '@antumi/protocol'
+import {
+  agentDescriptor, checkExecutorProfile, checkHubProfile, checkProposalProfile, executorProposal, routineProfileRun, sourceExecutors, sourceHubRun,
+  type AgentKind, type AgentProfile, type AutoInvestigationConfig, type ChatPermissionMode, type SourceExecutorBlocker, type SourceHubBlocker, type SourceTaskProposal, type UnattendedMode
+} from '@antumi/protocol'
 import { Rejection } from './rejection'
 
 export type HubProfiles = { saved(id: string): AgentProfile | null; heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> }
@@ -52,4 +55,52 @@ export async function sourceHubLaunch(config: AutoInvestigationConfig, profiles:
     agent, permissionMode, allowBypass, readOnly: run.kind === 'reads',
     model: profile.model ?? undefined, effort: profile.effort ?? undefined, modelProvider: profile.modelProvider ?? undefined, profile
   }
+}
+
+export const EXECUTOR_UNFIT: Record<SourceExecutorBlocker, string> = {
+  'profile-not-found': '执行任务的智能体已经不存在',
+  'profile-archived': '执行任务的智能体已归档',
+  'profile-for-channels': '执行任务的智能体只在聊天平台上回答，不能执行任务',
+  'profile-read-only': '只读的智能体不能执行任务，换一个开发型的',
+  'agent-unattended-unsupported': '执行任务的智能体所用的外部智能体不支持无人值守运行',
+  'profile-not-offered': '只能交给启动指令里列出的智能体；没有列出时不要填 profileId'
+}
+
+// The proposal as the agent it names would carry it out: on that agent's own agent, model and
+// provider. Only one the hub is offered (sourceExecutors), and able to take the task now.
+// hubProfileId: the saved agent the hub runs as, if any.
+export function proposalExecutor(proposal: SourceTaskProposal, hubProfileId: string | null | undefined, profiles: Pick<HubProfiles, 'saved'> | null): SourceTaskProposal {
+  const { profileId, ...bare } = proposal
+  if (!profileId) return bare
+  const saved = (id: string) => profiles?.saved(id) ?? null
+  const profile = saved(profileId)
+  const blocker = checkProposalProfile(profile, sourceExecutors(hubProfileId ? saved(hubProfileId) : null, saved))
+  if (!profile || blocker) throw new Rejection(blocker ?? 'profile-not-found', EXECUTOR_UNFIT[blocker ?? 'profile-not-found'])
+  return executorProposal(proposal, profile)
+}
+
+export type ExecutorStart = { agent: AgentKind; model?: string; effort?: string; modelProvider?: string; permissionMode: ChatPermissionMode; profile?: AgentProfile }
+
+// How the task of a proposal starts with nobody watching. A bare agent as the proposal says, in the
+// mode unattended runs go in; a saved agent as it is saved now, the way a routine's run of it goes
+// (routineProfileRun): allowed everything where the user set no mode that asks, else in that mode.
+// startMode: the mode a new chat of an agent starts in for an unattended mode, as its model takes it.
+export async function sourceExecutorStart(
+  proposal: SourceTaskProposal, mode: UnattendedMode, profiles: HubProfiles | null,
+  startMode: (agent: AgentKind, mode: UnattendedMode, model?: string | null, provider?: string) => Promise<ChatPermissionMode>
+): Promise<ExecutorStart> {
+  if (!proposal.profileId) {
+    const modelProvider = proposal.modelProvider ?? undefined
+    return { agent: proposal.agent, model: proposal.model ?? undefined, effort: proposal.effort ?? undefined, modelProvider, permissionMode: await startMode(proposal.agent, mode, proposal.model, modelProvider) }
+  }
+  const profile = profiles?.saved(proposal.profileId) ?? null
+  const blocker = checkExecutorProfile(profile)
+  if (!profile || blocker) throw new Rejection(blocker ?? 'profile-not-found', EXECUTOR_UNFIT[blocker ?? 'profile-not-found'])
+  const { agent } = profile
+  const model = profile.model ?? undefined
+  const modelProvider = profile.modelProvider ?? undefined
+  const run = routineProfileRun(profile, {})
+  const permissionMode = run.kind === 'waits' ? await profiles?.heldMode(profile) ?? run.mode
+    : await startMode(agent, run.kind === 'allowed' ? run.mode : mode, model, modelProvider)
+  return { agent, model, effort: profile.effort ?? undefined, modelProvider, permissionMode, profile }
 }
