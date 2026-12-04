@@ -154,7 +154,7 @@ type Props = Omit<HTMLAttributes<HTMLDivElement>, 'onChange' | 'onInput' | 'onSe
 }
 
 // Atomic widgets keep the native paths and web addresses out of the editing surface without changing its text.
-export function MentionField({ value, setValue, input, onSelectionChange, placeholder: hint = '', readOnly = false, autoFocus, ...props }: Props) {
+export function MentionField({ value, setValue, input, onSelectionChange, placeholder: hint = '', readOnly = false, autoFocus, onKeyDownCapture, ...props }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const open = useOpenReference()
   const handlers = useRef({ setValue, onSelectionChange, open })
@@ -242,7 +242,10 @@ export function MentionField({ value, setValue, input, onSelectionChange, placeh
     ]), annotations: external.of(true) })
   }, [input, hint, label, readOnly, props['aria-expanded'], props['aria-controls'], props['aria-activedescendant']])
 
-  return <div {...props} className="chat-input-field" ref={host} />
+  return <div {...props} className="chat-input-field" ref={host} onKeyDownCapture={(event) => {
+    if (event.target instanceof HTMLButtonElement) return
+    onKeyDownCapture?.(event)
+  }} />
 }
 
 function copy(event: ClipboardEvent, view: EditorView, cut: boolean): boolean {
