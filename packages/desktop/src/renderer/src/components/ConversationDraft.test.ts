@@ -8,7 +8,7 @@ import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { providerChoiceKey } from '../draft-choices'
 import { setLocale } from '../i18n'
 import { usePreferences } from '../preferences'
-import { ConversationDraft, initialDraftPicks, resolveDraftModel } from './ConversationDraft'
+import { ConversationDraft, initialDraftPicks, resolveDraftModel, resolveDraftPermissionMode } from './ConversationDraft'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -191,4 +191,89 @@ it('restores remembered permission mode and uses the agy-cli backend modes for A
   })
   const bypassHtml = renderToStaticMarkup(createElement(ConversationDraft))
   expect(bypassHtml).toContain('全部放行')
+})
+
+describe('default permission mode in ConversationDraft', () => {
+  it('resolves priority cleanly across global default, explicit override, fallback, and preserved flows', () => {
+    const codexModes = ['ask', 'acceptEdits', 'plan', 'readOnly', 'bypass'] as const
+    const claudeModes = ['ask', 'acceptEdits', 'plan', 'bypass'] as const
+    const base: Parameters<typeof resolveDraftPermissionMode>[0] = {
+      agent: 'codex',
+      offeredModes: codexModes,
+      profile: null,
+      issue: false,
+      reused: false,
+      explicitMode: undefined,
+      rememberedMode: 'bypass',
+      investigationMode: null,
+      globalDefault: null,
+      catalogLoading: false
+    }
+
+    // No global default preserves remembered choice.
+    expect(resolveDraftPermissionMode(base)).toEqual({ mode: 'bypass', fallbackFrom: null })
+    // Global default applies over remembered choice for ordinary new conversations.
+    expect(resolveDraftPermissionMode({ ...base, globalDefault: 'plan' })).toEqual({ mode: 'plan', fallbackFrom: null })
+    // Page-level explicit choice overrides global default.
+    expect(resolveDraftPermissionMode({ ...base, globalDefault: 'plan', explicitMode: 'ask' })).toEqual({ mode: 'ask', fallbackFrom: null })
+    // An unsupported explicit choice falls back to the agent default rather than escalating back to globalDefault or remembered bypass.
+    expect(resolveDraftPermissionMode({ ...base, agent: 'claude', offeredModes: claudeModes, globalDefault: 'bypass', explicitMode: 'auto' })).toEqual({ mode: 'ask', fallbackFrom: null })
+    expect(resolveDraftPermissionMode({ ...base, agent: 'claude', offeredModes: claudeModes, reused: true, explicitMode: 'auto', rememberedMode: 'bypass' })).toEqual({ mode: 'ask', fallbackFrom: null })
+    // Unsupported global default falls back to the agent's own default (not remembered bypass) and reports fallbackFrom.
+    expect(resolveDraftPermissionMode({ ...base, globalDefault: 'auto' })).toEqual({ mode: 'acceptEdits', fallbackFrom: 'auto' })
+    // Claude waiting for model catalog does not flash fallback notice for auto mode until catalog settles.
+    expect(resolveDraftPermissionMode({ ...base, agent: 'claude', offeredModes: claudeModes, globalDefault: 'auto', catalogLoading: true })).toEqual({ mode: 'ask', fallbackFrom: null })
+    expect(resolveDraftPermissionMode({ ...base, agent: 'claude', offeredModes: claudeModes, globalDefault: 'auto', catalogLoading: false })).toEqual({ mode: 'ask', fallbackFrom: 'auto' })
+    // Issue investigation, reused configuration, and read-only profiles keep their own rules.
+    expect(resolveDraftPermissionMode({ ...base, issue: true, investigationMode: 'plan', globalDefault: 'bypass' })).toEqual({ mode: 'plan', fallbackFrom: null })
+    expect(resolveDraftPermissionMode({ ...base, reused: true, rememberedMode: 'ask', globalDefault: 'bypass' })).toEqual({ mode: 'ask', fallbackFrom: null })
+    const readOnlyProfile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: 'Reviewer', agent: 'codex', capability: 'readOnly', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    expect(resolveDraftPermissionMode({ ...base, profile: readOnlyProfile, globalDefault: 'bypass' })).toEqual({ mode: 'readOnly', fallbackFrom: null })
+  })
+
+  it('preselects the global default, explains fallback clearly, and highlights auto/bypass descriptions', () => {
+    setLocale('zh-CN')
+    const rpc = useCore.getState().rpc
+    if (!rpc) throw new Error('missing test connection')
+    useCore.setState({
+      rpc: { ...rpc, features: [...rpc.features, 'chat-options'] },
+      conversationDraftIssue: null,
+      conversationDraftCarry: { text: '', projects: [], agent: 'codex', model: null },
+      chatSettings: { promptSuggestions: true, defaultPermissionMode: 'plan' }
+    })
+    usePreferences.setState({ ...usePreferences.getState(), draftChoices: { codex: { mode: 'bypass' } } })
+
+    // Supported global default ('plan') overrides remembered 'bypass'.
+    const planHtml = renderToStaticMarkup(createElement(ConversationDraft))
+    expect(planHtml).toContain('aria-label="权限模式：规划"')
+    expect(planHtml).not.toContain('chat-draft-permission-note')
+
+    // Unsupported global default ('auto' on Codex) falls back to Codex default ('acceptEdits') with explanation.
+    useCore.setState({ chatSettings: { promptSuggestions: true, defaultPermissionMode: 'auto' } })
+    const fallbackHtml = renderToStaticMarkup(createElement(ConversationDraft))
+    expect(fallbackHtml).toContain('aria-label="权限模式：自动"')
+    expect(fallbackHtml).toContain('class="chat-draft-permission-note" data-tone="fallback"')
+    expect(fallbackHtml).toContain('默认「自动判断」暂不被 Codex 支持，已采用「自动」')
+    expect(fallbackHtml).toContain('在项目里自由修改，越界时才问')
+
+    // Supported 'acceptEdits' (Codex's "自动") visibly explains which actions still ask.
+    useCore.setState({ chatSettings: { promptSuggestions: true, defaultPermissionMode: 'acceptEdits' } })
+    const autoHtml = renderToStaticMarkup(createElement(ConversationDraft))
+    expect(autoHtml).toContain('class="chat-draft-permission-note"')
+    expect(autoHtml).toContain('自动：在项目里自由修改，越界时才问')
+
+    // High-privilege 'bypass' visibly explains its impact with bypass tone.
+    useCore.setState({ chatSettings: { promptSuggestions: true, defaultPermissionMode: 'bypass' } })
+    const bypassHtml = renderToStaticMarkup(createElement(ConversationDraft))
+    expect(bypassHtml).toContain('class="chat-draft-permission-note" data-tone="bypass"')
+    expect(bypassHtml).toContain('全部放行：什么都不问，也不受沙箱限制')
+
+    // Reused configuration keeps its own permissionMode instead of global 'bypass'.
+    useCore.setState({
+      conversationDraftFrom: { key: 'reused', title: 'Old', configuration: { agent: 'codex', projectPaths: [], permissionMode: 'ask', model: null, effort: null } }
+    })
+    const reusedHtml = renderToStaticMarkup(createElement(ConversationDraft))
+    expect(reusedHtml).toContain('aria-label="权限模式：逐项确认"')
+    expect(reusedHtml).not.toContain('data-tone="bypass"')
+  })
 })

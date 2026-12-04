@@ -57,6 +57,7 @@ import {
   ProxyIcon,
   TerminalIcon, PhoneIcon, LaptopIcon, TuningIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
+import { DefaultPermissionModeSettings } from './DefaultPermissionModeSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
@@ -333,7 +334,7 @@ function useRunSettingsShown(): boolean {
 
 function usePermissionSettingsShown(): boolean {
   const chatSettings = useCore((s) => s.chatSettings)
-  return Boolean(chatSettings?.unattendedMode) || chatSettings?.userBrowser !== undefined || chatSettings?.readHistory !== undefined
+  return chatSettings?.defaultPermissionMode !== undefined || Boolean(chatSettings?.unattendedMode) || chatSettings?.userBrowser !== undefined || chatSettings?.readHistory !== undefined
 }
 
 function RunSettings() {
@@ -412,6 +413,7 @@ function PermissionSettings() {
     .map((agent) => t('SettingsPage.carefulModeOf', { value1: agentLabel(agent), value2: modeLabel(agent, agentDescriptor(agent).unattendedModes?.[0] ?? 'acceptEdits') }))
   return (
     <>
+      <DefaultPermissionModeSettings />
       {chatSettings?.unattendedMode && (
         <SettingsRow
           label={t('SettingsPage.scheduledRunPermissions')}
@@ -882,7 +884,7 @@ const RUN_PERMISSIONS_SECTION: Section = localized(() => ({
   keywords: [
     t('ChatCodeRun.run'), t('SettingsPage.runDescription'), t('SettingsPage.maximumConcurrentAgents'), t('SettingsPage.perAgentLimits'), t('SettingsPage.keepComputerAwake'),
     '并发', 'concurrency', 'awake', t('ChatPlan.execute'), t('GitInspector.task'), t('SettingsPage.planning'), ...AGENT_KINDS,
-    t('SettingsPage.permissions'), t('SettingsPage.permissionsDescription'), 'permission', t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'),
+    t('SettingsPage.permissions'), t('SettingsPage.permissionsDescription'), 'permission', t('SettingsPage.defaultPermissionMode'), t('SettingsPage.defaultPermissionKeepExisting'), t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'),
     t('OverviewView.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourAntumiRecords'), t('SettingsPage.records'), t('SettingsPage.history')
   ],
   Icon: PulseIcon,

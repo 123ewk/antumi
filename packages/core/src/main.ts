@@ -876,8 +876,14 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
   server?.broadcast('system.chatSettingsChanged', { settings })
+  const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
+  if (nextDefaultPermissionMode !== lastDefaultPermissionMode) {
+    lastDefaultPermissionMode = nextDefaultPermissionMode
+    server?.broadcast('mobile.chatDefaultsChanged', { defaultPermissionMode: nextDefaultPermissionMode })
+  }
 }, (root) => worktreeRoots.check(root))
 const initialChatSettings = await chatSettings.load(freshInstall)
+let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)

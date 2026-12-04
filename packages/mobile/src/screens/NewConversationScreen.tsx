@@ -22,7 +22,8 @@ export function NewConversationScreen() {
   const picked = useMemo(() => chosen ?? (project ? [project] : []), [chosen, project])
   const saved = useSavedCommands(picked)
   const primary = picked[0] ?? null
-  const options = useStartOptions(agent)
+  const defaultPermissionMode = useSession((s) => s.defaultPermissionMode)
+  const options = useStartOptions(agent, { defaultMode: defaultPermissionMode })
   const [worktree, setWorktree] = useState(false)
   // What the computer said of each project; one it has not answered for yet counts as git, so the
   // choice does not flicker away while it is asked.

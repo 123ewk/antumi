@@ -1347,6 +1347,44 @@ describe('phone link ownership', () => {
     }
   })
 
+  it('syncs the computer\'s default permission mode on refresh and live updates, skipping older computers', async () => {
+    const rpc = createRpcClient((frame) => {
+      const { id, method } = JSON.parse(frame)
+      const result = method === 'mobile.chatDefaults' ? { defaultPermissionMode: 'plan' } : []
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })
+    const base = link()
+    const connection: MobileConnection = {
+      ...base.connection,
+      ...rpc,
+      welcome: { ...base.connection.welcome, features: ['default-permission-mode'] }
+    }
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce(connection)
+
+    await session.boot()
+    await vi.waitFor(() => expect(session.useSession.getState().defaultPermissionMode).toBe('plan'))
+
+    rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.chatDefaultsChanged', params: { defaultPermissionMode: 'bypass' } }))
+    expect(session.useSession.getState().defaultPermissionMode).toBe('bypass')
+
+    await session.disconnect()
+
+    // An older computer without the feature never receives mobile.chatDefaults and resets to null.
+    const legacy = link()
+    const called: string[] = []
+    legacy.call.mockImplementation(async (method?: string) => {
+      if (method) called.push(method)
+      return []
+    })
+    transport.mockResolvedValueOnce(legacy.connection)
+    await session.connect(computer.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(called).not.toContain('mobile.chatDefaults')
+    expect(session.useSession.getState().defaultPermissionMode).toBeNull()
+    await session.disconnect()
+  })
+
   it('opens ntfy and local notification taps through the App entry point', async () => {
     const { reset, useNavigation } = await import('./navigation')
     const localId = '21d98f36-e912-44ca-b990-bbac0f48895b'
