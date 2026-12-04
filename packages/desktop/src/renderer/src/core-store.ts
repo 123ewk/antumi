@@ -896,12 +896,15 @@ export function focusPaneInput(index: 0 | 1): void {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-split-pane="${index + 1}"] .chat-dock-composer .chat-input`)?.focus())
 }
 
-// Opening a routine's conversation is looking at its run, whose id the conversation shares; core
-// keeps that, so every window and the dock count agree. Harmless on any other conversation.
+// Opening a routine's conversation looks at its run history, including repeated runs in one chat.
 export function markRoutineRunSeen(conversationId: string): void {
   const { conversations, rpc } = useCore.getState()
   if (!conversations[conversationId]?.routineId || !rpc?.features.includes('routines')) return
-  void rpc.call('routines.markSeen', { runId: conversationId }).catch(() => {})
+  if (rpc.features.includes('routine-conversation-mode')) {
+    void rpc.call('routines.markConversationSeen', { id: conversationId }).catch(() => {})
+  } else {
+    void rpc.call('routines.markSeen', { runId: conversationId }).catch(() => {})
+  }
 }
 
 // Conversations currently open in front of the user inside the main window (including split panes
