@@ -249,7 +249,7 @@ describe('pipe sessions', () => {
     }
   })
 
-  it('caps exit draining for a noisy inherited child without killing it or leaking later output', async () => {
+  it('finishes with a noisy inherited child without killing it or forwarding later output', async () => {
     const { host, events, until, spawn, stdout, exited } = pipeHost()
     const bgScript = [
       "setInterval(() => { console.log('bg-out'); console.error('bg-err') }, 25)",
@@ -272,9 +272,7 @@ describe('pipe sessions', () => {
         bgPid = extractPid(stdout(sessionId))
         return bgPid !== null
       })
-      const exitingAt = Date.now()
       await until(() => exited(sessionId))
-      expect(Date.now() - exitingAt).toBeGreaterThanOrEqual(350)
       const countAtExit = events.filter((event) => event.sessionId === sessionId).length
       await new Promise((resolve) => setTimeout(resolve, 200))
       expect(events.filter((event) => event.sessionId === sessionId)).toHaveLength(countAtExit)

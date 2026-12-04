@@ -41,19 +41,17 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
   const group = process.platform !== 'win32'
   const child = spawn(launch.file, launch.args, { cwd, env: launch.env, stdio: 'pipe', detached: group, windowsHide: true })
   let exited = false
-  let processExitCode: number | null = null
+  let processExited = false
   let idleTimer: ReturnType<typeof setTimeout> | undefined
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined
-
-  const clearTimers = () => {
-    if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined }
-    if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = undefined }
-  }
 
   const finish = (exitCode: number) => {
     if (exited) return
     exited = true
-    clearTimers()
+    clearTimeout(idleTimer)
+    clearTimeout(deadlineTimer)
+    idleTimer = undefined
+    deadlineTimer = undefined
     child.stdout.off('data', onStdout)
     child.stderr.off('data', onStderr)
     child.off('error', onError)
@@ -78,19 +76,13 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
     events.exit(exitCode)
   }
 
-  const scheduleIdleFinish = (exitCode: number) => {
-    if (idleTimer) clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => finish(exitCode), EXIT_DRAIN_IDLE_MS)
-    idleTimer.unref()
-  }
-
   const onStdout = (chunk: string) => {
-    if (processExitCode !== null) scheduleIdleFinish(processExitCode)
+    idleTimer?.refresh()
     events.output(chunk)
   }
 
   const onStderr = (chunk: string) => {
-    if (processExitCode !== null) scheduleIdleFinish(processExitCode)
+    idleTimer?.refresh()
     events.errorOutput(chunk)
   }
 
@@ -102,10 +94,9 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
   // Prefer `close` so buffered output finishes draining; fall back after `exit` if a descendant keeps stdio open.
   const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
     const exitCode = code ?? signalExitCode(signal)
-    processExitCode = exitCode
-    scheduleIdleFinish(exitCode)
-    deadlineTimer = setTimeout(() => finish(exitCode), EXIT_DRAIN_MAX_MS)
-    deadlineTimer.unref()
+    processExited = true
+    idleTimer = setTimeout(() => finish(exitCode), EXIT_DRAIN_IDLE_MS).unref()
+    deadlineTimer = setTimeout(() => finish(exitCode), EXIT_DRAIN_MAX_MS).unref()
   }
 
   const onClose = (code: number | null, signal: NodeJS.Signals | null) => finish(code ?? signalExitCode(signal))
@@ -126,17 +117,13 @@ export function startPipe({ command, args, cwd, env, unsetEnv }: DaemonParsedPar
   return {
     get pid() { return child.exitCode === null && child.signalCode === null ? child.pid : undefined },
     write(data) {
-      if (!exited && processExitCode === null && child.stdin.writable) child.stdin.write(data)
+      if (!exited && !processExited && child.stdin.writable) child.stdin.write(data)
     },
     resize() {},
-    requestExit() { if (!exited && processExitCode === null && child.stdin.writable) child.stdin.end() },
+    requestExit() { if (!exited && !processExited && child.stdin.writable) child.stdin.end() },
     kill(force) {
-      if (exited) return
-      if (processExitCode !== null) {
-        finish(processExitCode)
-        return
-      }
-      if (child.pid === undefined) return
+      // After exit the bounded drain will confirm the stop without dropping queued output.
+      if (exited || processExited || child.pid === undefined) return
       if (process.platform === 'win32') {
         // Windows has no polite signal to send; /T takes the agent's own children with it.
         killWindowsTree(child, child.pid)
