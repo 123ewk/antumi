@@ -5115,6 +5115,10 @@ export const MESSAGES = {
     "zh": "对这几行说点什么",
     "en": "Comment on these lines"
   },
+  "DiffComments.reselectLines": {
+    "zh": "Diff 已更新，请点击行号重新选择评论位置。",
+    "en": "The diff changed. Click a line number to place your comment again."
+  },
   "DiffComments.comments": {
     "zh": "评论",
     "en": "Comments"
