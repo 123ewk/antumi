@@ -588,7 +588,10 @@ export const MIGRATIONS = [
   // Each turn a returned result brought to a conversation open on a chat platform, by its user
   // message's ref: its reply goes to the thread once, however often the turn is seen again.
   `CREATE TABLE channel_result_posts (conversation_id TEXT NOT NULL, ref TEXT NOT NULL, channel_id TEXT NOT NULL, at INTEGER NOT NULL,
-     PRIMARY KEY (conversation_id, ref));`
+     PRIMARY KEY (conversation_id, ref));`,
+  // The board tasks conversations handed out (TaskCall), one link each, by the caller's ref.
+  `CREATE TABLE task_calls (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, ref TEXT NOT NULL,
+     task_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL, UNIQUE(parent_id, ref));`
 ]
 
 

@@ -309,22 +309,38 @@ export function chatStartPrompt(
   plan: Pick<TaskPlan, 'markdown'> | null = null,
   // waits: nobody watches, but what the agent asks waits for the user (a saved agent held to a mode that asks).
   unattended: boolean | 'waits' = false,
-  mode = 'plan'
+  mode = 'plan',
+  // A task a conversation handed out: what it is told in place of how to start (handedOutTaskNote).
+  handedOut: string | null = null
 ): string {
   const sections = [
     agentPrompt(task, workspace, dependencies, previous, images),
     plan
       ? `依赖的任务完成之前，我们已经定下了下面的计划。先对照现在的代码核对一遍，需要调整的地方说明原因：\n<saved-plan>\n${plan.markdown.trim()}\n</saved-plan>`
       : null,
-    unattended
+    handedOut ?? (unattended
       ? `先阅读相关代码，${plan ? '按上面的计划' : '按任务要求'}实现。${unattended === 'waits' ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE}`
       : mode === 'plan'
         ? '请先阅读相关代码，有不清楚的地方先问我，然后给出实现计划；我确认之后再开始修改代码。'
         : mode === 'readOnly'
           ? '请阅读相关代码，分析任务并给出结论或建议。这次只读，不要修改文件或执行会改变项目的命令。'
-          : `请先阅读相关代码，${plan ? '核对并按上面的计划' : '按任务要求'}直接开始实现，不需要另行等待计划确认；操作权限按当前模式处理。做完后运行相关检查和测试，说明结果。`
+          : `请先阅读相关代码，${plan ? '核对并按上面的计划' : '按任务要求'}直接开始实现，不需要另行等待计划确认；操作权限按当前模式处理。做完后运行相关检查和测试，说明结果。`)
   ]
   return sections.filter((section) => section !== null).join('\n\n')
+}
+
+// What a task a conversation handed out is told to start with: who reads its result, that a plan
+// it is asked for is approved by itself, and that its turn's end hands it in. caller: the title of
+// the conversation that handed it out.
+export function handedOutTaskNote(caller: string, plan: boolean): string {
+  return [
+    `这个任务由会话「${caller}」派出，它会读你的结果。`,
+    plan
+      ? '先阅读相关代码，给出实现计划（目标、方案、涉及的文件、验收标准）；计划会自动批准，不用等人确认，批准后直接按计划实现。'
+      : '先阅读相关代码，按任务要求直接开始实现，不需要另行等待计划确认。',
+    '操作权限按当前模式处理，要用户批准的操作照常提出。任务说明里没有答案、又无法合理假设、不弄清就做不下去时，向派出它的会话提问（见你的工具说明），问完结束这一轮。',
+    '做完后运行相关检查和测试，在最后一条回复里总结做了什么、怎么验证的、还有什么没做。这一轮结束时任务会自动提交验收，结果交回派出它的会话，由用户验收。'
+  ].join('')
 }
 
 // A squad's leader starting on the task: the task and its folders as any agent gets them, the plan

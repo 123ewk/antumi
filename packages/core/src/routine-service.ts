@@ -50,6 +50,9 @@ export type RoutineDeps = {
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
   // home: whether an agent has a home conversation a run can be sent into.
   profiles?: { saved(id: string): AgentProfile | null; home?: boolean }
+  // The tasks a conversation handed out: which one a task's conversation works for, and whether
+  // any of a conversation's waits on the user. A run waits on them as on its members.
+  handedOut?: { by(conversation: Conversation): string | null; ownerWaits(callerId: string): boolean }
   emit: (routines: Routine[]) => void
 }
 
@@ -242,6 +245,8 @@ export class RoutineService {
   // A member's request reaches the run of the conversation it works for, which nobody may be watching.
   conversationChanged(conversation: Conversation): void {
     if (conversation.agentCallId && conversation.parentConversationId) this.memberChanged(conversation.parentConversationId)
+    const handedOutBy = this.deps.handedOut?.by(conversation)
+    if (handedOutBy) this.memberChanged(handedOutBy)
     if (conversation.chat?.turn !== 'awaiting') return
     const run = conversation.routineId ? conversation.id : this.deps.schedules.routineRunsIn(conversation.id)[0]?.id
     if (run) this.deps.schedules.markFinished(run, 'awaiting', this.now())
@@ -269,6 +274,7 @@ export class RoutineService {
 
   private memberWaits(callerId: string): boolean {
     return this.deps.conversations.listAll().some((member) => member.parentConversationId === callerId && member.agentCallId && member.archivedAt == null && member.chat?.turn === 'awaiting')
+      || (this.deps.handedOut?.ownerWaits(callerId) ?? false)
   }
 
   // A run of a routine changed in the scheduler's hands; the routines are read out again, once,

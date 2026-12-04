@@ -153,6 +153,9 @@ export type ChannelServiceOptions = {
   launch?: ChannelGatewayLauncher
   now?: () => number
   home?: string
+  // The conversation that handed out the task a conversation works on, null for any other: what
+  // its agent leaves for the owner is said in that one's thread, as a member's is.
+  handedOutBy?: (conversation: Conversation) => string | null
 }
 
 type ReplyAddress = { place: string; thread: string | null; wecom?: WecomReply }
@@ -620,8 +623,9 @@ export class ChannelService {
     if (requests.some((request) => request.kind === 'approval')) this.ownerAsked(conversationId)
     let member: Conversation | null = null
     try { member = this.options.conversations.get(conversationId) } catch { return }
-    if (!member.agentCallId || !member.parentConversationId) return
-    for (const request of requests) this.ownerAsked(member.parentConversationId, `${conversationId}:${request.requestId}`)
+    const caller = member.agentCallId ? member.parentConversationId : this.options.handedOutBy?.(member)
+    if (!caller) return
+    for (const request of requests) this.ownerAsked(caller, `${conversationId}:${request.requestId}`)
   }
 
   // waiting: a request a member it delegated to left for the owner, by a key of its own. Said

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { CallerQuestion } from './caller-question'
+import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
+import { CORE_FEATURES, isRpcMethod, rpcSchemas } from './rpc'
 import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TaskCall, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText, type TaskCallFacts } from './task-call'
 
 const ID = '22222222-2222-4222-8222-222222222222'
@@ -83,5 +85,17 @@ describe('a task a conversation handed out', () => {
     expect(taskOutcomeText([{ path: '/work/app', branch: 'antumi/fix-login', base: 'def', outcome }])).toBe('（app：分支 `antumi/fix-login`，2 个提交，1 个未提交文件）')
     expect(taskOutcomeText([{ path: '/work/app', branch: 'b', base: null, outcome: { ...outcome, branch: 'main', commits: 0, changes: 0 } }])).toBe('（app：分支 `b`，0 个提交，0 个未提交文件，没有改动，当前在分支 `main`）')
     expect(taskOutcomeText([])).toBe('（任务没有可读的分支。）')
+  })
+
+  it('is a feature of its own, kept off phones', () => {
+    expect(CORE_FEATURES).toContain('task-calls')
+    expect(CORE_FEATURES).toContain('agent-work-tools')
+    const methods = Object.keys(rpcSchemas).filter((method) => method.startsWith('taskCalls.'))
+    expect(methods.sort()).toEqual(['taskCalls.cancel', 'taskCalls.dispatch', 'taskCalls.list', 'taskCalls.message', 'taskCalls.ofConversation'])
+    for (const method of methods) {
+      expect(isRpcMethod(method), method).toBe(true)
+      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(false)
+    }
+    expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(false)
   })
 })

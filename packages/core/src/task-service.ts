@@ -252,6 +252,11 @@ export class TaskService {
 
   private squads: TaskSquads | null = null
   setSquads(squads: TaskSquads): void { this.squads = squads }
+  // A task a conversation handed out (TaskCallService): what its first message says to start
+  // with, and whether its caller has it now (an open question, its turn's end being handed in),
+  // so it does not read as waiting on the user.
+  private handedOut: { note(task: Task): string | null; withCaller(taskId: string): boolean } | null = null
+  setHandedOut(handedOut: NonNullable<TaskService['handedOut']>): void { this.handedOut = handedOut }
   // The saved agents a task may be given to, each as it is now, and the mode the user holds one to
   // as its agent has it; without them a task given to one does not start.
   private profiles: TaskProfiles | null = null
@@ -902,7 +907,7 @@ export class TaskService {
       if (!shouldDeliver()) return this.changed(this.get(task.id))
       const prompt = deferredOpening?.text ?? (coordinator
         ? leaderStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, coordinator)
-        : chatStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, waits ? 'waits' : unattended !== undefined, permissionMode))
+        : chatStartPrompt(task, workspace, dependencies, this.previousAttempt(task), images.prompt, task.plan, waits ? 'waits' : unattended !== undefined, permissionMode, unattended ? null : this.handedOut?.note(task) ?? null))
       const sent = await this.sendInitial(task, conversation.id, [prompt, projectNote(setups, failures)].filter(Boolean).join('\n\n'), deferredOpening?.imageIds ?? imageIds, handoff, unattended !== undefined, shouldDeliver, hooks?.deliveryRef)
       if (sent) hooks?.onInitialSent?.()
       return this.changed(this.get(task.id))
@@ -1122,7 +1127,8 @@ export class TaskService {
       this.changed(this.store.update(task.id, { launch: { ...task.launch, modelProvider: provider, model: null, effort: null } }))
     }
     const turn = conversation.chat?.turn ?? null
-    const waiting = this.settingUp.has(task.id) || this.delegationBusy?.(conversation.id) ? false : task.squadId && task.status !== 'pending' ? (this.squads?.awaiting(task.id) ?? false) : task.status === 'running' ? turn !== 'running' : task.status === 'pending' && (turn === 'idle' || turn === 'awaiting')
+    const withCaller = turn !== 'awaiting' && (this.handedOut?.withCaller(task.id) ?? false)
+    const waiting = this.settingUp.has(task.id) || this.delegationBusy?.(conversation.id) || withCaller ? false : task.squadId && task.status !== 'pending' ? (this.squads?.awaiting(task.id) ?? false) : task.status === 'running' ? turn !== 'running' : task.status === 'pending' && (turn === 'idle' || turn === 'awaiting')
     if (task.awaitingInput !== waiting) {
       this.changed(this.store.update(task.id, { awaitingInput: waiting }))
     }

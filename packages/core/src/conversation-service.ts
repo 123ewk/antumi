@@ -350,6 +350,7 @@ export class ConversationService {
         this.answerOpenChannel(conversationId, items)
         this.answerUnattended(conversationId, items)
         this.answerAllowed(conversationId, items)
+        this.carryOutPlans(conversationId, items)
         this.refuseForChannel(conversationId, items)
         // After those: what they answered is not the user's. A question asked in passing waits on nobody.
         const left = items.flatMap((item) => (item.kind === 'approval' || (item.kind === 'question' && !item.async)) && item.resolution === null
@@ -2239,7 +2240,7 @@ export class ConversationService {
       notes.push(callerQuestionsNote(tool))
       notes.push(teamCallsNote(tool))
     }
-    if (conversation.agentCallId) notes.push(askCallerNote(tool))
+    if (conversation.agentCallId || (conversation.taskId && this.handedOutTask?.(conversation))) notes.push(askCallerNote(tool))
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
   }
@@ -3215,6 +3216,27 @@ export class ConversationService {
       this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
+
+  // A plan the agent of a task a conversation handed out waits on is carried out in the mode the
+  // task runs in (planRun): its planning waits on nobody, the user judges the result at review.
+  // Approved plainly first, which is the lowest mode an agent goes on in, so it never runs above
+  // that mode even where switching fails.
+  private planRun: ((conversation: Conversation) => ChatPermissionMode | null) | null = null
+  setPlanRun(planRun: (conversation: Conversation) => ChatPermissionMode | null): void { this.planRun = planRun }
+  private carryOutPlans(conversationId: string, items: readonly ChatItem[]): void {
+    const plans = items.filter((item) => item.kind === 'approval' && isPlanApproval(item) && item.resolution === null && !this.autoAnswered.has(`${conversationId}:${item.requestId}`))
+    const conversation = plans.length && this.planRun ? this.store.get(conversationId) : null
+    const mode = conversation ? this.planRun?.(conversation) : null
+    if (!mode) return
+    for (const item of plans) {
+      if (item.kind !== 'approval') continue
+      this.autoAnswered.add(`${conversationId}:${item.requestId}`)
+      this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow' }, () => this.chats.setOption(conversationId, 'permissionMode', mode))
+    }
+  }
+  // Whether a task's conversation works for the conversation that handed the task out, and asks it.
+  private handedOutTask: ((conversation: Conversation) => boolean) | null = null
+  setHandedOutTask(handedOut: (conversation: Conversation) => boolean): void { this.handedOutTask = handedOut }
 
   // Whether an approval its agent asked for waits on the user now: open, and none Antumi answers.
   awaitsApproval(id: string): boolean {

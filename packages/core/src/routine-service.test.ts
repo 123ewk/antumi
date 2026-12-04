@@ -40,6 +40,8 @@ describe('RoutineService', () => {
   let emitted: Routine[][]
   // The saved agents a routine may run, as the user has them now.
   let saved: Map<string, AgentProfile>
+  // The conversation that handed out the task each conversation works on.
+  let handedOut: Map<string, string>
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
   function serve(): void {
@@ -75,7 +77,9 @@ describe('RoutineService', () => {
       profiles: { saved: (id) => saved.get(id) ?? null, heldMode: async (profile) => heldMode(profile, ['ask', 'acceptEdits', 'auto', 'bypass']), openHome }
     }, () => clock)
     limits = new UsageLimitResumes(schedules, conversations, { list: () => usage }, () => {}, () => clock)
-    routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, profiles: { saved: (id) => saved.get(id) ?? null, home: true }, emit: (list) => { emitted.push(list) } }, () => clock)
+    routines = new RoutineService(database, { schedules, conversations, usage: { list: () => usage }, profiles: { saved: (id) => saved.get(id) ?? null, home: true },
+      handedOut: { by: (conversation) => handedOut.get(conversation.id) ?? null, ownerWaits: (id) => [...handedOut].some(([task, caller]) => caller === id && conversations.get(task).chat?.turn === 'awaiting') },
+      emit: (list) => { emitted.push(list) } }, () => clock)
     conversations.setProfiles((id) => saved.get(id) ?? null)
   }
 
@@ -150,6 +154,7 @@ describe('RoutineService', () => {
     mode = 'acceptEdits'
     emitted = []
     saved = new Map()
+    handedOut = new Map()
     serve()
   })
 
@@ -343,6 +348,24 @@ describe('RoutineService', () => {
     expect(routines.get(routine.id)?.unread).toBe(1)
     daemon.reply = echo
     await conversations.respond(member.id, 'ask-m', { decision: 'allow' })
+    await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' }))
+  })
+
+  it('reads a run as waiting while a task it handed out waits on the user', async () => {
+    const { routine, dueAt } = dailySoon()
+    clock = dueAt
+    await tick()
+    const [run] = runs(routine.id)
+    expect(run).toMatchObject({ outcome: 'completed' })
+    const echo = daemon.reply
+    daemon.reply = (id) => daemon.emit(id, { type: 'control_request', request_id: 'ask-t', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-t' } })
+    // The task's conversation, as TaskCallService links it to the run that handed it out.
+    const task = await conversations.create('claude', [], false, { permissionMode: 'ask' })
+    handedOut.set(task.id, run!.id)
+    await conversations.send(task.id, 'Clean the build')
+    await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'awaiting' }))
+    daemon.reply = echo
+    await conversations.respond(task.id, 'ask-t', { decision: 'allow' })
     await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' }))
   })
 

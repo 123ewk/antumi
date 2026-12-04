@@ -16,7 +16,8 @@ export function workToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => 
           const conversation = await rpc.call('conversations.get', { id })
           const calls = await rpc.call('agentCalls.list', { id })
           const teams = rpc.features.includes('squad-calls') ? await rpc.call('squadCalls.list', { id }) : []
-          const items = handedOutItems({ calls, teams })
+          const tasks = rpc.features.includes('task-calls') ? await rpc.call('taskCalls.list', { id }) : []
+          const items = handedOutItems({ calls, teams, tasks })
           const agentWork = conversation.profile && rpc.features.includes('agent-work')
             ? await rpc.call('agentProfiles.work', { id: conversation.profile.id }).catch(() => null) : null
           return { handedOut: onHand(items), ...(agentWork ? { agentWork: workSummary(agentWork) } : {}) }

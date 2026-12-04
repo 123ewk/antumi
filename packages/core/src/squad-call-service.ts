@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { canDelegate, callerReadOnly, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
+import { canDelegate, callerReadOnly, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
 import type { AgentProfileService } from './agent-profile-service'
 import { delegatedMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
@@ -17,6 +17,8 @@ type Options = {
   quota(member: Member): DelegationQuota
   disabled(): readonly AgentKind[]
   trust(paths: string[]): Promise<unknown>
+  // What else the conversation handed out and has open (its tasks), counted against the same limit.
+  openElsewhere?(id: string): number
 }
 
 // A chat's request becomes an ordinary task; SquadService remains the sole team scheduler.
@@ -91,7 +93,7 @@ export class SquadCallService {
       const parent = this.chats.get(id)
       const target = this.targets(id).find((entry) => entry.squad.id === squadId)
       if (!target || target.reason || !target.permissionMode) throw new Rejection('squad-call-forbidden', target?.reason ?? '当前会话不能调用这个团队')
-      if (this.store.list(id).filter(squadCallOpen).length + this.profiles.calls(id).filter((call) => ['queued', 'starting', 'running', 'awaiting'].includes(call.state)).length >= 10) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
+      if (this.store.list(id).filter(squadCallOpen).length + this.profiles.calls(id).filter((call) => ['queued', 'starting', 'running', 'awaiting'].includes(call.state)).length + (this.options.openElsewhere?.(id) ?? 0) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
       const writable = parent.projectPaths.filter((source) => !parent.referencePaths?.includes(source))
       if (!writable.length) throw new Rejection('missing-repo', '请先为会话选择可写的 Git 项目')
       const roots = new Set<string>()

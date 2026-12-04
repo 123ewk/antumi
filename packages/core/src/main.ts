@@ -16,6 +16,8 @@ import { linksFor } from './pull-request-readers'
 import type { WorkFailureNotice } from '@antumi/protocol'
 import { SquadCallService } from './squad-call-service'
 import { SquadCallStore } from './squad-call-store'
+import { TaskCallService } from './task-call-service'
+import { TaskCallStore } from './task-call-store'
 import { DelegationDeliveryService } from './delegation-delivery-service'
 import { investigationRef, SourceInvestigationService } from './source-investigation-service'
 import { hubAgent, proposalExecutor, sourceExecutorStart, sourceHubLaunch } from './source-hub'
@@ -39,7 +41,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -160,6 +162,7 @@ const channelStore = new ChannelStore(paths.database)
 let channels: ChannelService | undefined
 let wechat: WechatRemoteService | undefined
 let squadCalls: SquadCallService | undefined
+let taskCalls: TaskCallService | undefined
 let delegationDelivery: DelegationDeliveryService | undefined
 let sourceFixes: SourceFixService | undefined
 let sourceInvestigations: SourceInvestigationService | undefined
@@ -254,6 +257,7 @@ const conversations = new ConversationService(
       squads.conversationChanged(event.conversation)
       profiles.tick()
       squadCalls?.tick()
+      taskCalls?.tick()
       delegationDelivery?.tick()
       refreshAwake()
     } else if (event.type === 'deleted') {
@@ -295,7 +299,7 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
-      if (ended) { profiles.tick(); squadCalls?.tick() }
+      if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
       if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && (agentResultCallIds(item).length > 0 || agentQuestionCallIds(item).length > 0))) delegationDelivery?.tick()
@@ -370,6 +374,7 @@ const service = new TaskService(
         mobile.pushTaskReview(event.reviewNotice)
       }
       squadCalls?.tick()
+      taskCalls?.tick()
       pullRequests.current?.taskChanged(event.task)
       sourceOwnersChanged()
       if (!event.sourceOnly) schedules.taskChanged(event.task)
@@ -379,6 +384,7 @@ const service = new TaskService(
       sourceFixes?.taskDeleted(event.id)
       server?.broadcast('tasks.deleted', { id: event.id })
       squadCalls?.tick()
+      taskCalls?.tick()
       schedules.taskDeleted(event.id)
       sources.tasksChanged()
     }
@@ -700,6 +706,7 @@ const routines = new RoutineService(paths.database, {
   conversations,
   usage: standingUsage,
   profiles: { saved: (id) => profiles.saved(id), home: true },
+  handedOut: { by: (conversation) => taskCalls?.handedOutBy(conversation) ?? null, ownerWaits: (id) => taskCalls?.ownerWaits(id) ?? false },
   emit: (list) => server?.broadcast('routines.changed', { routines: list })
 })
 
@@ -772,7 +779,9 @@ service.setDelegationBusy((id) => profiles.busy(id) || Boolean(squadCalls?.summa
 conversations.setDelegationStatus((id) => {
   const agents = profiles.summary(id)
   const teams = squadCalls?.summary(id)
-  return !agents && !teams?.open ? undefined : { open: (agents?.open ?? 0) + (teams?.open ?? 0), awaiting: (agents?.awaiting ?? 0) + (teams?.awaiting ?? 0), writing: agents?.writing ?? false }
+  const tasks = taskCalls?.summary(id)
+  return !agents && !teams?.open && !tasks?.open ? undefined
+    : { open: (agents?.open ?? 0) + (teams?.open ?? 0) + (tasks?.open ?? 0), awaiting: (agents?.awaiting ?? 0) + (teams?.awaiting ?? 0) + (tasks?.awaiting ?? 0), writing: agents?.writing ?? false }
 })
 conversations.setDelegationAvailable((id) => profiles.delegates(id) || Boolean(squadCalls?.targets(id).length))
 
@@ -842,7 +851,8 @@ channels = new ChannelService(channelStore, {
     const info = await daemon.request('info', {})
     const cleanPipe = info.features?.includes('clean-pipe') || await daemon.supports('spawnPipeClean')
     return { cleanPipe, pid: info.pid }
-  }
+  },
+  handedOutBy: (conversation) => taskCalls?.handedOutBy(conversation) ?? null
 })
 profiles.setChannelGuard((id) => channels?.hasChannels(id) ?? false)
 conversations.setChannelTools({ mcp: (id) => antumiChannelMcpServer(paths.home, id), tools: (id) => channels?.toolNames(id) ?? CHANNEL_TOOL_NAMES, instructions: (id) => channels?.instructions(id) ?? null })
@@ -880,7 +890,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
-  conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
+  conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
   void worktreeAutoClean.sweep()
@@ -906,9 +916,25 @@ squadCalls = new SquadCallService(new SquadCallStore(paths.database), service, s
   changed: (call) => { server?.broadcast('squadCalls.changed', { call }); conversations.refreshDelegation(call.parentId); delegationDelivery?.tick() },
   disabled: () => chatSettings.current().disabledAgents ?? [],
   quota: (member) => member.profile?.modelProvider ? { state: 'provider', window: null, stale: false } : quotaVerdict(standingUsage.list().find((usage) => usage.agent === member.agent), Date.now(), member.model),
-  trust: (projects) => worktreeSetup.requireTrusted(projects)
+  trust: (projects) => worktreeSetup.requireTrusted(projects),
+  openElsewhere: (id) => taskCalls?.openCount(id) ?? 0
 })
 const teamCalls = squadCalls
+const handedOutTasks = new TaskCallService(new TaskCallStore(paths.database), service, conversations, profiles, {
+  changed: (call) => {
+    server?.broadcast('taskCalls.changed', { call }); conversations.refreshDelegation(call.parentId); delegationDelivery?.tick()
+    // Whether the task reads as waiting on the user follows its call too (TaskService.chatChanged).
+    const conversationId = store.get(call.taskId)?.conversationId
+    if (conversationId) service.chatChanged(conversations.get(conversationId))
+  },
+  trust: (projects) => worktreeSetup.requireTrusted(projects),
+  openElsewhere: (id) => profiles.calls(id).filter(agentCallOpen).length + teamCalls.summary(id).open
+})
+taskCalls = handedOutTasks
+profiles.setOpenElsewhere((id) => handedOutTasks.openCount(id))
+service.setHandedOut({ note: (task) => handedOutTasks.note(task), withCaller: (id) => handedOutTasks.withCaller(id) })
+conversations.setPlanRun((conversation) => handedOutTasks.planRun(conversation))
+conversations.setHandedOutTask((conversation) => handedOutTasks.handedOutBy(conversation) !== null)
 service.setWorkspaceStarts((id) => teamCalls.starts(id))
 squads.registerRunPolicy({ snapshot: (id) => teamCalls.snapshot(id), brief: (id) => teamCalls.brief(id), beforeStart: (id) => teamCalls.beforeStart(id), beforeFinish: (run) => teamCalls.beforeFinish(run), memberAllowed: (member) => teamCalls.memberAllowed(member) })
 const delivery = new DelegationDeliveryService(paths.database, conversations, (id) => conversations.refreshDelegation(id))
@@ -916,6 +942,8 @@ delivery.hold(sourceRunHalted)
 delivery.register(profiles.deliverySource())
 delivery.register(profiles.questionSource())
 delivery.register(teamCalls.deliverySource())
+delivery.register(handedOutTasks.deliverySource())
+delivery.register(handedOutTasks.questionSource())
 conversations.setDelegationDelivery(delivery)
 delegationDelivery = delivery
 
@@ -975,7 +1003,7 @@ conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
-conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
+conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
 
 daemon.onEvent((event) => {
@@ -1013,6 +1041,7 @@ daemon.onConnect(() => {
       await squads.reconcile()
       await profiles.reconcile()
       await squadCalls?.reconcile()
+      await taskCalls?.reconcile()
       delegationDelivery?.tick()
       await conversations.tidyDelegates()
       await profiles.forgetCalls()
@@ -1354,7 +1383,7 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, taskCalls)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 mobile.seed(conversations.list(true, true, true))
@@ -1422,6 +1451,7 @@ async function shutdown(): Promise<void> {
   worktreeAutoClean.stop()
   await delegationDelivery?.close()
   await squadCalls?.close()
+  await taskCalls?.close()
   await profiles.close()
   await squads.close()
   discussions.close()

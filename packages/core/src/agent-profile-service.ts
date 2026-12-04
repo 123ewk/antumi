@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, homeFollows, isHome, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, homeFollows, isHome, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -96,6 +96,9 @@ export class AgentProfileService {
   // archived until taken off (docs/CHANNELS.md).
   private onChannel: (id: string) => boolean = () => false
   setChannelGuard(onChannel: (id: string) => boolean): void { this.onChannel = onChannel }
+  // What else a conversation has handed out and not ended (its tasks), counted against the same limit.
+  private openElsewhere: (id: string) => number = () => 0
+  setOpenElsewhere(count: (id: string) => number): void { this.openElsewhere = count }
   setWorkspaces(workspaces: DelegationWorkspaces): void { this.workspaces = workspaces }
   setGitLock(lock: GitLock): void { this.gitLock = lock }
   list(): AgentProfile[] { return this.store.list() }
@@ -314,6 +317,10 @@ export class AgentProfileService {
     return this.list().filter((profile) => profile.archivedAt === null && !forChannels(profile) && profile.id !== caller?.id && !disabled.includes(profile.agent)
       && (!caller || caller.callableProfiles.includes(profile.id)))
   }
+  // Whether the conversation may hand work out now, whoever to.
+  mayDelegate(id: string): boolean { return !this.closed && this.canDelegate(this.chats.get(id)) }
+  // The agents it may call as they are: none for one running as a saved agent.
+  directAgents(id: string): ReadyAgent[] { return this.agents(id) }
   // A conversation running as a profile calls only the profiles it lists.
   private agents(id: string): ReadyAgent[] {
     if (this.closed) return []
@@ -381,7 +388,7 @@ export class AgentProfileService {
         const reset = quota.window?.resetsAt ? `，${resetClock(quota.window.resetsAt)} 重置` : ''
         throw new Rejection('agent-quota-exhausted', `${profile.name} 的额度已用完${reset}。请换一个智能体，或等额度恢复后再委派`)
       }
-      if (this.store.calls(id).filter(agentCallOpen).length >= 10) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
+      if (this.store.calls(id).filter(agentCallOpen).length + this.openElsewhere(id) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
       const readOnlyCaller = callerReadOnly(parent)
       const readOnly = profile.capability === 'readOnly' || readOnlyCaller
       if (scope && readOnly) throw new Rejection('invalid-params', '只读委派不修改文件，不需要 scope')

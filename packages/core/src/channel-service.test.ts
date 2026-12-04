@@ -48,6 +48,8 @@ describe('ChannelService', () => {
   let clicked: ChannelAction[]
   // Every state of a conversation core's main would hear of.
   let changes: Conversation[]
+  // The conversation that handed out the task each conversation works on.
+  let handedOut: Map<string, string>
 
   const profile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: '答疑', instructions: '简短回答。', agent: 'claude', audience: 'channels', archivedAt: null, createdAt: 1, updatedAt: 1 })
   const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0)) }
@@ -130,6 +132,7 @@ describe('ChannelService', () => {
     clicked = []
     const taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => {}, attachments, conversations)
     taskService.setProfiles({ saved: (id) => profiles.find((each) => each.id === id) ?? null, heldMode: async () => null })
+    handedOut = new Map()
     channels = new ChannelService(store, {
       reports: { posted: (id) => reported.push(id), list: () => [], answered: () => {} },
       // As core's main picks it: the agent the owner last set to work.
@@ -143,6 +146,7 @@ describe('ChannelService', () => {
       keepImage: (bytes) => keepImage(bytes),
       changed: (list) => announced.push(list),
       identity: async () => 'owner@example.com',
+      handedOutBy: (conversation) => handedOut.get(conversation.id) ?? null,
       now: () => now,
       home: '/Users/owner',
       launch: (onMessage, onExit) => {
@@ -634,6 +638,21 @@ describe('ChannelService', () => {
       channels.requestsLeft(member.id, [{ requestId: 'ask-3', kind: 'approval' }])
       await deliverAll()
       expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(2)
+    })
+
+    it('tells the thread a task it handed out waits on the owner, as a member\'s request is', async () => {
+      profiles = [developer]
+      const first = await ask()
+      const conversation = await answered()
+      await deliverAll()
+      // A task's conversation, as TaskCallService links it to the conversation that handed it out.
+      const task = await conversations.create('claude', [repo], false, { permissionMode: 'ask' })
+      handedOut.set(task.id, conversation.id)
+      asksFirst()
+      await conversations.send(task.id, '推一下')
+      await vi.waitFor(() => expect(approval(task.id)).toMatchObject({ requestId: 'ask-1', resolution: null }))
+      await deliverAll()
+      expect(sent('deliver').filter((message) => message.text === OWNER_WAITS)).toEqual([expect.objectContaining({ place: 'C1', thread: first.messageId })])
     })
 
     it('posts no returned result once its asker is no longer let in', async () => {
