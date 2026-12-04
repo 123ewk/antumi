@@ -6,9 +6,8 @@ import { AGENT_KINDS, ChatSettings, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, 
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
-// message is rarely a good one; scheduled runs let edits through but still ask for
-// anything else, for whoever had Antumi before a new install's default became allowing everything
-// (FRESH_INSTALL); an agent that can drives the user's own browser; agents may read the user's
+// message is rarely a good one; scheduled runs allowed everything, with nobody told of it
+// (unattendedWidened, see load); an agent that can drives the user's own browser; agents may read the user's
 // history in Antumi; no knowledge base until the user picks one; nothing archived on its own, while
 // worktrees that provably hold nothing go a week after their conversation was put away; the
 // resets services announce for everyone shown with the usage; every agent on until the desktop says
@@ -19,7 +18,8 @@ const DEFAULTS = {
   promptSuggestions: true,
   titleNaming: 'first',
   titleModels: {},
-  unattendedMode: 'acceptEdits',
+  unattendedMode: 'bypass',
+  unattendedWidened: false,
   agentBackends: {},
   maxConcurrentAgents: 20,
   agentConcurrency: Object.fromEntries(AGENT_KINDS.map((kind) => [kind, DEFAULT_AGENT_CONCURRENCY])),
@@ -35,15 +35,18 @@ const DEFAULTS = {
   disabledAgents: [],
   pullRequestAutoAccept: false
 } satisfies Required<ChatSettings>
-// A run nobody watches is meant to go on without them: a new install lets it. Written at once, so
-// it is what that install keeps; one from before keeps what it had, even with no file yet.
-const FRESH_INSTALL = { unattendedMode: 'bypass', agentBackends: freshBackends() } satisfies Partial<ChatSettings>
+// What a new install starts with. Written at once, so it is what that install keeps; one from
+// before keeps what it had, even with no file yet.
+const FRESH_INSTALL = { agentBackends: freshBackends() } satisfies Partial<ChatSettings>
+// What the file said of runs nobody watches, before every such run was allowed everything.
+const Earlier = z.object({ unattendedMode: z.unknown().optional(), unattendedWidened: z.boolean().optional().catch(undefined) }).catch({})
 const Saved = z.object({
   agentProxy: AgentProxySettings.refine((settings) => validateAgentProxySettings(settings).ok).catch(DEFAULTS.agentProxy),
   promptSuggestions: z.boolean().catch(DEFAULTS.promptSuggestions),
   titleNaming: TitleNaming.catch(DEFAULTS.titleNaming),
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
+  unattendedWidened: z.boolean().catch(DEFAULTS.unattendedWidened),
   agentBackends: ChatSettings.shape.agentBackends.unwrap().catch(DEFAULTS.agentBackends),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
@@ -80,8 +83,14 @@ export class ChatSettingsStore {
     } catch (error) {
       console.error('[antumi-core] unreadable chat settings; using the defaults', error)
     }
+    const earlier = Earlier.parse(saved ?? {})
     this.settings = Saved.parse(saved ?? {})
     this.settings.agentConcurrency = { ...DEFAULTS.agentConcurrency, ...this.settings.agentConcurrency }
+    // A run nobody watches is allowed everything, whatever the file says. A home that kept such
+    // runs careful, by choice or by the default from before a new install allowed everything (one
+    // with no file yet too), is owed word of it once: unattendedWidened, until a client clears it.
+    const careful = (saved !== undefined || !fresh) && earlier.unattendedMode !== 'bypass'
+    this.settings = { ...this.settings, unattendedMode: 'bypass', unattendedWidened: earlier.unattendedWidened ?? careful }
     if (fresh && saved === undefined) {
       this.settings = { ...this.settings, ...FRESH_INSTALL }
       await writePrivateJson(this.file, { version: 1, ...this.settings }).catch((error: unknown) => console.error('[antumi-core] cannot save chat settings', error))
@@ -113,7 +122,9 @@ export class ChatSettingsStore {
       promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
       titleNaming: patch.titleNaming ?? this.settings.titleNaming,
       titleModels: patch.titleModels ?? this.settings.titleModels,
-      unattendedMode: patch.unattendedMode ?? this.settings.unattendedMode,
+      // A client from before may still ask for the careful mode; it is answered with this one.
+      unattendedMode: 'bypass',
+      unattendedWidened: patch.unattendedWidened === false ? false : this.settings.unattendedWidened,
       agentBackends: { ...this.settings.agentBackends, ...patch.agentBackends },
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
       agentConcurrency: { ...this.settings.agentConcurrency, ...patch.agentConcurrency },

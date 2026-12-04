@@ -14,9 +14,11 @@ import { ModelMetering, SmallModelCost } from './model-cost'
 export const ChatTurnActivity = z.enum(['idle', 'running', 'awaiting'])
 export type ChatTurnActivity = z.infer<typeof ChatTurnActivity>
 
-// How far a scheduled run may go, with nobody there to answer: carefully, in each agent's own mode
-// for that (its descriptor's unattendedModes; the value keeps the name it had when that meant
-// accepting edits), or with nothing asked and nothing sandboxed.
+// How far a run goes with nobody there to answer: with nothing asked and nothing sandboxed, or
+// carefully, in the agent's own mode for that (its descriptor's unattendedModes; the value keeps
+// the name it had when that meant accepting edits). A scheduled run is always the first now: the
+// setting that kept one careful is gone, and core reads the careful value a client from before
+// still sends as bypass. Carefully is how an investigation that only reads still runs.
 export const UNATTENDED_MODES = ['acceptEdits', 'bypass'] as const
 export const UnattendedMode = z.enum(UNATTENDED_MODES)
 export type UnattendedMode = z.infer<typeof UnattendedMode>
@@ -26,7 +28,8 @@ export type TitleNaming = z.infer<typeof TitleNaming>
 
 // How chats run on this machine, whichever window asks; core keeps them.
 // promptSuggestions: after each turn the agent predicts the user's next message (Claude Code only).
-// unattendedMode: see UnattendedMode; older cores leave it out.
+// unattendedMode: see UnattendedMode; always bypass from a core that no longer keeps runs careful,
+// and left out by older cores.
 export const ChatSettings = z.object({
   agentProxy: AgentProxySettings.optional(),
   promptSuggestions: z.boolean(),
@@ -35,6 +38,9 @@ export const ChatSettings = z.object({
   // Desktop's lightweight model choices, mirrored for background title requests without a window.
   titleModels: z.partialRecord(AgentKind, z.string().trim().min(1).max(200)).optional(),
   unattendedMode: UnattendedMode.optional(),
+  // This home kept runs nobody watches careful until core stopped doing so, and the user has not
+  // been told yet; a client tells them once and sets it false. Older cores omit it.
+  unattendedWidened: z.boolean().optional(),
   // The backend new conversations of an agent with several run on, or auto (agent-backend.ts).
   // Older cores omit it.
   agentBackends: z.partialRecord(AgentKind, z.string().trim().min(1).max(40)).optional(),
