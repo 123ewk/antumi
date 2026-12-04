@@ -191,6 +191,9 @@ async function resolveProjects(projectPaths: readonly string[], taken: readonly 
   return { projects, picked }
 }
 
+// A request an agent left for the user, as ownerAsked is told of it.
+export type OwnerRequest = { requestId: string; kind: 'approval' | 'question' }
+
 export class ConversationService {
   private importHooks: { before(id: string, agent: AgentKind, nativeId: string): Promise<void>; after(id: string): Promise<void> } | null = null
   setImportHooks(hooks: NonNullable<ConversationService['importHooks']>): void { this.importHooks = hooks }
@@ -348,8 +351,10 @@ export class ConversationService {
         this.answerUnattended(conversationId, items)
         this.answerAllowed(conversationId, items)
         this.refuseForChannel(conversationId, items)
-        // After those: what they answered is not the user's.
-        if (items.some((item) => item.kind === 'approval' && item.resolution === null && !this.autoAnswered.has(`${conversationId}:${item.requestId}`))) this.ownerAsked?.(conversationId)
+        // After those: what they answered is not the user's. A question asked in passing waits on nobody.
+        const left = items.flatMap((item) => (item.kind === 'approval' || (item.kind === 'question' && !item.async)) && item.resolution === null
+          && !this.autoAnswered.has(`${conversationId}:${item.requestId}`) ? [{ requestId: item.requestId, kind: item.kind }] : [])
+        if (left.length) this.ownerAsked?.(conversationId, left)
       },
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
@@ -430,10 +435,11 @@ export class ConversationService {
     this.channelTools = provider
   }
 
-  // Told when an approval its agent asks for is left for the user (not one Antumi answers): a
-  // conversation opened for a chat platform's asker then says so there (ChannelService.ownerAsked).
-  private ownerAsked: ((conversationId: string) => void) | null = null
-  setOwnerAsked(listener: (conversationId: string) => void): void {
+  // Told when an approval or a question its agent asks is left for the user (not one Antumi
+  // answers): a conversation opened for a chat platform's asker then says so there, and so does
+  // the one a delegated member works for (ChannelService.ownerAsked).
+  private ownerAsked: ((conversationId: string, requests: readonly OwnerRequest[]) => void) | null = null
+  setOwnerAsked(listener: (conversationId: string, requests: readonly OwnerRequest[]) => void): void {
     this.ownerAsked = listener
   }
 

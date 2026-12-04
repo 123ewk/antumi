@@ -326,6 +326,26 @@ describe('RoutineService', () => {
     await vi.waitFor(() => expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'denied' }))
   })
 
+  it('reads a settled run as waiting while a member it delegated to waits on the user, and settles it again after', async () => {
+    const { routine, dueAt } = dailySoon()
+    clock = dueAt
+    await tick()
+    const [run] = runs(routine.id)
+    expect(run).toMatchObject({ outcome: 'completed' })
+    await schedules.markSeen(run!.id)
+    // A member, as AgentProfileService opens one, asks the user for an approval after the run's turn.
+    const echo = daemon.reply
+    daemon.reply = (id) => daemon.emit(id, { type: 'control_request', request_id: 'ask-m', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-m' } })
+    const profile = AgentProfile.parse({ id: crypto.randomUUID(), name: 'Cleaner', agent: 'claude', capability: 'develop', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const member = await conversations.create('claude', [], false, { permissionMode: 'ask', profile, parentId: run!.id, callId: crypto.randomUUID() })
+    await conversations.send(member.id, 'Clean the build')
+    await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'awaiting', seenAt: null }))
+    expect(routines.get(routine.id)?.unread).toBe(1)
+    daemon.reply = echo
+    await conversations.respond(member.id, 'ask-m', { decision: 'allow' })
+    await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' }))
+  })
+
   it('settles a run as awaiting when the agent asks after the user took it over, and lets the next occurrence go ahead', async () => {
     // The user acting in the conversation: what its agent asks then waits for them.
     daemon.reply = (id) => {

@@ -44,8 +44,8 @@ const PROFILE_BLOCKED = {
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunsIn'>
-  conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine'>
+    | 'markFinished' | 'markSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunsIn' | 'reopenAwaiting'>
+  conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
   // home: whether an agent has a home conversation a run can be sent into.
@@ -221,7 +221,9 @@ export class RoutineService {
       if (!run) continue
       const limited = items.some((each) => each.kind === 'usageLimit' && each.id === item.id.replace(/^turn:/, 'limit:'))
       if (limited) continue
-      this.deps.schedules.markFinished(run.id, item.state, item.at, item.state === 'completed' ? null : item.error)
+      // A member it delegated to waits on the user: so does the run, until the member goes on.
+      if (this.memberWaits(conversationId)) this.deps.schedules.markFinished(run.id, 'awaiting', item.at)
+      else this.deps.schedules.markFinished(run.id, item.state, item.at, item.state === 'completed' ? null : item.error)
     }
   }
 
@@ -237,10 +239,36 @@ export class RoutineService {
 
   // An agent asking is as far as an unattended run gets: the user should look. In an agent's home
   // the earliest run not settled is the one whose turn it is, or that waits behind the turn asking.
+  // A member's request reaches the run of the conversation it works for, which nobody may be watching.
   conversationChanged(conversation: Conversation): void {
+    if (conversation.agentCallId && conversation.parentConversationId) this.memberChanged(conversation.parentConversationId)
     if (conversation.chat?.turn !== 'awaiting') return
     const run = conversation.routineId ? conversation.id : this.deps.schedules.routineRunsIn(conversation.id)[0]?.id
     if (run) this.deps.schedules.markFinished(run, 'awaiting', this.now())
+  }
+
+  // A delegated member of a routine's run waits on the user, or no longer does. Its run reads as
+  // waiting meanwhile, even one already settled by its turn (members work on after it); once no
+  // member waits, the run is settled again from its turn, if that is over. In an agent's home only
+  // a run not settled yet waits on a member: there the user's own turns delegate too.
+  private memberChanged(callerId: string): void {
+    const caller = this.conversation(callerId)
+    if (!caller) return
+    const run = caller.routineId ? this.deps.schedules.find(caller.id) : this.deps.schedules.routineRunsIn(caller.id)[0] ?? null
+    if (!run?.routineId || (run.status !== 'starting' && run.status !== 'started')) return
+    if (this.memberWaits(caller.id)) {
+      if (run.outcome === 'awaiting') return
+      if (run.finishedAt == null) this.deps.schedules.markFinished(run.id, 'awaiting', this.now())
+      else if (caller.routineId) this.deps.schedules.reopenAwaiting(run.id)
+      return
+    }
+    if (run.outcome !== 'awaiting' || caller.chat?.turn === 'awaiting') return
+    const ended = this.deps.conversations.chatPage(caller.id).items.findLast((item) => item.kind === 'turn' && this.turnOf(run, item))
+    if (ended?.kind === 'turn') this.deps.schedules.markFinished(run.id, ended.state, ended.at, ended.state === 'completed' ? null : ended.error)
+  }
+
+  private memberWaits(callerId: string): boolean {
+    return this.deps.conversations.listAll().some((member) => member.parentConversationId === callerId && member.agentCallId && member.archivedAt == null && member.chat?.turn === 'awaiting')
   }
 
   // A run of a routine changed in the scheduler's hands; the routines are read out again, once,
@@ -260,7 +288,7 @@ export class RoutineService {
         this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'conversation-not-found')
         continue
       }
-      if (conversation.chat) continue
+      if (conversation.chat || this.memberWaits(conversationId)) continue
       if (this.deps.schedules.openFor(conversationId).some((each) => each.target.kind === 'resume')) continue
       const ended = this.deps.conversations.chatPage(conversationId).items.findLast((item) => item.kind === 'turn' && this.turnOf(run, item))
       if (ended?.kind === 'turn') this.deps.schedules.markFinished(run.id, ended.state, ended.at, ended.state === 'completed' ? null : ended.error)

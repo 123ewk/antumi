@@ -112,7 +112,7 @@ describe('ChannelService', () => {
       if (change.type === 'changed') changes.push(change.conversation)
     }, projects, attachments, null)
     conversations.setChannelTools({ mcp: (id) => ({ command: 'node', args: ['mcp.mjs', '--conversation', id, '--tool-set', 'channel'] }), tools: (id) => channels.toolNames(id) })
-    conversations.setOwnerAsked((id) => channels.ownerAsked(id))
+    conversations.setOwnerAsked((id, requests) => channels.requestsLeft(id, requests))
     changes = []
     daemon.deliver = (delivered) => {
       if (delivered.event === 'data') conversations.handleData(delivered)
@@ -609,6 +609,31 @@ describe('ChannelService', () => {
       await vi.waitFor(() => expect(posts()).toContain('echo: 成员问：用哪个分支？'))
       await deliverAll()
       expect(sent('deliver').findLast((message) => message.text === 'echo: 成员问：用哪个分支？')).toMatchObject({ place: 'C1', thread: first.messageId })
+    })
+
+    it('tells the thread once per request that a member it delegated to waits on the owner, while its asker is let in', async () => {
+      profiles = [developer]
+      const first = await ask()
+      const conversation = await answered()
+      await deliverAll()
+      const member = await conversations.create('claude', [repo], false, { permissionMode: 'ask', profile: developer, parentId: conversation.id, callId: '66666666-6666-4666-8666-666666666666' })
+      asksFirst()
+      await conversations.send(member.id, '推一下')
+      await vi.waitFor(() => expect(approval(member.id)).toMatchObject({ requestId: 'ask-1', resolution: null }))
+      await deliverAll()
+      expect(sent('deliver').filter((message) => message.text === OWNER_WAITS)).toEqual([expect.objectContaining({ place: 'C1', thread: first.messageId })])
+      // Told of again, or of a tool question with it, it is not said twice for the same request.
+      channels.requestsLeft(member.id, [{ requestId: 'ask-1', kind: 'approval' }])
+      await deliverAll()
+      expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(1)
+      // Another request is said again; not once the asker is no longer let in.
+      channels.requestsLeft(member.id, [{ requestId: 'ask-2', kind: 'question' }])
+      await deliverAll()
+      expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(2)
+      channel = await channels.save({ ...channel, allowedUsers: ['U2'] })
+      channels.requestsLeft(member.id, [{ requestId: 'ask-3', kind: 'approval' }])
+      await deliverAll()
+      expect(posts().filter((text) => text === OWNER_WAITS)).toHaveLength(2)
     })
 
     it('posts no returned result once its asker is no longer let in', async () => {

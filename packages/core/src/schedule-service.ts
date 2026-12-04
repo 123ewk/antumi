@@ -382,6 +382,16 @@ export class ScheduleService {
     return changed
   }
 
+  // A run settled by its turn waits on the user again: a member it delegated to asks for them.
+  // Told of as new, as a run that comes to wait is; settled again once the member goes on.
+  reopenAwaiting(id: string): boolean {
+    const changed = this.db.prepare(`UPDATE scheduled_runs SET outcome = 'awaiting', seen_at = NULL, updated_at = ?
+      WHERE id = ? AND routine_id IS NOT NULL AND status = 'started' AND finished_at IS NOT NULL AND outcome IN ('completed', 'failed')`)
+      .run(this.now(), id).changes === 1
+    if (changed) this.deps.routines.runChanged(publicRun(this.found(id)))
+    return changed
+  }
+
   // Looking at a run sent into an agent's home conversation is looking at every run that ended
   // there: they are read in the one conversation.
   markSeen(id: string): boolean {

@@ -48,7 +48,7 @@ import { CHANNEL_TOOLS, CHANNEL_TOOL_NAMES, ChannelToolError, runChannelTool } f
 import { PLATFORM_PREFIX, agentToolName, callTarget, createdDoc, givenTools, placed, platformSpecs, platformToolOf, resultText, writesWith } from './channel-tools/platform'
 import type { TaskService } from './task-service'
 import { projectsOf } from './channel-tools/project'
-import type { ConversationService } from './conversation-service'
+import type { ConversationService, OwnerRequest } from './conversation-service'
 import type { CredentialStore } from './credential-store'
 import { Rejection } from './rejection'
 
@@ -613,15 +613,32 @@ export class ChannelService {
 
   // An approval in an open conversation is left for the owner while a question runs there: its
   // asker is told once that it waits on them. What Antumi answers itself is never said.
-  ownerAsked(conversationId: string): void {
+  // What an agent left for the owner (ConversationService.setOwnerAsked). An open conversation's
+  // own approvals are said in its thread (its tool questions with nobody there were answered
+  // already); so is any request of a member it delegated to, which only the owner may answer.
+  requestsLeft(conversationId: string, requests: readonly OwnerRequest[]): void {
+    if (requests.some((request) => request.kind === 'approval')) this.ownerAsked(conversationId)
+    let member: Conversation | null = null
+    try { member = this.options.conversations.get(conversationId) } catch { return }
+    if (!member.agentCallId || !member.parentConversationId) return
+    for (const request of requests) this.ownerAsked(member.parentConversationId, `${conversationId}:${request.requestId}`)
+  }
+
+  // waiting: a request a member it delegated to left for the owner, by a key of its own. Said
+  // once a question too, while one runs; with none running, once for that request, to the thread
+  // of the latest question, while its asker is let in.
+  ownerAsked(conversationId: string, waiting?: string): void {
     const answering = this.answering(conversationId)
-    const request = answering?.open ? this.store.runningIn(conversationId) : null
+    const running = answering?.open ? this.store.runningIn(conversationId) : null
+    const request = running ?? (answering?.open && waiting ? this.store.latestIn(conversationId) : null)
     const thread = request ? this.store.threadById(request.threadId) : null
-    if (!answering || !request || !thread || this.toldWaiting.has(request.id)) return
-    this.toldWaiting.add(request.id)
+    const told = running ? running.id : `member:${waiting}`
+    if (!answering || !request || !thread || this.toldWaiting.has(told)) return
+    if (!running && (this.refusedFor(answering.channel.id, request) || (request.wecom && !this.wecomAllowed(answering.channel, request.place, request.wecom)))) return
+    this.toldWaiting.add(told)
     const reply = this.replyTo(request, thread)
     // On WeCom a message of its own, leaving the reply's stream open for the answer.
-    this.enqueue(answering.channel, request.id, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
+    this.enqueue(answering.channel, running ? request.id : null, 'post', { ...reply, target: null, text: channelNotice(answering.channel.platform, SAY.ownerWaits), emoji: null, wecom: reply.wecom ? { ...reply.wecom, phase: 'extra' } : undefined })
   }
 
   // The replies of the turns returned results brought (delegations', teams'), or a member's
