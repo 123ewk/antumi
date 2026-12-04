@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { isScheduleOpen, type Routine, type ScheduledRun } from '@antumi/protocol'
 import { selectConversation, setAwakeMode, useCore } from '../core-store'
 import { reasonText } from '../labels'
-import { deleteRoutine, fetchRoutineRuns, isUnread, markRoutineAllSeen, nextRunText, routineRunnerLabel, runOutcomeText, runRoutineNow, scheduleText, updateRoutine } from '../routines'
+import { deleteRoutine, fetchRoutineRuns, isUnread, markRoutineAllSeen, nextRunText, pausedText, routineRunnerLabel, runOutcomeText, runRoutineNow, scheduleText, updateRoutine } from '../routines'
 import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
 import { useNow } from '../usage-format'
 import { ChevronRightIcon, ClockIcon, MoreIcon, PencilIcon, PlayIcon, PlusIcon, TrashIcon } from './icons'
@@ -82,6 +82,7 @@ function Row({ routine, now, onEdit }: { routine: Routine; now: number; onEdit: 
   const acting = useRef(false)
   const [menu, setMenu] = useState<{ at: MenuPoint; trigger: HTMLElement } | null>(null)
   const failure = routine.lastRun && (routine.lastRun.status === 'failed' || routine.lastRun.outcome === 'failed') ? routine.lastRun.error : null
+  const paused = pausedText(routine)
   const manual = routine.schedule.kind === 'manual'
   const status = manual ? 'manual' : routine.enabled ? 'enabled' : 'paused'
   const statusText = manual ? t('RoutinesSection.manualOnly') : routine.enabled ? t('McpSettingsSection.enabled') : t('SquadWorkPanel.paused')
@@ -107,7 +108,8 @@ function Row({ routine, now, onEdit }: { routine: Routine; now: number; onEdit: 
             {scheduleText(routine.schedule)} · {routineRunnerLabel(routine, profiles)} · {manual || !routine.enabled ? t('RoutinesSection.noAutomaticRuns') : nextRunText(routine, now)}
             {routine.lastRun && isScheduleOpen(routine.lastRun) && <span> · {runOutcomeText(routine.lastRun, now)}</span>}
           </span>
-          {failure && <span className="routine-failure">{t('RoutinesSection.lastFailure', { reason: reasonText(failure, failure) })}</span>}
+          {paused ? <span className="routine-failure">{paused}</span>
+            : failure && <span className="routine-failure">{t('RoutinesSection.lastFailure', { reason: reasonText(failure, failure) })}</span>}
         </span>
         <span className="schedule-actions routine-actions">
           {deleting ? (

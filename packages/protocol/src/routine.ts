@@ -72,6 +72,10 @@ export const Routine = z.object({
   // Runs that finished, or could not start, which the user has not looked at.
   unread: z.number().int().nonnegative(),
   lastRun: ScheduledRun.nullable(),
+  // Why core paused it by itself (its runs kept failing, ROUTINE_PAUSED_BY_FAILURES, or the agent it
+  // runs can no longer run); null or absent while it runs, or once the user paused or resumed it.
+  // A plain string, so a reason a client does not know still reads.
+  pausedReason: z.string().nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

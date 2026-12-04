@@ -593,7 +593,11 @@ export const MIGRATIONS = [
   `CREATE TABLE task_calls (id TEXT PRIMARY KEY, parent_id TEXT NOT NULL, ref TEXT NOT NULL,
      task_id TEXT NOT NULL UNIQUE, data TEXT NOT NULL, UNIQUE(parent_id, ref));`,
   // What each caller was last told of the work it handed out (workNote's signature).
-  `CREATE TABLE caller_work_notes (conversation_id TEXT PRIMARY KEY, signature TEXT NOT NULL);`
+  `CREATE TABLE caller_work_notes (conversation_id TEXT PRIMARY KEY, signature TEXT NOT NULL);`,
+  // Why core paused a routine by itself (Routine.pausedReason), and when the user last resumed it:
+  // runs that failed before then do not count towards pausing it again.
+  `ALTER TABLE routines ADD COLUMN paused_reason TEXT;
+   ALTER TABLE routines ADD COLUMN resumed_at INTEGER;`
 ]
 
 

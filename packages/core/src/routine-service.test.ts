@@ -418,6 +418,62 @@ describe('RoutineService', () => {
     expect(routines.get(routine.id)?.unread).toBe(0)
   })
 
+  it('pauses itself after five runs in a row fail, says why, and counts again from when the user resumes it', async () => {
+    const { routine, dueAt } = dailySoon({ model: 'no-such-model' })
+    for (let day = 0; day < 4; day++) {
+      clock = dueAt + day * DAY
+      await tick()
+    }
+    expect(routines.get(routine.id)).toMatchObject({ enabled: true, pausedReason: null })
+    clock = dueAt + 4 * DAY
+    await tick()
+    expect(runs(routine.id).map((run) => run.status)).toEqual(['failed', 'failed', 'failed', 'failed', 'failed'])
+    expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pausedReason: 'routine-failures' })
+    await settle()
+    expect(emitted.at(-1)?.[0]).toMatchObject({ enabled: false, pausedReason: 'routine-failures' })
+    clock = dueAt + 5 * DAY
+    await tick()
+    expect(runs(routine.id)).toHaveLength(5)
+
+    // Resumed by hand: the reason goes, and the failures before it no longer count.
+    expect(routines.update(routine.id, { enabled: true })).toMatchObject({ enabled: true, pausedReason: null })
+    clock = dueAt + 6 * DAY
+    await tick()
+    expect(routines.get(routine.id)).toMatchObject({ enabled: true, pausedReason: null })
+  })
+
+  it('starts the count of failures over at a run that succeeds, and lets skipped runs pass', async () => {
+    const { routine, dueAt } = dailySoon({ model: 'no-such-model' })
+    for (let day = 0; day < 4; day++) {
+      clock = dueAt + day * DAY
+      await tick()
+    }
+    routines.update(routine.id, { target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报' } })
+    clock = dueAt + 4 * DAY
+    await tick()
+    expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' })
+    routines.update(routine.id, { target: { kind: 'new', agent: 'claude', projectPaths: [], text: '写今天的日报', model: 'no-such-model' } })
+    for (let day = 5; day < 9; day++) {
+      clock = dueAt + day * DAY
+      await tick()
+    }
+    expect(routines.get(routine.id)).toMatchObject({ enabled: true, pausedReason: null })
+    clock = dueAt + 9 * DAY
+    await tick()
+    expect(routines.get(routine.id)).toMatchObject({ enabled: false, pausedReason: 'routine-failures' })
+  })
+
+  it('clears why it paused itself once the user pauses it by hand too', async () => {
+    const { routine, dueAt } = dailySoon({ model: 'no-such-model' })
+    for (let day = 0; day < 5; day++) {
+      clock = dueAt + day * DAY
+      await tick()
+    }
+    expect(routines.get(routine.id)?.pausedReason).toBe('routine-failures')
+    routines.update(routine.id, { enabled: true })
+    expect(routines.update(routine.id, { enabled: false })).toMatchObject({ enabled: false, pausedReason: null })
+  })
+
   it("picks the agent with room for an 'auto' routine, the one to reset first when both are used up", () => {
     const auto: Routine = { ...dailySoon().routine, target: { kind: 'new', agent: 'auto', projectPaths: [], text: 'x' } }
     expect(routines.pickAgent(auto)).toBe('claude')
@@ -684,17 +740,17 @@ describe('RoutineService', () => {
       const { routine, dueAt } = dailyFor(profile)
       const other = dailySoon()
       expect(routines.pauseFor(profile.id)).toBe(1)
-      expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null })
+      expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pausedReason: 'profile-archived' })
       expect(routines.get(other.routine.id)).toMatchObject({ enabled: true })
       expect(routines.pauseFor(profile.id)).toBe(0)
 
       // Enabled again and its agent archived behind its back: the run is not made, and says why.
-      routines.update(routine.id, { enabled: true })
+      expect(routines.update(routine.id, { enabled: true })).toMatchObject({ pausedReason: null })
       saved.set(profile.id, { ...profile, archivedAt: 1 })
       clock = dueAt
       await tick()
       expect(rawRuns().filter((each) => each.error !== null).map((each) => [each.status, each.error])).toEqual([['cancelled', 'profile-archived']])
-      expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null })
+      expect(routines.get(routine.id)).toMatchObject({ enabled: false, nextRunAt: null, pausedReason: 'profile-archived' })
       await expect(routines.runNow(routine.id)).rejects.toMatchObject({ reason: 'profile-archived' })
     })
   })

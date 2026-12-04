@@ -1,5 +1,5 @@
 import { localized, t } from './i18n'
-import { nextOccurrence, type AgentProfile, type Routine, type RoutineAgent, type RoutineFields, type RoutineSchedule, type ScheduledRun } from '@antumi/protocol'
+import { nextOccurrence, ROUTINE_FAILURES_TO_PAUSE, ROUTINE_PAUSED_BY_FAILURES, type AgentProfile, type Routine, type RoutineAgent, type RoutineFields, type RoutineSchedule, type ScheduledRun } from '@antumi/protocol'
 import type { Notice } from './attention'
 import { perform } from './core-store'
 import { agentLabel, reasonText } from './labels'
@@ -107,6 +107,13 @@ export function runOutcomeText(run: ScheduledRun, now: number): string {
   }
 }
 
+// Why core paused the routine by itself, while it stays paused; null once the user paused or resumed it.
+export function pausedText(routine: Pick<Routine, 'enabled' | 'pausedReason'>): string | null {
+  if (routine.enabled || !routine.pausedReason) return null
+  return routine.pausedReason === ROUTINE_PAUSED_BY_FAILURES ? t('RoutinesSection.pausedByFailures', { count: ROUTINE_FAILURES_TO_PAUSE })
+    : t('RoutinesSection.pausedFor', { reason: reasonText(routine.pausedReason, routine.pausedReason) })
+}
+
 export function isUnread(run: Pick<ScheduledRun, 'status' | 'finishedAt' | 'seenAt'>): boolean {
   return !run.seenAt && (run.finishedAt != null || run.status === 'failed')
 }
@@ -136,13 +143,19 @@ function outcomeNotice(run: ScheduledRun): string | null {
 
 // A routine's latest run that just ended, or could not start: told of, as nobody may have been
 // there. Judged on the run, so the window's own notice for the conversation does not repeat it.
+// A routine that just paused itself for failing is told of once, in place of its last failure.
 export function routineNoticesBetween(prev: readonly Routine[], next: readonly Routine[]): Notice[] {
-  const before = new Map(prev.map((routine) => [routine.id, routine.lastRun]))
+  const before = new Map(prev.map((routine) => [routine.id, routine]))
   return next.flatMap((routine) => {
     const run = routine.lastRun
-    const was = before.get(routine.id)
+    const previous = before.get(routine.id)
     // A routine not known before (the list just loaded, or it was just made) has nothing new.
-    if (!run || was === undefined) return []
+    if (!previous) return []
+    if (routine.pausedReason === ROUTINE_PAUSED_BY_FAILURES && previous.pausedReason !== ROUTINE_PAUSED_BY_FAILURES) {
+      return [{ title: t('routines.routine', { value1: routine.title }), body: t('routines.pausedByFailuresNotice', { count: ROUTINE_FAILURES_TO_PAUSE }), target: { kind: 'routines' } }]
+    }
+    const was = previous.lastRun
+    if (!run) return []
     const settledNow = was?.id !== run.id || (was.finishedAt == null && run.finishedAt != null) || (was.status !== 'failed' && run.status === 'failed')
       || (was.outcome === 'awaiting' && run.outcome !== 'awaiting')
     if (!settledNow) return []

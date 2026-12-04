@@ -8243,6 +8243,9 @@ export const MESSAGES = {
   "RoutinesSection.runOnce": { "zh": "立即运行一次", "en": "Run once now" },
   "RoutinesSection.runOnceFor": { "zh": "立即运行一次：{title}", "en": "Run once now: {title}" },
   "RoutinesSection.lastFailure": { "zh": "上次失败：{reason}", "en": "Last run failed: {reason}" },
+  "RoutinesSection.pausedByFailures": { "zh": "连续 {count} 次运行失败，已自动暂停。恢复后重新计数。", "en": "Paused after {count} failed runs in a row. The count starts over when you resume it." },
+  "RoutinesSection.pausedFor": { "zh": "已自动暂停：{reason}", "en": "Paused automatically: {reason}" },
+  "routines.pausedByFailuresNotice": { "zh": "连续 {count} 次运行失败，已自动暂停", "en": "Paused after {count} failed runs in a row" },
   "RoutinesSection.templates": {
     "zh": "模板",
     "en": "Templates"

@@ -7,7 +7,10 @@ import {
   isValidSchedule,
   latestOccurrenceAtOrBefore,
   nextOccurrence,
+  pausesForFailures,
   rankAgents,
+  ROUTINE_PAUSED_BY_FAILURES,
+  routineRunVerdict,
   routineProfileRun,
   Routine,
   RoutineSchedule,
@@ -26,7 +29,9 @@ import { Rejection } from './rejection'
 import type { ScheduleService } from './schedule-service'
 
 const SELECT = `SELECT id, title, enabled, schedule, target, next_run_at AS nextRunAt, last_fired_at AS lastFiredAt,
-  created_at AS createdAt, updated_at AS updatedAt FROM routines`
+  paused_reason AS pausedReason, created_at AS createdAt, updated_at AS updatedAt FROM routines`
+// How far back a routine's history is read for failures in a row: far more than pausing takes.
+const FAILURE_HISTORY = 50
 
 type Row = Omit<Routine, 'unread' | 'lastRun'>
 
@@ -115,13 +120,16 @@ export class RoutineService {
     return this.found(id)
   }
 
-  // A changed schedule starts over from now; pausing drops the runs still waiting.
+  // A changed schedule starts over from now; pausing drops the runs still waiting. Pausing or
+  // resuming by hand clears why core paused it, and resuming starts the count of failures over.
   update(id: string, patch: Partial<RoutineFields>): Routine {
     const current = this.found(id)
     const { title, schedule, target } = this.check({ title: current.title, schedule: current.schedule, target: current.target, ...patch })
     const enabled = patch.enabled ?? current.enabled
     const values: Record<string, SQLInputValue> = { title, schedule: JSON.stringify(schedule), target: JSON.stringify(target), enabled: Number(enabled) }
     if (patch.schedule !== undefined || patch.enabled !== undefined) values.next_run_at = enabled ? nextOccurrence(schedule, this.now()) : null
+    if (enabled !== current.enabled) values.paused_reason = null
+    if (enabled && !current.enabled) values.resumed_at = this.now()
     this.write(id, values)
     if (current.enabled && !enabled) this.deps.schedules.cancelRoutineRuns(id, 'routine-paused')
     this.announce()
@@ -198,7 +206,7 @@ export class RoutineService {
       const blocker = routine.target.kind === 'profile' ? checkRoutineProfile(this.profile(routine.target.profileId), routine.target, this.deps.profiles?.home) : null
       if (blocker) {
         this.deps.schedules.recordSkippedRun(described, dueAt, blocker, agent)
-        this.write(routine.id, { enabled: 0, next_run_at: null, last_fired_at: now })
+        this.write(routine.id, { enabled: 0, next_run_at: null, last_fired_at: now, paused_reason: blocker })
         continue
       }
       if (this.deps.schedules.hasBlockingRun(routine.id)) this.deps.schedules.recordSkippedRun(described, dueAt, 'previous-running', agent)
@@ -278,9 +286,22 @@ export class RoutineService {
   }
 
   // A run of a routine changed in the scheduler's hands; the routines are read out again, once,
-  // after the scheduler is done.
-  runChanged(_run: ScheduledRun): void {
+  // after the scheduler is done. One that failed may be the failure too many.
+  runChanged(run: ScheduledRun): void {
+    if (run.routineId && routineRunVerdict(run) === 'failed') this.pauseIfFailing(run.routineId)
     this.announce()
+  }
+
+  // Runs that keep failing would go on failing at every occurrence until the user looks: the routine
+  // pauses itself instead (pausesForFailures), saying why, and the clients tell the user.
+  private pauseIfFailing(id: string): void {
+    const routine = this.rows('WHERE id = ?', id)[0]
+    if (!routine) return
+    const resumed = this.db.prepare('SELECT resumed_at AS resumedAt FROM routines WHERE id = ?').get(id)?.resumedAt
+    const since = resumed === null || resumed === undefined ? null : Number(resumed)
+    if (!pausesForFailures(routine, this.deps.schedules.runsFor(id, null, FAILURE_HISTORY), since)) return
+    this.write(id, { enabled: 0, next_run_at: null, paused_reason: ROUTINE_PAUSED_BY_FAILURES })
+    this.deps.schedules.cancelRoutineRuns(id, 'routine-paused')
   }
 
   // Started runs that have not settled, whose agent is gone with no resume coming: settled from
@@ -307,7 +328,7 @@ export class RoutineService {
   pauseFor(profileId: string): number {
     const running = this.rows('WHERE enabled = 1').filter((routine) => routine.target.kind === 'profile' && routine.target.profileId === profileId)
     for (const routine of running) {
-      this.write(routine.id, { enabled: 0, next_run_at: null })
+      this.write(routine.id, { enabled: 0, next_run_at: null, paused_reason: 'profile-archived' })
       this.deps.schedules.cancelRoutineRuns(routine.id, 'routine-paused')
     }
     if (running.length > 0) this.announce()
@@ -396,6 +417,7 @@ export class RoutineService {
       return [{
         id: String(raw.id), title: String(raw.title), enabled: Boolean(raw.enabled), schedule: schedule.data, target: target.data,
         nextRunAt: raw.nextRunAt === null ? null : Number(raw.nextRunAt), lastFiredAt: raw.lastFiredAt === null ? null : Number(raw.lastFiredAt),
+        pausedReason: raw.pausedReason === null || raw.pausedReason === undefined ? null : String(raw.pausedReason),
         createdAt: Number(raw.createdAt), updatedAt: Number(raw.updatedAt)
       }]
     })
