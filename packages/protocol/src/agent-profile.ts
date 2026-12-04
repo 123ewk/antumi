@@ -4,6 +4,7 @@ import { SkillRef } from './skills'
 import { ModelProviderId } from './model-provider'
 import { MAX_TASK_REPOS } from './task'
 import { UsageWindow } from './usage'
+import { CallerQuestion, MAX_CALLER_QUESTIONS } from './caller-question'
 
 // The modes a developing profile may be set to work in when delegated to, least to most left to it.
 export const DELEGATION_MODES = ['ask', 'acceptEdits', 'auto', 'bypass'] as const
@@ -161,6 +162,9 @@ export const AgentCall = z.object({
   // How many of its attempts were the user redirecting it, which do not count against
   // MAX_AGENT_CALL_RESUMES. Older cores leave it out, and count them.
   redirects: z.number().int().nonnegative().optional(),
+  // What the member asked its caller, and the answers (feature agent-call-questions): the call is
+  // awaiting while one is open. Older cores leave it out.
+  questions: z.array(CallerQuestion).max(MAX_CALLER_QUESTIONS).optional(),
   createdAt: z.number(), updatedAt: z.number()
 })
 export type AgentCall = z.infer<typeof AgentCall>
