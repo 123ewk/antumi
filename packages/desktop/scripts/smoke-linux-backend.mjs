@@ -29,7 +29,7 @@ try {
   await mkdir(backend, { recursive: true })
   execFileSync('tar', ['-xzf', archive, '-C', backend, '--no-same-owner'])
   const ptyRoot = path.join(backend, 'node_modules/node-pty')
-  assertLinuxBindingCompatible(await readFile(path.join(ptyRoot, 'build/Release/pty.node')), true)
+  assertLinuxBindingCompatible(await readFile(path.join(ptyRoot, 'build/Release/pty.node')), 'remote')
   const check = JSON.parse(execFileSync(process.execPath, [path.join(backend, 'backend-control.mjs'), 'check'], { env, encoding: 'utf8', timeout: 30_000 }))
   assert.equal(check.pty, true, 'Packaged node-pty loads')
   assert.equal(check.arch, process.arch)
