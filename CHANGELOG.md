@@ -18,6 +18,7 @@
 
 ### 修复
 
+- 远程服务器使用 glibc 2.17 时，后端终端不再因缺少 GLIBC_2.28 而启动失败（感谢 @sxgou 贡献）。
 - Android 从相册返回重连时可以继续上传并发送图片，历史图片能重新加载和点开查看。（感谢 @xuanxuanfeng 贡献）
 - 桌面会话、Markdown 文件预览和 Android 会话可正确显示表格内换行及 LaTeX 公式。（感谢 @xuanxuanfeng 贡献）
 - 切换文件或群聊时，未提交的 Diff 评论和群聊草稿不再丢失（感谢 @urzeye 贡献）。
