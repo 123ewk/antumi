@@ -12,11 +12,13 @@ import { terminalSelection } from './terminal-surface'
 import { usePanelShortcut } from '../panel-shortcuts'
 
 // Where a passage of the terminal goes: the conversation whose agent runs it, else the chat the
-// user has open, a task's included.
-function quoteTarget(state: CoreState, terminal: Terminal | undefined): string | null {
+// user currently has open, matching the active section (a task's included).
+export function quoteTarget(state: CoreState, terminal: Terminal | undefined): string | null {
   if (terminal?.conversationId) return terminal.conversationId
-  if (state.selectedConversationId) return state.selectedConversationId
-  return state.selectedId ? state.tasks[state.selectedId]?.conversationId ?? null : null
+  if (state.settingsOpen || state.overviewOpen || state.inboxOpen || state.worktreesOpen || state.routinesOpen) return null
+  if (state.section === 'conversations') return state.selectedConversationId
+  if (state.section === 'tasks') return state.selectedId ? state.tasks[state.selectedId]?.conversationId ?? null : null
+  return null
 }
 
 // What the terminal shows, as text to quote: the spaces it pads each row with dropped.
