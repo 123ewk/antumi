@@ -5,7 +5,7 @@ import { isCompaction } from './chat-notices'
 import { diffCounts, isSubagent } from './chat-tools'
 import { isBackgroundCommand, keepsInView } from './background-work'
 import { browserOperation } from './browser-activity'
-import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutMessageNotes, type AgentCall, type SquadCall, type AgentKind, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
+import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutMessageNotes, type AgentCall, type SquadCall, type TaskCall, type AgentKind, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
 import { isMemoryTool } from './memory-tool-presentation'
 
 // A conversation's chat items as this window holds them, in the order core first saw them;
@@ -245,6 +245,7 @@ type TurnReply = { key: string; text: string }
 export type ChatBlock =
   // The calls one turn dispatched at the same place, drawn as one fan-out from the caller.
   | { kind: 'teamDelegation'; key: string; calls: SquadCall[] }
+  | { kind: 'taskDelegation'; key: string; calls: TaskCall[] }
   | { kind: 'delegation'; key: string; calls: AgentCall[] }
   | { kind: 'entry'; key: string; entry: TimelineEntry }
   | { kind: 'tools'; key: string; tools: ToolItem[] }
@@ -324,7 +325,7 @@ function itemOf(block: ChatBlock): ChatItem | null {
 // its reply rather than among its steps: a preview the agent showed, a picture it drew, and the
 // browser's page, a way into the browser panel (its history is already folded).
 function deliverable(block: ChatBlock): boolean {
-  if (block.kind === 'browser' || block.kind === 'delegation' || block.kind === 'teamDelegation' || block.kind === 'previews') return true
+  if (block.kind === 'browser' || block.kind === 'delegation' || block.kind === 'teamDelegation' || block.kind === 'taskDelegation' || block.kind === 'previews') return true
   const item = itemOf(block)
   if (item?.kind !== 'tool') return false
   return isPreviewTool(item.name) || (item.name === CODEX_IMAGE_GENERATION && item.status === 'done' && toolImagePath(item) !== null)

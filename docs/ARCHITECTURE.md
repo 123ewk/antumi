@@ -239,6 +239,19 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 
 主智能体收到有效团队成果后，先检查最新调用版本、来源目录和当前授权，再合并对应提交并重新验证；有未提交改动、无法判断的冲突或授权不足时报告阻碍。不自动 push 或代用户接受任务，任务仍待验收。聊天卡片和委派检查器可查看状态、结果并进入团队任务处理成员审批。协议和调用记录保留内部 `Squad` 命名，主会话工具用 `antumi_team_*` 区分团队内部的 `antumi_squad_*`。
 
+#### 聊天中派出看板任务
+
+（core 声明 `task-calls`。）能委派的会话可以把一件代码活派成普通的看板任务：`antumi_task_dispatch`（标题、带验收标准的说明、交给谁、可选的项目和 `plan`、幂等 `ref`），另有 `antumi_task_status`、`antumi_task_message`、`antumi_task_cancel`，走 `taskCalls.*`（不在 `MOBILE_METHODS`）。`TaskCallService` 是 `SquadCallService` 的兄弟而不是它的一部分：团队调用冻结名单、由队长提交，这里由 core 自己开始任务、接着做规划、转答问题、在回合结束时提交验收，共用的只有 `TaskStore` 的事务内关联写入和 `DelegationDeliveryService`。关联存在 `task_calls` 表（`TaskCall`，与任务同一事务写入，按会话和 `ref` 唯一）。
+
+- **交给谁**：会话能委派的智能体里能接任务的（`checkTaskProfile`，写进 `Task.profileId`），或者没以智能体身份运行的会话能直接调用的外部智能体；都不行就带原因拒绝，不换人。只读或规划中的会话（`callerReadOnly`）派不出任务。项目取会话的项目（不传就是可写的那些），每个都要是 Git 项目；任务按看板的规则从默认分支拉出自己的 worktree 和分支。计入同时最多 10 个的上限，委派和团队派发也把开着的任务算进去（`openElsewhere`）。
+- **权限**：交给的智能体设了模式就用它的，没设就用会话当时的模式（`delegatedMode`）。任务按手动开始的方式开始（`TaskService.start`，首条消息的引用是 `task-call:<id>`），要确认的操作停下等用户，不代答。
+- **规划不等人**：默认直接执行。带 `plan` 时以规划模式开始；它交出的计划由 core 像用户批准一样批准（`ConversationService.setPlanRun`：先普通批准，即最低的执行模式，再切到任务的模式，所以切换失败也不会高于它），`planApproved` 照常把计划记到任务上。规划那一轮没有交出可批准的计划就结束时，切换模式并发「按这个计划开始执行。」。没有规划模式的外部智能体不接受 `plan`。
+- **下一步是纯函数**（`taskCallStep`）：读任务和它会话的状态，决定开始、反映等待、送回答、执行计划、提交或交回。一轮结束（按回合 id 只处理一次，不管是谁开始的这一轮）就提交验收（`submitChecked`，项目检查没过会退回给它，连续三次没过记为失败）；一轮失败或中断记为失败；任务到了待验收（不管谁提交的）、被取消或删除，就交回调用者。交回的结果是它最后一条回复加上各仓库从 git 读到的分支、提交数和未提交文件数。交回走 `DelegationDeliveryService` 的又一个来源，消息仍是 `agent-result:` 引用，带一句「由用户验收，不要合并它的分支」。
+- **提问**：任务的会话有 `antumi_ask_caller`，同一个 `conversations.askCaller` 按会话找到关联的任务；问题记在 `TaskCall.questions`，作为 `agent-question:` 消息交回，调用者用同一个 `antumi_agent_reply` 回答（`agentCalls.reply` 看 `callId` 是哪种），用户也可以在卡片上答。在调用者手里的任务（问题开着，或这一轮结束正要提交）不显示「等你回复」（`TaskService.setHandedOut`）；失败后才回到用户。
+- **后续和验收**：`antumi_task_message` 把后续要求发进任务原来的会话；任务在待验收或失败时发，任务回到执行中再做一轮。验收只有用户能做：调用者会话里交回的任务在输入框上方显示验收卡片，「验收通过」走 `tasks.move`（`checkMove`），「打回」带一句话走 `taskCalls.message`（`by: 'user'`）。任务要用户确认的操作也和成员的一样显示在输入框上方，平台线程里说「在等主人确认」，例程的运行记为在等你（`handedOutBy`、`ownerWaits`）。
+
+**手上的活**（core 声明 `agent-work-tools`）：能委派的会话有只读的 `antumi_work_list`，列出它派出的委派、团队和任务，每项标明在等谁（`handedOutItems`：用户、调用者、进行中、交回待验收、已结束），以智能体身份运行的再加上该智能体的「工作」。调用者每一轮开始前，派出的活和上次告诉它的不一样时，消息前面带一段情况说明（`workNote`：等用户的排最前，然后等它回答的、进行中的、交回未验收的；全部结束时说一句），没变就不带；上次说到哪儿按会话记在 `caller_work_notes`，重启后不重复。插进进行中回合的消息不带。说明随消息走，显示时由 `withoutMessageNotes` 去掉。启动说明里告诉调用者：对还开着的活的后续要求发给原来的成员或任务，派出后结束回合。
+
 ### 智能体记忆
 
 每个已保存的智能体有一份记忆，由 core 保存（`agent_memories` 表，`AgentMemoryStore`；规则全在 `AgentMemoryService`），不是外部智能体 CLI 编辑的文件：智能体跑在十几种 CLI 里，有的只读，core 也可能在另一台机器上。core 是唯一的写入方，所以只读智能体同样能记；条目级的写入也让同一个智能体的几个并行委派不会互相覆盖。

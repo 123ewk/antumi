@@ -1,5 +1,9 @@
 import { useId, useState } from 'react'
-import { openQuestion, type AgentCall, type CallerQuestion } from '@antumi/protocol'
+import { openQuestion, type CallerQuestion, type QuestionedWork } from '@antumi/protocol'
+
+// What was handed out that may ask its caller: a delegation, or a task (feature task-calls), whose
+// questions the same answer goes to.
+type Questioned = Pick<QuestionedWork, 'state' | 'attempt' | 'questions'> & { id: string; parentId: string }
 import { perform, useCore } from '../core-store'
 import { t } from '../i18n'
 import './agent-call-questions.css'
@@ -19,7 +23,7 @@ function Answered({ question }: { question: CallerQuestion }) {
 // A member's questions to its caller and the answers. The one still open can be answered here by
 // the user, in the caller's place; earlier ones show only on the record (all) or, on the card, the
 // latest of them.
-export function AgentCallQuestions({ call, all = false }: { call: AgentCall; all?: boolean }) {
+export function AgentCallQuestions({ call, name, all = false }: { call: Questioned; name: string; all?: boolean }) {
   const shown = useCallQuestions()
   const open = openQuestion(call)?.question ?? null
   const answered = (call.questions ?? []).filter((question) => question.answer !== null)
@@ -27,11 +31,11 @@ export function AgentCallQuestions({ call, all = false }: { call: AgentCall; all
   if (!shown || (!open && !earlier.length)) return null
   return <section className="agent-call-questions" aria-label={t('AgentCallQuestions.label')}>
     {earlier.length > 0 && <ol className="agent-call-question-list">{earlier.map((question) => <Answered key={question.id} question={question} />)}</ol>}
-    {open && <OpenQuestion call={call} question={open} />}
+    {open && <OpenQuestion call={call} name={name} question={open} />}
   </section>
 }
 
-function OpenQuestion({ call, question }: { call: AgentCall; question: CallerQuestion }) {
+function OpenQuestion({ call, name, question }: { call: Questioned; name: string; question: CallerQuestion }) {
   const [answer, setAnswer] = useState('')
   const [busy, setBusy] = useState(false)
   const field = useId()
@@ -43,7 +47,7 @@ function OpenQuestion({ call, question }: { call: AgentCall; question: CallerQue
     if (done) setAnswer('')
   }
   return <form className="agent-call-question" data-open="" onSubmit={(event) => { event.preventDefault(); void send(answer) }}>
-    <p className="agent-call-question-heading">{t('AgentCallQuestions.asks', { name: call.profile.name })}</p>
+    <p className="agent-call-question-heading">{t('AgentCallQuestions.asks', { name })}</p>
     <p className="agent-call-question-text">{question.text}</p>
     {question.options.length > 0 && <div className="agent-call-question-options">
       {question.options.map((option) => <button key={option} type="button" className="button ghost" disabled={busy} onClick={() => void send(option)}>{option}</button>)}

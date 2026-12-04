@@ -1,9 +1,9 @@
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, antumiToolName, type ChatItem } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WORK_LIST_TOOL, antumiToolName, type ChatItem } from '@antumi/protocol'
 import { t, type MessageKey } from './i18n'
 
 type ToolName = typeof MANAGEMENT_TOOLS[keyof typeof MANAGEMENT_TOOLS]
   | typeof AGENT_CALL_TOOLS[keyof typeof AGENT_CALL_TOOLS] | typeof SQUAD_TOOL_NAMES[keyof typeof SQUAD_TOOL_NAMES]
-  | typeof PULL_REQUEST_TOOLS[keyof typeof PULL_REQUEST_TOOLS]
+  | typeof PULL_REQUEST_TOOLS[keyof typeof PULL_REQUEST_TOOLS] | typeof TASK_CALL_TOOLS[keyof typeof TASK_CALL_TOOLS] | typeof WORK_LIST_TOOL
 type Definition = { label: MessageKey; icon: 'agent' | 'list' | 'edit' | 'search'; subject: 'name' | 'title' | 'id' | 'query' | 'url' | 'text' | 'delegation' | 'member' | 'schedule' | 'summary' | null }
 
 const definitions = {
@@ -34,6 +34,11 @@ const definitions = {
   [AGENT_CALL_TOOLS.steer]: { label: 'antumiTools.agentSteer', icon: 'agent', subject: 'text' },
   [AGENT_CALL_TOOLS.reply]: { label: 'antumiTools.agentReply', icon: 'agent', subject: 'delegation' },
   [AGENT_CALL_TOOLS.askCaller]: { label: 'antumiTools.agentAskCaller', icon: 'agent', subject: 'text' },
+  [TASK_CALL_TOOLS.dispatch]: { label: 'antumiTools.taskDispatch', icon: 'edit', subject: 'title' },
+  [TASK_CALL_TOOLS.status]: { label: 'antumiTools.taskStatus', icon: 'list', subject: null },
+  [TASK_CALL_TOOLS.message]: { label: 'antumiTools.taskMessage', icon: 'edit', subject: 'text' },
+  [TASK_CALL_TOOLS.cancel]: { label: 'antumiTools.taskCancel', icon: 'edit', subject: 'delegation' },
+  [WORK_LIST_TOOL]: { label: 'antumiTools.workList', icon: 'list', subject: null },
   [SQUAD_TOOL_NAMES.roster]: { label: 'antumiTools.squadRoster', icon: 'agent', subject: null },
   [SQUAD_TOOL_NAMES.dispatch]: { label: 'antumiTools.squadDispatch', icon: 'agent', subject: 'member' },
   [SQUAD_TOOL_NAMES.finish]: { label: 'antumiTools.squadFinish', icon: 'agent', subject: 'summary' },

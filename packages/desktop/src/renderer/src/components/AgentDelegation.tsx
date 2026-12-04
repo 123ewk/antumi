@@ -1,4 +1,5 @@
 import { useTeamCalls } from '../team-calls'
+import { useTaskCalls } from '../task-calls'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import type { ChatItem, Conversation, DelegationTarget } from '@antumi/protocol'
 import { showAgentCalls, useAgentCalls } from '../agent-calls'
@@ -126,13 +127,15 @@ export function AgentDelegationResult({ conversationId, item }: { conversationId
   const [open, setOpen] = useDisclosure(`delivery:${item.id}`)
   const calls = useAgentCalls(conversationId).calls
   const teams = useTeamCalls(conversationId).calls
+  const tasks = useTaskCalls(conversationId).calls
   const delivered = deliveredResults(item.text)
   const results = agentResultCallIds(item).flatMap((id) => {
     const given = delivered.find((each) => each.callId === id)
     const call = calls?.find((each) => each.id === id)
     const team = teams?.find((each) => each.id === id)
-    const name = given?.name ?? call?.profile.name ?? team?.squad.name
-    return name ? [{ id, name, agent: call?.profile.agent ?? null, state: given?.state ?? call?.state ?? '', result: given?.result ?? null, error: given?.error ?? null }] : []
+    const task = tasks?.find((each) => each.id === id)
+    const name = given?.name ?? call?.profile.name ?? team?.squad.name ?? task?.name
+    return name ? [{ id, name, agent: call?.profile.agent ?? task?.agent ?? null, state: given?.state ?? call?.state ?? task?.state ?? '', result: given?.result ?? null, error: given?.error ?? null }] : []
   })
   const show = (callId: string | null) => { pane?.focus(); showAgentCalls(surface.inspector, callId) }
   if (!results.length) {
@@ -169,12 +172,14 @@ export function AgentDelegationQuestion({ conversationId, item }: { conversation
   const pane = useConversationPane()
   const [open, setOpen] = useDisclosure(`delivery:${item.id}`)
   const calls = useAgentCalls(conversationId).calls
+  const tasks = useTaskCalls(conversationId).calls
   const given = deliveredQuestions(item.text)
   const asked = agentQuestionCallIds(item).flatMap((id) => {
     const question = given.find((each) => each.callId === id)
     const call = calls?.find((each) => each.id === id)
-    const name = question?.name ?? call?.profile.name
-    return name ? [{ id, name, agent: call?.profile.agent ?? null, question: question?.question ?? null }] : []
+    const task = tasks?.find((each) => each.id === id)
+    const name = question?.name ?? call?.profile.name ?? task?.name
+    return name ? [{ id, name, agent: call?.profile.agent ?? task?.agent ?? null, question: question?.question ?? null }] : []
   })
   const show = (callId: string | null) => { pane?.focus(); showAgentCalls(surface.inspector, callId) }
   return <div className="chat-tool-line delegation-delivery" data-open={open || undefined}>

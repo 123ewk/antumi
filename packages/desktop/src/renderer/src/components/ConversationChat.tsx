@@ -10,6 +10,8 @@ import { ChatBrowserTabs, firstBrowserCall, shouldOpenBrowser, useWatchBrowserTa
 import { ChatBrowserCard, ChatBrowserRun, ChatShotCard } from './ChatBrowserCard'
 import { chatBlocks, finalReplies, foldsOfTools, itemKey, pathShortener, prependChatPage, previousTodos, saidText, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock, type TimelineEntry, type TurnAgent, type TurnFile } from '../chat-state'
 import { DelegationRequests } from './AgentRequests'
+import { TaskCallCard, TaskReviews } from './TaskCalls'
+import { useTaskCalls } from '../task-calls'
 import { holdChat } from '../chat-watch'
 import { ChatDisclosureScope, ChatFindExpansion, setOpened, useDisclosure } from '../chat-disclosure'
 import { isCompaction, noticeSummary, readableNotice } from '../chat-notices'
@@ -26,7 +28,7 @@ import { usePreferences } from '../preferences'
 import { ChatDock } from './ChatDock'
 import { AgentDelegationQuestion, AgentDelegationResult } from './AgentDelegation'
 import { isAgentCallDelivery, isAgentCallQuestion, isAgentCallResult, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
-import { withDelegations, withTeamDelegations } from '../delegation-timeline'
+import { withDelegations, withTaskDelegations, withTeamDelegations } from '../delegation-timeline'
 import { ChatDelegationGroup } from './ChatDelegationGroup'
 import { ProjectRunNotice } from './ProjectRunNotice'
 import { ChatImageStrip } from './ChatImages'
@@ -713,6 +715,7 @@ function Block({ conversationId, block, task, replies, fresh }: { conversationId
   const compact = useContext(ChatVariant) === 'compact'
   const entering = fresh || undefined
   if (block.kind === 'teamDelegation') return <div className="chat-entry" data-entry-key={block.key}>{block.calls.map((call) => <TeamCallCard key={call.id} call={call} />)}</div>
+  if (block.kind === 'taskDelegation') return <div className="chat-entry" data-entry-key={block.key}>{block.calls.map((call) => <TaskCallCard key={call.id} call={call} />)}</div>
   if (block.kind === 'delegation') return <div className="chat-entry" data-entry-key={block.key}><ChatDelegationGroup calls={block.calls} fresh={fresh} /></div>
   if (compact && block.kind === 'changes') return null
   if (block.kind === 'browser') return <ChatCopyRegion text={block.tools.map(copyTextForItem).join('\n\n')}><div className="chat-entry" data-fresh={entering}><ChatBrowserRun tools={block.tools} /></div></ChatCopyRegion>
@@ -846,11 +849,13 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const delegationSupported = useAgentCallsSupported(conversation)
   const { calls } = useAgentCalls(delegationSupported ? id : null)
   const { calls: teamCalls } = useTeamCalls(id)
+  const { calls: taskCalls } = useTaskCalls(id)
   const blocks = useMemo(() => {
     const grouped = chatBlocks(entries, { foldTurns: variant === 'compact' || foldTurns })
     const agents = page && calls?.length ? withDelegations(grouped, calls, Boolean(page.before)) : grouped
-    return page && teamCalls?.length ? withTeamDelegations(agents, teamCalls, Boolean(page.before)) : agents
-  }, [entries, foldTurns, variant, calls, teamCalls, page?.before, Boolean(page), getLocale()])
+    const teams = page && teamCalls?.length ? withTeamDelegations(agents, teamCalls, Boolean(page.before)) : agents
+    return page && taskCalls?.length ? withTaskDelegations(teams, taskCalls, Boolean(page.before)) : teams
+  }, [entries, foldTurns, variant, calls, teamCalls, taskCalls, page?.before, Boolean(page), getLocale()])
   for (const key of freshKeys(seen.current, blocks.map((block) => block.key), olderLoaded.current)) entered.current.add(key)
   useEffect(() => {
     if (!page) return
@@ -1174,7 +1179,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
         )}
       </div>
       <ProjectRunNotice conversationId={conversation.id} />
-      <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} sent={sent} onJump={jump} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={<DelegationRequests conversation={conversation} />} />
+      <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} sent={sent} onJump={jump} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={<><TaskReviews conversation={conversation} /><DelegationRequests conversation={conversation} /></>} />
       {variant !== 'compact' && <SelectionComment
         conversationId={id}
         container={list}

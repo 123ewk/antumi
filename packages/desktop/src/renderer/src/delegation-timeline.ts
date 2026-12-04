@@ -1,4 +1,4 @@
-import { AGENT_CALL_TOOLS, SQUAD_CALL_TOOLS, type SquadCall, type AgentCall, type ChatItem } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, SQUAD_CALL_TOOLS, TASK_CALL_TOOLS, type SquadCall, type AgentCall, type ChatItem, type TaskCall } from '@antumi/protocol'
 import type { ChatBlock } from './chat-state'
 import { agentResultCallIds } from './delegation-delivery'
 
@@ -53,6 +53,9 @@ function placeDelegations<T extends { id: string; ref: string | null; createdAt:
 
 export function withDelegations(blocks: readonly ChatBlock[], calls: readonly AgentCall[], hasOlder: boolean): ChatBlock[] {
   return placeDelegations(blocks, calls, hasOlder, AGENT_CALL_TOOLS.dispatch, (calls) => ({ kind: 'delegation', key: `delegation:${calls[0]!.id}`, calls }))
+}
+export function withTaskDelegations(blocks: readonly ChatBlock[], calls: readonly TaskCall[], hasOlder: boolean): ChatBlock[] {
+  return placeDelegations(blocks, calls, hasOlder, TASK_CALL_TOOLS.dispatch, (calls) => ({ kind: 'taskDelegation', key: `task:${calls[0]!.id}`, calls }))
 }
 export function withTeamDelegations(blocks: readonly ChatBlock[], calls: readonly SquadCall[], hasOlder: boolean): ChatBlock[] {
   return placeDelegations(blocks, calls, hasOlder, SQUAD_CALL_TOOLS.dispatch, (calls) => ({ kind: 'teamDelegation', key: `team:${calls[0]!.id}`, calls }))

@@ -2,9 +2,10 @@ import { t } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentKind, ChatItem, Conversation, Discussion, DiscussionMember } from '@antumi/protocol'
 import { openAgentCall, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
+import { tasksWaitingOnYou, useTaskCalls } from '../task-calls'
 import { pathShortener } from '../chat-state'
 import { useWatchedChat } from '../chat-watch'
-import { loadConversation, selectConversation, useCore } from '../core-store'
+import { loadConversation, selectConversation, selectTask, useCore } from '../core-store'
 import { conversationSurface, ChatSurfaceContext } from './chat-surface'
 import { PendingRequests } from './ChatDock'
 import { ChatRoots } from './ChatMarkdown'
@@ -91,12 +92,19 @@ export function DiscussionRequests({ discussion }: { discussion: Discussion }) {
   return <AgentRequests waiting={waiting} label={t('AgentRequests.membersLabel')} />
 }
 
-// A conversation's delegated agents waiting on the user, answered in the conversation that sent them.
+// A conversation's delegated agents and the tasks it handed out, waiting on the user, answered in
+// the conversation that sent them.
 export function DelegationRequests({ conversation }: { conversation: Conversation }) {
   const supported = useAgentCallsSupported(conversation)
   const { calls } = useAgentCalls(supported ? conversation.id : null)
-  const waiting = useMemo(() => (calls ?? []).filter((call) => call.state === 'awaiting').map((call): Waiter => ({
-    id: call.id, name: call.profile.name, agent: call.profile.agent, conversationId: call.conversationId, open: () => void openAgentCall(call)
-  })), [calls])
+  const { calls: tasks } = useTaskCalls(supported ? conversation.id : null)
+  const waiting = useMemo(() => [
+    ...(calls ?? []).filter((call) => call.state === 'awaiting').map((call): Waiter => ({
+      id: call.id, name: call.profile.name, agent: call.profile.agent, conversationId: call.conversationId, open: () => void openAgentCall(call)
+    })),
+    ...tasksWaitingOnYou(tasks ?? []).map((call): Waiter => ({
+      id: call.id, name: t('HandedOutTasks.waiterName', { name: call.name, title: call.title }), agent: call.agent, conversationId: call.conversationId, open: () => selectTask(call.taskId)
+    }))
+  ], [calls, tasks])
   return <AgentRequests waiting={waiting} label={t('AgentRequests.delegationsLabel')} />
 }
