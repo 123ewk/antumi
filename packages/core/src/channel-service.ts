@@ -1046,6 +1046,7 @@ export class ChannelService {
     try {
       await conversations.send(conversationId, text, request.images, false, false, request.id)
     } catch (error) {
+      if (this.requeued(request, conversationId, error)) return
       // A model that takes no pictures still gets the words.
       if (request.images.length === 0) throw error
       if (request.wecom && !request.text) {
@@ -1058,6 +1059,19 @@ export class ChannelService {
     // It may have ended before this returned.
     const now = this.store.request(queued.id)
     if (now?.state === 'running') this.settle(now)
+  }
+
+  // A returned result (or the owner) began a turn in an open conversation after tick found it idle:
+  // the question goes back in line, saying nothing, and tick starts it once that turn ends
+  // (conversationItems ticks then; threadWorking holds it until). A locked one has no such turns.
+  private requeued(request: StoredRequest, conversationId: string, error: unknown): boolean {
+    if (!(error instanceof Rejection) || error.reason !== 'chat-busy') return false
+    let conversation: Conversation
+    try { conversation = this.options.conversations.get(conversationId) } catch { return false }
+    if (isLocked(conversation) || !midTurn(conversation, (each) => this.options.conversations.turnOver(each))) return false
+    this.clearTimeout(request.id)
+    this.store.updateRequest(request.id, { state: 'queued', startedAt: null })
+    return true
   }
 
   // How an open conversation of the agent goes, nobody watching, as a routine's run of it does

@@ -3,7 +3,7 @@ import { AgentAccountId } from './agent-account'
 import { AgentProfile } from './agent-profile'
 import { ChatContextUse, ChatDecision, ChatTurnActivity, ChatTurnState } from './chat'
 import { ConversationRoute, ModelProviderId, ProviderRoute } from './model-provider'
-import { ConversationChannel } from './channel'
+import { ConversationChannel, isLocked } from './channel'
 import { TaskSource } from './source'
 import { AgentKind } from './task'
 
@@ -298,6 +298,7 @@ export function helperAllowsMode(mode: string): boolean {
   return mode !== 'plan'
 }
 
+// An open platform conversation may have one: the helper is the owner's, in Antumi only.
 export function canHaveHelper(conversation: Conversation): boolean {
-  return !isHelper(conversation) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !conversation.channel && conversation.archivedAt == null
+  return !isHelper(conversation) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !isLocked(conversation) && conversation.archivedAt == null
 }

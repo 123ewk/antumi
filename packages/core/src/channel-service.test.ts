@@ -629,6 +629,39 @@ describe('ChannelService', () => {
       expect(posts().slice(-2)).toEqual(['echo: 委派结果：登录在 src/auth.ts', 'echo: 进展如何？'])
     })
 
+    it('puts a question back in line when a returned result begins a turn just before it is sent, and answers it after', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10 })
+      const first = await ask()
+      const conversation = await answered()
+      await deliverAll()
+      const echo = daemon.reply
+      daemon.reply = (sessionId, text) => { if (!text.startsWith('委派结果')) echo(sessionId, text) }
+      // The result comes in after tick found the conversation idle, and before the question is sent.
+      const resume = conversations.continue.bind(conversations)
+      const between = vi.spyOn(conversations, 'continue').mockImplementationOnce(async (id) => {
+        const ready = await resume(id)
+        await handBack(id)
+        return ready
+      })
+      const sends = vi.spyOn(conversations, 'send')
+      await ask({ thread: first.messageId, text: '进展如何？' })
+      expect(between).toHaveBeenCalledTimes(1)
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'queued', startedAt: null }))
+      await settle()
+      // Held, not tried again while the result's turn runs, and nothing said of it.
+      const questionSends = () => sends.mock.calls.filter((call) => call[1] === '进展如何？').length
+      expect(questionSends()).toBe(1)
+      await deliverAll()
+      expect(posts()).not.toContain('现在答不了，请稍后再试。')
+      echo(conversations.get(conversation.id).sessionId!, '委派结果：登录在 src/auth.ts')
+      await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'answered', conversationId: conversation.id }))
+      await deliverAll()
+      expect(posts().slice(-2)).toEqual(['echo: 委派结果：登录在 src/auth.ts', 'echo: 进展如何？'])
+      expect(questionSends()).toBe(2)
+      sends.mockRestore()
+    })
+
     it('collects a task in a turn no question began, against the latest question, while its asker is let in', async () => {
       profiles = [developer]
       channel = await channels.save({ ...channel, allowTaskCreation: true })

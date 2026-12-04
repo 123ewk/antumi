@@ -177,6 +177,17 @@ describe('a channel conversation', () => {
       expect(service.chatPage(conversation.id).items.find((item) => item.kind === 'approval')).toMatchObject({ requestId: 'ask-1', resolution: null })
     })
 
+    it('is found by search, unlike a locked one, and is still never archived for being idle', async () => {
+      const locked = await open()
+      const conversation = await start([project()])
+      for (const each of [locked, conversation]) {
+        const stage = service.stages(each.id).at(-1)!
+        store.addMessage({ conversationId: each.id, stageId: stage.id, role: 'user', agent: 'claude', text: `needle in ${each.id}`, eventKey: 'k1', complete: true })
+      }
+      expect(service.search('needle', true).map((hit) => hit.conversationId)).toEqual([conversation.id])
+      expect(store.idleSince(Date.now() + 1000)).toEqual([])
+    })
+
     it('forks into a conversation of the user\'s own, with no channel, and is not handed off', async () => {
       const conversation = await start([project()])
       await service.send(conversation.id, '登录在哪', [], false, false, 'r1')

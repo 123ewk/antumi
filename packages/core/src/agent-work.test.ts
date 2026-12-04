@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentCall, AgentProfile, Routine, ScheduledRun, Task } from '@antumi/protocol'
+import { AgentCall, AgentProfile, Conversation, Routine, ScheduledRun, Task } from '@antumi/protocol'
 import { agentWork } from './agent-work'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -21,6 +21,12 @@ const run = (n: number, routineId: string, fields: Partial<ScheduledRun> = {}) =
   attempts: 0, conversationId: id(600 + n), createdAt: n, updatedAt: n, settledAt: n, routineId, ...fields
 })
 
+const conversation = (n: number, fields: Partial<Conversation> = {}) => Conversation.parse({
+  id: id(700 + n), title: `U${n}: 改一下`, titleLocked: true, agent: 'claude', workspacePath: '/p', projectPaths: ['/p'], managedWorkspace: false,
+  sessionId: 's', createdAt: n, updatedAt: n, channel: { channelId: id(50), platform: 'feishu', asker: `U${n}`, place: 'C1', open: true }, ...fields
+})
+const chat = (turn: 'idle' | 'running' | 'awaiting', fields: Record<string, unknown> = {}) => ({ chat: { turn, ...fields } })
+
 describe('agentWork', () => {
   it('lists the tasks given to it and those its connections collected, newest first, cancelled ones left out', () => {
     const work = agentWork(profile.id, {
@@ -32,7 +38,7 @@ describe('agentWork', () => {
         task(5, { profileId: profile.id, status: 'abandoned' }),
         task(6, { profileId: profile.id, channelSource: channelSource(id(50)), status: 'review' })
       ],
-      channels: [{ id: id(50) }], calls: [], title: () => '', routines: [], runs: () => []
+      channels: [{ id: id(50) }], calls: [], title: () => '', routines: [], runs: () => [], conversations: []
     })
     expect(work.tasks).toEqual([
       { id: 'task-6', title: '任务 6', status: 'review', awaitingInput: false, via: 'assigned', updatedAt: 6 },
@@ -43,7 +49,7 @@ describe('agentWork', () => {
 
   it('names the conversation each open delegation came from, its instruction cut short', () => {
     const work = agentWork(profile.id, {
-      tasks: [], channels: [], calls: [call(1, 'running'), call(2, 'queued')], title: (conversationId) => (conversationId === id(201) ? '修登录' : ''), routines: [], runs: () => []
+      tasks: [], channels: [], calls: [call(1, 'running'), call(2, 'queued')], title: (conversationId) => (conversationId === id(201) ? '修登录' : ''), routines: [], runs: () => [], conversations: []
     })
     expect(work.calls.map((each) => [each.id, each.parentTitle, each.state, each.instruction.length])).toEqual([[id(102), '', 'queued', 200], [id(101), '修登录', 'running', 200]])
   })
@@ -53,12 +59,48 @@ describe('agentWork', () => {
     const asked: Array<[string, number]> = []
     const work = agentWork(profile.id, {
       tasks: [], channels: [], calls: [], title: () => '', routines: [mine, routine(2, id(2)), routine(3, null)],
-      runs: (routineId, limit) => { asked.push([routineId, limit]); return [run(1, routineId, { finishedAt: 30, outcome: 'completed' }), run(2, routineId, { status: 'cancelled', conversationId: null, settledAt: 40, error: 'previous-awaiting' })] }
+      runs: (routineId, limit) => { asked.push([routineId, limit]); return [run(1, routineId, { finishedAt: 30, outcome: 'completed' }), run(2, routineId, { status: 'cancelled', conversationId: null, settledAt: 40, error: 'previous-awaiting' })] },
+      conversations: []
     })
     expect(asked).toEqual([[mine.id, 5]])
     expect(work.runs).toEqual([
       { id: id(502), routineId: mine.id, title: '巡视 1', status: 'cancelled', outcome: null, conversationId: null, at: 40 },
       { id: id(501), routineId: mine.id, title: '巡视 1', status: 'started', outcome: 'completed', conversationId: id(601), at: 30 }
     ])
+  })
+
+  it.each([
+    ['an idle one', {}, { awaiting: false, working: false }],
+    ['one whose turn runs', chat('running'), { awaiting: false, working: true }],
+    ['one waiting on the user', chat('awaiting'), { awaiting: true, working: false }],
+    ['one holding a question asked in passing', chat('idle', { request: { requestId: 'q', kind: 'question', tool: null, title: '哪个分支', decisions: [], open: 1, async: true } }), { awaiting: true, working: false }]
+  ])('marks %s among its open threads', (_name, fields, marks) => {
+    const work = agentWork(profile.id, { tasks: [], channels: [{ id: id(50) }], calls: [], title: () => '', routines: [], runs: () => [], conversations: [conversation(1, fields)] })
+    expect(work.threads).toEqual([{ conversationId: id(701), title: 'U1: 改一下', platform: 'feishu', place: 'C1', asker: 'U1', updatedAt: 1, ...marks }])
+  })
+
+  it('lists only the open threads of its own connections that are not archived, newest first', () => {
+    const locked = { channelId: id(50), platform: 'feishu' as const, asker: 'U9', place: 'C1' }
+    const work = agentWork(profile.id, {
+      tasks: [], channels: [{ id: id(50) }], calls: [], title: () => '', routines: [], runs: () => [],
+      conversations: [
+        conversation(1),
+        conversation(2, { channel: locked }),
+        conversation(3, { channel: { ...locked, channelId: id(51), open: true } }),
+        conversation(4, { archivedAt: 5 }),
+        conversation(5, { channel: null }),
+        conversation(6)
+      ]
+    })
+    expect(work.threads?.map((thread) => thread.conversationId)).toEqual([id(706), id(701)])
+  })
+
+  it('keeps at most 50 threads', () => {
+    const work = agentWork(profile.id, {
+      tasks: [], channels: [{ id: id(50) }], calls: [], title: () => '', routines: [], runs: () => [],
+      conversations: Array.from({ length: 60 }, (_, n) => conversation(n + 1, { id: crypto.randomUUID() }))
+    })
+    expect(work.threads).toHaveLength(50)
+    expect(work.threads?.[0]?.updatedAt).toBe(60)
   })
 })

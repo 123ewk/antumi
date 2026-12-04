@@ -627,10 +627,13 @@ export function createRpcHandlers(
     'agentProfiles.resetHome': ({ id }) => profileService().resetHome(id),
     'agentProfiles.work': ({ id }) => {
       if (!profileService().saved(id)) throw new Rejection('profile-not-found', '智能体不存在')
+      const connections = channels?.list(id) ?? []
       return agentWork(id, {
-        tasks: service.list(), channels: channels?.list(id) ?? [], calls: profileService().openCallsTo(id),
+        tasks: service.list(), channels: connections, calls: profileService().openCallsTo(id),
         title: (conversationId) => { try { return conversations.get(conversationId).title } catch { return '' } },
-        routines: routines.list(), runs: (routineId, limit) => routines.runs(routineId, null, limit)
+        routines: routines.list(), runs: (routineId, limit) => routines.runs(routineId, null, limit),
+        // Its open threads are among the listed ones; with no connection it has none to look for.
+        conversations: connections.length ? conversations.list() : []
       })
     },
     'agentProfiles.available': ({ id }) => profileService().available(id),

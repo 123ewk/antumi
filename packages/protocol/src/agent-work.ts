@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ChannelPlatform } from './channel'
 import { RoutineOutcome, ScheduleStatus } from './schedule'
 import { TaskStatus } from './task'
 
@@ -8,6 +9,9 @@ import { TaskStatus } from './task'
 //   (via channel), cancelled ones left out.
 // - calls: the delegations to it that have not ended.
 // - runs: the latest runs of the routines that run it.
+// - threads: the open conversations its connections hold for their askers (feature channel-open),
+//   not archived. awaiting: an approval or question waits on the user; working: a turn runs.
+//   Older cores leave it out.
 export const AgentWork = z.object({
   tasks: z.array(z.object({
     id: z.string(), title: z.string(), status: TaskStatus, awaitingInput: z.boolean(), via: z.enum(['assigned', 'channel']), updatedAt: z.number()
@@ -19,6 +23,10 @@ export const AgentWork = z.object({
   runs: z.array(z.object({
     id: z.string(), routineId: z.string(), title: z.string(), status: ScheduleStatus.catch('cancelled'), outcome: RoutineOutcome.nullable().catch(null),
     conversationId: z.string().nullable(), at: z.number()
-  }))
+  })),
+  threads: z.array(z.object({
+    conversationId: z.string().uuid(), title: z.string(), platform: ChannelPlatform, place: z.string(), asker: z.string(),
+    awaiting: z.boolean(), working: z.boolean(), updatedAt: z.number()
+  })).optional()
 })
 export type AgentWork = z.infer<typeof AgentWork>

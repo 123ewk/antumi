@@ -1,12 +1,14 @@
-import type { AgentCall, AgentWork, Channel, Routine, ScheduledRun, Task } from '@antumi/protocol'
+import { conversationAsking, conversationWaiting, conversationWorking, type AgentCall, type AgentWork, type Channel, type Conversation, type Routine, type ScheduledRun, type Task } from '@antumi/protocol'
 
 const MAX_TASKS = 100
 const RUNS_PER_ROUTINE = 5
 const MAX_RUNS = 20
+const MAX_THREADS = 50
 const INSTRUCTION_CHARS = 200
 
 // What there is to read a saved agent's work from. channels: its chat platform connections.
 // calls: the delegations to it that have not ended. title: a conversation's, empty once it is gone.
+// conversations: those its open threads are among, with their chat state; any others are passed by.
 export type AgentWorkSources = {
   tasks: readonly Task[]
   channels: readonly Pick<Channel, 'id'>[]
@@ -14,6 +16,7 @@ export type AgentWorkSources = {
   title(conversationId: string): string
   routines: readonly Routine[]
   runs(routineId: string, limit: number): readonly ScheduledRun[]
+  conversations: readonly Conversation[]
 }
 
 // What a saved agent has on its hands, newest first (AgentWork): nothing is kept for this, so it
@@ -35,5 +38,14 @@ export function agentWork(profileId: string, from: AgentWorkSources): AgentWork 
         conversationId: run.conversationId, at: run.finishedAt ?? run.settledAt ?? run.createdAt
       }))
     : []).sort((a, b) => b.at - a.at).slice(0, MAX_RUNS)
-  return { tasks, calls, runs }
+  const threads = from.conversations.flatMap((conversation) => {
+    const channel = conversation.channel
+    if (!channel?.open || !connections.has(channel.channelId) || conversation.archivedAt != null) return []
+    const awaiting = conversationWaiting(conversation) || conversationAsking(conversation)
+    return [{
+      conversationId: conversation.id, title: conversation.title, platform: channel.platform, place: channel.place, asker: channel.asker,
+      awaiting, working: !awaiting && conversationWorking(conversation), updatedAt: conversation.updatedAt
+    }]
+  }).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_THREADS)
+  return { tasks, calls, runs, threads }
 }

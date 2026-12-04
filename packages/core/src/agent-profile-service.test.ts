@@ -254,6 +254,32 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.available(allowed)).toEqual([])
     await expect(profiles.dispatch(allowed, reviewer.id, 'Once more')).rejects.toMatchObject({ reason: 'agent-call-unavailable' })
   })
+  it('lets a platform conversation delegate only when open, as an agent the user lets delegate with nobody watching', async () => {
+    chats.setDelegationAvailable((id) => profiles.delegates(id))
+    const paths = chats.get(parentId).projectPaths
+    const channel = { channelId: crypto.randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' } as const
+    const told = (id: string) => daemon.spawns.find((spawn) => spawn.args.join(' ').includes(id))?.args.join(' ') ?? ''
+    const note = '用户用 @ 点名智能体时'
+    const open = async (profile: AgentProfile) => (await chats.create('claude', paths, true, { profile, channel: { ...channel, open: true }, permissionMode: 'bypass' })).id
+
+    const usual = await open(profiles.save({ name: 'Helper', agent: 'claude', capability: 'develop', audience: 'channels', callableProfiles: [reviewer.id], permissions: { channels: 'open' } }))
+    expect(profiles.available(usual)).toEqual([])
+    expect(profiles.delegates(usual)).toBe(false)
+    expect(told(usual)).not.toContain(note)
+    await expect(profiles.dispatch(usual, reviewer.id, 'Look into it')).rejects.toMatchObject({ reason: 'agent-call-unavailable' })
+
+    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', audience: 'channels', callableProfiles: [reviewer.id], permissions: { channels: 'open', unattendedDelegation: true } })
+    const allowed = await open(lead)
+    expect(profiles.available(allowed).map((each) => each.id)).toEqual([reviewer.id])
+    expect(told(allowed)).toContain(note)
+    expect(await profiles.dispatch(allowed, reviewer.id, 'Look into it')).toMatchObject({ parentId: allowed, readOnly: true })
+
+    // Locked down for its asker, it never delegates, whatever its agent lets it do.
+    const locked = (await chats.create('claude', [], true, { profile: lead, channel, deferStart: true })).id
+    expect(profiles.available(locked)).toEqual([])
+    expect(profiles.delegates(locked)).toBe(false)
+    await profiles.cancelForParent(allowed)
+  })
   it('calls a ready agent without a profile, read-only unless asked, never from a profile caller', async () => {
     ready = [{ agent: 'claude', modelProvider: null }]
     expect(profiles.targets(parentId)).toEqual([
