@@ -2106,6 +2106,17 @@ describe('ConversationService', () => {
     expect(service.search('nothing like it')).toEqual([])
   })
 
+  it('includes delegated members in search only when requested', async () => {
+    const parent = await service.create('claude', [root])
+    const child = await delegateOf(parent.id)
+    await service.continue(child.id)
+    say(child.id, 'assistant', 'The login form needs confirmation')
+    expect(service.search('login', true)).toEqual([])
+    expect(service.search('login', true, true)).toEqual([
+      { conversationId: child.id, snippet: 'The login form needs confirmation' }
+    ])
+  })
+
   it('says which turn of the chat a search found its words in', async () => {
     const conversation = await service.create('claude', [root])
     const stage = service.stages(conversation.id).at(-1)!

@@ -123,6 +123,9 @@ import { CHANNEL_TOOL_NAMES } from './channel-tools'
 import { AttachmentSweeper } from './attachment-sweep'
 
 timestampConsole()
+// Any exit Node itself sees says so; a core gone without this line was killed or crashed natively,
+// which on Windows writes nothing at all.
+process.on('exit', (code) => console.log(`[antumi-core] exiting with code ${code}`))
 await useSystemProxy()
 const paths = antumiPaths()
 await mkdir(paths.home, { recursive: true, mode: 0o700 })
@@ -873,8 +876,14 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   void worktreeAutoClean.sweep()
   announcements.settingsChanged()
   server?.broadcast('system.chatSettingsChanged', { settings })
+  const nextDefaultPermissionMode = settings.defaultPermissionMode ?? null
+  if (nextDefaultPermissionMode !== lastDefaultPermissionMode) {
+    lastDefaultPermissionMode = nextDefaultPermissionMode
+    server?.broadcast('mobile.chatDefaultsChanged', { defaultPermissionMode: nextDefaultPermissionMode })
+  }
 }, (root) => worktreeRoots.check(root))
 const initialChatSettings = await chatSettings.load(freshInstall)
+let lastDefaultPermissionMode = initialChatSettings.defaultPermissionMode ?? null
 await worktreeRoots.load()
 const agentProxy = new AgentProxyService(initialChatSettings.agentProxy)
 let agentProxySettingsKey = JSON.stringify(initialChatSettings.agentProxy)

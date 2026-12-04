@@ -15,20 +15,22 @@ type Props = {
   group: ConversationProject
   duplicateName: boolean
   folded: boolean
+  searching?: boolean
+  snippets?: ReadonlyMap<string, string>
   sort: ConversationSort
   onFold: () => void
   onOpen: (conversation: Conversation) => void
   actionsFor: (conversation: Conversation) => (() => void) | undefined
 }
 
-export function ProjectConversations({ group, duplicateName, folded, sort, onFold, onOpen, actionsFor }: Props) {
+export function ProjectConversations({ group, duplicateName, folded, searching = false, snippets, sort, onFold, onOpen, actionsFor }: Props) {
   const theme = useTheme()
   const [shown, setShown] = useState(PAGE_SIZE)
   const name = group.key === 'pinned' ? t('pinnedConversations') : group.path ? group.name : t('noProject')
   const awaiting = group.conversations.filter((conversation) => conversationWaiting(conversation) || conversationAsking(conversation)).length
   const Icon = group.key === 'pinned' ? Pin : Folder
   return <View style={[styles.group, { borderBottomColor: theme.border }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel={duplicateName ? group.path ?? name : name} accessibilityState={{ expanded: !folded }}
+    <Pressable accessibilityRole={searching ? undefined : 'button'} disabled={searching} accessibilityLabel={duplicateName ? group.path ?? name : name} accessibilityState={{ expanded: !folded }}
       onPress={() => { tap(); onFold() }} style={({ pressed }) => [styles.heading, { backgroundColor: pressed ? theme.raised : 'transparent' }]}>
       {folded ? <ChevronRight size={16} color={theme.textMuted} /> : <ChevronDown size={16} color={theme.textMuted} />}
       <Icon size={17} color={theme.textMuted} />
@@ -45,9 +47,11 @@ export function ProjectConversations({ group, duplicateName, folded, sort, onFol
         const running = conversationWorking(conversation)
         const failed = conversationCrashed(conversation)
         const subtitle = waiting ? conversation.chat?.request?.title ?? t('waitingShort') : failed ? t('noticeCrashed') : running ? conversation.chat?.doing?.title ?? t('working') : where(conversation)
+        const snippet = snippets?.get(conversation.id)
         return <ConversationSwipe key={conversation.id} onActions={actionsFor(conversation)}>
           <ListRow leading={<AgentAvatar agent={conversation.agent} size={32} status={waiting ? 'waiting' : failed ? 'failed' : running ? 'running' : null} />}
-            title={conversation.title || t('untitled')} subtitle={subtitle} subtitleTone={waiting ? 'waiting' : failed ? 'danger' : running ? 'running' : 'muted'}
+            title={conversation.title || t('untitled')} subtitle={snippet ?? subtitle} subtitleLines={snippet ? 2 : 1}
+            subtitleTone={snippet ? 'muted' : waiting ? 'waiting' : failed ? 'danger' : running ? 'running' : 'muted'}
             trailing={<Text style={[type.caption, { color: theme.text3 }]}>{ago(sort === 'created' ? conversation.createdAt : conversation.updatedAt)}</Text>}
             onPress={() => onOpen(conversation)} onLongPress={actionsFor(conversation)} chevron={false} />
         </ConversationSwipe>

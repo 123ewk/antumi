@@ -764,6 +764,7 @@ export function createRpcHandlers(
     'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
+    'mobile.chatDefaults': () => ({ defaultPermissionMode: chatSettings.current().defaultPermissionMode }),
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
@@ -1076,7 +1077,7 @@ export function createRpcHandlers(
     'conversations.commitPush': async ({ id, project, message }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'commit', message, push: true }); return { commit: result.commit ?? '', branch: result.branch ?? '', upstream: result.upstream ?? '' } },
     'conversations.commit': async ({ id, project, message }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'commit', message, push: false }); return { commit: result.commit ?? '', branch: result.branch ?? '' } },
     'conversations.push': async ({ id, project }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'push' }); return { branch: result.branch ?? '', upstream: result.upstream ?? '' } },
-    'conversations.search': ({ query, includeTasks }) => conversations.search(query, includeTasks),
+    'conversations.search': ({ query, includeTasks, includeDelegates }) => conversations.search(query, includeTasks, includeDelegates),
     'conversations.changes': ({ id }) => conversations.changes(id),
     'conversations.diff': ({ id, project, file }) => conversations.diff(id, project, file),
     // The agent's side: its MCP server is launched for one conversation and names it here. The

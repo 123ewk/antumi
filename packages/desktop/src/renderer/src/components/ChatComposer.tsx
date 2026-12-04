@@ -730,8 +730,8 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         }}
         onPasteCapture={(event) => {
           commandMenu.onPaste(event.clipboardData.getData('text/plain'))
-          if (imagesSupported) attached.handlers.onPaste(event)
           files.onPasteCapture(event)
+          if (!event.defaultPrevented && imagesSupported && !inputReadOnly) attached.handlers.onPaste(event)
         }}
         onKeyDownCapture={(event) => {
           if (recordingShortcut() || event.defaultPrevented || commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return

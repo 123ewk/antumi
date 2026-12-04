@@ -3084,6 +3084,7 @@ export const MESSAGES = {
     "zh": "粘贴的文本 · {lines} 行",
     "en": "Pasted text · {lines} {lines, plural, one {line} other {lines}}"
   },
+  "ChatMentionField.removeFile": {"zh": "移除 {name}", "en": "Remove {name}"},
   "composerFiles.pasteLost": {
     "zh": "粘贴的长文本在重新打开后已不在，请删掉「粘贴的文本」再粘贴一次",
     "en": "The long paste was lost when the app reopened; remove “Pasted text” and paste it again"
@@ -4609,6 +4610,18 @@ export const MESSAGES = {
     "en": "Creating worktree and starting {value1}…"
   },
   "ConversationDraft.investigateEnter": {"zh": "开始分析", "en": "Analyze"},
+  "ConversationDraft.defaultPermissionFallback": {
+    "zh": "默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」",
+    "en": "Default “{requested}” is not supported by {agent}; using “{actual}”"
+  },
+  "ConversationDraft.defaultPermissionFallbackWithDescription": {
+    "zh": "默认「{requested}」暂不被 {agent} 支持，已采用「{actual}」：{description}",
+    "en": "Default “{requested}” is not supported by {agent}; using “{actual}”: {description}"
+  },
+  "ConversationDraft.permissionModeSummary": {
+    "zh": "{mode}：{description}",
+    "en": "{mode}: {description}"
+  },
   "ConversationInspector.loadingChanges": {
     "zh": "正在读取改动…",
     "en": "Loading changes…"
@@ -8574,6 +8587,82 @@ export const MESSAGES = {
   "SettingsPage.confirmUnattendedBypass": {
     "zh": "让无人值守的运行全部放行？到点后 Agent 什么都不问、不受沙箱限制，可以运行任何命令、修改项目之外的文件。只在你信任这些预约和例程时开启；Agent 向你提问时仍会先提醒你。",
     "en": "Let unattended runs allow everything? Once a run starts, agents ask nothing and bypass the sandbox: they can run any command and change files outside the project. Turn this on only for scheduled runs and routines you trust; agents still notify you before going on without an answer to a question."
+  },
+  "SettingsPage.defaultPermissionMode": {
+    "zh": "新建会话的默认权限模式",
+    "en": "Default permission mode for new conversations"
+  },
+  "SettingsPage.defaultPermissionModeDescription": {
+    "zh": "之后新建的普通会话默认以此权限模式开始（桌面端与手机端共用），发送前仍可单独修改。已有会话、只读智能体、复用配置、事项分析、计划模式与团队任务保留原有规则。{value1}{value2}",
+    "en": "Ordinary new conversations start in this permission mode on desktop and mobile, and you can still change it before sending. Existing conversations, read-only agents, reused settings, issue investigations, plan mode, and team tasks keep their own rules.{value1}{value2}"
+  },
+  "SettingsPage.defaultPermissionFallbackSummary": {
+    "zh": " 当前不支持该模式的 Agent 会沿用自身默认（{value1}）。",
+    "en": " Agents that do not support this mode fall back to their own default ({value1})."
+  },
+  "SettingsPage.defaultPermissionBypassNotice": {
+    "zh": " 注意：全部放行不受沙箱限制，执行操作前不会询问你。",
+    "en": " Note: Allow everything bypasses the sandbox and does not ask before running actions."
+  },
+  "SettingsPage.defaultPermissionKeepExisting": {
+    "zh": "沿用现有默认规则",
+    "en": "Keep existing defaults"
+  },
+  "SettingsPage.defaultPermissionKeepExistingDescription": {
+    "zh": "按各 Agent 自己的默认模式与上次选择",
+    "en": "Follow each agent's own default and your last choice"
+  },
+  "SettingsPage.defaultPermissionAsk": {
+    "zh": "逐项确认",
+    "en": "Ask each time"
+  },
+  "SettingsPage.defaultPermissionAskDescription": {
+    "zh": "修改文件、运行命令前先问你",
+    "en": "Ask before editing files or running commands"
+  },
+  "SettingsPage.defaultPermissionAcceptEdits": {
+    "zh": "自动改文件",
+    "en": "Auto-edit files"
+  },
+  "SettingsPage.defaultPermissionAcceptEditsDescription": {
+    "zh": "项目内文件修改自动通过，运行命令或越界操作仍会先问你（Codex 中显示为「自动」）",
+    "en": "Allow file edits in the project automatically; commands or out-of-scope actions still ask (shown as “Auto” in Codex)"
+  },
+  "SettingsPage.defaultPermissionAuto": {
+    "zh": "自动判断",
+    "en": "Automatic"
+  },
+  "SettingsPage.defaultPermissionAutoDescription": {
+    "zh": "由模型判断哪些操作要先问你（需 Agent 与当前模型支持）",
+    "en": "Let the model decide which actions need approval (requires agent and model support)"
+  },
+  "SettingsPage.defaultPermissionPlan": {
+    "zh": "规划",
+    "en": "Plan"
+  },
+  "SettingsPage.defaultPermissionPlanDescription": {
+    "zh": "只读并规划方案，不直接改动文件",
+    "en": "Read and plan only without editing files"
+  },
+  "SettingsPage.defaultPermissionReadOnly": {
+    "zh": "只读",
+    "en": "Read-only"
+  },
+  "SettingsPage.defaultPermissionReadOnlyDescription": {
+    "zh": "只能读取内容，不能修改文件或执行写入",
+    "en": "Read only without editing files or writing changes"
+  },
+  "SettingsPage.defaultPermissionBypass": {
+    "zh": "全部放行",
+    "en": "Allow everything"
+  },
+  "SettingsPage.defaultPermissionBypassDescription": {
+    "zh": "什么都不问、不受沙箱限制，可运行任意命令或修改项目外文件",
+    "en": "Ask nothing and bypass the sandbox; can run any command or change files outside the project"
+  },
+  "SettingsPage.confirmDefaultPermissionBypass": {
+    "zh": "将新建会话的默认权限设为「全部放行」？之后新建的普通会话（支持该模式的 Agent）默认什么都不问、不受沙箱限制，可以运行任意命令、修改项目之外的文件。创建会话前你仍可以随时改回其他模式。",
+    "en": "Set the default permission mode for new conversations to “Allow everything”? Ordinary new conversations with agents that support it will ask nothing and bypass the sandbox, so they can run any command and change files outside the project. You can still pick another mode before sending."
   },
   "SettingsPage.suggestNextStepsAfterEachTurn": {
     "zh": "回合结束后建议下一步",
