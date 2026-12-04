@@ -669,7 +669,7 @@ Core 从原工作目录查找 Git 主检出目录，以可选的 `projectGroupPa
 
 总览里也汇总所有会话和任务聊天的未完成待办：顶部「待办」数字格（归你的和 Agent 可做的分开计数，兼作筛选），左栏「需要我」下面一张「待办」卡片，按会话分组，有归你的会话排前面，再按最近一次新增待办的时间排（勾选不改变顺序），默认先显示 6 个会话、其余折叠，每组露 3 项，可以直接勾掉：勾掉的项划线留在原位、可以再取消，离开总览才收起，Agent 可做的项悬停出现「交给 Agent」（打开会话，作为引用放进输入框）；一组 7 天没动会标出来。小助手、群聊和团队成员、例程的会话不单列；已归档会话的待办默认不显示，卡片底部可以展开。它不进「等我」，也不加到侧栏总览的数字上：待办不阻塞任何人。连上 core 时用 `todos.open` 一次读来所有还有未完成项的会话，之后靠 `todos.changed` 更新。
 
-待办存在 core（`conversation_todos` 表，`TodoStore`），不在 Agent 的会话里，所以换轮、重启、移交给别的 Agent 都还在；它和 Agent 自己这一轮的步骤清单（Claude 的 TodoWrite）是两回事。Agent 通过 Antumi MCP 的 `user_todo_list`、`user_todo_add`、`user_todo_check` 读写，工具说明里约定只在回复列出要用户之后处理的事时才记、同名未完成的组合并、已有的项不重复。名字带 `user_`，是因为 Claude Code 会把 MCP 工具延迟加载，模型起初只看得到名字，光叫 `todo` 会被当成它自己的步骤清单。为了让 Agent 想起来用，每个带 Antumi MCP 的 Agent 启动时还会收到一段说明（`startNote`，和知识库说明合在一起）：Claude 走 `--append-system-prompt`，Codex 走 `developer_instructions`，ACP（Cursor）放在进程的第一条消息前面。仅规划阶段也能记，因为写的是 Antumi 的记录而不是工作目录。会话删除时待办一起删除。
+待办存在 core（`conversation_todos` 表，`TodoStore`），不在 Agent 的会话里，所以换轮、重启、移交给别的 Agent 都还在；它和 Agent 自己这一轮的步骤清单（Claude 的 TodoWrite）是两回事。Agent 通过 Antumi MCP 的 `user_todo_list`、`user_todo_add`、`user_todo_check` 读写，工具说明里约定只在回复列出要用户之后处理的事时才记、同名未完成的组合并、已有的项不重复。名字带 `user_`，是因为 Claude Code 会把 MCP 工具延迟加载，模型起初只看得到名字，光叫 `todo` 会被当成它自己的步骤清单。为了让 Agent 想起来用，每个带 Antumi MCP 的 Agent 启动时还会收到一段说明（`startNote`，和知识库说明合在一起）：Claude 走 `--append-system-prompt`，Codex 走 `developer_instructions`，ACP（Cursor）放在进程的第一条消息前面。仅规划阶段也能记，因为写的是 Antumi 的记录而不是工作目录。定时任务每次运行通常是一条新会话，只看这条会话的待办就会每次重记一遍，所以定时任务的会话里 `user_todo_list` 还列出同一条定时任务别的运行记下、还没做完的项（`todos.routineOpen`，feature `routine-todos`；不带 id，那些不归这条会话勾）。会话删除时待办一起删除。
 
 ### 群聊
 

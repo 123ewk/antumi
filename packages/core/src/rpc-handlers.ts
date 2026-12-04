@@ -1000,6 +1000,12 @@ export function createRpcHandlers(
       if (!todos) throw new Rejection('todos-unavailable')
       return todos.open()
     },
+    'todos.routineOpen': ({ id }) => {
+      const store = todosOf(id)
+      const { routineId } = conversations.get(id)
+      if (!routineId) return []
+      return store.openInRoutine(id, routineId, (other) => { try { return conversations.get(other).routineId ?? null } catch { return null } })
+    },
     'todos.add': ({ id, ...group }) => todosOf(id).add(id, group),
     'todos.check': ({ id, groupId, itemId, done }) => todosOf(id).check(id, groupId, itemId, done),
     'todos.edit': ({ id, groupId, itemId, text }) => todosOf(id).edit(id, groupId, itemId, text),
