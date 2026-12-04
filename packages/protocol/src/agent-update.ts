@@ -1,5 +1,6 @@
 import { withoutBranchSwitchNote } from './branch-switch'
 import { withoutDelegationWritingNote } from './delegation-writing'
+import { withoutWorkNote } from './handed-out-work'
 
 // A saved agent's home conversation goes on in the session it has while the user edits the agent,
 // and a session taken up again may keep the instructions it began with (Claude Code restores the
@@ -30,5 +31,5 @@ export function withoutAgentUpdateNote(text: string): string {
 
 // A message as its sender wrote it, without the notes core put before it for its agent.
 export function withoutMessageNotes(text: string): string {
-  return withoutBranchSwitchNote(withoutAgentUpdateNote(withoutDelegationWritingNote(text)))
+  return withoutBranchSwitchNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutWorkNote(text))))
 }
