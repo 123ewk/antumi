@@ -326,6 +326,10 @@ export class ChatHost {
     return ''
   }
 
+  activeTurnRef(conversationId: string): string | null {
+    return this.liveOf(conversationId)?.driver.activeTurnRef?.() ?? null
+  }
+
   interruptTurnKey(conversationId: string): string | null {
     return this.liveOf(conversationId)?.interruptTurnKey ?? null
   }
