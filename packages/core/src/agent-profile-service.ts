@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, agentMode, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, agentMode, homeFollows, isHome, savedPermissions, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -12,7 +12,9 @@ import { gitTopLevel } from './workspace'
 import type { WorktreeSetup } from './worktree-setup'
 import { worktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 
-type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer'>
+type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer'>
+// What the user set an agent up as, apart from when they last saved it.
+const configured = ({ updatedAt: _at, ...profile }: AgentProfile) => JSON.stringify(profile)
 // The message each go of a call is sent as: a call taken up again is sent anew, and its turn is the
 // one after that message, not one of an earlier go.
 const refOf = (call: Pick<AgentCall, 'id' | 'attempt'>) => call.attempt > 0 ? `agent-call:${call.id}#${call.attempt}` : `agent-call:${call.id}`
@@ -113,7 +115,30 @@ export class AgentProfileService {
     if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
     const profile = this.store.save({ ...fields, ...savedPermissions(id ? this.store.find(id) : null, fields) }, id)
     this.events.profile(profile)
+    if (profile.homeConversationId) {
+      this.staleHomes.add(profile.homeConversationId)
+      this.tick()
+    }
     return profile
+  }
+  // A home conversation takes its agent as saved when its process starts
+  // (ConversationService.followingHome). So the agent of one edited since is let go once it has
+  // nothing to do, as an idle one is in time, and the next message starts it as the agent is saved
+  // now; one at work, or readied for a message on its way, goes on a later pass.
+  private readonly staleHomes = new Set<string>()
+  private async refreshHomes(): Promise<void> {
+    for (const id of this.staleHomes) {
+      const home = this.found(id)
+      const saved = home?.profile ? this.store.find(home.profile.id) : null
+      // Saved again as it was, there is nothing new to start with.
+      if (!home?.profile || !home.sessionId || !saved || !isHome(home, saved) || configured(saved) === configured(home.profile)) {
+        this.staleHomes.delete(id)
+        continue
+      }
+      if (!this.chats.agentIdle(id) || this.chats.awaitingMessage(id)) continue
+      this.staleHomes.delete(id)
+      await this.chats.stop(id).catch((error: unknown) => console.error('[antumi-core] restarting an agent\'s home conversation failed', error))
+    }
   }
   // The mode the user holds a developing agent to, as its agent has it: the next one down where it
   // lacks that one (delegatedMode). Null where they set none.
@@ -124,6 +149,55 @@ export class AgentProfileService {
     const onProvider = Boolean(profile.modelProvider)
     const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
     return ChatPermissionMode.parse(delegatedMode(null, false, adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, mode))
+  }
+  // Its home conversation: the one it has, or one opened now. Pinned, under the agent's name, and
+  // started only by its first message, so opening it spends nothing. It runs in the agent's
+  // projects, or a folder of its own, in the mode the user holds the agent to, and may be allowed
+  // everything later, as a conversation the user opens may: a run sent into it with nobody watching
+  // goes on without starting it again. One the user archived or deleted, or opened while the agent
+  // ran on another agent or could do more or less than it can now (homeFollows), is no longer its
+  // home: another is opened.
+  openHome(id: string): Promise<Conversation> {
+    return this.homes(id, () => this.home(id))
+  }
+  // Puts its home conversation away, where its history stays to read, and opens another: for a
+  // conversation grown too long, or one whose agent keeps instructions it was given long ago.
+  resetHome(id: string): Promise<Conversation> {
+    return this.homes(id, async () => {
+      const profile = this.get(id)
+      const current = profile.homeConversationId ? this.found(profile.homeConversationId) : null
+      if (current && current.archivedAt == null) {
+        this.chats.setPinned(current.id, false)
+        await this.chats.setArchived(current.id, true)
+      }
+      this.events.profile(this.store.setHome(id, null))
+      return this.home(id)
+    })
+  }
+  private async home(id: string): Promise<Conversation> {
+    const profile = this.get(id)
+    const current = profile.homeConversationId ? this.found(profile.homeConversationId) : null
+    if (current && homeFollows(current, profile)) return current
+    const readOnly = profile.capability !== 'develop'
+    const held = readOnly ? null : await this.heldMode(profile)
+    const opened = await this.chats.create(profile.agent, profile.projectPaths ?? [], true, {
+      permissionMode: readOnly ? agentDescriptor(profile.agent).readOnlyMode : held ?? undefined,
+      model: profile.model ?? undefined, effort: profile.effort ?? undefined, modelProvider: profile.modelProvider ?? undefined, profile, deferStart: true, title: profile.name
+    })
+    this.events.profile(this.store.setHome(id, opened.id))
+    return this.chats.setPinned(opened.id, true)
+  }
+  // One at a time for an agent: two asked at once would each open one.
+  private readonly openingHomes = new Map<string, Promise<unknown>>()
+  private homes<T>(id: string, open: () => Promise<T>): Promise<T> {
+    const next = (this.openingHomes.get(id) ?? Promise.resolve()).then(open, open)
+    const settled = next.catch(() => {})
+    this.openingHomes.set(id, settled)
+    void settled.then(() => { if (this.openingHomes.get(id) === settled) this.openingHomes.delete(id) })
+    return next
+  }
+  private found(conversationId: string): Conversation | null {
+    try { return this.chats.get(conversationId) } catch { return null }
   }
   archive(id: string, archived: boolean): AgentProfile {
     if (archived && this.onChannel(id)) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
@@ -500,6 +574,7 @@ export class AgentProfileService {
   reconcile(): Promise<void> {
     return this.serially(async () => {
       if (this.closed) return
+      await this.refreshHomes()
       const parents = new Set(this.store.calls().filter((call) => agentCallOpen(call) || !call.delivered).map((call) => call.parentId))
       for (const id of parents) await this.advance(id)
     })

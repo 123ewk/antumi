@@ -6,7 +6,7 @@ import type { RoutineProfileTarget } from './routine'
 import { agentSupportsReadOnly } from './squad'
 
 export type RoutineProfileBlocker = 'profile-not-found' | 'profile-archived' | 'profile-for-channels'
-  | 'agent-unattended-unsupported' | 'agent-read-only-unsupported' | 'routine-home-unsupported'
+  | 'agent-unattended-unsupported' | 'agent-read-only-unsupported' | 'routine-home-unsupported' | 'routine-home-read-only'
 
 // Whether a routine can run this agent: asked when the routine is saved and again at each start,
 // since the agent may have gone, or changed, in between. profile: the saved one, as it is now.
@@ -20,7 +20,11 @@ export function checkRoutineProfile(
   if (forChannels(profile)) return 'profile-for-channels'
   if (!agentDescriptor(profile.agent).capabilities.unattended) return 'agent-unattended-unsupported'
   if (routineReads(profile, target) && !agentSupportsReadOnly(profile.agent)) return 'agent-read-only-unsupported'
-  return target.into === 'home' && !home ? 'routine-home-unsupported' : null
+  if (target.into !== 'home') return null
+  if (!home) return 'routine-home-unsupported'
+  // The home conversation is the agent's own, as open as the agent is: one turn of it cannot be
+  // held to reading while the rest is not.
+  return target.readOnly && profile.capability === 'develop' ? 'routine-home-read-only' : null
 }
 
 // Whether the run only reads: the agent does nowhere else, or the routine holds this run to it.

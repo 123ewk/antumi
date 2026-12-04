@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { AgentKind } from './agent'
 import { SkillRef } from './skills'
 import { ModelProviderId } from './model-provider'
+import { MAX_TASK_REPOS } from './task'
 import { UsageWindow } from './usage'
 
 // The modes a developing profile may be set to work in when delegated to, least to most left to it.
@@ -46,7 +47,10 @@ export const AgentProfileFields = z.object({
   // Left out by a writer that does not know them (a client from before, an import), which keeps
   // what the agent has; null takes them all away. Core keeps mode and delegationMode the same
   // (savedPermissions). Older cores leave it out.
-  permissions: AgentPermissions.nullable().optional()
+  permissions: AgentPermissions.nullable().optional(),
+  // The projects its home conversation works in (feature agent-home); left out or empty, a folder
+  // of its own. A writer that does not know the field keeps what the agent has.
+  projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS).optional()
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 
@@ -57,8 +61,12 @@ export function forChannels(profile: { audience?: 'user' | 'channels' | 'both' }
 export function allowsChannels(profile: { audience?: 'user' | 'channels' | 'both' }): boolean {
   return profile.audience === 'channels' || profile.audience === 'both'
 }
+// homeConversationId: its home conversation, the one that stays (feature agent-home): where the
+// user finds it, and where a routine may send its runs. Core opens and names it; no client or tool
+// sets it. Null or left out, it has none yet.
 export const AgentProfile = AgentProfileFields.extend({
-  id: z.string().uuid(), archivedAt: z.number().nullable(), createdAt: z.number(), updatedAt: z.number()
+  id: z.string().uuid(), archivedAt: z.number().nullable(), createdAt: z.number(), updatedAt: z.number(),
+  homeConversationId: z.string().uuid().nullable().optional()
 })
 export type AgentProfile = z.infer<typeof AgentProfile>
 

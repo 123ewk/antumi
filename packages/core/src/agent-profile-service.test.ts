@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { delegationWritingMessage, ModelProvider, withoutDelegationWritingNote, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
+import { agentUpdateMessage, delegationWritingMessage, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, delegatedMode, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { TaskStore } from './task-store'
@@ -499,6 +499,113 @@ describe('reusable agent roles and delegated work', () => {
     expect(store.call(call.id).state).toBe('failed')
     expect(chats.messages(parentId).some((message) => message.text.includes('"state":"failed"'))).toBe(true)
   })
+  describe('an agent\'s home conversation', () => {
+    const modeOf = () => daemon.spawns.map((spawn) => spawn.args).filter((args) => args.includes('stream-json')).map((args) => args[args.indexOf('--permission-mode') + 1]).at(-1)
+    beforeEach(() => { chats.setProfiles((id) => profiles.saved(id)) })
+
+    it('opens once, pinned and not started, in the agent\'s projects and the mode the user holds it to', async () => {
+      const repo = path.join(root, 'project')
+      const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.', projectPaths: [repo], permissions: { mode: 'acceptEdits' } })
+      const spawned = daemon.spawns.length
+      const [home, again] = await Promise.all([profiles.openHome(worker.id), profiles.openHome(worker.id)])
+      expect(again.id).toBe(home.id)
+      expect(home).toMatchObject({ title: 'Worker', sessionId: null, projectPaths: [repo], profile: { id: worker.id }, chatOptions: { permissionMode: 'acceptEdits' } })
+      expect(home.pinnedAt).toEqual(expect.any(Number))
+      expect(daemon.spawns).toHaveLength(spawned)
+      expect(profiles.saved(worker.id)).toMatchObject({ homeConversationId: home.id, projectPaths: [repo] })
+      expect((await profiles.openHome(worker.id)).id).toBe(home.id)
+      // An agent that only reads gets one that only reads, in a folder of its own.
+      const reading = await profiles.openHome(reviewer.id)
+      expect(reading).toMatchObject({ workspaceReadOnly: true, projectPaths: [], profile: { id: reviewer.id } })
+      expect((await profiles.openHome(reviewer.id)).id).toBe(reading.id)
+    })
+
+    it('goes on as the agent is saved now: its instructions and the mode it is held to take effect at the next start', async () => {
+      const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.' })
+      const home = await profiles.openHome(worker.id)
+      const other = await chats.create('claude', [], true, { profile: profiles.get(worker.id), deferStart: true })
+      await chats.continue(home.id)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('Ship it.')
+      await chats.stop(home.id)
+
+      profiles.save({ name: 'Shipper', agent: 'claude', capability: 'develop', instructions: 'Review before shipping.', permissions: { mode: 'acceptEdits' } }, worker.id)
+      await chats.continue(home.id)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('Review before shipping.')
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).not.toContain('Ship it.')
+      expect(modeOf()).toBe('acceptEdits')
+      expect(chats.get(home.id)).toMatchObject({ title: 'Shipper', profile: { instructions: 'Review before shipping.' }, chatOptions: { permissionMode: 'acceptEdits' } })
+      // Any other conversation of the agent's keeps it as it was when the conversation began.
+      await chats.continue(other.id)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('Ship it.')
+      expect(chats.get(other.id).profile).toMatchObject({ instructions: 'Ship it.' })
+    })
+
+    it('lets an agent up with nothing to do go when it is edited, and one at work once its turn is over, so the next message has it as saved', async () => {
+      const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.' })
+      const home = await profiles.openHome(worker.id)
+      await chats.continue(home.id)
+      await chats.send(home.id, 'first', [])
+      const session = chats.get(home.id).sessionId!
+      // At work: it goes on as it was until the turn ends.
+      profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Review before shipping.' }, worker.id)
+      await profiles.reconcile()
+      expect(chats.get(home.id).sessionId).toBe(session)
+      complete(session)
+      await waitFor(() => chats.get(home.id).sessionId === null)
+      await chats.continue(home.id)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('Review before shipping.')
+      // Idle: it goes at once. A save that changes nothing leaves it up.
+      await chats.send(home.id, 'second', [])
+      const next = chats.get(home.id).sessionId!
+      complete(next)
+      await profiles.reconcile()
+      // The session it went on with may keep the instructions it began with, so the first message
+      // after the edit says the new ones, once.
+      await chats.send(home.id, 'third', [])
+      complete(next)
+      await profiles.reconcile()
+      expect(sent(next)).toEqual([agentUpdateMessage({ name: 'Worker', instructions: 'Review before shipping.' }, 'second'), 'third'])
+      expect(chats.chatPage(home.id).items.flatMap((item) => item.kind === 'user' ? [withoutMessageNotes(item.text)] : [])).toEqual(['first', 'second', 'third'])
+      profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Review before shipping.' }, worker.id)
+      await profiles.reconcile()
+      expect(chats.get(home.id).sessionId).toBe(next)
+      profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship on Fridays.' }, worker.id)
+      await waitFor(() => chats.get(home.id).sessionId === null)
+    })
+
+    it('is another once the user put it away, or the agent runs on another agent or stops developing', async () => {
+      const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.' })
+      const first = await profiles.openHome(worker.id)
+      await chats.setArchived(first.id, true)
+      const second = await profiles.openHome(worker.id)
+      expect(second.id).not.toBe(first.id)
+
+      profiles.save({ name: 'Worker', agent: 'codex', capability: 'develop', instructions: 'Ship it.' }, worker.id)
+      const third = await profiles.openHome(worker.id)
+      expect(third).toMatchObject({ agent: 'codex' })
+      expect(third.id).not.toBe(second.id)
+      // The one left behind goes on as the conversation it was.
+      expect(chats.get(second.id)).toMatchObject({ agent: 'claude', archivedAt: null, profile: { agent: 'claude' } })
+
+      profiles.save({ name: 'Worker', agent: 'codex', capability: 'readOnly', instructions: 'Ship it.' }, worker.id)
+      const fourth = await profiles.openHome(worker.id)
+      expect(fourth).toMatchObject({ workspaceReadOnly: true })
+      expect(fourth.id).not.toBe(third.id)
+    })
+
+    it('is put away with its history and opened anew when the user asks', async () => {
+      const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.' })
+      const first = await profiles.openHome(worker.id)
+      const second = await profiles.resetHome(worker.id)
+      expect(second.id).not.toBe(first.id)
+      expect(chats.get(first.id)).toMatchObject({ pinnedAt: null })
+      expect(chats.get(first.id).archivedAt).toEqual(expect.any(Number))
+      expect(second.pinnedAt).toEqual(expect.any(Number))
+      expect(profiles.saved(worker.id)).toMatchObject({ homeConversationId: second.id })
+      await expect(profiles.openHome(crypto.randomUUID())).rejects.toMatchObject({ reason: 'profile-not-found' })
+    })
+  })
+
   it('finds a saved agent by id, archived or not, and none under an id nothing was saved with', () => {
     profiles.archive(reviewer.id, true)
     expect(profiles.saved(reviewer.id)).toMatchObject({ id: reviewer.id, archivedAt: expect.any(Number) })

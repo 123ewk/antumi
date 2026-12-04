@@ -28,6 +28,12 @@ export class AgentProfileStore {
     this.db.prepare('INSERT INTO agent_profiles(id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(profile.id, JSON.stringify(profile))
     return profile
   }
+  // Its home conversation is core's to name, apart from what the user edits.
+  setHome(id: string, conversationId: string | null): AgentProfile {
+    const profile = AgentProfile.parse({ ...this.get(id), homeConversationId: conversationId })
+    this.db.prepare('UPDATE agent_profiles SET data = ? WHERE id = ?').run(JSON.stringify(profile), id)
+    return profile
+  }
   archive(id: string, archived: boolean): AgentProfile {
     const profile = { ...this.get(id), archivedAt: archived ? this.now() : null, updatedAt: this.now() }
     this.db.prepare('UPDATE agent_profiles SET data = ? WHERE id = ?').run(JSON.stringify(profile), id)

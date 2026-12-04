@@ -25,6 +25,12 @@ describe('checkRoutineProfile', () => {
   it('sends a run into the agent\'s home conversation only where core has one', () => {
     expect(checkRoutineProfile(developer, { into: 'home' })).toBe('routine-home-unsupported')
     expect(checkRoutineProfile(developer, { into: 'home' }, true)).toBeNull()
+    expect(checkRoutineProfile({ ...developer, capability: 'readOnly' }, { into: 'home' }, true)).toBeNull()
+  })
+
+  it('holds no run of a developing agent to reading in its home, which goes on developing', () => {
+    expect(checkRoutineProfile(developer, { into: 'home', readOnly: true }, true)).toBe('routine-home-read-only')
+    expect(checkRoutineProfile({ ...developer, capability: 'readOnly' }, { into: 'home', readOnly: true }, true)).toBeNull()
   })
 })
 

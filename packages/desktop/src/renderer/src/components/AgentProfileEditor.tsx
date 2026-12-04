@@ -13,7 +13,7 @@ import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '
 import { askConfirm } from '../confirm-dialog'
 import { allowingEverything, everythingAllowed, newlyAllowed, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
 import { AgentAvatar } from './AgentAvatar'
-import { AgentIcon, BookmarkIcon, CheckIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
+import { AgentIcon, BookmarkIcon, ChatIcon, CheckIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { AgentModelPicker } from './AgentModelPicker'
 import { ChatPicker } from './ChatPicker'
 import { modeLabel, modeOptions } from './ChatOptionsBar'
@@ -23,6 +23,8 @@ import type { ChecklistGroup } from '../grouped-checklist'
 import { AgentChannels } from './AgentChannels'
 import { useChannels, useChannelsSupported } from '../channels'
 import { AgentMemories } from './AgentMemories'
+import { ProjectPicker } from './ProjectPicker'
+import { agentHome, openAgentHome, resetAgentHome, useAgentHomeSupported } from '../agent-home'
 import { useAgentMemories } from '../agent-memories'
 import './agent-profile-editor.css'
 
@@ -84,6 +86,14 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const hasProviders = agentDescriptor(fields.agent).capabilities.modelProviders.length > 0
   const modeSupported = useProfileDelegationModeSupported()
   const permissionsSupported = useAgentPermissionsSupported()
+  const homes = useAgentHomeSupported()
+  // The agent as core has it now, which names its home conversation once one is open.
+  const home = useCore((state) => { const current = profile ? state.agentProfiles[profile.id] : null; return current ? agentHome(current, state.conversations) : null })
+  // Left out where the agent never had any, so a form opened and closed again is not a change.
+  const setProjects = (paths: string[]) => {
+    const { projectPaths: _none, ...rest } = fields
+    setFields(paths.length > 0 || profile?.projectPaths ? { ...rest, projectPaths: paths } : rest)
+  }
   const channels = useChannels()
   const readOnlyUnsupported = !forChannels(fields) && fields.capability !== 'develop' && !agentSupportsReadOnly(fields.agent)
   const catalog = useAgentCatalog(readOnlyUnsupported ? null : fields.agent, true, provider, fields.modelProvider)
@@ -260,6 +270,15 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       {toChannels ? <p className="squad-block-hint muted">{t('AgentProfiles.channelsRunHint')}</p> : <p className="squad-block-hint muted" role={readOnlyUnsupported ? 'alert' : undefined}>{t(readOnlyUnsupported ? 'AgentTemplates.readOnlyUnsupported' : fields.capability !== 'develop' ? 'AgentTemplates.readOnlyHint'
         : permissionsSupported ? 'AgentPermissions.developHint' : !modeSupported || !fields.delegationMode ? 'AgentTemplates.developHint' : fields.delegationMode === 'bypass' ? 'AgentTemplates.developBypassHint' : 'AgentTemplates.developModeHint')}</p>}
       </section>
+      {homes && !toChannels && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><ChatIcon /></span><div><h3>{t('AgentHome.title')}</h3><p>{t('AgentHome.hint')}</p></div></header>
+        <div className="squad-field">{t('AgentHome.projects')}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>
+        <p className="squad-block-hint muted">{t('AgentHome.projectsHint')}</p>
+        {profile && profile.archivedAt === null && <div className="agent-home-actions">
+          <p className="muted">{t('AgentHome.followsHint')}</p>
+          {home && <button type="button" className="button" onClick={() => void resetAgentHome(profile.id)}>{t('AgentHome.reset')}</button>}
+          <button type="button" className="button" onClick={() => void openAgentHome(profile.id)}>{t('AgentHome.open')}</button>
+        </div>}
+      </section>}
     </div>
     <div hidden={section !== 'tools'}>
       {toChannels && <p className="profile-editor-note">{t('ProfileEditor.channelToolsNotice')}</p>}

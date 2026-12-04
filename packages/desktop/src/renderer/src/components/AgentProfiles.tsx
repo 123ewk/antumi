@@ -23,6 +23,7 @@ import { useChannels } from '../channels'
 import { agentMode, channelPlatform, forChannels, allowsChannels } from '@antumi/protocol'
 import { usePreferences } from '../preferences'
 import { newAgentConversation, pinAgent } from '../pinned-agents'
+import { openAgentHome, useAgentHomeSupported } from '../agent-home'
 import { AgentProfileEditor, type ProfileEditorSection } from './AgentProfileEditor'
 import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
@@ -65,6 +66,7 @@ function ProfilesView() {
   const squads = useCore((state) => state.squads)
   const pinned = usePreferences((state) => state.pinnedAgentIds)
   const channels = useChannels()
+  const homes = useAgentHomeSupported()
   const [tab, setTab] = useState<'active' | 'archived'>('active')
   const tabsId = useId()
   const { view, templatesOpen, importOpen, profile, seed, template, editorKey, copyFrom, imported, section } = useProfileEditor()
@@ -142,6 +144,7 @@ function ProfilesView() {
           </button>
           <footer className="agent-profile-card-actions">
             {item.archivedAt === null && !forChannels(item) && <>
+              {homes && <button type="button" className="button" onClick={() => void openAgentHome(item.id)}>{t('AgentHome.title')}</button>}
               <button type="button" className="button" onClick={() => newAgentConversation(item.id)}>{t('AgentProfiles.chat')}</button>
               <button type="button" className="tool-button" aria-label={t(pinned.includes(item.id) ? 'AgentProfiles.unpinFromSidebar' : 'AgentProfiles.pinToSidebar')} data-tooltip={t(pinned.includes(item.id) ? 'AgentProfiles.unpinFromSidebar' : 'AgentProfiles.pinToSidebar')} aria-pressed={pinned.includes(item.id)} onClick={() => pinAgent(item.id, !pinned.includes(item.id))}><PinIcon /></button>
             </>}

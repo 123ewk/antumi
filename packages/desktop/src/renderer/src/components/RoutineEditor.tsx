@@ -4,7 +4,7 @@ import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { agentDescriptor, checkRoutineProfile, HOURLY_EVERY, nextOccurrence, routineProfileRun, RoutineAgent, type Routine, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
+import { agentDescriptor, agentMode, checkRoutineProfile, HOURLY_EVERY, nextOccurrence, routineProfileRun, RoutineAgent, type Routine, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
 import { dismissError, useChatOptionsSupported, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -21,6 +21,7 @@ import { ProjectPicker } from './ProjectPicker'
 import { SettingsLink } from './SchedulePicker'
 import { Segmented } from './SettingsControls'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { useAgentHomeSupported } from '../agent-home'
 
 type Kind = RoutineSchedule['kind']
 // A saved agent among the picker's values, which are otherwise the bare agents' own names.
@@ -76,6 +77,12 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
   const [profileId, setProfileId] = useState<string | null>(routine?.target.kind === 'profile' ? routine.target.profileId : null)
   const [readOnly, setReadOnly] = useState(routine?.target.kind === 'profile' && routine.target.readOnly === true)
   const profile = runnable.find((each) => each.id === profileId) ?? null
+  // Where a saved agent's runs go: a conversation of each run's own, or the agent's home, which
+  // works in the agent's projects and where no run of a developing agent is held to reading.
+  const homes = useAgentHomeSupported()
+  const [into, setInto] = useState<'new' | 'home'>(routine?.target.kind === 'profile' ? routine.target.into : 'new')
+  const home = profile !== null && homes && into === 'home'
+  const reads = readOnly && !home
   const [agent, setAgent] = useState<RoutineAgent>(bare?.agent ?? installed[0] ?? 'auto')
   const [projectPaths, setProjectPaths] = useState<string[]>(routine?.target.projectPaths ?? [])
   const [model, setModel] = useState<string | null>(bare?.model ?? null)
@@ -113,7 +120,7 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
   // The agent a routine named may have gone since, or become one no routine can run.
   const runnerGone = profileId !== null && profile === null
   // How its run goes with nobody watching: allowed everything, held to reading, or waiting for the user.
-  const run = profile ? routineProfileRun(profile, { readOnly }) : null
+  const run = profile ? routineProfileRun(profile, { readOnly: reads }) : null
   const canSubmit = connected && !busy && attached.uploading === 0 && hasPrompt && validSchedule && !runnerGone
 
   async function submit() {
@@ -127,11 +134,11 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
       target: profile ? {
         kind: 'profile',
         profileId: profile.id,
-        into: 'new',
-        projectPaths,
+        into: home ? 'home' : 'new',
+        projectPaths: home ? [] : projectPaths,
         text: text.trim(),
         ...(attached.images.length ? { images: attached.images.map((image) => image.id) } : {}),
-        ...(readOnly && profile.capability === 'develop' ? { readOnly: true } : {})
+        ...(reads && profile.capability === 'develop' ? { readOnly: true } : {})
       } : {
         kind: 'new',
         agent,
@@ -214,7 +221,7 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
                   if (picked.success) { setProfileId(null); setAgent(picked.data); setModel(null); setEffort(null); setModelProvider(picked.data === 'auto' ? null : usePreferences.getState().defaultProviders[picked.data] ?? null) }
                 }}
               />
-              {profile?.capability === 'develop' && (
+              {profile?.capability === 'develop' && !home && (
                 <label className="routine-editor-reads"><input type="checkbox" checked={readOnly} disabled={busy} onChange={(event) => setReadOnly(event.target.checked)} />{t('RoutineEditor.readOnlyRun')}</label>
               )}
               {!profileId && providersSupported && agent !== 'auto' && <ProviderPicker agent={agent} value={modelProvider} disabled={busy} onChange={(value) => { setModelProvider(value); setModel(null); setEffort(null) }} />}
@@ -235,12 +242,23 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
               {profile ? !profile.modelProvider && <AgentQuotaHint agent={profile.agent} className="routine-editor-quota" />
                 : !profileId && agent !== 'auto' && !modelProvider && <AgentQuotaHint agent={agent} className="routine-editor-quota" />}
               <span className="chat-dock-spacer" />
-              <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />
+              {!home && <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />}
             </div>
           </div>
           {!profileId && agent === 'auto' && <span className="muted routine-editor-note">{t('RoutineEditor.useWhicheverAgentHasAvailableQuotaWhenDue')}</span>}
           {runnerGone && <span className="modal-error routine-editor-note" role="alert">{t('RoutineEditor.runnerGone')}</span>}
         </div>
+
+        {profile && homes && (
+          <div className="modal-field">
+            <span className="modal-label" id={`${ids}-into`}>{t('RoutineEditor.sendInto')}</span>
+            <Segmented labelId={`${ids}-into`} value={into} options={[{ value: 'new', label: t('RoutineEditor.intoNew') }, { value: 'home', label: t('RoutineEditor.intoHome') }]} onChange={setInto} />
+            <span className="muted routine-editor-note">
+              {home ? t('RoutineEditor.intoHomeHint', { name: profile.name }) : t('RoutineEditor.intoNewHint')}
+              {home && run?.kind === 'allowed' && agentMode(profile) === null && ` ${t('RoutineEditor.intoHomeAllowed')}`}
+            </span>
+          </div>
+        )}
 
         <div className="modal-field">
           <span className="modal-label" id={`${ids}-when`}>{t('RoutineEditor.when')}</span>

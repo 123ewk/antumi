@@ -37,17 +37,19 @@ const PROFILE_BLOCKED = {
   'profile-for-channels': '这个智能体只在聊天平台上回答，不能由例程运行',
   'agent-unattended-unsupported': '这个智能体用的外部智能体不支持无人值守运行',
   'agent-read-only-unsupported': '这个智能体用的外部智能体不支持只读运行',
-  'routine-home-unsupported': '还不能把例程发到智能体的主会话'
+  'routine-home-unsupported': '还不能把定时任务发到智能体的主会话',
+  'routine-home-read-only': '发到主会话的运行不能单独设成只读：主会话和智能体一样能改'
 } as const
 
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find'>
+    | 'markFinished' | 'markSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunsIn'>
   conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
-  profiles?: { saved(id: string): AgentProfile | null }
+  // home: whether an agent has a home conversation a run can be sent into.
+  profiles?: { saved(id: string): AgentProfile | null; home?: boolean }
   emit: (routines: Routine[]) => void
 }
 
@@ -190,7 +192,7 @@ export class RoutineService {
       const agent = this.agentFor(described)
       // Its agent gone, or no longer one a routine can run: noted once, and the routine paused
       // rather than failing at every occurrence until the user looks.
-      const blocker = routine.target.kind === 'profile' ? checkRoutineProfile(this.profile(routine.target.profileId), routine.target) : null
+      const blocker = routine.target.kind === 'profile' ? checkRoutineProfile(this.profile(routine.target.profileId), routine.target, this.deps.profiles?.home) : null
       if (blocker) {
         this.deps.schedules.recordSkippedRun(described, dueAt, blocker, agent)
         this.write(routine.id, { enabled: 0, next_run_at: null, last_fired_at: now })
@@ -207,20 +209,38 @@ export class RoutineService {
   // A turn that ended in a routine's conversation under a scheduled message's name (the run's
   // own, or a resume's) settles the run, unless it ended on the usage limit, which a resume
   // will carry on from.
+  // An agent's home conversation is no run's own and carries other turns besides: there a turn
+  // settles the run it was the turn of (turnOf), among those sent into it and not settled yet.
   observe(conversationId: string, items: readonly ChatItem[]): void {
-    const run = this.deps.schedules.find(conversationId)
-    if (!run?.routineId) return
+    const own = this.deps.schedules.find(conversationId)
+    const runs = own?.routineId ? [own] : this.deps.schedules.routineRunsIn(conversationId)
+    if (runs.length === 0) return
     for (const item of items) {
-      if (item.kind !== 'turn' || !item.id.startsWith('turn:schedule:')) continue
+      if (item.kind !== 'turn') continue
+      const run = runs.find((each) => this.turnOf(each, item))
+      if (!run) continue
       const limited = items.some((each) => each.kind === 'usageLimit' && each.id === item.id.replace(/^turn:/, 'limit:'))
       if (limited) continue
       this.deps.schedules.markFinished(run.id, item.state, item.at, item.state === 'completed' ? null : item.error)
     }
   }
 
-  // An agent asking is as far as an unattended run gets: the user should look.
+  // Whether a turn that ended in the run's conversation was the run's: any under a scheduled
+  // message's name in a conversation of its own. In an agent's home, the one the run's message
+  // began, or one a resume carried on after the usage limit, since the run was made.
+  private turnOf(run: ScheduledRun, item: Pick<ChatItem, 'id' | 'at'>): boolean {
+    if (!item.id.startsWith('turn:schedule:')) return false
+    if ((run.conversationId ?? run.id) === run.id) return true
+    const ref = item.id.slice('turn:schedule:'.length)
+    return ref === run.id || (item.at >= run.createdAt && this.deps.schedules.find(ref)?.target.kind === 'resume')
+  }
+
+  // An agent asking is as far as an unattended run gets: the user should look. In an agent's home
+  // the earliest run not settled is the one whose turn it is, or that waits behind the turn asking.
   conversationChanged(conversation: Conversation): void {
-    if (conversation.routineId && conversation.chat?.turn === 'awaiting') this.deps.schedules.markFinished(conversation.id, 'awaiting', this.now())
+    if (conversation.chat?.turn !== 'awaiting') return
+    const run = conversation.routineId ? conversation.id : this.deps.schedules.routineRunsIn(conversation.id)[0]?.id
+    if (run) this.deps.schedules.markFinished(run, 'awaiting', this.now())
   }
 
   // A run of a routine changed in the scheduler's hands; the routines are read out again, once,
@@ -233,14 +253,16 @@ export class RoutineService {
   // the log where a scheduled turn ended, else as lost.
   private reconcile(): void {
     for (const run of this.deps.schedules.unfinishedRoutineRuns()) {
-      const conversation = this.conversation(run.id)
+      // Its own conversation, under its id, or the home conversation it was sent into.
+      const conversationId = run.conversationId ?? run.id
+      const conversation = this.conversation(conversationId)
       if (!conversation) {
         this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'conversation-not-found')
         continue
       }
       if (conversation.chat) continue
-      if (this.deps.schedules.openFor(run.id).some((each) => each.target.kind === 'resume')) continue
-      const ended = this.deps.conversations.chatPage(run.id).items.findLast((item) => item.kind === 'turn' && item.id.startsWith('turn:schedule:'))
+      if (this.deps.schedules.openFor(conversationId).some((each) => each.target.kind === 'resume')) continue
+      const ended = this.deps.conversations.chatPage(conversationId).items.findLast((item) => item.kind === 'turn' && this.turnOf(run, item))
       if (ended?.kind === 'turn') this.deps.schedules.markFinished(run.id, ended.state, ended.at, ended.state === 'completed' ? null : ended.error)
       else this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'agent-lost')
     }
@@ -275,7 +297,7 @@ export class RoutineService {
 
   private checkProfile(routine: Pick<Routine, 'target'>): void {
     if (routine.target.kind !== 'profile') return
-    const blocker = checkRoutineProfile(this.profile(routine.target.profileId), routine.target)
+    const blocker = checkRoutineProfile(this.profile(routine.target.profileId), routine.target, this.deps.profiles?.home)
     if (blocker) throw new Rejection(blocker, PROFILE_BLOCKED[blocker])
   }
 

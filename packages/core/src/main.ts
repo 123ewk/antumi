@@ -666,7 +666,7 @@ const schedules = new ScheduleService(paths.database, {
   usage: standingUsage,
   mode: () => chatSettings.current().unattendedMode,
   // Made further down; a routine's run reads its agent only once it starts.
-  profiles: { saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile) },
+  profiles: { saved: (id) => profiles.saved(id), heldMode: (profile) => profiles.heldMode(profile), openHome: (id) => profiles.openHome(id) },
   emit: (runs) => {
     server?.broadcast('schedules.changed', { runs })
     refreshAwake()
@@ -697,7 +697,7 @@ const routines = new RoutineService(paths.database, {
   schedules,
   conversations,
   usage: standingUsage,
-  profiles: { saved: (id) => profiles.saved(id) },
+  profiles: { saved: (id) => profiles.saved(id), home: true },
   emit: (list) => server?.broadcast('routines.changed', { routines: list })
 })
 

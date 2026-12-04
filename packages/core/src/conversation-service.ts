@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { channelPlatform, answersAttended, delegatesUnattended, branchSwitchMessage, withoutBranchSwitchNote, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { channelPlatform, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt } from './channel-prompt'
@@ -1737,7 +1737,7 @@ export class ConversationService {
       }
       launch.beforeStart?.()
       await this.prepareWorkspace(id, agent, launch.skipProjectSetup ?? false)
-      const current = this.get(id)
+      const current = this.followingHome(this.get(id), agent)
       await this.gitGuard?.(current.projectPaths)
       this.changed(current)
       if (current.sessionId) throw new Rejection('conversation-running')
@@ -1758,6 +1758,33 @@ export class ConversationService {
       if (current) this.changed(current)
       this.capacityReleased?.()
     }
+  }
+
+  // A saved agent's home conversation lives on while the agent is edited, so each start of its
+  // process takes the agent as it is saved now, where any other conversation keeps the agent it
+  // started with: its instructions, skills, MCP servers and whom it may call. A mode the user has
+  // since held it to takes effect too, and the conversation goes by the agent's new name where it
+  // went by the old. Not once the agent is archived, answers chat platforms alone, runs on another
+  // agent or reads where it developed (homeFollows): the conversation then goes on as it was, and
+  // is no longer the agent's home (AgentProfileService.openHome).
+  //
+  // A session taken up again need not take the instructions its process is started with: Claude
+  // Code goes on with the system prompt the session first had (2.1.310, tried). So where the
+  // conversation has a session to go on with and the agent's name or instructions changed, its
+  // next message says them (homeUpdates, sendNow), whichever agent it runs on.
+  private readonly homeUpdates = new Map<string, { name: string; instructions?: string | null }>()
+  private followingHome(conversation: Conversation, agent: AgentKind): Conversation {
+    const kept = conversation.profile
+    const saved = kept ? this.profileFor?.(kept.id) : null
+    if (!kept || !saved || agent !== conversation.agent || !isHome(conversation, saved)) return conversation
+    if (JSON.stringify(saved) === JSON.stringify(kept)) return conversation
+    this.store.setProfile(conversation.id, saved)
+    const told = saved.name !== kept.name || (saved.instructions ?? '').trim() !== (kept.instructions ?? '').trim()
+    if (told && this.store.stages(conversation.id).some((stage) => stage.providerSessionId)) this.homeUpdates.set(conversation.id, { name: saved.name, instructions: saved.instructions })
+    if (saved.name !== kept.name && conversation.title === kept.name) this.store.update(conversation.id, { title: saved.name, titleLocked: true })
+    const held = agentMode(saved) !== agentMode(kept) ? heldMode(saved, adapterOf(agent).permissionModes) : null
+    if (held) this.store.setChatOptions(conversation.id, { permissionMode: held, ...(held === 'bypass' ? { allowBypass: true } : {}) })
+    return this.get(conversation.id)
   }
 
   // lost: the provider session that turned out not to be there to resume.
@@ -2712,11 +2739,14 @@ export class ConversationService {
       await this.gitGuard?.(this.get(id).projectPaths)
       if (ref && this.checkSentRef(id, ref, 0, true)) return
       const note = this.switchNote(id)
+      // What its agent was edited to since the session it goes on with began (followingHome).
+      const update = this.homeUpdates.get(id)
       const literal = how.retry?.literalSlashPrompt
-        ?? (note || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
+        ?? (note || update || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
       const prefix = note && branchSwitchMessage(note, '')
-      const switched = prefix && (!how.retry || !withoutDelegationWritingNote(text).startsWith(prefix)) ? prefix + text : text
-      const message = how.writing?.length ? delegationWritingMessage(how.writing, switched) : switched
+      const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + text : text
+      const updated = update && !(how.retry && hasAgentUpdateNote(withoutDelegationWritingNote(text))) ? agentUpdateMessage(update, switched) : switched
+      const message = how.writing?.length ? delegationWritingMessage(how.writing, updated) : updated
       const images = await this.chatImages(imageIds)
       const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
       // A message written to an agent being stopped would fail its turn when the process goes.
@@ -2727,6 +2757,7 @@ export class ConversationService {
       if (how.strict) await this.chats.steerInto(id, message, images, ref, placed, how.deliveryAttempt, literal)
       else await this.chats.send(id, message, images, how.queue, how.steer, ref, placed, how.deliveryAttempt, literal)
       if (note) this.store.setSwitchedBranches(id, {})
+      if (update && this.homeUpdates.get(id) === update) this.homeUpdates.delete(id)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
 
@@ -3287,7 +3318,7 @@ export class ConversationService {
         const marked = records.findLast((record) => (record.dir === 'out' || record.dir === 'queue') && record.ref === ref && record.literalSlashPrompt !== undefined)
         const literal = marked?.dir === 'out' || marked?.dir === 'queue' ? marked.literalSlashPrompt : undefined
         // Old logs can still identify quotes and leading references after removing core's notes.
-        const originalText = withoutBranchSwitchNote(withoutDelegationWritingNote(user.text))
+        const originalText = withoutMessageNotes(user.text)
         const literalSlashPrompt = literal ?? isLiteralSlashPrompt(originalText, chatReferencesIn(user.text, originalText, user.references))
         await this.sendNow(id, user.text, user.images.map((image) => image.id), { beforeSend: task?.checkSend, retry: { literalSlashPrompt } }, attemptRef, user.references)
       } catch (error) {
@@ -3476,7 +3507,7 @@ export class ConversationService {
     if (message.role === 'assistant' && message.complete) this.store.completePendingUsers(stage.id)
     if (message.role === 'user' && !conversation.titleLocked && conversation.title === '新会话') {
       // The user's own words name it, not Antumi's note of a branch switch before them.
-      const titleText = plainTeamMentions(withoutBranchSwitchNote(withoutDelegationWritingNote(text)))
+      const titleText = plainTeamMentions(withoutMessageNotes(text))
       const first = titleText.split(/\r?\n/).map((line) => line.trim().replace(/\s+/g, ' ')).find(Boolean)
       if (first) {
         this.changed(this.store.update(conversation.id, { title: [...first].slice(0, 40).join('') }))

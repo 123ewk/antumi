@@ -5,7 +5,7 @@ import { isCompaction } from './chat-notices'
 import { diffCounts, isSubagent } from './chat-tools'
 import { isBackgroundCommand, keepsInView } from './background-work'
 import { browserOperation } from './browser-activity'
-import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutBranchSwitchNote, withoutDelegationWritingNote, type AgentCall, type SquadCall, type AgentKind, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
+import { agentDescriptor, appendChatText, chatItemKey, mergeChatItems, prependChatItems, replaceChatStage, parseHandoffMessage, withoutMessageNotes, type AgentCall, type SquadCall, type AgentKind, type ChatDiff, type ChatItem, type ChatQuestion, type ChatTodo, type ConversationStage, browserToolKind, isPlanApproval, isPreviewTool, previewRequest, toolImagePath, CODEX_IMAGE_GENERATION, terminalToolKind, todoToolKind } from '@antumi/protocol'
 import { isMemoryTool } from './memory-tool-presentation'
 
 // A conversation's chat items as this window holds them, in the order core first saw them;
@@ -126,9 +126,9 @@ export function dropChat(conversationId: string): void {
 
 // What the user said in a message: of the one that starts a handoff, only their note, as Antumi's
 // instruction to read the handoff file is its own, and past a note that a delegated member is
-// editing or that a branch was switched.
+// editing, that a branch was switched or that the agent was edited.
 export function saidText(text: string): string {
-  return parseHandoffMessage(text)?.note ?? withoutBranchSwitchNote(withoutDelegationWritingNote(text))
+  return parseHandoffMessage(text)?.note ?? withoutMessageNotes(text)
 }
 
 // Who answers in a turn: the agent, and the model (by its label where the agent gives one) and

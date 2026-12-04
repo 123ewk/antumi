@@ -893,11 +893,15 @@ export function focusPaneInput(index: 0 | 1): void {
 }
 
 // Opening a routine's conversation is looking at its run, whose id the conversation shares; core
-// keeps that, so every window and the dock count agree. Harmless on any other conversation.
+// keeps that, so every window and the dock count agree. A run sent into an agent's home
+// conversation has an id of its own: the latest of each routine that went there names the rest
+// to core. Harmless on any other conversation.
 export function markRoutineRunSeen(conversationId: string): void {
-  const { conversations, rpc } = useCore.getState()
-  if (!conversations[conversationId]?.routineId || !rpc?.features.includes('routines')) return
-  void rpc.call('routines.markSeen', { runId: conversationId }).catch(() => {})
+  const { conversations, routines, rpc } = useCore.getState()
+  if (!rpc?.features.includes('routines')) return
+  const runs = conversations[conversationId]?.routineId ? [conversationId]
+    : routines.flatMap(({ lastRun }) => (lastRun && lastRun.conversationId === conversationId && !lastRun.seenAt && lastRun.finishedAt != null ? [lastRun.id] : []))
+  for (const runId of runs) void rpc.call('routines.markSeen', { runId }).catch(() => {})
 }
 
 // Conversations currently open in front of the user inside the main window (including split panes

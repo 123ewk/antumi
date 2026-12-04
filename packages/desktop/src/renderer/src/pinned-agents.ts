@@ -1,5 +1,6 @@
 import { forChannels } from '@antumi/protocol'
 import type { AgentProfile, Conversation } from '@antumi/protocol'
+import { openAgentHome } from './agent-home'
 import { openConversationDraft, selectConversation, useCore } from './core-store'
 import { setPreference, usePreferences } from './preferences'
 import { isListedConversation } from './search-palette'
@@ -37,6 +38,11 @@ export function openPinnedAgent(id: string): void {
   if (!profile || profile.archivedAt !== null) return
   if (state.section === 'conversations' && state.conversationDraft && state.draftProfileId === id) {
     useCore.setState({ settingsOpen: false, overviewOpen: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false })
+    return
+  }
+  // Where core keeps a home conversation for it, that is where the agent is found.
+  if (state.rpc?.features.includes('agent-home')) {
+    void openAgentHome(id)
     return
   }
   const conversation = agentConversation(id, Object.values(state.conversations), state.section === 'conversations' ? state.selectedConversationId : null)
