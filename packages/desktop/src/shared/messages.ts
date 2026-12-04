@@ -1414,6 +1414,8 @@ export const MESSAGES = {
   "Pet.communityInstalled": { "zh": "已安装", "en": "Installed" },
   "Pet.communityPreviewLoading": { "zh": "加载预览…", "en": "Loading…" },
   "Pet.communityPreviewFailed": { "zh": "预览不可用", "en": "Preview unavailable" },
+  "Pet.communityDisclaimer": { "zh": "以下宠物由 Petdex 社区用户上传，Antumi 不审核，也不代表角色版权方授权。", "en": "These pets are uploaded by Petdex community users. Antumi does not review them and is not affiliated with or licensed by any character rights holders." },
+  "Pet.communityTakedown": { "zh": "申请下架", "en": "Request takedown" },
   "Pet.authorBy": { "zh": "作者：{author}", "en": "By {author}" },
   "Pet.licenseLabel": { "zh": "授权", "en": "License" },
   "Pet.licenseUnspecified": { "zh": "未声明（遵循原作者与来源社区约定）", "en": "Not specified (follows author and source terms)" },
@@ -9935,6 +9937,10 @@ export const MESSAGES = {
   "StatusBar.connectingToAntumiCoreReconnectsAutomaticallyAfterDisconnection": {
     "zh": "正在连接 Antumi core，断开后会自动重连",
     "en": "Connecting to Antumi core; reconnects automatically after disconnection"
+  },
+  "StatusBar.lastConnectionFailure": {
+    "zh": "上次失败：{value1}",
+    "en": "Last attempt failed: {value1}"
   },
   "StatusBar.noRunningAntumiCoreFoundStartPnpmDev": {
     "zh": "没有找到正在运行的 Antumi core，先启动 pnpm dev:core",
