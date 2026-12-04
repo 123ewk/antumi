@@ -47,7 +47,8 @@ export type ChatSink = {
   usage(stage: ChatStage, report: UsageReport): void
   // A watched prompt with no event for a while asks the owner to tear the process down in stages.
   turnStalled?(conversationId: string, sessionId: string): void
-  prompt?(stage: ChatStage, ref: string): void
+  // The owner may undo prompt-scoped state if the write fails.
+  prompt?(stage: ChatStage, ref: string): void | (() => void)
   sessionLost?(stage: ChatStage, sessionId: string): void
 }
 
@@ -918,7 +919,7 @@ export class ChatHost {
     this.daemon.assertConnected?.()
     const queue = this.queued(live)
     const queued = ref ? queue.find((entry) => entry.ref === ref) : undefined
-    if (ref && !inTurn(live.driver)) this.sink.prompt?.(live, ref)
+    const rollback = ref && !inTurn(live.driver) ? this.sink.prompt?.(live, ref) : undefined
     this.record(live, { dir: 'out', at: this.now(), frame: message.logged, deliveryAttempt, literalSlashPrompt, ...(ref ? { ref } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(strict ? { strict } : {}) })
     if (strict && ref) {
       live.steers.set(ref, this.now())
@@ -953,6 +954,7 @@ export class ChatHost {
         if (missing) this.loseSession(live)
         return
       }
+      rollback?.()
       if (missing && ref) this.record(live, { dir: 'undelivered', at: this.now(), ref })
       if (queued) this.holdQueued(live, queued, queue)
       this.record(live, {

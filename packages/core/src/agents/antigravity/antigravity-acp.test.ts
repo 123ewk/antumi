@@ -606,14 +606,14 @@ describe('Antigravity ACP', () => {
 
 
 describe('agy CLI backend', () => {
-  it('maps agy 1.5.17 native modes + process-flag bypass, preserves managed-acp YOLO and keeps unattended disabled', () => {
+  it('maps agy 1.5.17 native modes + process-flag bypass and preserves managed-acp YOLO for unattended runs', () => {
     expect(antigravityAgyCliDialect.modes).toEqual({ ask: 'default', acceptEdits: 'accept-edits', auto: 'auto', plan: 'plan' })
     expect(antigravityAgyCliDialect.processBypass).toBe(true)
     expect(antigravity.permissionModesFor?.('agy-cli')).toEqual(['ask', 'acceptEdits', 'auto', 'plan', 'bypass'])
     expect(antigravity.restartForModes?.('agy-cli')).toEqual(['bypass'])
     expect(antigravity.permissionModesFor?.('managed-acp')).toEqual(['ask', 'acceptEdits', 'bypass'])
     expect(antigravity.restartForModes?.('managed-acp')).toEqual([])
-    expect(agentDescriptor('antigravity').capabilities).toMatchObject({ unattended: false, bypass: true, autoMode: true })
+    expect(agentDescriptor('antigravity').capabilities).toMatchObject({ unattended: true, bypass: true, autoMode: true })
     expect(agentSupportsReadOnly('antigravity')).toBe(true)
     expect(dialectForBackend()).toBe(antigravityDialect)
     expect(dialectForBackend('agy-cli')).toBe(antigravityAgyCliDialect)

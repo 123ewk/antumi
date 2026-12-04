@@ -644,7 +644,7 @@ describe('ChatHost', () => {
     async function startedAntigravity(backend: 'agy-cli' | 'managed-acp', now: () => number = Date.now) {
       const recorded = recordingSink()
       const prompts: string[] = []
-      const host = new ChatHost(daemon, root, attachments, { ...recorded.sink, prompt: (_stage, ref) => prompts.push(ref) }, now)
+      const host = new ChatHost(daemon, root, attachments, { ...recorded.sink, prompt: (_stage, ref) => { prompts.push(ref) } }, now)
       const stage: ChatStage = { ...STAGE, agent: 'antigravity', options: { ...STAGE.options, backend } }
       daemon.deliver = (event) => {
         if (event.event === 'data') host.handleData(event.sessionId, event.offset, event.data)

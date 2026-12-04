@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 import {
+  hasReadOnlyFence,
   agentDescriptor,
   isPlanApproval,
   limitOf,
@@ -175,6 +176,9 @@ export class ScheduleService {
   // A conversation run made where a resume waits takes the resume's place: the one run then both
   // continues the stopped turn and carries the user's message, under one id, so nothing goes twice.
   create(requested: RequestedTarget, notBefore: number | null): ScheduledRun {
+    if (requested.kind === 'conversation' && hasReadOnlyFence(this.deps.conversations.get(requested.conversationId))) {
+      throw new Rejection('chat-option-invalid', '只读会话不能无人值守执行')
+    }
     const target = this.withPlan(requested)
     const { title, agent } = this.describe(target)
     checkUnattended(agent)
