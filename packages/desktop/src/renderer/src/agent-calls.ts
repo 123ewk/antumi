@@ -1,6 +1,6 @@
 import { conversationRecordFeed } from './conversation-record-feed'
 import { useMemo, useSyncExternalStore } from 'react'
-import type { AgentCall, ChatItem, Conversation, RpcConnection } from '@antumi/protocol'
+import { delegatesUnattended, type AgentCall, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { perform, selectConversation, useCore } from './core-store'
 import { agentResultCallIds } from './delegation-delivery'
 
@@ -47,5 +47,7 @@ export function showAgentCalls(inspector: 'task' | 'conversation', callId: strin
 
 export function useAgentCallsSupported(conversation: Conversation | undefined): boolean {
   const supported = useCore((state) => state.rpc?.features.includes('agent-profiles') ?? false)
-  return supported && Boolean(conversation && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && !conversation.routineId && !conversation.helperOf)
+  // A routine's run delegates only as an agent the user lets delegate with nobody watching, as it is saved now.
+  const unattended = useCore((state) => { const saved = conversation?.profile ? state.agentProfiles[conversation.profile.id] : undefined; return Boolean(saved && delegatesUnattended(saved)) })
+  return supported && Boolean(conversation && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && (!conversation.routineId || unattended) && !conversation.helperOf)
 }

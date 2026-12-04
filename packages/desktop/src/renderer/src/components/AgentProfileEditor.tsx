@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, forChannels, allowsChannels, heldMode, savesMemoryDirectly, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
@@ -11,7 +11,7 @@ import { usePreferences } from '../preferences'
 import { useAgentProfileDraft } from '../agent-profile-drafts'
 import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '../agent-profile-markdown'
 import { askConfirm } from '../confirm-dialog'
-import { allowingEverything, everythingAllowed, newlyAllowed, withMemory, withMode, withNothingAllowed } from '../agent-permission-fields'
+import { allowingEverything, everythingAllowed, newlyAllowed, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentIcon, BookmarkIcon, CheckIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { AgentModelPicker } from './AgentModelPicker'
@@ -50,6 +50,8 @@ const HELD_MODES: readonly DelegationMode[] = ['ask', 'acceptEdits', 'auto']
 const heldModes = (agent: AgentKind): DelegationMode[] => HELD_MODES.filter((mode) => mode in agentDescriptor(agent).modes)
 const MEMORY_CONFIRM = 'confirm'
 const MEMORY_DIRECT = 'direct'
+const ALLOWED = 'allowed'
+const REFUSED = 'refused'
 
 export type ProfileEditorSection = 'basics' | 'tools' | 'permissions' | 'channels' | 'memory'
 
@@ -185,7 +187,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const develops = fields.capability === 'develop'
   const mode = agentMode(fields)
   const direct = savesMemoryDirectly(fields)
-  const everything = develops && everythingAllowed(fields)
+  // What this core has come to read beyond the mode and the memory: offered once there is an entry that reads it.
+  const offers = { unattendedDelegation: useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false) }
+  const delegating = delegatesUnattended(fields)
+  const everything = develops && everythingAllowed(fields, offers)
   const widest = heldMode({ capability: 'develop', permissions: { mode: 'bypass' } }, Object.keys(agentDescriptor(fields.agent).modes))
   const ownBypass = 'bypass' in agentDescriptor(fields.agent).modes
   const permissionSummary = everything ? t('ChatPlan.allowEverything') : mode ? (mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)) : direct ? t('AgentPermissions.memoryDirect') : t('AgentPermissions.summaryDefault')
@@ -289,7 +294,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         <div className="agent-permissions-preset">
           <p className="muted" role="status">{t(!develops ? 'AgentPermissions.everythingReadOnly' : everything ? 'AgentPermissions.everythingOn' : 'AgentPermissions.everythingHint')}</p>
           {everything ? <button type="button" className="button" onClick={() => setFields(withNothingAllowed(fields))}>{t('AgentPermissions.backToDefault')}</button>
-            : <button type="button" className="button" disabled={!develops} onClick={() => setFields(allowingEverything(fields))}>{t('ChatPlan.allowEverything')}</button>}
+            : <button type="button" className="button" disabled={!develops} onClick={() => setFields(allowingEverything(fields, offers))}>{t('ChatPlan.allowEverything')}</button>}
         </div>
         <div className="agent-profile-options">
           {develops && <div className="squad-field">{t('ChatHandoff.permissionMode')}<ChatPicker label={t('ChatHandoff.permissionMode')} value={mode ?? CALLER_MODE} placeholder="" size="field" placement="below"
@@ -299,10 +304,14 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           {remembering && <div className="squad-field">{t('AgentPermissions.memory')}<ChatPicker label={t('AgentPermissions.memory')} value={direct ? MEMORY_DIRECT : MEMORY_CONFIRM} placeholder="" size="field" placement="below"
             options={[{ value: MEMORY_CONFIRM, label: t('AgentPermissions.memoryConfirm') }, { value: MEMORY_DIRECT, label: t('AgentPermissions.memoryDirect') }]}
             onChange={(value) => setFields(withMemory(fields, value === MEMORY_DIRECT))} /></div>}
+          {offers.unattendedDelegation && <div className="squad-field">{t('AgentPermissions.unattendedDelegation')}<ChatPicker label={t('AgentPermissions.unattendedDelegation')} value={delegating ? ALLOWED : REFUSED} placeholder="" size="field" placement="below"
+            options={[{ value: REFUSED, label: t('AgentPermissions.refused') }, { value: ALLOWED, label: t('AgentPermissions.allowed') }]}
+            onChange={(value) => setFields(withUnattendedDelegation(fields, value === ALLOWED))} /></div>}
         </div>
         <p className="squad-block-hint muted">{t(!develops ? 'AgentPermissions.modeReadOnly' : !mode ? 'AgentPermissions.modeUnsetHint' : mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint',
           { agent: agentLabel(fields.agent), mode: widest ? modeLabel(fields.agent, widest) : '' })}</p>
         {remembering && <p className="squad-block-hint muted">{t(direct ? 'AgentPermissions.memoryDirectHint' : 'AgentPermissions.memoryConfirmHint')}</p>}
+        {offers.unattendedDelegation && <p className="squad-block-hint muted">{t(delegating ? 'AgentPermissions.unattendedDelegationOnHint' : 'AgentPermissions.unattendedDelegationOffHint')}</p>}
       </section>
     </div>}
     </fieldset>

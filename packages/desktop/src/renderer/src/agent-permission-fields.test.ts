@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentProfileFields } from '@antumi/protocol'
-import { allowingEverything, everythingAllowed, newlyAllowed, withMemory, withMode, withNothingAllowed } from './agent-permission-fields'
+import { allowingEverything, everythingAllowed, newlyAllowed, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from './agent-permission-fields'
 
 const developer: Pick<AgentProfileFields, 'capability' | 'delegationMode' | 'permissions'> = { capability: 'develop' }
+// What a core offers that reads the mode and the memory alone.
+const basic = { unattendedDelegation: false }
 
 describe('agent permission fields', () => {
   it('names the mode in both fields, and none in either', () => {
@@ -20,16 +22,27 @@ describe('agent permission fields', () => {
   })
 
   it('opens everything it offers, less the mode for an agent that only reads, and takes it all back', () => {
-    const open = allowingEverything(developer)
+    const open = allowingEverything(developer, basic)
     expect(open).toEqual({ capability: 'develop', delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
-    expect(everythingAllowed(open)).toBe(true)
-    expect(everythingAllowed(withMemory(open, false))).toBe(false)
-    expect(allowingEverything({ capability: 'readOnly' })).toEqual({ capability: 'readOnly', permissions: { memory: 'direct' } })
+    expect(everythingAllowed(open, basic)).toBe(true)
+    expect(everythingAllowed(withMemory(open, false), basic)).toBe(false)
+    expect(allowingEverything({ capability: 'readOnly' }, basic)).toEqual({ capability: 'readOnly', permissions: { memory: 'direct' } })
     expect(withNothingAllowed(open)).toEqual({ capability: 'develop', delegationMode: null, permissions: null })
   })
 
+  it('offers delegating with nobody watching once core reads it, and then counts it toward everything', () => {
+    const wider = { unattendedDelegation: true }
+    const open = allowingEverything(developer, wider)
+    expect(open.permissions).toEqual({ mode: 'bypass', memory: 'direct', unattendedDelegation: true })
+    expect(everythingAllowed(open, wider)).toBe(true)
+    // Opened before core read it, an agent is no longer allowed everything: the user opens the rest.
+    expect(everythingAllowed(allowingEverything(developer, basic), wider)).toBe(false)
+    expect(withUnattendedDelegation(open, false).permissions).toEqual({ mode: 'bypass', memory: 'direct' })
+    expect(withUnattendedDelegation(developer, true).permissions).toEqual({ unattendedDelegation: true })
+  })
+
   it('says what a save opens that was closed as last saved', () => {
-    const open = allowingEverything(developer)
+    const open = allowingEverything(developer, basic)
     expect(newlyAllowed(null, open)).toEqual({ everything: true, memory: true })
     expect(newlyAllowed(developer, open)).toEqual({ everything: true, memory: true })
     expect(newlyAllowed(open, open)).toEqual({ everything: false, memory: false })

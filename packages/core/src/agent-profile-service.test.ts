@@ -224,6 +224,26 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.available(parentId)).toEqual([])
     await expect(profiles.dispatch(parentId, reviewer.id, 'Not allowed')).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
   })
+  it('lets a routine\'s run delegate only as an agent the user lets delegate with nobody watching, as it is saved now', async () => {
+    const paths = chats.get(parentId).projectPaths
+    const run = async (profile?: AgentProfile) => (await chats.create('claude', paths, true, profile ? { profile } : {}, { id: crypto.randomUUID(), title: 'Nightly' })).id
+    // A bare agent's run, and one of an agent left as it was, delegate to nobody.
+    expect(profiles.available(await run())).toEqual([])
+    const usual = await run(profiles.save({ name: 'Night shift', agent: 'claude', capability: 'develop', callableProfiles: [reviewer.id] }))
+    expect(profiles.available(usual)).toEqual([])
+    await expect(profiles.dispatch(usual, reviewer.id, 'Look into it')).rejects.toMatchObject({ reason: 'agent-call-unavailable' })
+
+    const lead = profiles.save({ name: 'Night lead', agent: 'claude', capability: 'develop', callableProfiles: [reviewer.id], permissions: { unattendedDelegation: true } })
+    const allowed = await run(lead)
+    expect(profiles.available(allowed).map((each) => each.id)).toEqual([reviewer.id])
+    expect(profiles.delegates(allowed)).toBe(true)
+    expect(await profiles.dispatch(allowed, reviewer.id, 'Look into it')).toMatchObject({ parentId: allowed, readOnly: true })
+    // Taken back on the agent, it is gone for the run already open: the conversation's own copy does not keep it.
+    const { id, archivedAt: _archived, createdAt: _created, updatedAt: _updated, ...fields } = lead
+    profiles.save({ ...fields, permissions: null }, id)
+    expect(profiles.available(allowed)).toEqual([])
+    await expect(profiles.dispatch(allowed, reviewer.id, 'Once more')).rejects.toMatchObject({ reason: 'agent-call-unavailable' })
+  })
   it('calls a ready agent without a profile, read-only unless asked, never from a profile caller', async () => {
     ready = [{ agent: 'claude', modelProvider: null }]
     expect(profiles.targets(parentId)).toEqual([

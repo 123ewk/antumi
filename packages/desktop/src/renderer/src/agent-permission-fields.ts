@@ -1,4 +1,4 @@
-import { agentMode, savesMemoryDirectly, type AgentPermissions, type AgentProfileFields, type DelegationMode } from '@antumi/protocol'
+import { agentMode, delegatesUnattended, savesMemoryDirectly, type AgentPermissions, type AgentProfileFields, type DelegationMode } from '@antumi/protocol'
 
 // What the editor reads and writes of an agent's permissions. It always names them (null for none),
 // so core knows this writer knows them, and keeps delegationMode the same as the mode, as core does:
@@ -24,14 +24,22 @@ export function withMemory<T extends Permitted>(fields: T, direct: boolean): T {
   return { ...fields, permissions: kept({ ...fields.permissions, memory: direct ? 'direct' : undefined }) }
 }
 
-// Everything the editor offers, as far open as it goes. It offers what core reads so far: the mode,
-// and whether a write to memory waits. An agent that only reads has no mode to open.
-export function allowingEverything<T extends Permitted>(fields: T): T {
-  return withMemory(fields.capability === 'develop' ? withMode(fields, 'bypass') : fields, true)
+export function withUnattendedDelegation<T extends Permitted>(fields: T, allowed: boolean): T {
+  return { ...fields, permissions: kept({ ...fields.permissions, unattendedDelegation: allowed || undefined }) }
 }
 
-export function everythingAllowed(fields: Permitted): boolean {
-  return agentMode(fields) === 'bypass' && savesMemoryDirectly(fields)
+// What the editor offers beyond the mode and the memory, which every core with permissions reads:
+// whatever this core has come to read since.
+export type PermissionOffers = { unattendedDelegation: boolean }
+
+// Everything the editor offers, as far open as it goes. An agent that only reads has no mode to open.
+export function allowingEverything<T extends Permitted>(fields: T, offers: PermissionOffers): T {
+  const open = withMemory(fields.capability === 'develop' ? withMode(fields, 'bypass') : fields, true)
+  return offers.unattendedDelegation ? withUnattendedDelegation(open, true) : open
+}
+
+export function everythingAllowed(fields: Permitted, offers: PermissionOffers): boolean {
+  return agentMode(fields) === 'bypass' && savesMemoryDirectly(fields) && (!offers.unattendedDelegation || delegatesUnattended(fields))
 }
 
 // As an agent starts: held to no mode, with nothing opened.

@@ -43,7 +43,7 @@ export class SquadCallService {
     if (this.options.quota(member).state === 'exhausted') throw new Rejection('agent-quota-exhausted', `${member.name} 的额度已用完，请改派其他成员或等待额度恢复`)
   }
   private eligible(parent: Conversation): boolean {
-    return canDelegate(parent, Boolean(parent.taskId && this.tasks.get(parent.taskId).squadId))
+    return canDelegate(parent, Boolean(parent.taskId && this.tasks.get(parent.taskId).squadId), parent.profile ? this.profiles.saved(parent.profile.id) : null)
   }
   targets(id: string): SquadCallTarget[] {
     const parent = this.chats.get(id)

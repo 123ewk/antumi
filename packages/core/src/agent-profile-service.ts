@@ -191,8 +191,10 @@ export class AgentProfileService {
       writing: (id) => this.store.calls(id).some((call) => !call.readOnly && underway(call) && call.workspace !== 'worktree' && !call.scope)
     }
   }
+  // By the caller's agent as it is saved now: whether a run of it nobody watches may delegate is the
+  // user's to give and to take back, not what the conversation froze when it started.
   private canDelegate(parent: Conversation): boolean {
-    return this.scopeAllowed(parent) && canDelegate(parent)
+    return this.scopeAllowed(parent) && canDelegate(parent, false, parent.profile ? this.store.find(parent.profile.id) : null)
   }
   available(id: string): AgentProfile[] {
     if (this.closed) return []
