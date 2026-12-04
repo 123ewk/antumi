@@ -87,15 +87,15 @@ describe('a task a conversation handed out', () => {
     expect(taskOutcomeText([])).toBe('（任务没有可读的分支。）')
   })
 
-  it('is a feature of its own, kept off phones', () => {
+  it('is a feature of its own, on phones only to see and to send back (agent-mobile)', () => {
     expect(CORE_FEATURES).toContain('task-calls')
     expect(CORE_FEATURES).toContain('agent-work-tools')
     const methods = Object.keys(rpcSchemas).filter((method) => method.startsWith('taskCalls.'))
     expect(methods.sort()).toEqual(['taskCalls.cancel', 'taskCalls.dispatch', 'taskCalls.list', 'taskCalls.message', 'taskCalls.ofConversation'])
     for (const method of methods) {
       expect(isRpcMethod(method), method).toBe(true)
-      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(false)
+      expect(Object.hasOwn(MOBILE_METHODS, method), method).toBe(method === 'taskCalls.list' || method === 'taskCalls.message')
     }
-    expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(false)
+    expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
   })
 })

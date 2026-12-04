@@ -215,6 +215,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 读会话 | `conversations.list` `get` `watchChat` `unwatchChat` `chatItems` `messages` `search` `chatCatalog` `configuration` | ✓ | ✓ |
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
 | 查看委派 | `agentCalls.list`（不传 `read`）、`agentCalls.changed`，需 `mobile-agent-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
+| 查看智能体 | `agentProfiles.list` `work`、`agentProfiles.changed`；会话派出的任务 `taskCalls.list`（不传 `read`）、`taskCalls.changed`。需 `agent-mobile` | ✓ | ✓ |
+| 智能体的主会话和派出的活 | `agentProfiles.openHome`（只打开已有的，没有时拒绝 `agent-home-missing`）、`agentCalls.reply`（只以用户身份回答成员或派出的任务的提问）、`taskCalls.message`（只在验收卡片上带一句话打回：任务待验收、以用户身份）。需 `agent-mobile` | ✓ | |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
@@ -222,7 +224,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | 会话管理 | `conversations.setArchived`、`delete`（任务会话仍由任务管理） | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
-| 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed` | ✓ | ✓ |
+| 通知 | `conversations.changed` `deleted` `chatItems` `chatDelta`、`tasks.changed` `deleted`、`usage.changed`、`todos.changed`、`agentCalls.changed`、`agentProfiles.changed`、`taskCalls.changed` | ✓ | ✓ |
 
 说明：
 
@@ -230,7 +232,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 
 - 回答请求的选项照着请求里给出的画（`choices`，没有时按 `decisions`），执行计划时可以选它给出的权限模式（`runModes`）。问答卡按电脑上的方式回答（`allow` 加 `answers`）。
 - 在电脑的「设置 → 手机 → 手机可选项目目录」选择一个文件夹后，可操作的 Android 手机可以从「新建会话 → 项目 → 选择其他文件夹」浏览该目录，选中它或其子目录作为主项目。取消共享后，已用过的项目仍可从最近项目中选择。
-- 手机新建会话和查询分支时，core 检查每个项目是最近项目，或真实路径位于当前共享目录内；新建会话不能带 `helperOf` 和 `profileId`。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
+- 手机新建会话和查询分支时，core 检查每个项目是最近项目，或真实路径位于当前共享目录内；新建会话不能带 `helperOf` 和 `profileId`。
+- 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，开或重开主会话，以智能体的身份新建会话，派委派、团队和任务，都只在电脑上。`openHome` 在电脑上没有主会话时会新建一条，手机连接调它只返回已有的那条（core 按连接判断），所以手机不会多出一条会话。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
 - 新建会话、任务和移交的 Agent 列表共用加载与重试逻辑。环境清单里的未知 Agent 检查和安装建议会被跳过，已认识的 Agent 仍严格校验；加载失败不等同于没有可用 Agent，协议校验失败显示简短的兼容提示。
 - 新建会话页的模型和推理强度来自 `conversations.chatCatalog`，能选的权限模式和默认模式用 protocol 的 `startModes`、`defaultStartMode`，和电脑上的新会话一样；没选的模型和推理强度不传，由 Agent 用自己的默认。项目放在弹出的列表里选，最近项目再多也不会把发送按钮挤到下面；可以选多个，先选的是主项目（Agent 的工作目录），其他作为附加目录。开 worktree 时 core 给每个项目各建一个，所以选中的都是 Git 仓库才提供。新建任务同样可以选多个仓库，第一个是主仓库。
 - 「停下」按钮对应 `interrupt`，只结束本轮。

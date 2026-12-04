@@ -176,7 +176,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (feature !== 'pets' || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (feature !== 'pets' || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -634,7 +634,8 @@ export function createRpcHandlers(
     'agentProfiles.list': () => profileService().list(),
     'agentProfiles.save': ({ id, ...fields }) => profileService().save(fields, id),
     'agentProfiles.archive': ({ id, archived }) => profileService().archive(id, archived),
-    'agentProfiles.openHome': ({ id }) => profileService().openHome(id),
+    // A phone opens the home an agent has; making one stays on the computer.
+    'agentProfiles.openHome': ({ id }, connection) => profileService().openHome(id, !connection.mobile),
     'agentProfiles.resetHome': ({ id }) => profileService().resetHome(id),
     'agentProfiles.work': ({ id }) => {
       if (!profileService().saved(id)) throw new Rejection('profile-not-found', '智能体不存在')
@@ -677,9 +678,13 @@ export function createRpcHandlers(
     'agentCalls.redirect': ({ id, callId, note }) => profileService().redirect(id, callId, note),
     'agentCalls.steer': async ({ id, callId, text }) => { await profileService().steer(id, callId, text); return OK },
     // One answer tool for both: a task call's question is answered as a member's is.
-    'agentCalls.reply': ({ id, callId, questionId, answer, by }) => taskCalls?.owns(callId)
-      ? taskCalls.reply(id, callId, answer, by ?? 'user', questionId)
-      : profileService().reply(id, callId, answer, by ?? 'user', questionId),
+    'agentCalls.reply': ({ id, callId, questionId, answer, by }, connection) => {
+      // A phone answers as the user, never as the caller's agent.
+      if (connection.mobile && by && by !== 'user') throw new Rejection('mobile-not-allowed', 'a phone answers as the user')
+      return taskCalls?.owns(callId)
+        ? taskCalls.reply(id, callId, answer, by ?? 'user', questionId)
+        : profileService().reply(id, callId, answer, by ?? 'user', questionId)
+    },
     'conversations.askCaller': ({ id, text, options }) => !conversations.get(id).agentCallId && taskCalls?.ofConversation(id)
       ? taskCalls.ask(id, text, options)
       : profileService().ask(id, text, options),
@@ -692,7 +697,13 @@ export function createRpcHandlers(
       if (connection.mobile && read) throw new Rejection('mobile-not-allowed', 'a phone cannot consume a delegation result')
       return handedOutTasks().list(id, read)
     },
-    'taskCalls.message': ({ id, callId, text, by }) => handedOutTasks().message(id, callId, text, by ?? 'caller'),
+    'taskCalls.message': ({ id, callId, text, by }, connection) => {
+      // A phone sends a task back from its acceptance card, in the user's words, and nothing else.
+      if (connection.mobile && (by !== 'user' || handedOutTasks().list(id).find((call) => call.id === callId)?.state !== 'review')) {
+        throw new Rejection('mobile-not-allowed', 'a phone sends a handed-out task back only at review, as the user')
+      }
+      return handedOutTasks().message(id, callId, text, by ?? 'caller')
+    },
     'taskCalls.cancel': ({ id, callId }) => handedOutTasks().cancel(id, callId),
     'taskCalls.ofConversation': ({ id }) => handedOutTasks().ofConversation(id),
     'squads.list': () => squadService().list(),

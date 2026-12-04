@@ -171,8 +171,9 @@ export class AgentProfileService {
   // goes on without starting it again. One the user archived or deleted, or opened while the agent
   // ran on another agent or could do more or less than it can now (homeFollows), is no longer its
   // home: another is opened.
-  openHome(id: string): Promise<Conversation> {
-    return this.homes(id, () => this.home(id))
+  // make: false only returns the one it has (a phone's), refusing where there is none.
+  openHome(id: string, make = true): Promise<Conversation> {
+    return this.homes(id, () => this.home(id, make))
   }
   // Puts its home conversation away, where its history stays to read, and opens another: for a
   // conversation grown too long, or one whose agent keeps instructions it was given long ago.
@@ -188,10 +189,11 @@ export class AgentProfileService {
       return this.home(id)
     })
   }
-  private async home(id: string): Promise<Conversation> {
+  private async home(id: string, make = true): Promise<Conversation> {
     const profile = this.get(id)
     const current = profile.homeConversationId ? this.found(profile.homeConversationId) : null
     if (current && homeFollows(current, profile)) return current
+    if (!make) throw new Rejection('agent-home-missing', '这个智能体还没有主会话，请在电脑上打开')
     const readOnly = profile.capability !== 'develop'
     const held = readOnly ? null : await this.heldMode(profile)
     const opened = await this.chats.create(profile.agent, profile.projectPaths ?? [], true, {
