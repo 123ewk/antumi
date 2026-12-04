@@ -830,6 +830,7 @@ channels = new ChannelService(channelStore, {
   reports: channelReports,
   cards: channelCards,
   profile: (id) => profiles.list().find((profile) => profile.id === id) ?? null,
+  heldMode: (profile) => profiles.heldMode(profile),
   credentials,
   recentProjects: () => projects.recent(),
   isRepo: async (dir) => (await gitTopLevel(dir)) !== null,

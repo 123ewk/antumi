@@ -11,21 +11,27 @@ import {
   agentDescriptor,
   allowsChannels,
   channelPlatform,
+  checkChannelProfile,
   checkTaskProfile,
+  isLocked,
+  opensChannels,
+  routineProfileRun,
   type AgentKind,
   type AgentProfile,
   type Channel,
+  type ChatPermissionMode,
+  type Conversation,
   type ChannelCredentialKey,
   type ChannelInput,
   type ChannelReadiness,
   type ChannelRequest,
   type ChannelState,
   type ChannelTaskFeedback,
-  type ChannelPlatform,
   type ChannelTaskReport,
   type ChannelToolCall,
   type ChannelToolSpec,
   type ChatItem,
+  type RoutineProfileRun,
   type Task
 } from '@antumi/protocol'
 import { ChannelGatewayToCore, type ChannelAction, type ChannelEvent, type CoreToChannelGateway, type PlatformAnswer, type PlatformGrant, type PlatformMcpCall, type DeliveryFailure, type WecomPost, type WecomReply } from './channel-gateway-ipc'
@@ -33,6 +39,7 @@ import { channelMessages, channelNotice, redact, withoutMachinePaths } from './c
 import type { ChannelStore, ChannelThread, OutboxOp, OutboxPayload, StoredChannel, StoredRequest } from './channel-store'
 import type { CardOut, ChannelTaskCards } from './channel-task-cards'
 import type { ChannelTaskReports, ReportPost } from './channel-task-reports'
+import { named } from './channel-prompt'
 import { CHANNEL_TOOLS, CHANNEL_TOOL_NAMES, ChannelToolError, runChannelTool } from './channel-tools'
 import { PLATFORM_PREFIX, agentToolName, callTarget, createdDoc, givenTools, placed, platformSpecs, platformToolOf, resultText, writesWith } from './channel-tools/platform'
 import type { TaskService } from './task-service'
@@ -62,11 +69,6 @@ const TITLE_CHARS = 60
 // How long core waits on the platform for one of its tools, and keeps the tools it listed.
 const PLATFORM_WAIT_MS = 60_000
 const PLATFORM_LIST_KEPT_MS = 10 * 60_000
-// A platform's name within Chinese text: a Latin one (Lark) set apart by spaces, as the interface writes it.
-const named = (platform: ChannelPlatform) => {
-  const { label } = channelPlatform(platform)
-  return /^[A-Za-z]/.test(label) ? ` ${label} ` : label
-}
 // Said to the agent of a channel that gives it the platform's tools, after the fixed rules.
 const platformRules = (platform: string) => [
   `你还可以用 lark_ 开头的工具，以机器人的身份读写${platform}文档；只能读写分享给机器人的文档。`,
@@ -117,9 +119,12 @@ export const forkChannelGateway: ChannelGatewayLauncher = (onMessage, onExit) =>
 }
 
 export type ChannelServiceOptions = {
-  conversations: Pick<ConversationService, 'create' | 'get' | 'continue' | 'send' | 'interrupt' | 'replyOf' | 'chatPage' | 'delete' | 'capacityAvailable' | 'stop'>
+  conversations: Pick<ConversationService, 'create' | 'get' | 'continue' | 'send' | 'interrupt' | 'replyOf' | 'chatPage' | 'delete' | 'capacityAvailable' | 'stop' | 'unattendedStartMode' | 'markUnattended' | 'markHeld'>
   // The agent a channel speaks as; null once it is gone.
   profile: (id: string) => AgentProfile | null
+  // The mode the user holds an agent to, as its agent has it (AgentProfileService.heldMode): what an
+  // open conversation of one that waits for the user runs in.
+  heldMode?: (profile: AgentProfile) => Promise<ChatPermissionMode | null>
   credentials: Pick<CredentialStore, 'get' | 'set' | 'delete'>
   recentProjects: () => readonly string[]
   isRepo: (dir: string) => Promise<boolean>
@@ -246,7 +251,8 @@ export class ChannelService {
     const profile = this.options.profile(fields.profileId)
     if (!profile || profile.archivedAt != null) throw new Rejection('agent-profile-not-found', 'the agent is gone')
     if (!allowsChannels(profile)) throw new Rejection('profile-not-for-channels', 'the agent is not set to answer from chat platforms')
-    if (!agentDescriptor(profile.agent).capabilities.lockdown) throw new Rejection('agent-no-lockdown', `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
+    const unfit = checkChannelProfile(profile)
+    if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
     // The agent its tasks are given to is one that takes tasks; one named before that no longer
     // does stays named, and its tasks then go to no saved agent (TaskService.createChannelTask).
     const taskProfileId = fields.taskProfileId !== undefined ? fields.taskProfileId : existing?.taskProfileId
@@ -312,9 +318,12 @@ export class ChannelService {
       if (botId) this.savingBots.delete(botId)
     }
     if (reconnects || !next.enabled) this.states.delete(next.id)
-    if (existing && givenTools(next.platform, existing.platformTools).join() !== givenTools(next.platform, next.platformTools).join()) {
-      this.listed.delete(next.id)
-      for (const conversation of this.store.conversationsOf(next.id)) this.retooled.add(conversation)
+    const platformTools = existing && givenTools(next.platform, existing.platformTools).join() !== givenTools(next.platform, next.platformTools).join()
+    // An open conversation is given task_create only where tasks may be collected.
+    const taskTools = existing && Boolean(existing.allowTaskCreation) !== Boolean(next.allowTaskCreation)
+    if (platformTools) this.listed.delete(next.id)
+    if (platformTools || taskTools) {
+      for (const conversation of this.store.conversationsOf(next.id)) if (platformTools || this.answering(conversation)?.open) this.retooled.add(conversation)
     }
     this.sync()
     this.tick()
@@ -393,10 +402,18 @@ export class ChannelService {
   // channel has now, and written down against the question it is answering.
   // The tools a conversation's agent is started with: the registry's and those its channel gives.
   toolNames(conversationId: string): string[] {
-    const channel = this.channelOf(conversationId)
-    const own = channel && channelPlatform(channel.platform).features.tasks !== false
-      ? CHANNEL_TOOL_NAMES : CHANNEL_TOOLS.filter((tool) => tool.readOnly !== false).map((tool) => tool.name)
+    const answering = this.answering(conversationId)
+    const channel = answering?.channel ?? null
+    const own = answering?.open ? this.openOwn(answering.channel).map((tool) => tool.name)
+      : channel && channelPlatform(channel.platform).features.tasks !== false
+        ? CHANNEL_TOOL_NAMES : CHANNEL_TOOLS.filter((tool) => tool.readOnly !== false).map((tool) => tool.name)
     return [...own, ...(channel ? givenTools(channel.platform, channel.platformTools).map(agentToolName) : [])]
+  }
+
+  // The registry's tools an open conversation is given beside the platform's: it has the projects
+  // themselves, so only collecting tasks, where its channel lets it.
+  private openOwn(channel: StoredChannel): typeof CHANNEL_TOOLS {
+    return channel.allowTaskCreation && channelPlatform(channel.platform).features.tasks !== false ? CHANNEL_TOOLS.filter((tool) => tool.readOnly === false) : []
   }
 
   // What its agent is told of the platform's tools, where its channel gives some.
@@ -408,9 +425,10 @@ export class ChannelService {
   // The tools as its MCP server lists them. The platform's are described as the platform last
   // described them; where it cannot be asked, they are left out rather than guessed.
   async toolSpecs(conversationId: string): Promise<ChannelToolSpec[]> {
-    const channel = this.channelOf(conversationId)
-    const own = CHANNEL_TOOLS
-      .filter((tool) => tool.readOnly !== false || (channel && channelPlatform(channel.platform).features.tasks !== false))
+    const answering = this.answering(conversationId)
+    const channel = answering?.channel ?? null
+    const own = (answering?.open ? this.openOwn(answering.channel) : CHANNEL_TOOLS
+      .filter((tool) => tool.readOnly !== false || (channel && channelPlatform(channel.platform).features.tasks !== false)))
       .map(({ name, description, inputSchema, readOnly }) => ({ name, description, inputSchema, readOnly: readOnly !== false }))
     const given = channel ? givenTools(channel.platform, channel.platformTools) : []
     if (!channel || given.length === 0) return own
@@ -425,9 +443,15 @@ export class ChannelService {
   }
 
   private channelOf(conversationId: string): StoredChannel | null {
-    let channelId: string | undefined
-    try { channelId = this.options.conversations.get(conversationId).channel?.channelId } catch { return null }
-    return channelId ? this.store.channel(channelId) : null
+    return this.answering(conversationId)?.channel ?? null
+  }
+
+  // The channel a conversation answers for, and whether its agent was opened there (isLocked).
+  private answering(conversationId: string): { channel: StoredChannel; open: boolean } | null {
+    let conversation: Conversation
+    try { conversation = this.options.conversations.get(conversationId) } catch { return null }
+    const channel = conversation.channel ? this.store.channel(conversation.channel.channelId) : null
+    return channel ? { channel, open: !isLocked(conversation) } : null
   }
 
   // Whether the question a conversation is answering may still have what it is asking for: its
@@ -505,6 +529,8 @@ export class ChannelService {
     const conversation = this.options.conversations.get(conversationId)
     const channel = conversation.channel ? this.store.channel(conversation.channel.channelId) : null
     if (!channel) throw new Rejection('channel-not-found', 'this conversation answers no channel')
+    // Open, it reads the projects itself: none of the registry's other tools, whatever its server lists.
+    if (!isLocked(conversation) && !this.toolNames(conversationId).includes(tool)) return { text: '主人没有开放这个工具。', isError: true }
     const request = this.store.runningIn(conversationId)
     if (channelPlatform(channel.platform).features.tasks === false) {
       const refused = this.refusedNow(channel.id, conversationId, request)
@@ -844,18 +870,32 @@ export class ChannelService {
     const thread = this.store.threadById(queued.threadId)
     if (!thread) throw new Error('thread gone')
     let conversationId = thread.conversationId
-    // The user may have deleted it: the thread then goes on in a new one.
+    // The user may have deleted it, or archived it: the thread then goes on in a new one.
     if (conversationId) {
-      try { conversations.get(conversationId) } catch { conversationId = null }
+      try { if (conversations.get(conversationId).archivedAt != null) conversationId = null } catch { conversationId = null }
     }
     if (!conversationId) {
       const title = `${queued.asker}：${queued.text || '（图片）'}`.replace(/\s+/g, ' ').slice(0, TITLE_CHARS)
-      const created = await conversations.create(profile.agent, [], false, {
-        deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined,
-        // As the agent is, without what it would bring from the user's side.
-        profile: { ...profile, capability: 'readOnly', skills: [], mcpServers: [], callableProfiles: [], callableSquads: [], delegationMode: null, permissions: null },
-        channel: { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
-      })
+      const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
+      const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
+      let created: Conversation
+      if (opensChannels(profile)) {
+        const unfit = checkChannelProfile(profile)
+        if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
+        // Opened, it is the agent as saved, in the channel's projects (or a folder of its own), and
+        // starts as a routine's run of it does.
+        const { how, permission } = await this.openRun(profile)
+        created = await conversations.create(profile.agent, channel.projectPaths, how.kind === 'allowed', {
+          ...opening, permissionMode: permission, profile, unlisted: true, channel: { ...where, open: true }
+        })
+      } else {
+        created = await conversations.create(profile.agent, [], false, {
+          ...opening,
+          // As the agent is, without what it would bring from the user's side.
+          profile: { ...profile, capability: 'readOnly', skills: [], mcpServers: [], callableProfiles: [], callableSquads: [], delegationMode: null, permissions: null },
+          channel: where
+        })
+      }
       conversationId = created.id
       if (queued.wecom && !this.store.request(queued.id)) {
         await conversations.delete(conversationId).catch(() => {})
@@ -888,6 +928,7 @@ export class ChannelService {
     }
     const request = stored ?? queued
     const text = request.text || '请看图片。'
+    await this.markOpen(conversationId)
     try {
       await conversations.send(conversationId, text, request.images, false, false, request.id)
     } catch (error) {
@@ -903,6 +944,29 @@ export class ChannelService {
     // It may have ended before this returned.
     const now = this.store.request(queued.id)
     if (now?.state === 'running') this.settle(now)
+  }
+
+  // How an open conversation of the agent goes, nobody watching, as a routine's run of it does
+  // (routineProfileRun): only reading, everything allowed, or waiting for the user in the mode they
+  // hold it to; and the mode it runs in.
+  private async openRun(profile: AgentProfile): Promise<{ how: RoutineProfileRun; permission: ChatPermissionMode }> {
+    const how = routineProfileRun(profile, {})
+    const permission = how.kind === 'reads' ? agentDescriptor(profile.agent).readOnlyMode
+      : how.kind === 'waits' ? await this.options.heldMode?.(profile) ?? how.mode
+      : await this.options.conversations.unattendedStartMode(profile.agent, how.mode, profile.model, profile.modelProvider ?? undefined)
+    return { how, permission }
+  }
+
+  // Each question in an open conversation is a run nobody watches, until the owner acts in it
+  // (attend): marked before it is sent, by the agent the conversation was opened with, so a thread
+  // goes on as it began whatever the agent has been changed to since.
+  private async markOpen(conversationId: string): Promise<void> {
+    const { conversations } = this.options
+    const conversation = conversations.get(conversationId)
+    if (isLocked(conversation) || !conversation.profile) return
+    const { how, permission } = await this.openRun(conversation.profile)
+    if (how.kind === 'allowed') conversations.markUnattended(conversationId, how.mode, permission)
+    else conversations.markHeld(conversationId, how.kind === 'reads' ? { permission, reads: 'only' } : { permission, waits: true })
   }
 
   // The turn that answers the question has ended, if it has: its reply is posted, or its failure said.

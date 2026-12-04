@@ -94,6 +94,16 @@ describe('reusable agent roles and delegated work', () => {
     expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', audience: 'channels' })).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
   })
 
+  it('lets an agent that opens chat platforms answer there on any agent that works with nobody watching', () => {
+    const open = { channels: 'open' } as const
+    const helper = profiles.save({ name: 'OpenCode helper', agent: 'opencode', capability: 'develop', audience: 'channels', permissions: open })
+    expect(helper).toMatchObject({ agent: 'opencode', permissions: open })
+    expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', capability: 'develop', audience: 'channels', permissions: open })).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
+    expect(() => profiles.save({ name: 'Hermes reader', agent: 'hermes', audience: 'channels', permissions: open })).toThrow(expect.objectContaining({ reason: 'agent-read-only-unsupported' }))
+    // Locked down again, it needs an agent that can be.
+    expect(() => profiles.save({ ...helper, permissions: null }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
+  })
+
   it('does not cancel a later turn’s delegation when the scoped interrupt waited in the operation queue', async () => {
     const dispatch = profiles.dispatch(parentId, reviewer.id, 'next turn')
     let current = true

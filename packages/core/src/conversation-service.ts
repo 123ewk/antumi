@@ -9,8 +9,8 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { channelPlatform, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
-import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
-import { channelPrompt } from './channel-prompt'
+import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
+import { channelPrompt, openChannelNote } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
 import { isLiteralSlashPrompt, NO_FILES_TO_REWIND, WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
@@ -1928,6 +1928,10 @@ export class ConversationService {
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }
+    // Opened for a chat platform's asker, it keeps the platform's tools its channel gives (and
+    // collecting tasks), on a server of their own beside Antumi's full one.
+    const platformTools = current.channel && !locked && this.channelTools?.tools(id).length ? this.channelTools : null
+    if (platformTools) userMcp = [...userMcp, { name: CHANNEL_MCP_SERVER_NAME, type: 'stdio', ...platformTools.mcp(id) }]
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp)
     const { launch } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
@@ -2206,6 +2210,10 @@ export class ConversationService {
     // By the name its model sees them under, which for some agents is no longer the tool's own.
     const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
     const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
+    // Opened for a chat platform's asker (a locked one has channelPrompt instead): whom it answers there.
+    if (conversation.channel && !isLocked(conversation)) {
+      notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create')))
+    }
     if (!this.automaticInvestigation?.owns(conversation.id) && this.delegationAvailable?.(conversation.id) && !conversation.parentConversationId && !conversation.discussionId && !conversation.squadRunId && (!conversation.routineId || this.delegatesUnattended(conversation)) && !isHelper(conversation)) {
       notes.push(agentCallsNote(tool, this.agentMemory ? MEMORY_NOTE_TOOL : null))
       notes.push(teamCallsNote(tool))
@@ -2790,7 +2798,7 @@ export class ConversationService {
     if (isHelper(conversation)) throw new Rejection('chat-option-invalid', '小助手不能无人值守执行')
     checkUnattended(conversation.agent)
     const permission = held?.permission ?? await this.unattendedChatMode(conversation, mode)
-    if (held) this.unattended.set(id, { permission, ...(held.reads ? { mode: 'acceptEdits', reads: held.reads } : {}), ...(held.waits ? { waits: true } : {}) })
+    if (held) this.markHeld(id, { ...held, permission })
     else this.markUnattended(id, mode, permission)
     const note = held?.waits ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE
     const plan = held?.waits ? null : this.waitingPlan(conversation)
@@ -3021,6 +3029,13 @@ export class ConversationService {
   // waits: its agent is one the user holds to a mode that asks, so nothing is answered for them.
   markUnattended(id: string, mode: UnattendedMode, permission: ChatPermissionMode, waits = false): void {
     this.unattended.set(id, waits ? { permission, waits: true } : { mode, permission })
+  }
+
+  // The same for a run that does not go as a mode says (runScheduled's held): it only reads, or it
+  // waits for the user in the mode they hold its agent to.
+  markHeld(id: string, held: { permission: ChatPermissionMode; reads?: 'only'; waits?: true }): void {
+    const { permission, reads, waits } = held
+    this.unattended.set(id, { permission, ...(reads ? { mode: 'acceptEdits', reads } : {}), ...(waits ? { waits } : {}) })
   }
 
   // A task's chat no longer runs as the saved agent it began as: the task was given to another, or to none.

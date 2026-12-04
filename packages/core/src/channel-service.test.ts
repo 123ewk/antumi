@@ -341,6 +341,118 @@ describe('ChannelService', () => {
     expect(command.args[command.args.indexOf('--tools') + 1]).toBe('')
   })
 
+  describe('for an agent that opens chat platforms', () => {
+    const developer = AgentProfile.parse({ ...profile, capability: 'develop', mcpServers: ['mine'], callableProfiles: [profile.id], permissions: { channels: 'open' } })
+    // Its agent asks before running a command, and waits for the answer.
+    const asksFirst = () => {
+      daemon.reply = (sessionId) => daemon.emit(sessionId, { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'git push' }, tool_use_id: 'toolu_1' } })
+    }
+    const approval = (conversationId: string) => conversations.chatPage(conversationId).items.find((item) => item.kind === 'approval')
+    // The conversation the latest question went to, once it has been sent there.
+    const asked = () => vi.waitFor(() => {
+      const request = channels.requests(channel.id, null, 1).items[0]
+      expect(request).toMatchObject({ state: 'running', conversationId: expect.any(String) })
+      return conversations.get(request!.conversationId!)
+    })
+    const answered = () => vi.waitFor(() => {
+      const request = channels.requests(channel.id, null, 1).items[0]
+      expect(request).toMatchObject({ state: 'answered' })
+      return conversations.get(request!.conversationId!)
+    })
+
+    it('answers from a conversation of the agent as saved, in the channel\'s projects, with nobody watching', async () => {
+      profiles = [developer]
+      await ask()
+      const conversation = await answered()
+      await deliverAll()
+      expect(posts()).toContain('echo: 登录在哪实现的？')
+      expect(conversation).toMatchObject({ channel: { channelId: channel.id, asker: 'U1', place: 'C1', open: true }, projectPaths: [repo], workspacePath: repo, profile: developer })
+      expect(conversation.workspaceReadOnly).toBeFalsy()
+      expect(daemon.clean.has(0)).toBe(false)
+      expect(daemon.spawns[0]!.args).toEqual(expect.arrayContaining(['--permission-mode', 'bypassPermissions']))
+      expect(conversations.isUnattended(conversation.id)).toBe(true)
+      expect(conversations.list(true, true, true).map((each) => each.id)).toEqual([conversation.id])
+      // The projects are its own to read: of the registry's tools it has none, and no server for them.
+      expect(channels.toolNames(conversation.id)).toEqual([])
+      expect(JSON.stringify(daemon.spawns[0]!.args)).not.toContain('antumiChannel')
+      expect(await channels.callTool(conversation.id, 'project_read', { project: 'app', path: 'src/auth.ts' })).toEqual({ text: '主人没有开放这个工具。', isError: true })
+    })
+
+    it('collects tasks where its channel lets it, on a server beside Antumi\'s, started again when that changes', async () => {
+      profiles = [developer]
+      const first = await ask()
+      const conversation = await answered()
+      channel = await channels.save({ ...channel, allowTaskCreation: true })
+      expect(channels.toolNames(conversation.id)).toEqual(['task_create'])
+      expect((await channels.toolSpecs(conversation.id)).map(({ name }) => name)).toEqual(['task_create'])
+      await ask({ thread: first.messageId, text: '建个任务' })
+      expect((await answered()).id).toBe(conversation.id)
+      expect(daemon.spawns).toHaveLength(2)
+      expect(JSON.stringify(daemon.spawns[1]!.args)).toContain('antumiChannel')
+      const prompt = daemon.spawns[1]!.args[daemon.spawns[1]!.args.indexOf('--append-system-prompt') + 1]
+      expect(prompt).toContain('task_create')
+    })
+
+    it('answers what its agent asks for the asker where it is allowed everything, and leaves it to the owner where it is held to a mode that asks', async () => {
+      profiles = [developer]
+      asksFirst()
+      await ask()
+      const allowed = await asked()
+      await vi.waitFor(() => expect(approval(allowed.id)).toMatchObject({ resolution: 'allowed' }))
+      profiles = [{ ...developer, permissions: { channels: 'open', mode: 'ask' } }]
+      await ask({ text: '再推一次' })
+      const waiting = await asked()
+      expect(waiting.id).not.toBe(allowed.id)
+      await vi.waitFor(() => expect(approval(waiting.id)).toMatchObject({ requestId: 'ask-1' }))
+      await settle()
+      expect(approval(waiting.id)).toMatchObject({ resolution: null })
+      expect(conversations.isUnattended(waiting.id)).toBe(true)
+      expect(daemon.spawns[1]!.args).toEqual(expect.arrayContaining(['--permission-mode', 'default']))
+    })
+
+    it('only reads where its agent only reads, refusing for the asker what would change anything', async () => {
+      profiles = [{ ...developer, capability: 'readOnly' }]
+      asksFirst()
+      await ask()
+      const reading = await asked()
+      expect(reading).toMatchObject({ projectPaths: [repo], workspaceReadOnly: true })
+      await vi.waitFor(() => expect(approval(reading.id)).toMatchObject({ resolution: 'denied' }))
+    })
+
+    it('goes on in a thread as the agent was when the thread began, and in a new conversation once the owner archives it', async () => {
+      profiles = [developer]
+      channel = await channels.save({ ...channel, dailyPerUser: 10, dailyTotal: 10 })
+      const first = await ask()
+      const conversation = await answered()
+      expect(conversation.channel?.open).toBe(true)
+      // Locked down since: the thread goes on open, a new one is locked.
+      profiles = [profile]
+      conversations.attend(conversation.id)
+      await ask({ thread: first.messageId, text: '那登出呢？' })
+      expect((await answered()).id).toBe(conversation.id)
+      expect(conversations.isUnattended(conversation.id)).toBe(true)
+      await ask({ text: '另一个问题' })
+      expect((await answered()).channel?.open).toBeUndefined()
+      // Put away by the owner: the thread goes on in a new conversation, as when it is deleted.
+      profiles = [developer]
+      await conversations.setArchived(conversation.id, true)
+      await ask({ thread: first.messageId, text: '还在吗？' })
+      const next = await answered()
+      expect(next.channel?.open).toBe(true)
+      expect(next.id).not.toBe(conversation.id)
+    })
+
+    it('takes any agent that works with nobody watching, and keeps a locked one to an agent that can be locked down', async () => {
+      const base = { profileId: profile.id, platform: 'slack' as const }
+      profiles = [{ ...developer, agent: 'opencode' }]
+      await expect(channels.save(base)).resolves.toMatchObject({ profileId: profile.id })
+      profiles = [{ ...developer, agent: 'cursor' }]
+      await expect(channels.save(base)).rejects.toMatchObject({ reason: 'agent-unattended-unsupported' })
+      profiles = [{ ...developer, agent: 'opencode', permissions: null }]
+      await expect(channels.save(base)).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
+    })
+  })
+
   it('takes an event once, however often it is delivered', async () => {
     const asked = await ask()
     fromGateway({ type: 'event', ...asked })

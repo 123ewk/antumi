@@ -462,6 +462,18 @@ describe('a saved agent\'s memory', () => {
       for (const id of [investigation, automatic, child]) expect(await status(id), id).toBe('pending')
     })
 
+    it('is what an agent writes in a chat platform conversation its agent was opened in, after the user is back too, unless they take its writes at once', async () => {
+      const onChannel = asReviewer()
+      conversations.setChannel(onChannel, { ...CHANNEL, open: true })
+      expect(await memories.of(onChannel)).toMatchObject({ profileId: reviewer.id })
+      chats.attend(onChannel)
+      expect(await status(onChannel)).toBe('pending')
+      const direct = profiles.save({ name: 'Direct', agent: 'claude', capability: 'readOnly', permissions: { memory: 'direct', channels: 'open' } })
+      const directly = open({ profile: direct })
+      conversations.setChannel(directly, { ...CHANNEL, open: true })
+      expect(await status(directly)).toBe('active')
+    })
+
     it('is what an agent writes on a task whose text came from outside, as its squad\'s members do', async () => {
       const own = tasks.create('Mine')
       const imported = tasks.create('Imported', { source: ISSUE })

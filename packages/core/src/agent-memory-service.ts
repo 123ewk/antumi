@@ -402,7 +402,7 @@ export class AgentMemoryService {
 
   // Whether what its agent writes waits for the user. It does when, of the conversation or of any
   // it answers to: nobody watches it; it was opened on text from outside (an issue, an automatic
-  // investigation, a task from a tracker or a chat platform); or outside content reached it: a page
+  // investigation, a chat platform's asker, a task from a tracker or a chat platform); or outside content reached it: a page
   // of the built-in browser served to it or to whoever reports back to it (readOutside), the
   // record of a conversation or task that holds such text (readHistory), or the chat of one it was
   // forked from (forked). And when one it answers to is gone, with whatever was known of it. Any
@@ -443,7 +443,7 @@ export class AgentMemoryService {
   }
 
   private fromOutside(conversation: Conversation): boolean {
-    if (conversation.source || conversation.autoInvestigationId) return true
+    if (conversation.source || conversation.autoInvestigationId || conversation.channel) return true
     const taskId = conversation.taskId ?? (conversation.squadRunId ? this.deps.squadRun(conversation.squadRunId)?.taskId : null)
     return Boolean(taskId && this.deps.taskFromOutside(taskId))
   }
