@@ -86,7 +86,8 @@ const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
   'profile-not-found': '这个智能体已经不存在',
   'profile-archived': '这个智能体已归档',
   'profile-for-channels': '这个智能体只在聊天平台上回答，不能执行任务',
-  'profile-read-only': '只读智能体不能执行任务，换一个开发型的'
+  'profile-read-only': '只读智能体不能执行任务，换一个开发型的',
+  'profile-coordinator': '这个智能体只协调，不接任务，请改交给别的智能体'
 }
 
 export type TaskSquads = {

@@ -51,7 +51,11 @@ export const AgentProfileFields = z.object({
   permissions: AgentPermissions.nullable().optional(),
   // The projects its home conversation works in (feature agent-home); left out or empty, a folder
   // of its own. A writer that does not know the field keeps what the agent has.
-  projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS).optional()
+  projectPaths: z.array(z.string().trim().min(1)).max(MAX_TASK_REPOS).optional(),
+  // A developing agent that only coordinates (feature agent-coordinator): its conversations read
+  // the projects and hand code work out as tasks (agent-coordinator.ts). Only the user sets it; a
+  // writer that does not know the field keeps what the agent has.
+  coordinator: z.boolean().optional()
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 

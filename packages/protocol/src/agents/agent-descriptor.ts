@@ -74,6 +74,10 @@ export type AgentDescriptor = {
     // too late is refused or runs at once, where whoever waits on the turn can see it. Unset: it
     // takes none into a turn, or may run one later with nothing said, after the work was handed back.
     managedSteer?: boolean
+    // Its edit tools are kept out of a folder it only reads (a reference project) in every mode, by
+    // rules it starts with. Unset: an edit there is refused only where it asks first, so in a mode
+    // that edits without asking it goes through. Commands that write are kept out by neither.
+    fencesReferences?: boolean
   }
   // Sites its sign-in can be done at (TRAE's China and international ones), the first the default: an
   // account added with one of these ids signs in there. Without it, the agent has one site.

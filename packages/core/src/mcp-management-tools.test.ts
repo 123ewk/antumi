@@ -210,6 +210,13 @@ describe('Antumi management MCP', () => {
     profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, permissions: { mode: 'bypass', memory: 'direct' } }, profile.id)
     expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, description: 'Builds, tests and ships' })).isError).toBe(false)
     expect(profiles.list().find((each) => each.id === profile.id)).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
+    // Nor whether it only coordinates: no tool sets it, and an edit keeps what the user set.
+    expect((await use(MANAGEMENT_TOOLS.profileCreate, { name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })).isError).toBe(true)
+    expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, coordinator: false })).isError).toBe(true)
+    profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, coordinator: true }, profile.id)
+    expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, description: 'Coordinates' })).isError).toBe(false)
+    expect(profiles.list().find((each) => each.id === profile.id)?.coordinator).toBe(true)
+    profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, coordinator: false }, profile.id)
 
     expect((await use(MANAGEMENT_TOOLS.squadCreate, { ...team, description: 'Ships work' })).isError).toBe(false)
     const squad = squads.list()[0]!

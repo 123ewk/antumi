@@ -5,7 +5,7 @@ import { TaskLaunchOptions, type ChatTurnActivity } from './chat'
 import { SourceSnapshot, TaskSource } from './source'
 import { TaskChannelSource } from './channel'
 import type { AgentProfile } from './agent-profile'
-import { checkTaskProfile, type TaskProfileBlocker } from './task-profile'
+import { checkTaskProfile, type TaskProfileBlocker, type TaskTaker } from './task-profile'
 
 // A live delivery event, with a new identity each time the task is handed in.
 export const TaskReviewNotice = z.object({ id: z.string().uuid(), taskId: z.string().uuid() })
@@ -234,7 +234,7 @@ export type StartBlocker = 'not-pending' | 'missing-repo' | 'missing-agent' | 'p
 
 // profile: the saved agent the task is given to, as it is now (null once it is gone). A caller
 // that does not have it leaves it out, and core asks again as it starts the task.
-export function checkStart(task: Task, dependencies: readonly Pick<Task, 'status'>[], profile?: Pick<AgentProfile, 'capability' | 'archivedAt' | 'audience'> | null): StartBlocker | null {
+export function checkStart(task: Task, dependencies: readonly Pick<Task, 'status'>[], profile?: TaskTaker | null): StartBlocker | null {
   if (task.status !== 'pending') {
     return 'not-pending'
   }

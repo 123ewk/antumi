@@ -62,6 +62,7 @@ export const EXECUTOR_UNFIT: Record<SourceExecutorBlocker, string> = {
   'profile-archived': '执行任务的智能体已归档',
   'profile-for-channels': '执行任务的智能体只在聊天平台上回答，不能执行任务',
   'profile-read-only': '只读的智能体不能执行任务，换一个开发型的',
+  'profile-coordinator': '这个智能体只协调，不接任务，换一个自己动手的',
   'agent-unattended-unsupported': '执行任务的智能体所用的外部智能体不支持无人值守运行',
   'profile-not-offered': '只能交给启动指令里列出的智能体；没有列出时不要填 profileId'
 }

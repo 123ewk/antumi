@@ -79,8 +79,9 @@ const EditId = z.object({ id: z.string().uuid() })
 // its own work to a member asking nothing. Who it answers is the user's too: an agent could put
 // one on a chat platform, or take one off. Its permissions least of all: an agent could allow
 // itself everything. Nor where its home conversation works: an agent could point one at any folder.
+// Nor whether it only coordinates: that is how far the user lets it go in the projects.
 // An edit keeps what the user set.
-const ProfileInput = AgentProfileFields.omit({ delegationMode: true, audience: true, permissions: true, projectPaths: true })
+const ProfileInput = AgentProfileFields.omit({ delegationMode: true, audience: true, permissions: true, projectPaths: true, coordinator: true })
 
 const tools = [
   tool(MANAGEMENT_TOOLS.profileList, 'agent-profiles',

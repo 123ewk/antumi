@@ -21,6 +21,17 @@ describe('an agent\'s home conversation', () => {
     expect(homeFollows(home, { ...developer, audience: 'channels' })).toBe(false)
   })
 
+  it('stops being one when the agent comes to coordinate, or stops, with projects it works in or reads', () => {
+    const coordinator = { ...developer, coordinator: true }
+    expect(homeFollows({ ...home, projectPaths: ['/app'] }, coordinator)).toBe(false)
+    expect(homeFollows({ ...home, projectPaths: [], referencePaths: ['/app'] }, coordinator)).toBe(true)
+    expect(homeFollows({ ...home, projectPaths: [], referencePaths: ['/app'] }, developer)).toBe(false)
+    expect(homeFollows({ ...home, projectPaths: ['/app'] }, developer)).toBe(true)
+    // With no project there is nothing to move: the setting reaches it with its next message.
+    expect(homeFollows({ ...home, projectPaths: [] }, coordinator)).toBe(true)
+    expect(homeFollows({ ...home, projectPaths: [] }, developer)).toBe(true)
+  })
+
   it('is the one the agent names, and no other', () => {
     expect(isHome(home, developer)).toBe(true)
     expect(isHome({ ...home, id: '00000000-0000-4000-8000-000000000002' }, developer)).toBe(false)

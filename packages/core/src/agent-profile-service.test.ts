@@ -454,6 +454,15 @@ describe('reusable agent roles and delegated work', () => {
     // One that knows them takes them all away with null.
     expect(profiles.save({ ...known, delegationMode: null, permissions: null }, id)).toMatchObject({ delegationMode: null, permissions: null })
   })
+  it('keeps an agent that only coordinates so for a writer that does not know it, and drops it once it only reads', () => {
+    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
+    const { coordinator: _unknown, id, archivedAt: _archived, createdAt: _created, updatedAt: _updated, ...known } = lead
+    expect(profiles.save({ ...known, description: 'Edited by a client from before' }, id).coordinator).toBe(true)
+    expect(profiles.save({ ...known, coordinator: false }, id).coordinator).toBe(false)
+    expect(profiles.save({ ...known, coordinator: true }, id).coordinator).toBe(true)
+    expect(profiles.save({ ...known, capability: 'readOnly' }, id).coordinator).toBe(false)
+    expect(profiles.save({ name: 'Plain', agent: 'claude', capability: 'develop' }).coordinator).toBeUndefined()
+  })
   it('runs one developer at a time, holds off what would reach the caller by itself and cancels without deleting files', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
     const first = await profiles.dispatch(parentId, developer.id, 'Implement part one')

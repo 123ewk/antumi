@@ -17,6 +17,12 @@ describe('checkTaskProfile', () => {
     expect(checkTaskProfile({ ...developer, audience: 'channels' })).toBe('profile-for-channels')
     expect(checkTaskProfile({ ...developer, capability: 'readOnly' })).toBe('profile-read-only')
   })
+
+  it('gives none to one that only coordinates, which hands tasks out', () => {
+    expect(checkTaskProfile({ ...developer, coordinator: true })).toBe('profile-coordinator')
+    expect(checkTaskProfile({ ...developer, coordinator: false })).toBeNull()
+    expect(checkStart(task({ profileId: '00000000-0000-4000-8000-000000000001' }), [], { ...developer, coordinator: true })).toBe('profile-coordinator')
+  })
 })
 
 describe('starting a task given to a saved agent', () => {
