@@ -214,6 +214,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 |---|---|---|---|
 | 读会话 | `conversations.list` `get` `watchChat` `unwatchChat` `chatItems` `messages` `search` `chatCatalog` `configuration` | ✓ | ✓ |
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
+| 查看委派 | `agentCalls.list`（不传 `read`）、`agentCalls.changed`，需 `mobile-agent-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
 | 回答请求 | `conversations.respond`（全部参数，和电脑上一样） | ✓ | |
 | 发消息 | `conversations.send` `cancelQueued` `sendQueued` `retryTurn`、`attachments.begin` `append` `commit` | ✓ | |
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
@@ -275,6 +276,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - Noise 是纯 JS，不需要原生模块；相机、安全存储、指纹、选图用 Expo 的模块。因为用了 `expo-build-properties` 等配置插件，要用 development build（`expo prebuild` / `expo run:android`），不能用 Expo Go。
 - Hermes 可能缺的 `crypto.getRandomValues` 和 `TextDecoder` 由 `src/polyfills.ts` 补上（UTF-8 解码器有对照测试）。Noise 的 nonce 计数用普通数字而不是 BigInt 的 `DataView` 方法，避免依赖 Hermes 对它们的支持。
 - 页面：电脑列表 → 扫码配对 → 会话列表（等你、在跑、最近）→ 聊天页（消息、折叠的工具调用和思考、请求卡片、图片、选项）；另有新建会话、任务看板（任务详情、新建任务）、设置。
+- 委派进度：电脑声明 `mobile-agent-calls` 时，Android 主会话右上角可打开「委派」，列表显示成员名称、任务摘要及状态，点成员直接进入已启动的子会话查看实时输出和工具执行，「详情」面板可阅读完整任务和结果。名单先订阅更新再读快照，重连后重新读取。只读手机也能查看，确认和答复仍要求可操作权限。
 - 委派出去的子会话：会话列表连同它们一起拉（`includeDelegates`），但只在它等你确认或回答时列进「等你」，卡片上写由哪个会话委派；发起委派的会话的聊天页在输入框上方列出等你的子会话，点进去回答。子会话由发起方驱动，和电脑上一样不显示输入框和选项，只给一个回到发起方的链接。
 - 额度：连上后读一次 `usage.list`（四种窗口都要），之后跟 `usage.changed` 更新；电脑没给手机这个权限时就不显示。会话列表在「已连接」下给每个 Agent 一个标签（最紧的窗口，判断用 protocol 的 `quotaVerdict`），点开是各窗口的明细；电脑列表下面是当前电脑的明细卡片；新会话页在选中的 Agent（按所选模型）用满时提示何时重置。没登录、还没读到的 Agent 不显示。文字在 `src/quota-text.ts`。
 - 聊天页照电脑上的样子显示消息流：工具调用用电脑上的名字（命令、编辑、MCP 服务 · 工具、Antumi 自己的工具），连续的几次调用合成一行（「读取 3 个文件，运行 2 个命令」），改了文件的调用显示 +/− 和 diff，子 Agent 显示类型、用量、指令和结果，命令显示非零退出码和后台状态；用户消息里的引用显示成卡片，移交和切换分支的附注去掉；上下文压缩显示成分隔线，可重试的通知带重试按钮，额度用完说明何时恢复，每个回合结束显示用时和 tokens。这些判断和电脑共用 protocol 里的 `tool-calls.ts`、`chat-quotes.ts`、`delegation-delivery.ts`，文字在手机端自己的 `tool-labels.ts`、`chat-text.ts`。
@@ -324,7 +326,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 **Android：GitHub Releases 提供 APK**
 - 本地用 Gradle 打签名的 APK（没有用 EAS Build），标签 `mobile-vX.Y.Z`，步骤见 `docs/RELEASING.md`。
 - 签名密钥只有一把，离线备份，永远不换：换了密钥，已安装的用户只能卸载重装，本地缓存和配对都会丢。
-- 每种架构一个 APK（`arm64-v8a`、`armeabi-v7a`），每部手机只下载自己那一份。App 的「检查更新」读 GitHub Releases，找到更新的 `mobile-v*` 版本后，按手机支持的架构（`Device.supportedCpuArchitectures`，手机最合适的排在前面）挑对应的 APK（`src/release-apk.ts`），用浏览器打开下载链接，由系统完成安装。打开 App 时也会在后台查一次，一天最多一次（GitHub 不登录每个地址每小时 60 次）；找到新版本就在电脑列表和会话列表顶部显示横幅，关掉后这个版本不再提示，更新的版本出来才会再提示。查不到时什么都不显示，下次打开再试。检查时间、找到的版本和关掉的版本存在安全存储里（`update-check`）。没有做 App 内直接下载安装（要额外的安装权限和 FileProvider），也没有接 EAS Update（要 Expo 账号和项目配置）。
+- 每种架构一个 APK（`arm64-v8a`、`armeabi-v7a`），每部手机只下载自己那一份。App 的「检查更新」读 GitHub Releases，找到更新的 `mobile-v*` 版本后，按手机支持的架构（`Device.supportedCpuArchitectures`，手机最合适的排在前面）挑对应的 APK（`src/release-apk.ts`）。打开 App 时也会在后台查一次，一天最多一次（GitHub 不登录每个地址每小时 60 次）。找到新版本就在电脑列表和会话列表顶部显示横幅，关掉后这个版本不再提示。检查时间、找到的版本和关掉的版本存在安全存储里（`update-check`）。
+- 「立即更新」把 APK 下载到 App 的缓存，显示进度，支持取消和重试，也可点「在浏览器下载」。下载完成会打开 Android 安装界面。首次安装时，系统可能要求允许 Antumi 安装未知应用，安装会由用户在系统界面确认。发布包使用同一个包名和签名覆盖安装，原有配对和设置随 App 数据保留。
 - 安装说明要配图：允许「安装未知来源应用」，以及小米、华为、OPPO 等系统和 Play Protect 的风险提示怎么处理。
 - Google 宣布过要求商店外安装的应用也来自经过身份验证的开发者，分地区逐步执行。发布前要确认当时的政策，必要时注册开发者身份（不需要上架）。
 
@@ -336,6 +339,10 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - **注册开发者账号后**：用同一份 React Native 代码打 iOS 包，走 TestFlight。
 
 ## 通知
+
+在桌面的「设置 → 服务商」开启 New API 额度监控后，电脑每五分钟查询一次。阈值用站点原始额度单位填写，Key 余量与账户余额分别比较。无限 Key 也可查看站点允许读取的账户余额。手机的额度卡片显示这两项及查询状态，通知沿用下方的额度提醒开关。
+
+Android 的「设置 → 额度提醒」可单独开启。电脑按 Agent 账号和额度窗口比较新读数，达到 80%、耗尽或恢复时提醒。开启后台连接可在本机接收，配置 UnifiedPush 后关闭 App 也可接收。同一变化只显示一次，点通知可查看该账号的额度。
 
 Android 的「会话通知」默认关闭，可在手机设置里单独开启。Android 13 及以上在开启时请求通知权限，拒绝后可从设置打开系统权限页。会话通知和前台服务状态通知使用各自的渠道。拒绝通知权限时前台服务仍可运行，其状态可能只出现在系统的「活动应用」里。[Android 通知权限](https://developer.android.com/develop/ui/views/notifications/notification-permission)
 

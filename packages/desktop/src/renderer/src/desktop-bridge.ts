@@ -58,6 +58,7 @@ declare global {
       pluginPageCreate?(files: PluginPageFiles): Promise<unknown>
       pluginPageRemove?(url: string): Promise<unknown>
       pickPlugin?(kind: 'directory' | 'zip'): Promise<unknown>
+      pickPet?(kind: 'directory' | 'zip'): Promise<unknown>
       // title: the dialog's, where it is not a code repository being picked; a main older than the
       // renderer ignores it.
       pickFolder(defaultPath?: string, title?: string): Promise<unknown>
@@ -294,6 +295,7 @@ export function setBadge(count: number): void {
 const Target = z.union([
   z.object({ kind: z.enum(['task', 'conversation']), id: z.string() }),
   z.object({ kind: z.literal('routines') }),
+  z.object({ kind: z.literal('providers') }),
   z.object({ kind: z.literal('usage'), agent: AgentKind }),
   z.object({ kind: z.literal('inbox'), key: z.string() }),
   z.object({ kind: z.literal('pullRequest'), taskId: z.string() })
@@ -473,6 +475,16 @@ export function setNativeTheme(theme: 'system' | 'light' | 'dark'): void {
 export async function pickPlugin(kind: 'directory' | 'zip'): Promise<string | null> {
   if (!(await backendAccess()).filesHere) return askServerFolder(kind === 'zip' ? { files: ['zip'] } : {})
   const picked = await window.antumi?.pickPlugin?.(kind)
+  return typeof picked === 'string' && picked ? picked : null
+}
+
+export function canPickPet(): boolean {
+  return window.antumi?.pickPet !== undefined || window.antumi?.pickPlugin !== undefined
+}
+
+export async function pickPet(kind: 'directory' | 'zip'): Promise<string | null> {
+  if (!(await backendAccess()).filesHere) return askServerFolder(kind === 'zip' ? { files: ['zip'] } : {})
+  const picked = await (window.antumi?.pickPet ?? window.antumi?.pickPlugin)?.(kind)
   return typeof picked === 'string' && picked ? picked : null
 }
 
