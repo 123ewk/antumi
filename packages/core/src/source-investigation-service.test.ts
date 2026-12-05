@@ -716,7 +716,7 @@ describe('automatic source investigations', () => {
       ['answers for an agent allowed everything', { mode: 'bypass' }, undefined, { mode: 'bypass', permission: 'bypass' }],
       ['waits for the user where the agent is held to a mode that asks', { mode: 'ask' }, undefined, { permission: 'ask', waits: true }],
       ['goes by the mode picked for the source over the agent\'s', { mode: 'ask' }, 'bypass', { mode: 'bypass', permission: 'bypass' }],
-      ['only reads, as before, for an agent held to no mode', undefined, undefined, { permission: 'plan' }]
+      ['only reads, answered for the user as a bare hub is, for an agent held to no mode', undefined, undefined, { mode: 'acceptEdits', permission: 'plan', reads: 'only' }]
     ] as const)('%s', async (_, permissions, permissionMode, expected) => {
       const hub = saveAgent({ permissions })
       await service.save('demo', 'default', { ...enabled, profileId: hub.id, ...(permissionMode ? { permissionMode } : {}) })
