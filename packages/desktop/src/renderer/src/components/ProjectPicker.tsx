@@ -23,19 +23,6 @@ export function primaryProjectName(paths: readonly string[]): string {
   return primary ? projectName(primary) : t('ProjectPicker.noProject')
 }
 
-// A conversation with no project of its own that reads others (a coordinator's) names those, marked
-// as read-only: `all` for a row with room, else the first and how many more.
-export function referenceProjectNames(references: readonly string[], all = true): string {
-  const [first, ...rest] = references
-  const names = all || !first ? references.map(projectName).join('、') : `${projectName(first)}${rest.length > 0 ? ` +${rest.length}` : ''}`
-  return t('ProjectPicker.referenceProjects', { names })
-}
-
-// What a conversation's projects are, for where it has no project of its own: its references.
-export function referenceOnly(conversation: { projectPaths: readonly string[]; referencePaths?: readonly string[] | undefined }): readonly string[] {
-  return conversation.projectPaths.length === 0 ? conversation.referencePaths ?? [] : []
-}
-
 export function parentDir(projectPath: string): string | undefined {
   const parent = projectPath.replace(/[\\/]+[^\\/]+[\\/]*$/, '')
   return parent && parent !== projectPath ? parent : undefined

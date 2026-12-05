@@ -279,18 +279,15 @@ export function handedOutNote(tool: (name: string) => string, tasks: boolean): s
     '派出之后就结束这一轮，结果会作为新消息回来。消息前面有时附着 Antumi 写的「派出的活现在的情况」：在等用户处理的那些你答不了，可以提醒用户去处理。'
 }
 
-// What a conversation of an agent that only coordinates is told, beside the calls notes: where the
-// projects are, that it does not change them, and how code work goes out instead. projects: those
-// it reads. delegates: whether it may hand work out here; tasks: whether as board tasks.
-export function coordinatorNote(tool: (name: string) => string, { projects, delegates, tasks }: { projects: readonly string[]; delegates: boolean; tasks: boolean }): string {
-  const where = projects.length
-    ? `项目以只读方式挂在你这里（${projects.join('、')}），你能读、能搜、能跑只读的命令，不要修改其中的文件，也不要在里面跑会改动文件或 git 的命令。`
-    : '你现在没有挂项目。'
+// What a conversation of an agent that only coordinates is told, beside the calls notes: that it
+// does not change the projects' code, whatever its mode allows, and how code work goes out instead.
+// Nothing else holds it there. delegates: whether it may hand work out here; tasks: whether as board tasks.
+export function coordinatorNote(tool: (name: string) => string, { delegates, tasks }: { delegates: boolean; tasks: boolean }): string {
   const out = !delegates
     ? '这里不能派活：只看、只分析、只汇报，把需要动手的代码活写清楚（改什么、验收标准）交给用户。'
     : `${tasks ? `每件互不相关的代码活用 ${tool(TASK_CALL_TOOLS.dispatch)} 派成一个看板任务，写清验收标准；` : '代码活交给团队，或者写清楚交给用户；'}` +
-      `分析和审查派只读委派，或者自己读。在你目录里改文件的开发委派和 workspace: worktree 的委派派不出去。对还开着的活的后续要求发给原来的那个，不另派。派出之后结束这一轮，结果会作为新消息回来。`
-  return `${COORDINATOR_PREFIX}${where}当前目录是你自己的，可以写笔记、草稿和脚本。${out}不是代码的事（查资料、整理、回复、写文档）自己做。`
+      '分析和审查派只读委派，或者自己读；不要派会在这里改文件的开发委派。对还开着的活的后续要求发给原来的那个，不另派。派出之后结束这一轮，结果会作为新消息回来。'
+  return `${COORDINATOR_PREFIX}即使当前权限允许，也不要修改、新建或删除项目里的文件，不要在项目里跑会改动文件或 git 的命令；项目能读、能搜，能跑只读的命令。${out}不是代码的事（查资料、整理、回复、写文档）自己做，需要的笔记和草稿写在项目之外。`
 }
 const COORDINATOR_PREFIX = '你只协调，不自己改项目里的代码。'
 // Said once to a home whose agent no longer only coordinates.

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { checkCoordinatorCall, coordinates, coordinating, coordinatorAttachFits, fencesReferences, handOutProjects, ownEntry, savedCoordinator, takesWork } from './agent-coordinator'
+import { coordinates, coordinating, ownEntry, savedCoordinator, takesWork } from './agent-coordinator'
 import { AgentProfile } from './agent-profile'
-import { AGENT_KINDS } from './agent'
 import { CORE_FEATURES } from './rpc'
 
 const developer = { capability: 'develop', audience: 'user' } as const
@@ -53,51 +52,6 @@ describe('where a conversation coordinates', () => {
       expect(coordinating({ ...own, ...part })).toBe(false)
     }
     expect(ownEntry({})).toBe(true)
-  })
-})
-
-describe('the projects work goes out in', () => {
-  it('are the writable ones, with the read ones beside them', () => {
-    expect(handOutProjects({ projectPaths: ['/app', '/docs'], referencePaths: ['/docs'] })).toEqual({ writable: ['/app'], reference: ['/docs'] })
-    expect(handOutProjects({ projectPaths: ['/app'] })).toEqual({ writable: ['/app'], reference: [] })
-  })
-
-  it('are the read ones where it has none of its own, as a coordinator has', () => {
-    expect(handOutProjects({ projectPaths: [], referencePaths: ['/app', '/web'] })).toEqual({ writable: ['/app', '/web'], reference: [] })
-    expect(handOutProjects({ projectPaths: [] })).toEqual({ writable: [], reference: [] })
-  })
-})
-
-describe('a conversation\'s projects as the agent works now', () => {
-  const coordinator = { ...developer, coordinator: true }
-  it.each([
-    [{ projectPaths: ['/app'] }, developer, true],
-    [{ projectPaths: ['/app'] }, coordinator, false],
-    [{ projectPaths: [], referencePaths: ['/app'] }, coordinator, true],
-    [{ projectPaths: [], referencePaths: ['/app'] }, developer, false],
-    [{ projectPaths: [] }, coordinator, true],
-    [{ projectPaths: [] }, developer, true],
-    // A task's reference projects sit beside projects of its own.
-    [{ projectPaths: ['/app'], referencePaths: ['/docs'] }, developer, true]
-  ] as const)('%j as %j fits: %s', (conversation, agent, fits) => {
-    expect(coordinatorAttachFits(conversation, agent)).toBe(fits)
-  })
-})
-
-describe('what a coordinator delegates', () => {
-  it('reads in its own folder, and nothing that edits or wants a worktree', () => {
-    expect(checkCoordinatorCall({ readOnly: true, workspace: 'shared' })).toBeNull()
-    expect(checkCoordinatorCall({ readOnly: false, workspace: 'shared' })).toBe('coordinator-writes')
-    expect(checkCoordinatorCall({ readOnly: false, workspace: 'worktree' })).toBe('coordinator-writes')
-    expect(checkCoordinatorCall({ readOnly: true, workspace: 'worktree' })).toBe('coordinator-writes')
-  })
-})
-
-describe('whose edit tools keep out of the projects it reads', () => {
-  it('in every mode: those with rules they start with; the rest only where they ask first', () => {
-    const fenced = AGENT_KINDS.filter(fencesReferences)
-    expect(fenced).toEqual(expect.arrayContaining(['claude', 'pi', 'omp', 'opencode', 'codearts', 'dsh']))
-    expect(fenced).toHaveLength(6)
   })
 })
 

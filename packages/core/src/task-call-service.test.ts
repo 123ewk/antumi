@@ -325,11 +325,11 @@ describe('a conversation handing a task out', () => {
     expect(chats.get(taskService.get(call.taskId).conversationId!).chatOptions?.permissionMode).toBe('ask')
   })
 
-  it('hands a coordinator\'s code work out in the projects it reads', async () => {
+  it('hands a coordinator\'s code work out in the projects it works in, as anyone\'s', async () => {
     const builder = profiles.save({ name: 'Builder', agent: 'claude', capability: 'develop' })
     const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, callableProfiles: [builder.id] })
     const coordinator = await chats.create('claude', [repo], false, { permissionMode: 'acceptEdits', profile: profiles.get(lead.id) })
-    expect(coordinator).toMatchObject({ projectPaths: [], referencePaths: [repo] })
+    expect(coordinator).toMatchObject({ projectPaths: [repo] })
     const call = await calls.dispatch(coordinator.id, { title: '修登录', brief: '修好登录页。\n验收：测试通过。', ref: 'lead', profileId: builder.id })
     expect(taskService.get(call.taskId).repos).toMatchObject([{ path: repo }])
     await expect(calls.dispatch(coordinator.id, { title: 't', brief: 'b', ref: 'named', profileId: builder.id, projects: [root] })).rejects.toMatchObject({ reason: 'task-call-project' })

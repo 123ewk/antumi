@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { canDelegate, callerReadOnly, handedOutMode, type DelegationMode, handOutProjects, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
+import { canDelegate, callerReadOnly, handedOutMode, type DelegationMode, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
 import type { AgentProfileService } from './agent-profile-service'
 import { requirePickedMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
@@ -99,8 +99,8 @@ export class SquadCallService {
       const permissionMode = picked ? ChatPermissionMode.parse(handedOutMode({ picked, caller: parent.chatOptions?.permissionMode, allowsBypass: parentAllowsBypass, offered: squadModes(target.squad, parentAllowsBypass) })) : target.permissionMode
       if (!squadModes(target.squad, parentAllowsBypass).includes(permissionMode)) throw new Rejection('squad-call-forbidden', '团队成员不支持指定的权限模式')
       if (this.store.list(id).filter(squadCallOpen).length + this.profiles.calls(id).filter((call) => ['queued', 'starting', 'running', 'awaiting'].includes(call.state)).length + (this.options.openElsewhere?.(id) ?? 0) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
-      // A caller that only coordinates hands the projects it reads to the team to work in.
-      const { writable, reference } = handOutProjects(parent)
+      const reference = parent.referencePaths ?? []
+      const writable = parent.projectPaths.filter((source) => !reference.includes(source))
       if (!writable.length) throw new Rejection('missing-repo', '请先为会话选择可写的 Git 项目')
       const roots = new Set<string>()
       const sources: SquadCall['sources'] = []

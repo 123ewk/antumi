@@ -134,16 +134,6 @@ describe('a chat invoking a team', () => {
     expect(repos.filter((entry) => !entry.reference).every((entry) => entry.worktreePath && entry.worktreePath !== entry.path)).toBe(true)
     expect(repos.find((entry) => entry.path === reference)).toMatchObject({ reference: true, worktreePath: null, branch: null })
   })
-  it('gives the team the projects a caller with none of its own reads, as one that only coordinates does', async () => {
-    const parent = await chats.create('claude', [], false, { permissionMode: 'ask', referencePaths: [repo] })
-    const call = await calls.dispatch(parent.id, squad.id, 'From a coordinator', 'coordinated')
-    await waitFor(() => store.get(call.id).state === 'running')
-    const repos = taskService.get(call.taskId).repos
-    expect(repos).toHaveLength(1)
-    expect(repos[0]).toMatchObject({ path: repo })
-    expect(repos[0]!.reference).toBeFalsy()
-    expect(repos[0]!.worktreePath).not.toBe(repo)
-  })
   it('does not silently change a queued call to a newer source commit', async () => {
     chats.setCapacity({ maxConcurrentAgents: 1 }, () => calls.tick())
     const call = await dispatch()

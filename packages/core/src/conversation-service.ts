@@ -858,12 +858,7 @@ export class ConversationService {
     // Locked down, it works in a folder of its own with nothing in it: what it may read, it reads through tools.
     const locked = isLocked(start)
     if (locked && (projectPaths.length || start.worktree || start.branch || routine || discussion || squad)) throw new Rejection('invalid-params', 'a channel conversation has no projects')
-    // Running as an agent that only coordinates, it reads its projects from a folder of its own:
-    // nothing to lay out a worktree of, no branch of theirs to switch.
-    const coordinator = coordinating({ profile: start.profile ?? null, channel: start.channel ?? null, discussionId: discussion?.id ?? null, squadRunId: squad?.runId ?? null, parentConversationId: start.parentId ?? null, agentCallId: start.callId ?? null, source: start.investigation?.source ?? null, autoInvestigationId: start.investigation?.automaticId ?? null })
-    const { permissionMode, model, effort } = start
-    const worktree = !coordinator && (start.worktree ?? false)
-    const branch = coordinator ? undefined : start.branch
+    const { permissionMode, model, effort, worktree = false, branch } = start
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
     if (!start.deferStart && !(await this.roomFor(agent))) throw new Rejection('agent-capacity')
@@ -877,11 +872,9 @@ export class ConversationService {
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)
     if (!deferredWorkspace) await this.validateStartOptions(agent, { permissionMode, model, effort }, start.modelProvider)
     if (start.account) this.requireAccount(agent, start.account, start.modelProvider ?? null)
-    const named = deferredWorkspace
+    const resolved = deferredWorkspace
       ? { projects: projectPaths.map(normalizeRepoPath), picked: projectPaths.map(normalizeRepoPath) }
       : await resolveProjects(projectPaths)
-    const resolved = coordinator ? { projects: [], picked: named.picked } : named
-    const referencePaths = [...(coordinator ? named.projects : []), ...(start.referencePaths ?? [])]
     const { picked } = resolved
     const primary = resolved.projects[0]
     if (branch && !primary) throw new Rejection('missing-repo', 'a branch needs a project')
@@ -924,7 +917,7 @@ export class ConversationService {
     if (start.channel) this.store.setChannel(id, start.channel)
     // Named once, by who opened it: no agent is asked to title it.
     if (start.title) this.store.update(id, { title: start.title, titleLocked: true })
-    if (referencePaths.length) this.store.setReferencePaths(id, referencePaths)
+    if (start.referencePaths?.length) this.store.setReferencePaths(id, start.referencePaths)
     if (squad) this.store.setSquad(id, squad.runId, squad.readOnly)
     if (squad?.referencePaths?.length) this.store.setReferencePaths(id, squad.referencePaths)
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
@@ -987,11 +980,6 @@ export class ConversationService {
       this.changed(current)
       if (current.sessionId) await this.stop(id)
       this.projects.remember(picked)
-      // One that only coordinates reads it beside the others, from the folder it works in.
-      if (coordinating(current)) {
-        if (!(current.referencePaths ?? []).includes(project)) this.store.setReferencePaths(id, [...current.referencePaths ?? [], project])
-        return this.get(id)
-      }
       this.store.addProject(id, current.workspacePath, project, head)
       this.store.setProjectGroup(id, await projectGroupPath(project) ?? null)
     } finally {
@@ -1802,7 +1790,7 @@ export class ConversationService {
     }
     const workspace = paths[0] ?? path.join(this.sessionsRoot, id, 'workspace')
     if (!paths.length) await mkdir(workspace, { recursive: true, mode: 0o700 })
-    // What it reads stays: a coordinator's projects, set as it was made.
+    // What it reads beside them stays, set as it was made.
     this.store.moveWorkspace(id, workspace, paths, this.get(id).referencePaths ?? [])
     if (paths[0]) this.store.setProjectGroup(id, await projectGroupPath(paths[0]) ?? null)
     for (const project of paths) {
@@ -1882,8 +1870,8 @@ export class ConversationService {
     if (!kept || !saved || agent !== conversation.agent || !isHome(conversation, saved)) return conversation
     if (JSON.stringify(saved) === JSON.stringify(kept)) return conversation
     this.store.setProfile(conversation.id, saved)
-    // Coming to coordinate, or no longer, is said as the instructions are (homeFollows keeps it
-    // home only where its projects stay attached as they were).
+    // Coming to coordinate, or no longer, is said as the instructions are: only its instructions hold
+    // it to coordinating, so the home goes on as it is.
     const role = coordinates(saved) !== coordinates(kept) ? this.coordination(this.get(conversation.id), agent) ?? NOT_COORDINATING : undefined
     const told = role !== undefined || saved.name !== kept.name || (saved.instructions ?? '').trim() !== (kept.instructions ?? '').trim()
     if (told && this.store.stages(conversation.id).some((stage) => stage.providerSessionId)) {
@@ -2354,7 +2342,7 @@ export class ConversationService {
   private coordination(conversation: Conversation, agent: AgentKind): string | null {
     if (!coordinating(conversation)) return null
     const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
-    return coordinatorNote(tool, { projects: conversation.referencePaths ?? [], delegates: this.delegatesFrom(conversation), tasks: this.handsOutTasks })
+    return coordinatorNote(tool, { delegates: this.delegatesFrom(conversation), tasks: this.handsOutTasks })
   }
 
   // Whether a run of its agent nobody watches may delegate, as the user has the agent now (canDelegate).

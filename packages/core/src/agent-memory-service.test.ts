@@ -151,12 +151,6 @@ describe('a saved agent\'s memory', () => {
       expect(await memories.of(id)).toMatchObject({ project, defaultScope: 'project' })
     })
 
-    it('counts the projects it reads where it has none of its own, as one that only coordinates', async () => {
-      const id = asReviewer({ projects: [] })
-      conversations.setReferencePaths(id, [project])
-      expect(await memories.of(id)).toMatchObject({ project, defaultScope: 'project' })
-    })
-
     it('files a worktree\'s entries under its repository, where a run in any other checkout finds them', async () => {
       const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).trim()
       const repo = path.join(root, 'repo')

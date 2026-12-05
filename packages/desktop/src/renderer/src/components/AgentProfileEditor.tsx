@@ -4,7 +4,7 @@ import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, 
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, useReadsByInstruction, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
-import { coordinatesNow, coordinatorFence, newlyCoordinating } from '../agent-coordinator-fields'
+import { coordinatesNow, newlyCoordinating } from '../agent-coordinator-fields'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, channelBlockerText } from '../labels'
 import { t } from '../i18n'
@@ -251,7 +251,6 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   }
   const coordinatorHint = coordinating ? [
     t('AgentCoordinator.coordinatesHint'),
-    t(coordinatorFence(fields.agent) === 'tools' ? 'AgentCoordinator.fencedHint' : 'AgentCoordinator.unfencedHint', { agent: agentLabel(fields.agent) }),
     ...(offers.unattendedDelegation && !delegating ? [t('AgentCoordinator.unattendedHint')] : [])
   ].join('') : t('AgentCoordinator.handsHint')
   const everything = develops && everythingAllowed(fields, offers)

@@ -100,22 +100,22 @@ describe('what a caller and the task it handed out are told', () => {
 
 describe('what an agent that only coordinates is told', () => {
   const own = (name: string) => name
-  it('says where the projects are, that it does not change them, and how code work goes out', () => {
-    const note = coordinatorNote(own, { projects: ['/work/app', '/work/web'], delegates: true, tasks: true })
-    expect(note).toContain('/work/app、/work/web')
+  it('says it does not change the projects, whatever its mode allows, and how code work goes out', () => {
+    const note = coordinatorNote(own, { delegates: true, tasks: true })
+    expect(note).toContain('即使当前权限允许')
     expect(note).toContain('antumi_task_dispatch')
     expect(note).toContain('只读委派')
-    expect(note).toContain('workspace: worktree')
+    expect(note).toContain('不要派会在这里改文件的开发委派')
     expect(note).toContain('自己做')
-    expect(coordinatorNote(own, { projects: ['/work/app'], delegates: true, tasks: false })).not.toContain('antumi_task')
+    expect(coordinatorNote(own, { delegates: true, tasks: false })).not.toContain('antumi_task')
   })
   it('only looks and reports where it may hand nothing out', () => {
-    const note = coordinatorNote(own, { projects: [], delegates: false, tasks: true })
+    const note = coordinatorNote(own, { delegates: false, tasks: true })
     expect(note).toContain('这里不能派活')
     expect(note).not.toContain('antumi_task_dispatch')
   })
   it('comes off a first message as the other start notes do', () => {
-    const note = coordinatorNote(own, { projects: ['/work/app'], delegates: true, tasks: true })
+    const note = coordinatorNote(own, { delegates: true, tasks: true })
     expect(withoutStartNote(`${note}\n\n${handedOutNote(own, true)}\n\n你好`)).toBe('你好')
   })
 })

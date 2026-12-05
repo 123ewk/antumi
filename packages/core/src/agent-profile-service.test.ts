@@ -104,19 +104,16 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.available(parentId).map((profile) => profile.id)).toContain(lead.id)
   })
 
-  it('lets a coordinator delegate reading, and refuses what would edit in its folder or a worktree', async () => {
+  it('lets a coordinator delegate as anyone does, its instructions advising what to hand out', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
     const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, callableProfiles: [reviewer.id, developer.id] })
     const coordinator = (await chats.create('claude', [path.join(root, 'project')], false, { permissionMode: 'ask', profile: profiles.get(lead.id) })).id
-    await expect(profiles.dispatch(coordinator, developer.id, 'Implement it')).rejects.toMatchObject({ reason: 'agent-call-coordinator', message: expect.stringContaining('antumi_task_dispatch') })
-    await expect(profiles.dispatch(coordinator, developer.id, 'Implement it', 'w', 'worktree')).rejects.toMatchObject({ reason: 'agent-call-coordinator' })
+    expect(await profiles.dispatch(coordinator, developer.id, 'Implement it')).toMatchObject({ readOnly: false })
     const read = await profiles.dispatch(coordinator, reviewer.id, 'Find the cause')
     expect(read).toMatchObject({ readOnly: true, workspace: 'shared' })
-    // Its member reads the projects the coordinator reads.
+    // Its member reads the projects the coordinator works in.
     await waitFor(() => store.call(read.id).state === 'running')
-    expect(chats.get(read.conversationId)).toMatchObject({ referencePaths: [path.join(root, 'project')] })
-    // Any other caller delegates as before.
-    expect(await profiles.dispatch(parentId, developer.id, 'Implement it')).toMatchObject({ readOnly: false })
+    expect(chats.get(read.conversationId)).toMatchObject({ projectPaths: [path.join(root, 'project')] })
   })
 
   it('keeps an agent on chat platforms one its agent kind can run on each connection as the user set it', () => {
@@ -816,57 +813,38 @@ describe('reusable agent roles and delegated work', () => {
       expect((await opens(chats.continue(home.id), 'thread-2')).opened).toBe('thread/resume')
     })
 
-    it('reads a coordinator\'s projects from a folder of its own, tells it it only coordinates, and is another once it stops', async () => {
+    it('opens a coordinator\'s home in its projects, tells it it only coordinates, and keeps it home when it stops', async () => {
       const repo = path.join(root, 'project')
       const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, projectPaths: [repo], permissions: { mode: 'acceptEdits' } })
       const home = await profiles.openHome(lead.id)
-      const own = path.join(root, 'sessions', home.id, 'workspace')
-      expect(home).toMatchObject({ projectPaths: [], managedWorkspace: true, referencePaths: [repo], workspacePath: own, workspaceReadOnly: false, chatOptions: { permissionMode: 'acceptEdits' } })
+      expect(home).toMatchObject({ projectPaths: [repo], workspacePath: repo, workspaceReadOnly: false, chatOptions: { permissionMode: 'acceptEdits' } })
+      expect(home.referencePaths).toBeUndefined()
       await chats.continue(home.id)
       const spawn = daemon.spawns.at(-1)!
-      expect(spawn.cwd).toBe(own)
-      // Its edits there are denied by rule, and the project is no folder it works in.
-      expect(spawn.args[spawn.args.indexOf('--disallowedTools') + 1]).toMatch(/^Edit\(.*project\/\*\*\)$/)
-      expect(spawn.args.filter((arg, index) => spawn.args[index - 1] === '--add-dir')).not.toContain(repo)
+      expect(spawn.cwd).toBe(repo)
+      // Nothing fences it: its instructions alone keep it from the code.
+      expect(spawn.args).not.toContain('--disallowedTools')
       expect(JSON.stringify(spawn.args)).toContain('你只协调，不自己改项目里的代码。')
-      expect(JSON.stringify(spawn.args)).toContain(repo)
       await chats.stop(home.id)
-
-      // No longer coordinating, it is to work in the project: the home is another, and the one it
-      // was goes on reading as it did.
+      // Its way of working changed, it is the same home, told so with its next message.
       profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: false, projectPaths: [repo] }, lead.id)
-      const next = await profiles.openHome(lead.id)
-      expect(next.id).not.toBe(home.id)
-      expect(next).toMatchObject({ projectPaths: [repo], workspacePath: repo })
-      expect(chats.get(home.id)).toMatchObject({ projectPaths: [], referencePaths: [repo] })
-      // And another again once it coordinates once more.
-      profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, projectPaths: [repo] }, lead.id)
-      expect((await profiles.openHome(lead.id)).id).not.toBe(next.id)
+      expect((await profiles.openHome(lead.id)).id).toBe(home.id)
     })
 
-    it('opens a coordinator\'s own conversations reading their projects, and reads a project added later', async () => {
+    it('opens a coordinator\'s own conversations in their projects as anyone\'s, and another home for one made reading them', async () => {
       const repo = path.join(root, 'project')
       const other = path.join(root, 'other'); mkdirSync(other)
-      const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
-      // A worktree asked for has nothing to lay out: it reads the projects where they are.
-      const direct = await chats.create('claude', [repo], false, { profile: profiles.get(lead.id), worktree: true, deferStart: true })
-      expect(direct).toMatchObject({ projectPaths: [], referencePaths: [repo], managedWorkspace: true })
-      const deferred = await chats.create('claude', [repo], false, { profile: profiles.get(lead.id), deferStart: true, deferWorkspace: true })
-      await chats.continue(deferred.id)
-      expect(chats.get(deferred.id)).toMatchObject({ projectPaths: [], referencePaths: [repo], workspacePath: path.join(root, 'sessions', deferred.id, 'workspace') })
+      const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, projectPaths: [repo] })
       const blank = await chats.create('claude', [], false, { profile: profiles.get(lead.id), deferStart: true })
-      expect(await chats.addProject(blank.id, other)).toMatchObject({ projectPaths: [], referencePaths: [other] })
-      // A routine's run, and a thread it answers on a chat platform where it is let free there.
+      expect(await chats.addProject(blank.id, other)).toMatchObject({ projectPaths: [other] })
       const nightly = await chats.create('claude', [repo], true, { profile: profiles.get(lead.id), deferStart: true }, { id: crypto.randomUUID(), title: 'Nightly' })
-      expect(nightly).toMatchObject({ projectPaths: [], referencePaths: [repo] })
-      const thread = await chats.create('claude', [repo], true, { profile: profiles.get(lead.id), deferStart: true, channel: { channelId: crypto.randomUUID(), platform: 'slack', asker: 'ann', place: '#dev', open: true } })
-      expect(thread).toMatchObject({ projectPaths: [], referencePaths: [repo] })
-      // As a member it is no coordinator, nor is any other agent's conversation.
-      const plain = await chats.create('claude', [repo], false, { profile: profiles.save({ name: 'Plain', agent: 'claude', capability: 'develop' }), deferStart: true })
-      expect(plain).toMatchObject({ projectPaths: [repo], workspacePath: repo })
-      expect(plain.referencePaths).toBeUndefined()
-      const member = await chats.create('claude', [repo], false, { profile: profiles.get(lead.id), parentId, callId: crypto.randomUUID(), deferStart: true })
-      expect(member).toMatchObject({ projectPaths: [repo] })
+      expect(nightly).toMatchObject({ projectPaths: [repo], workspacePath: repo })
+      // A home from when a coordinator's projects were mounted as references is opened anew, in them.
+      const mounted = await chats.create('claude', [], true, { profile: profiles.get(lead.id), referencePaths: [repo], deferStart: true })
+      store.setHome(lead.id, mounted.id)
+      const home = await profiles.openHome(lead.id)
+      expect(home.id).not.toBe(mounted.id)
+      expect(home).toMatchObject({ projectPaths: [repo] })
     })
 
     it('tells a home with no project that its agent came to coordinate, or stopped, with its next message', async () => {

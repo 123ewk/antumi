@@ -129,12 +129,11 @@ export class AgentMemoryService {
     return checkout ?? path.resolve(directory)
   }
 
-  // Reference projects are read, not worked in: they count only when it has no other, as for one
-  // that only coordinates, which reads them all.
+  // Reference projects are read, not worked in: they count only when it has no other.
   private async place(conversation: Conversation): Promise<Place> {
     const reference = conversation.referencePaths ?? []
     const own = conversation.projectPaths.filter((each) => !reference.includes(each))
-    const projects = own.length ? own : conversation.projectPaths.length ? conversation.projectPaths : reference
+    const projects = own.length ? own : conversation.projectPaths
     const first = projects[0]
     const defaultScope = projects.length === 1 ? 'project' : 'everywhere'
     if (!first) return { project: null, defaultScope, unreadable: null }

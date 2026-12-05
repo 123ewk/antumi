@@ -8,7 +8,7 @@ import { reasonText } from '../labels'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { CheckIcon, ChevronDownIcon } from './icons'
 import { ProjectIcon } from './ProjectIcon'
-import { parentDir, ProjectPicker, projectName, referenceOnly, referenceProjectNames, useProjectLocation } from './ProjectPicker'
+import { parentDir, ProjectPicker, projectName, useProjectLocation } from './ProjectPicker'
 import { availableProjects, plainProject, useRecentProjectChoices, useProjectDescriptions } from '../project-choices'
 import { ProjectChoiceLabel, projectChoiceTitle } from './ProjectChoiceLabel'
 
@@ -70,18 +70,7 @@ export function ChatProjects({ conversation }: { conversation: Conversation }) {
   const pending = useRef<readonly string[] | null>(null)
   const [primary, ...extras] = conversation.projectPaths
   const descriptions = useProjectDescriptions(conversation.projectPaths)
-  // A coordinator's conversation has no project of its own, only ones it reads: named, not as if empty.
-  const references = referenceOnly(conversation)
-  if (!primary) return <>
-    {references.length > 0 && <>
-      <span className="chat-projects chat-projects-reference" title={[t('ChatProjects.referenceOnly'), ...references].join('\n')}>
-        <ProjectIcon path={references[0] ?? ''} />
-        <span className="chat-projects-name">{referenceProjectNames(references, false)}</span>
-      </span>
-      <span className="chat-dock-sep" aria-hidden="true" />
-    </>}
-    <AddConversationProject conversation={conversation} />
-  </>
+  if (!primary) return <AddConversationProject conversation={conversation} />
   const note = blockerNote(conversation, supported)
   const full = 1 + ticked.length >= MAX_TASK_REPOS
   const choices = [

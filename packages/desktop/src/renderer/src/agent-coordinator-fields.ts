@@ -1,4 +1,4 @@
-import { coordinates, fencesReferences, type AgentKind, type AgentProfileFields } from '@antumi/protocol'
+import { coordinates, type AgentProfileFields } from '@antumi/protocol'
 
 type Coordinated = Pick<AgentProfileFields, 'capability' | 'audience' | 'coordinator'>
 
@@ -10,15 +10,8 @@ export function coordinatesNow(fields: Coordinated): boolean {
 }
 
 // What a save makes it that it was not as last saved: coming to only coordinate is said once before
-// it takes effect, as it changes where its conversations work and what it takes. Going back to
+// it takes effect, as it changes what its conversations do and what it takes. Going back to
 // working itself takes nothing away, and is not asked about.
 export function newlyCoordinating(saved: Coordinated | null, next: Coordinated): boolean {
   return coordinatesNow(next) && !(saved && coordinatesNow(saved))
-}
-
-// What keeps a coordinator out of the project's files on its agent kind: its own rules in every mode
-// ('tools'), or only its asking first, so in a mode that edits without asking, the instructions
-// alone ('instructions').
-export function coordinatorFence(agent: AgentKind): 'tools' | 'instructions' {
-  return fencesReferences(agent) ? 'tools' : 'instructions'
 }

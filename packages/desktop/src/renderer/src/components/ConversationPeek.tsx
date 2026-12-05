@@ -9,7 +9,7 @@ import { agentLabel } from '../labels'
 import { conversationActivity } from '../work-activity'
 import { AgentIcon } from './icons'
 import { ContextUsage } from './ContextUsage'
-import { projectName, referenceOnly, referenceProjectNames } from './ProjectPicker'
+import { projectName } from './ProjectPicker'
 
 const OPEN_DELAY_MS = 500
 const CLOSE_DELAY_MS = 100
@@ -95,10 +95,9 @@ function PeekPanel({ row, label, children }: { row: DOMRect; label: string; chil
 }
 
 // A project by its name: the card takes no pointer, so a path in a tooltip could never show.
-function ProjectPaths({ paths, references = [] }: { paths: readonly string[]; references?: readonly string[] }) {
-  if (paths.length > 0) return <>{paths.map((path) => <span key={path} className="conversation-peek-path" dir="ltr">{projectName(path)}</span>)}</>
-  return references.length > 0
-    ? <span className="conversation-peek-path" dir="ltr">{referenceProjectNames(references)}</span>
+function ProjectPaths({ paths }: { paths: readonly string[] }) {
+  return paths.length > 0
+    ? <>{paths.map((path) => <span key={path} className="conversation-peek-path" dir="ltr">{projectName(path)}</span>)}</>
     : <span className="muted">{t('ConversationPeek.noProject')}</span>
 }
 
@@ -126,7 +125,7 @@ export function ConversationPeek({ conversation, row }: { conversation: Conversa
           <dd><ContextUsage context={conversation.context} showDetails /></dd>
         </>}
         <dt>{t('ConversationPeek.projects')}</dt>
-        <dd><ProjectPaths paths={conversation.projectPaths} references={referenceOnly(conversation)} /></dd>
+        <dd><ProjectPaths paths={conversation.projectPaths} /></dd>
         {worktree && <>
           <dt>{t('ConversationPeek.workspace')}</dt>
           <dd><span className="conversation-peek-path" dir="ltr">{conversation.workspacePath}</span></dd>

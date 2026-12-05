@@ -8245,9 +8245,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-projects > svg:last-child { opacity: 0.7; }
 .chat-projects-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-projects-count { flex-shrink: 0; padding: 0 6px; border-radius: 999px; background: var(--fill-2); font-size: 11px; line-height: 16px; }
-.chat-projects-primary,
-.chat-projects-reference { cursor: default; }
-.chat-projects-reference:hover { background: transparent; color: var(--text-muted); }
+.chat-projects-primary { cursor: default; }
 .chat-projects-primary:hover { background: transparent; }
 .chat-projects-item > svg:first-child { flex-shrink: 0; width: 16px; height: 16px; color: var(--text-muted); }
 /* Parts the projects from the activity chips, and goes when none follow. */

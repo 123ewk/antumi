@@ -21,15 +21,14 @@ describe('an agent\'s home conversation', () => {
     expect(homeFollows(home, { ...developer, audience: 'channels' })).toBe(false)
   })
 
-  it('stops being one when the agent comes to coordinate, or stops, with projects it works in or reads', () => {
+  it('goes on whatever the agent\'s way of working, but not as a home made reading its projects from a folder of its own', () => {
     const coordinator = { ...developer, coordinator: true }
-    expect(homeFollows({ ...home, projectPaths: ['/app'] }, coordinator)).toBe(false)
-    expect(homeFollows({ ...home, projectPaths: [], referencePaths: ['/app'] }, coordinator)).toBe(true)
-    expect(homeFollows({ ...home, projectPaths: [], referencePaths: ['/app'] }, developer)).toBe(false)
+    expect(homeFollows({ ...home, projectPaths: ['/app'] }, coordinator)).toBe(true)
     expect(homeFollows({ ...home, projectPaths: ['/app'] }, developer)).toBe(true)
-    // With no project there is nothing to move: the setting reaches it with its next message.
     expect(homeFollows({ ...home, projectPaths: [] }, coordinator)).toBe(true)
-    expect(homeFollows({ ...home, projectPaths: [] }, developer)).toBe(true)
+    // A coordinator's home from when its projects were mounted is opened anew, in them.
+    expect(homeFollows({ ...home, projectPaths: [], referencePaths: ['/app'] }, coordinator)).toBe(false)
+    expect(homeFollows({ ...home, projectPaths: ['/app'], referencePaths: ['/docs'] }, developer)).toBe(true)
   })
 
   it('is the one the agent names, and no other', () => {

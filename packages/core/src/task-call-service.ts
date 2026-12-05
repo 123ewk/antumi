@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
   CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
-  checkAskCaller, checkTaskDispatch, handedOutMode, type DelegationMode, checkTaskMessage, checkTaskProfile, handOutProjects, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
+  checkAskCaller, checkTaskDispatch, handedOutMode, type DelegationMode, checkTaskMessage, checkTaskProfile, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
   withSendBack, withoutMessageNotes,
   type AgentProfile, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, type ChatPermissionMode, type Conversation, type Task,
   type TaskCallFacts, type TaskCallOutcome, type TaskDispatchBlocker, type TaskMessageBlocker, type TaskProfileBlocker
@@ -180,11 +180,11 @@ export class TaskCallService {
   }
 
   // The caller's projects the task works in: those named, or its writable ones. Each is a git
-  // project, as the task works on a branch of its own in a worktree. A caller that only
-  // coordinates has none of its own: those it reads are the ones.
+  // project, as the task works on a branch of its own in a worktree.
   private async projectsOf(parent: Conversation, wanted: readonly string[] | undefined): Promise<string[]> {
-    const { writable } = handOutProjects(parent)
-    const own = parent.projectPaths.length ? parent.projectPaths : writable
+    const references = parent.referencePaths ?? []
+    const own = parent.projectPaths
+    const writable = own.filter((project) => !references.includes(project))
     const named = wanted?.map((each) => own.find((project) => sameProject(project, each)) ?? each)
     const chosen = [...new Set(named ?? (writable.length ? writable : own))]
     if (!chosen.length) throw new Rejection('missing-repo', '当前会话没有项目；任务要在项目的 worktree 里做，请先给会话加上 Git 项目')

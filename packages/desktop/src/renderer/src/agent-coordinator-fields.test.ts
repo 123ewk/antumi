@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coordinatesNow, coordinatorFence, newlyCoordinating } from './agent-coordinator-fields'
+import { coordinatesNow, newlyCoordinating } from './agent-coordinator-fields'
 
 const developer = { capability: 'develop', coordinator: true } as const
 
@@ -19,12 +19,5 @@ describe('an agent set to only coordinate in the editor', () => {
     expect(newlyCoordinating(developer, { ...developer, coordinator: false })).toBe(false)
     // An agent that only reads is no coordinator, whatever the field says.
     expect(newlyCoordinating(null, { ...developer, capability: 'readOnly' })).toBe(false)
-  })
-
-  it('says whose own rules keep it out of the projects, and where its instructions alone do', () => {
-    expect(coordinatorFence('claude')).toBe('tools')
-    expect(coordinatorFence('opencode')).toBe('tools')
-    expect(coordinatorFence('codex')).toBe('instructions')
-    expect(coordinatorFence('gemini')).toBe('instructions')
   })
 })
