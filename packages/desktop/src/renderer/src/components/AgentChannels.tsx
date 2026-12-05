@@ -16,6 +16,7 @@ import { CopyButton } from './CopyButton'
 import { ChannelRequestDetail } from './ChannelRequestDetail'
 import { ChatPicker } from './ChatPicker'
 import { ChannelPlatformIcon, ChatIcon, CloseIcon, InfoIcon, PlusIcon } from './icons'
+import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
 import './agent-channels.css'
@@ -122,35 +123,11 @@ function ChannelRow({ channel, openShown, requestsOpen, onToggle, onRequests, on
   </div>
 }
 
-// A tip's widest, and roughly how tall its text runs: about 22 characters a line of 17px.
-const TIP_WIDTH = 288
-const tipHeight = (text: string) => Math.ceil(text.length / 22) * 17 + 16
-
-// The longer why of a setting, on hover or focus, so the form reads as a list of choices. It opens
-// towards whichever side of the dialog's scrolling area has room for it, as it stands when pointed
-// at: an icon in the right column would have its tip cut off opening right, one near the bottom
-// opening down.
-function Info({ text }: { text: string }) {
-  const [place, setPlace] = useState<{ right: boolean; up: boolean }>({ right: true, up: false })
-  const fit = (icon: HTMLElement) => {
-    const box = icon.getBoundingClientRect()
-    const area = (icon.closest('.agent-channel-steps') ?? document.documentElement).getBoundingClientRect()
-    const toRight = area.right - box.left
-    const below = area.bottom - box.bottom
-    setPlace({ right: toRight >= TIP_WIDTH || toRight >= box.right - area.left, up: below < tipHeight(text) && box.top - area.top > below })
-  }
-  // data-tooltip's four corners: right and down is align start, left and down the default, right
-  // and up side top, left and up side top-end.
-  const corner = place.up ? { 'data-tooltip-side': place.right ? 'top' : 'top-end' } : place.right ? { 'data-tooltip-align': 'start' } : {}
-  return <span className="agent-profile-info" tabIndex={0} aria-label={text} data-tooltip={text} {...corner}
-    onPointerEnter={(event) => fit(event.currentTarget)} onFocus={(event) => fit(event.currentTarget)}><InfoIcon /></span>
-}
-
 // A switch with its why beside it, outside the label so pointing at the why does not flip the switch.
 function Option({ checked, onChange, label, info }: { checked: boolean; onChange: (checked: boolean) => void; label: string; info?: string }) {
   return <div className="agent-channel-option">
     <label className="agent-profile-check"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />{label}</label>
-    {info && <Info text={info} />}
+    {info && <InfoTip text={info} />}
   </div>
 }
 
@@ -284,14 +261,14 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
   const toolsStep = projectsStep + 2 + Number(taskCreationSupported)
   const limitsStep = toolsStep + Number(Boolean(toolCatalog))
   const heading = (step: number, text: string, info?: string, extra?: ReactNode) =>
-    <h4><span className="agent-channel-step-number" aria-hidden="true">{step}</span>{text}{info && <Info text={info} />}{extra}</h4>
+    <h4><span className="agent-channel-step-number" aria-hidden="true">{step}</span>{text}{info && <InfoTip text={info} />}{extra}</h4>
   const title = t(channel ? 'AgentChannels.editTitle' : 'AgentChannels.add', { platform: descriptor.label })
   return <dialog ref={dialog} className="modal agent-channel-dialog" aria-labelledby={titleId}
     onCancel={(event) => { event.preventDefault(); onClose() }}
     onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
     <div className="modal-body">
     <header className="modal-header"><h2 id={titleId}>{title}</h2><button type="button" className="icon-button modal-close" aria-label={t('AgentChannels.cancel')} onClick={onClose}><CloseIcon /></button></header>
-    <div className="agent-channel-steps">
+    <div className="agent-channel-steps" data-tip-area="">
     <div className="agent-channel-step">
       {heading(1, t('AgentChannels.step1'))}
       <p className="squad-block-hint muted">{t(`AgentChannels.${platform}.create`)}</p>
@@ -354,7 +331,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       <Option checked={draft.allowTaskCreation} onChange={(allowTaskCreation) => setDraft({ ...draft, allowTaskCreation, reportTasks: draft.reportTasks ?? (allowTaskCreation || undefined) })} label={t('AgentChannels.allowTaskCreation')} info={t('AgentChannels.taskCreationHint')} />
       {/* The one set stays in view with collecting off, so it can be seen and taken off. */}
       {taskProfileSupported && (draft.allowTaskCreation || draft.taskProfileId) && (taskProfiles.length > 0 || draft.taskProfileId) && <div className="squad-field agent-channel-task-profile">
-        <span className="agent-channel-option"><span>{t('AgentChannels.taskProfile')}</span><Info text={t('AgentChannels.taskProfileHint')} /></span>
+        <span className="agent-channel-option"><span>{t('AgentChannels.taskProfile')}</span><InfoTip text={t('AgentChannels.taskProfileHint')} /></span>
         <ChatPicker label={t('AgentChannels.taskProfile')} value={executorValue({ agent: null, profileId: draft.taskProfileId })} placeholder={t('AgentChannels.taskProfileGone')} size="field" placement="below"
           options={[
             { value: '', label: t('AgentChannels.taskProfileNone'), description: t('AgentChannels.taskProfileNoneHint') },
@@ -371,7 +348,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       {cardsSupported && draft.reportTasks && <Option checked={draft.cards} onChange={(cards) => setDraft({ ...draft, cards })} label={t('AgentChannels.cards')} info={t('AgentChannels.cardsHint')} />}
       {cardsSupported && draft.reportTasks && draft.cards && <div className="agent-channel-grid">
         <div className="squad-field">
-          <span className="agent-channel-option"><label htmlFor={`${formId}-owners`}>{t('AgentChannels.owners')}</label><Info text={t('AgentChannels.ownersHint')} /></span>
+          <span className="agent-channel-option"><label htmlFor={`${formId}-owners`}>{t('AgentChannels.owners')}</label><InfoTip text={t('AgentChannels.ownersHint')} /></span>
           <textarea id={`${formId}-owners`} className="input" rows={2} spellCheck={false} value={draft.owners} onChange={(event) => setDraft({ ...draft, owners: event.target.value })} />
           {lines(draft.owners).length === 0 && <p className="squad-block-hint agent-channel-warning">{t('AgentChannels.ownersMissing')}</p>}
         </div>
@@ -389,7 +366,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       </div>}
       {cardsSupported && draft.reportTasks && draft.cards && <div className="agent-channel-needs">
         <p className="squad-block-hint muted">{t('AgentChannels.cardsSetupShort')}</p>
-        <Info text={t('AgentChannels.cardsSetup')} />
+        <InfoTip text={t('AgentChannels.cardsSetup')} />
       </div>}
     </div>}
     {toolCatalog && <div className="agent-channel-step">
@@ -409,16 +386,16 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
           {/* What it risks stays in view, in a line; the rest of it is a hover away. */}
           <div className="agent-channel-needs">
             <p className="squad-block-hint agent-channel-warning">{t(writes ? 'AgentChannels.toolsRiskWrite' : 'AgentChannels.toolsRiskRead')}</p>
-            <Info text={[t('AgentChannels.toolsRiskInstructions'), t('AgentChannels.toolsRiskShown'), t('AgentChannels.toolsRiskSecret')].join(' ')} />
+            <InfoTip text={[t('AgentChannels.toolsRiskInstructions'), t('AgentChannels.toolsRiskShown'), t('AgentChannels.toolsRiskSecret')].join(' ')} />
           </div>
           <div className="agent-channel-needs">
             <p className="squad-block-hint muted">{t('AgentChannels.toolsScopesShort', { count: scopes.length })}</p>
-            <Info text={t('AgentChannels.toolsScopes', { count: scopes.length })} />
+            <InfoTip text={t('AgentChannels.toolsScopes', { count: scopes.length })} />
             <CopyButton text={JSON.stringify({ scopes: { tenant: scopes, user: [] } }, null, 2)} label={t('AgentChannels.copyScopes')}>{t('AgentChannels.copyScopes')}</CopyButton>
           </div>
           {writes && <div className="agent-channel-grid">
             <div className="squad-field">
-              <span className="agent-channel-option"><label htmlFor={`${formId}-doc`}>{t('AgentChannels.docLocation')}</label><Info text={t('AgentChannels.docLocationHint')} /></span>
+              <span className="agent-channel-option"><label htmlFor={`${formId}-doc`}>{t('AgentChannels.docLocation')}</label><InfoTip text={t('AgentChannels.docLocationHint')} /></span>
               <select className="input" aria-label={t('AgentChannels.docLocationKind')} value={draft.docKind} onChange={(event) => setDraft({ ...draft, docKind: event.target.value === 'wikiSpace' || event.target.value === 'folder' ? event.target.value : 'wikiNode' })}>
                 <option value="wikiNode">{t('AgentChannels.docWikiNode')}</option>
                 <option value="wikiSpace">{t('AgentChannels.docWikiSpace')}</option>
@@ -448,7 +425,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
       </div>
       {opened && <div className="agent-channel-grid agent-channel-limits">
         <div className="squad-field">
-          <span className="agent-channel-option"><label htmlFor={`${formId}-openTimeout`}>{t('AgentChannels.openTimeout')}</label><Info text={t('AgentChannels.openTimeoutHint')} /></span>
+          <span className="agent-channel-option"><label htmlFor={`${formId}-openTimeout`}>{t('AgentChannels.openTimeout')}</label><InfoTip text={t('AgentChannels.openTimeoutHint')} /></span>
           <select id={`${formId}-openTimeout`} className="input" value={draft.openTimeout} onChange={(event) => setDraft({ ...draft, openTimeout: event.target.value === 'none' || event.target.value === 'minutes' ? event.target.value : 'follow' })}>
             <option value="follow">{t('AgentChannels.openTimeoutFollow')}</option>
             <option value="minutes">{t('AgentChannels.openTimeoutCustom')}</option>

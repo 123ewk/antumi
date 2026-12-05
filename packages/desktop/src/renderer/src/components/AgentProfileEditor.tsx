@@ -24,6 +24,7 @@ import { AgentModelPicker } from './AgentModelPicker'
 import { ChatPicker } from './ChatPicker'
 import { modeLabel, modeOptions } from './ChatOptionsBar'
 import { ProviderPicker } from './ProviderPicker'
+import { InfoTip } from './InfoTip'
 import { GroupedChecklist } from './GroupedChecklist'
 import type { ChecklistGroup } from '../grouped-checklist'
 import { AgentChannels } from './AgentChannels'
@@ -312,12 +313,17 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   // Where an ability that needs it used elsewhere points: the setting that turns it on.
   const showUsage = () => { setSection('config'); requestAnimationFrame(() => usage.current?.scrollIntoView({ block: 'start' })) }
   const usagePointer = (text: string) => <p className="profile-editor-note">{text}<button type="button" className="link-button" onClick={showUsage}>{t('ProfileEditor.toUsage')}</button></p>
+  // A field's name with its why behind an info icon, so the form reads as a list of choices.
+  const named = (text: string, tip?: string | null) => <span className="profile-editor-label">{text}{tip && <InfoTip text={tip} />}</span>
+  const capabilityTip = t(fields.capability !== 'develop' ? (readsByInstruction ? 'AgentTemplates.readOnlyByInstructionHint' : 'AgentTemplates.readOnlyHint')
+    : permissionsSupported ? 'AgentPermissions.developHint' : !modeSupported || !fields.delegationMode ? 'AgentTemplates.developHint' : fields.delegationMode === 'bypass' ? 'AgentTemplates.developBypassHint' : 'AgentTemplates.developModeHint')
+  const modeTip = !mode ? t(develops ? 'AgentPermissions.modeUnsetHint' : 'AgentPermissions.modeUnsetReadOnly')
+    : t(mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint', { agent: agentLabel(fields.agent), mode: widest ? modeLabel(fields.agent, widest) : '' })
   // Saving to memory is one of the agent's fields, saved with the form, set among its memory's switches.
   const memoryWrite = memoryWriteShown && <div className="profile-editor-memory-write">
-    <div className="agent-profile-options single"><div className="squad-field">{t('AgentPermissions.memory')}<ChatPicker label={t('AgentPermissions.memory')} value={direct ? MEMORY_DIRECT : MEMORY_CONFIRM} placeholder="" size="field" placement="below"
+    <div className="agent-profile-options single"><div className="squad-field">{named(t('AgentPermissions.memory'), t(direct ? 'AgentPermissions.memoryDirectHint' : 'AgentPermissions.memoryConfirmHint'))}<ChatPicker label={t('AgentPermissions.memory')} value={direct ? MEMORY_DIRECT : MEMORY_CONFIRM} placeholder="" size="field" placement="below"
       options={[{ value: MEMORY_CONFIRM, label: t('AgentPermissions.memoryConfirm'), description: t('AgentPermissions.memoryConfirmHint') }, { value: MEMORY_DIRECT, label: t('AgentPermissions.memoryDirect') }]}
       onChange={(value) => setFields(withMemory(fields, value === MEMORY_DIRECT))} /></div></div>
-    {direct && <p className="squad-block-hint muted">{t('AgentPermissions.memoryDirectHint')}</p>}
   </div>
   const discard = async () => {
     if (!draft.dirty || !await askConfirm({ message: t('ProfileEditor.discardQuestion'), confirm: t('ProfileEditor.discard'), danger: true })) return
@@ -338,7 +344,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <nav className="profile-editor-nav" aria-label={t('ProfileEditor.navigation')}>
         {sections.map(({ id, title, detail, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}><Icon /><span><strong>{title}</strong><small>{detail}</small></span></button>)}
       </nav>
-      <div className="profile-editor-content">
+      <div className="profile-editor-content" data-tip-area="">
 
   <form ref={form} id={formId} className="profile-editor-fields" onInvalidCapture={(event) => { event.preventDefault(); setSection('config'); setError(t('ProfileEditor.nameRequired')); const field = event.target; if (field instanceof HTMLElement) requestAnimationFrame(() => field.focus()) }} onSubmit={(event) => { event.preventDefault(); void save() }}>
     <fieldset className="squad-fields" disabled={busy}>
@@ -352,10 +358,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       {channelsSupported && <div className="profile-editor-audience" role="group" aria-label={t('AgentProfiles.audience')}>
         {([['user', PersonIcon, 'AgentProfiles.audienceUser', 'AgentProfiles.audienceUserHint', null], ['channels', GroupChatIcon, 'AgentProfiles.audienceChannels', 'AgentProfiles.audienceChannelsHint', 'AgentProfiles.audienceChannelsDetail']] as const).map(([value, Icon, title, hint, detail]) =>
           <button key={value} type="button" role="checkbox" aria-checked={value === 'user' ? !toChannels : channelsEnabled} className="profile-editor-entry" disabled={(audience === value) || (onPlatform && value === 'channels' && channelsEnabled)}
-            title={onPlatform && value === 'channels' ? t('AgentProfiles.audienceLocked') : undefined} data-tooltip={detail ? t(channelOpen ? 'AgentProfiles.audienceChannelsOpenDetail' : detail) : undefined}
+            title={onPlatform && value === 'channels' ? t('AgentProfiles.audienceLocked') : undefined} data-tooltip={detail ? t(channelOpen ? 'AgentProfiles.audienceChannelsOpenDetail' : detail) : t(hint)}
             onClick={() => setFields({ ...fields, audience: audience === 'both' ? (value === 'user' ? 'channels' : 'user') : 'both' })}>
             <span className="profile-editor-entry-icon"><Icon /></span>
-            <span className="profile-editor-entry-text"><strong>{t(title)}</strong><span>{t(hint)}</span></span>
+            <span className="profile-editor-entry-text"><strong>{t(title)}</strong></span>
             <span className="profile-editor-entry-check" aria-hidden="true"><CheckIcon /></span>
           </button>)}
       </div>}
@@ -364,38 +370,31 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <div className="squad-field"><label htmlFor={`${formId}-description`}>{t('AgentProfiles.expertise')}</label><textarea id={`${formId}-description`} className="input" rows={2} maxLength={2000} value={fields.description ?? ''} onChange={(event) => setFields({ ...fields, description: event.target.value })} /></div>
       <div className="squad-field"><label htmlFor={`${formId}-instructions`}>{t('AgentProfiles.instructions')}</label><textarea id={`${formId}-instructions`} className="input" rows={6} maxLength={20000} value={fields.instructions ?? ''} onChange={(event) => setFields({ ...fields, instructions: event.target.value })} /></div>
       </section>
-      <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><SlidersIcon /></span><div><h3>{t('AgentProfiles.sectionRuntime')}</h3></div></header>
+      <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><SlidersIcon /></span><div><h3>{t('AgentProfiles.sectionRuntime')}{lockedDown && <InfoTip text={t('AgentProfiles.channelsRunHint')} />}</h3></div></header>
       <div className="agent-profile-options"><div className="squad-field">{t('AgentProfiles.engine')}<ChatPicker label={t('AgentProfiles.engine')} value={fields.agent} placeholder="" size="field" placement="below" options={(channelsEnabled ? agents.filter((agent) => !channelBlocker({ ...fields, agent }, opens)) : agents).map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))} onChange={(value) => { const agent = agents.find((item) => item === value); if (agent) { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) } }} /></div>
         {hasProviders && <div className="squad-field">{t('ProviderPicker.provider')}<ProviderPicker agent={fields.agent} value={fields.modelProvider ?? null} size="field" placement="below" onChange={(modelProvider) => { setImportedModelCheck(false); setFields({ ...fields, modelProvider, model: null, effort: null }); setModelPending(Boolean(template)) }} /></div>}
-        <div className="squad-field">{t('AgentModelPicker.model')}<AgentModelPicker catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} size="field" onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} /></div>
-        {!lockedDown && <div className="squad-field">{t('Squads.capability_1905')}<ChatPicker label={t('Squads.capability_1905')} value={fields.capability ?? 'readOnly'} placeholder="" size="field" placement="below" options={[{ value: 'readOnly', label: t('Squads.readOnlyAnalysis') }, { value: 'develop', label: t('Squads.developmentTesting') }]} onChange={(value) => setFields(value === 'develop' ? { ...fields, capability: 'develop' } : permissionsSupported ? { ...withMode(fields, null), capability: 'readOnly' } : { ...fields, capability: 'readOnly', delegationMode: null })} /></div>}
+        <div className="squad-field">{named(t('AgentModelPicker.model'), template ? t('AgentTemplates.modelHint') : null)}<AgentModelPicker catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} size="field" onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} /></div>
+        {!lockedDown && <div className="squad-field">{named(t('Squads.capability_1905'), readOnlyUnsupported ? null : capabilityTip)}<ChatPicker label={t('Squads.capability_1905')} value={fields.capability ?? 'readOnly'} placeholder="" size="field" placement="below" options={[{ value: 'readOnly', label: t('Squads.readOnlyAnalysis') }, { value: 'develop', label: t('Squads.developmentTesting') }]} onChange={(value) => setFields(value === 'develop' ? { ...fields, capability: 'develop' } : permissionsSupported ? { ...withMode(fields, null), capability: 'readOnly' } : { ...fields, capability: 'readOnly', delegationMode: null })} /></div>}
         {modeSupported && !permissionsSupported && !lockedDown && fields.capability === 'develop' && <div className="squad-field">{t('AgentProfiles.delegationMode')}<ChatPicker label={t('AgentProfiles.delegationMode')} value={fields.delegationMode ?? CALLER_MODE} placeholder="" size="field" placement="below"
           options={[{ value: CALLER_MODE, label: t('AgentProfiles.delegationModeCaller') }, ...modeOptions(fields.agent, delegationModes(fields.agent))]}
           onChange={(value) => setFields({ ...fields, delegationMode: delegationModes(fields.agent).find((mode) => mode === value) ?? null })} /></div>}
-        {modeShown && <div className="squad-field">{t('ChatHandoff.permissionMode')}<ChatPicker label={t('ChatHandoff.permissionMode')} value={mode ?? CALLER_MODE} placeholder="" size="field" placement="below"
+        {modeShown && <div className="squad-field">{named(t('ChatHandoff.permissionMode'), modeTip)}<ChatPicker label={t('ChatHandoff.permissionMode')} value={mode ?? CALLER_MODE} placeholder="" size="field" placement="below"
           options={[{ value: CALLER_MODE, label: t('AgentPermissions.modeUnset'), description: t(develops ? 'AgentPermissions.modeUnsetHint' : 'AgentPermissions.modeUnsetReadOnly') }, ...modeOptions(fields.agent, heldModes(fields.agent)),
             ...(ownBypass ? modeOptions(fields.agent, ['bypass']) : [{ value: 'bypass', label: t('ChatPlan.allowEverything'), description: t('AgentPermissions.bypassAnswered', { mode: widest ? modeLabel(fields.agent, widest) : '' }) }])]}
           onChange={(value) => setFields(withMode(fields, [...heldModes(fields.agent), 'bypass' as const].find((each) => each === value) ?? null))} /></div>}
-        {workModes && <div className="squad-field">{t('AgentCoordinator.workMode')}<ChatPicker label={t('AgentCoordinator.workMode')} value={coordinating ? COORDINATES : HANDS} placeholder="" size="field" placement="below"
+        {workModes && <div className="squad-field">{named(t('AgentCoordinator.workMode'), coordinatorHint ?? t('AgentCoordinator.coordinatesHint'))}<ChatPicker label={t('AgentCoordinator.workMode')} value={coordinating ? COORDINATES : HANDS} placeholder="" size="field" placement="below"
           options={[{ value: HANDS, label: t('AgentCoordinator.hands') }, { value: COORDINATES, label: t('AgentCoordinator.coordinates') }]}
           onChange={(value) => setCoordinating(value === COORDINATES)} /></div>}
       </div>
       {blocker && <p className="modal-error" role="alert">{channelBlockerText(blocker, channelOpen)}</p>}
-      {template && <p className="squad-block-hint muted">{t('AgentTemplates.modelHint')}</p>}
-      {lockedDown ? <p className="squad-block-hint muted">{t('AgentProfiles.channelsRunHint')}</p> : <p className="squad-block-hint muted" role={readOnlyUnsupported ? 'alert' : undefined}>{t(readOnlyUnsupported ? 'AgentTemplates.readOnlyUnsupported' : fields.capability !== 'develop' ? (readsByInstruction ? 'AgentTemplates.readOnlyByInstructionHint' : 'AgentTemplates.readOnlyHint')
-        : permissionsSupported ? 'AgentPermissions.developHint' : !modeSupported || !fields.delegationMode ? 'AgentTemplates.developHint' : fields.delegationMode === 'bypass' ? 'AgentTemplates.developBypassHint' : 'AgentTemplates.developModeHint')}</p>}
-      {/* What each mode means is in its picker; what stays in view is what the chosen one risks. */}
-      {modeShown && mode && <p className="squad-block-hint muted">{t(mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint',
-        { agent: agentLabel(fields.agent), mode: widest ? modeLabel(fields.agent, widest) : '' })}</p>}
-      {coordinatorHint && <p className="squad-block-hint muted">{coordinatorHint}</p>}
+      {!lockedDown && readOnlyUnsupported && <p className="modal-error" role="alert">{t('AgentTemplates.readOnlyUnsupported')}</p>}
       </section>
       {lockedDown && <p className="profile-editor-note">{t('ProfileEditor.channelToolsNotice')}</p>}
-      {(!lockedDown || targetGroups.some((group) => group.missing.length > 0)) && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><PlugIcon /></span><div><h3>{t('AgentProfiles.sectionTools')}</h3><p>{t('AgentTemplates.toolsHint')}</p></div></header>
+      {(!lockedDown || targetGroups.some((group) => group.missing.length > 0)) && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><PlugIcon /></span><div><h3>{t('AgentProfiles.sectionTools')}<InfoTip text={t('AgentTemplates.toolsHint')} /></h3></div></header>
       {permissionsSupported && offers.unattendedDelegation && !lockedDown && <>
-        <div className="agent-profile-options single"><div className="squad-field">{t('AgentPermissions.unattendedDelegation')}<ChatPicker label={t('AgentPermissions.unattendedDelegation')} value={delegating ? ALLOWED : REFUSED} placeholder="" size="field" placement="below"
+        <div className="agent-profile-options single"><div className="squad-field">{named(t('AgentPermissions.unattendedDelegation'), t('AgentPermissions.unattendedDelegationOnHint'))}<ChatPicker label={t('AgentPermissions.unattendedDelegation')} value={delegating ? ALLOWED : REFUSED} placeholder="" size="field" placement="below"
           options={[{ value: REFUSED, label: t('AgentPermissions.refused'), description: t('AgentPermissions.unattendedDelegationOffHint') }, { value: ALLOWED, label: t('AgentPermissions.allowed') }]}
           onChange={(value) => setFields(withUnattendedDelegation(fields, value === ALLOWED))} /></div></div>
-        {delegating && <p className="squad-block-hint muted">{t('AgentPermissions.unattendedDelegationOnHint')}</p>}
       </>}
       <div className="profile-editor-resources">
         {targetGroups.filter((group) => !lockedDown || group.missing.length > 0).map(({ field, label, empty, records, available, selected, missing }) =>
@@ -423,19 +422,18 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     </div>
     {homes && <div hidden={section !== 'home'}>
       <section className="profile-editor-section">
-        <div className="profile-editor-section-heading"><h3>{t('AgentHome.title')}</h3><p>{t('AgentHome.hint')}</p></div>
+        <div className="profile-editor-section-heading"><h3>{t('AgentHome.title')}<InfoTip text={`${t('AgentHome.hint')}${t('AgentHome.followsHint')}`} /></h3></div>
         {toChannels ? usagePointer(t('AgentHome.forChannels')) : <>
           {profile && <AgentHomeStatus profile={profile} />}
           {!profile ? <div className="agent-home-actions">
             <p className="muted" role="status">{t('ProfileEditor.afterSaving')}</p>
             <button type="button" className="button" disabled>{t('AgentHome.open')}</button>
           </div> : profile.archivedAt === null && <div className="agent-home-actions">
-            <p className="muted" role="status">{home ? t('AgentHome.followsHint') : t('AgentHome.none')}</p>
+            <p className="muted" role="status">{home ? null : t('AgentHome.none')}</p>
             {home && <button type="button" className="button" onClick={() => void resetAgentHome(profile.id)}>{t('AgentHome.reset')}</button>}
             <button type="button" className="button" onClick={() => void openAgentHome(profile.id)}>{t('AgentHome.open')}</button>
           </div>}
-          <div className="squad-field">{t('AgentHome.projects')}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>
-          <p className="squad-block-hint muted">{t('AgentHome.projectsHint')}</p>
+          <div className="squad-field">{named(t('AgentHome.projects'), t('AgentHome.projectsHint'))}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>
         </>}
       </section>
     </div>}
@@ -445,7 +443,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     : <section className="profile-editor-section"><div className="profile-editor-section-heading"><h3>{t('ProfileEditor.work')}</h3></div><p className="profile-editor-note">{t('ProfileEditor.afterSaving')}</p></section>}</div>}
   {routineProfiles && <div hidden={section !== 'routines'}>
     <section className="agent-work">
-      <div className="profile-editor-section-heading"><h3>{t('ProfileEditor.routines')}</h3><p>{t('AgentRoutines.hint')}</p></div>
+      <div className="profile-editor-section-heading"><h3>{t('ProfileEditor.routines')}<InfoTip text={t('AgentRoutines.hint')} /></h3></div>
       {toChannels ? usagePointer(t('ProfileEditor.routinesForChannels')) : <>
         {patrols && <AgentPatrol profile={profile} />}
         {profile ? <AgentRoutines profile={profile} work={work} /> : !patrols && <p className="profile-editor-note">{t('ProfileEditor.afterSaving')}</p>}
@@ -464,7 +462,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     </>}
   </div>}
   {memoryOn && <div hidden={section !== 'memory'}>{remembering ? <AgentMemories profile={remembering} settings={memoryWrite} />
-    : <section className="profile-editor-section"><div className="profile-editor-section-heading"><h3>{t('ProfileEditor.memory')}</h3><p>{t('AgentMemories.hint')}</p></div>{memoryWrite}<p className="profile-editor-note">{t('ProfileEditor.afterSaving')}</p></section>}</div>}
+    : <section className="profile-editor-section"><div className="profile-editor-section-heading"><h3>{t('ProfileEditor.memory')}<InfoTip text={t('AgentMemories.hint')} /></h3></div>{memoryWrite}<p className="profile-editor-note">{t('ProfileEditor.afterSaving')}</p></section>}</div>}
       </div>
     </div>
     <footer className="profile-editor-save">

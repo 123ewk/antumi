@@ -23,7 +23,9 @@
 .profile-editor-nav > button > svg { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; }
 .profile-editor-nav strong { display: block; font-size: 14px; font-weight: 600; }
 .profile-editor-nav small { display: block; margin-top: 4px; font-size: 12px; line-height: 1.5; }
-.profile-editor-content { min-width: 0; overflow-y: auto; padding: 24px 24px 32px; scrollbar-gutter: stable; }
+/* A hidden tip still takes room: one by the right edge would otherwise make the column scroll sideways.
+   InfoTip turns a tip that would not fit towards the room there is when it opens. */
+.profile-editor-content { min-width: 0; overflow-x: clip; overflow-y: auto; padding: 24px 24px 32px; scrollbar-gutter: stable; }
 .profile-editor-fields, .profile-editor-fields > fieldset, .profile-editor-basics { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .profile-editor-fields > fieldset { border: 0; padding: 0; margin: 0; }
 .profile-editor [hidden] { display: none !important; }
@@ -101,3 +103,8 @@
 .profile-editor-connection { border: 0; padding: 0; margin: 0; min-width: 0; }
 .agent-patrol-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
 .agent-patrol-switch .button { flex-shrink: 0; }
+
+/* Why a field or a section is as it is sits behind an info icon beside its name. */
+.profile-editor-label { display: inline-flex; align-items: center; gap: 4px; }
+.profile-editor .agent-profile-info, .agent-memories .agent-profile-info { position: relative; }
+.profile-editor h3 .agent-profile-info, .profile-editor h4 .agent-profile-info, .agent-memories h4 .agent-profile-info { margin-left: 6px; vertical-align: -2px; }
