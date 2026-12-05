@@ -1082,7 +1082,8 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
   const repairOpening = source && conversation.taskId ? blocks.find((block) => userItem(block)?.id === `u:source-draft-start:${conversation.taskId}`)?.key : undefined
   const repairPending = useCore((state) => Boolean(conversation.taskId && state.tasks[conversation.taskId]?.status === 'pending'))
   const repair = useSourceRepair(id, !conversation.taskId || repairOpening || repairPending ? source : null, Boolean(repairOpening),
-    Boolean(conversation.preparing || conversation.starting || turn === 'running' || turn === 'awaiting'))
+    Boolean(conversation.preparing || conversation.starting || turn === 'running' || turn === 'awaiting'),
+    state?.permissionMode ?? conversation.chatOptions?.permissionMode ?? null)
   const repairActions = repair ? <SourceTaskDraftButton key={id} id={id} repair={repair} /> : null
   const fileScope = useMemo(() => ({ conversationId: id, inspector: shown.inspector, roots }), [id, shown.inspector, roots, getLocale()])
   const contextMenu = useChatContextMenu(list, fileScope)

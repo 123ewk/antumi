@@ -1,6 +1,6 @@
 import { agentDescriptor } from './agents'
-import { agentMode, type Permitted } from './agent-permissions'
-import { forChannels, type AgentProfile, type DelegationMode } from './agent-profile'
+import { agentMode, heldMode, type Permitted } from './agent-permissions'
+import { forChannels, DelegationMode, type AgentProfile } from './agent-profile'
 import type { ChatPermissionMode } from './chat'
 import type { AutoInvestigationConfig } from './source'
 import type { SourceTaskProposal } from './source-writeback'
@@ -86,4 +86,24 @@ export function checkProposalProfile(profile: AgentProfile | null, offered: read
 export function executorProposal(proposal: SourceTaskProposal, profile: Pick<AgentProfile, 'id' | 'agent'>): SourceTaskProposal {
   const { model: _model, effort: _effort, modelProvider: _provider, ...rest } = proposal
   return { ...rest, agent: profile.agent, profileId: profile.id }
+}
+
+// The mode a draft given to a saved agent starts in unless the user picks another, by the rule for
+// an agent's mode: the user's on the agent, else the caller's (the hub's conversation, and never
+// wider than its own), else the external agent's default. Each is held to the modes on offer (what
+// the agent starts in, and the task's dependencies allow). The hub's mode counts only where it is
+// one a task works in: an analysis in plan or read-only mode says nothing of what the user would
+// let the task do.
+export type SourceStartMode = { mode: ChatPermissionMode; from: 'agent' | 'hub' | 'default' }
+
+export function sourceStartMode(
+  profile: Permitted | null | undefined, hubMode: string | null | undefined, offered: readonly ChatPermissionMode[], fallback: ChatPermissionMode | null
+): SourceStartMode | null {
+  const held = profile ? heldMode(profile, offered) : null
+  if (held) return { mode: held, from: 'agent' }
+  const hub = DelegationMode.safeParse(hubMode)
+  const inherited = hub.success ? heldMode({ capability: 'develop', permissions: { mode: hub.data } }, offered) : null
+  if (inherited) return { mode: inherited, from: 'hub' }
+  const mode = fallback && offered.includes(fallback) ? fallback : offered[0]
+  return mode ? { mode, from: 'default' } : null
 }

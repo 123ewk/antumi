@@ -4,7 +4,7 @@ import { ALLOW_EVERYTHING } from './agent-permissions'
 import { AgentProfile } from './agent-profile'
 import { AutoInvestigationConfig } from './source'
 import { SourceTaskProposal } from './source-writeback'
-import { checkExecutorProfile, checkHubProfile, checkProposalProfile, executorProposal, savedHubProfile, sourceExecutors, sourceHubConfig, sourceHubRun } from './source-profile'
+import { checkExecutorProfile, checkHubProfile, checkProposalProfile, executorProposal, savedHubProfile, sourceExecutors, sourceHubConfig, sourceHubRun, sourceStartMode } from './source-profile'
 
 const developer = { agent: 'claude', capability: 'develop', archivedAt: null, audience: 'user' } as const
 const profile = (fields: Partial<AgentProfile> = {}): AgentProfile => AgentProfile.parse({
@@ -121,5 +121,31 @@ describe('executorProposal', () => {
     const proposal = SourceTaskProposal.parse({ title: 'Fix', details: 'Fix it', agent: 'codex', model: 'gpt', effort: 'high', modelProvider: 'kimi', repos: [{ path: '/repo' }] })
     const executor = profile({ agent: 'claude' })
     expect(executorProposal(proposal, executor)).toEqual({ title: 'Fix', details: 'Fix it', agent: 'claude', profileId: executor.id, repos: [{ path: '/repo' }] })
+  })
+})
+
+describe('sourceStartMode', () => {
+  const claude = ['plan', 'ask', 'acceptEdits', 'auto', 'bypass'] as const
+  const develops = (mode?: 'ask' | 'acceptEdits' | 'auto' | 'bypass') => profile({ permissions: mode ? { mode } : null })
+
+  it.each([
+    ['the agent asks', develops('ask'), 'bypass', [...claude], 'auto', 'ask', 'agent'],
+    ['the agent allows everything', develops('bypass'), 'ask', [...claude], 'auto', 'bypass', 'agent'],
+    ['the agent has no mode, the hub asks', develops(), 'ask', [...claude], 'auto', 'ask', 'hub'],
+    ['the agent has no mode, the hub allows everything', develops(), 'bypass', [...claude], 'auto', 'bypass', 'hub'],
+    ['neither has one', develops(), null, [...claude], 'auto', 'auto', 'default'],
+    ['the hub only reads', develops(), 'plan', [...claude], 'auto', 'auto', 'default'],
+    ['the hub is read-only', develops(), 'readOnly', [...claude], 'auto', 'auto', 'default'],
+    ['the agent is gone and the hub has a mode', null, 'acceptEdits', [...claude], 'auto', 'acceptEdits', 'hub'],
+    ['the agent lacks its mode, so the next one down', develops('auto'), null, ['plan', 'ask', 'bypass'], 'bypass', 'ask', 'agent'],
+    ['the hub holds a mode its agent lacks, so the next one down', develops(), 'auto', ['plan', 'ask', 'bypass'], 'bypass', 'ask', 'hub'],
+    ['the agent offers nothing that far down', develops('ask'), null, ['plan', 'bypass'], 'bypass', 'bypass', 'default'],
+    ['dependencies leave only a plan', develops('ask'), 'ask', ['plan'], 'plan', 'plan', 'default']
+  ] as const)('%s', (_name, saved, hub, offered, fallback, mode, from) => {
+    expect(sourceStartMode(saved, hub, offered, fallback)).toEqual({ mode, from })
+  })
+
+  it('has no mode where nothing is offered', () => {
+    expect(sourceStartMode(develops('ask'), 'ask', [], null)).toBeNull()
   })
 })

@@ -12,7 +12,8 @@ import { ChatModelPicker, ChatPicker, modelMeta, type PickerOption } from './Cha
 import { ContextUsage } from './ContextUsage'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
-export type RepairPermission = { value: string | null; options: readonly PickerOption[]; disabled: boolean; onChange: (value: string) => void }
+// note: which mode the agent the draft goes to is set to, shown beside the picker.
+export type RepairPermission = { value: string | null; options: readonly PickerOption[]; note?: string; disabled: boolean; onChange: (value: string) => void }
 
 export function modeLabel(agent: AgentKind, mode: string): string {
   return agentModeText(agent, mode, getLocale())?.label ?? mode
@@ -173,6 +174,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           title={permissionHint}
         />
       )}
+      {repairPermission?.note && <span className="chat-repair-note">{repairPermission.note}</span>}
       {switchingPermission && (
         <span className="chat-suggestion-hint" role="status">{t('ChatOptionsBar.switchingPermission')}</span>
       )}

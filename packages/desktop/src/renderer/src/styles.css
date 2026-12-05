@@ -8456,6 +8456,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-options > .chat-steer-button { margin-right: 8px; }
 /* Beside the send button, which then keeps to it rather than to the far edge. */
 .chat-suggestion-hint { margin-left: auto; color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.chat-repair-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-3); font-size: 12px; white-space: nowrap; }
 .chat-suggestion-hint kbd { padding: 0 4px; border: 1px solid var(--border-2); border-radius: var(--radius-xs); font-family: var(--mono); font-size: 11px; }
 .chat-suggestion-hint ~ .chat-input-button { margin-left: 8px; }
 /* Scheduling sits with sending at the far end, a step apart from it. */

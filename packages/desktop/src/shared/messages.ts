@@ -351,6 +351,7 @@ export const MESSAGES = {
   "SourceTaskDraft.start": { zh: "开始执行", en: "Start work" },
   "SourceTaskDraft.executionPermission": { zh: "执行权限", en: "Execution permissions" },
   "SourceTaskDraft.executionPermissionHint": { zh: "点击「开始执行」时使用的权限模式", en: "Permission mode used when you click Start work" },
+  "SourceTaskDraft.agentMode": { zh: "「{name}」设为：{mode}", en: "“{name}” is set to: {mode}" },
   "SourceTaskDraft.starting": { zh: "正在准备工作区…", en: "Preparing the workspace…" },
   "SourceTaskDraft.running": { zh: "执行中", en: "Work in progress" },
   "SourceTaskDraft.plan": { zh: "查看执行方案", en: "View plan" },
