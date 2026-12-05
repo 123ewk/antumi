@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AgentWork } from '@antumi/protocol'
-import { workEmpty, workGroups, workRunText, workRunWaits } from './agent-work'
+import { Conversation } from '@antumi/protocol'
+import { handedOutKey, handedOutTarget, workEmpty, workGroups, workHandedOutText, workHandedOutWaits, workRunText, workRunWaits } from './agent-work'
 import { strings } from './i18n'
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
@@ -31,5 +32,50 @@ describe('an agent\'s work on the phone', () => {
   ] as const)('says a run %o went as %s', (run, word, waits) => {
     expect(workRunText(run)).toBe(strings.workRun[word])
     expect(workRunWaits(run)).toBe(waits)
+  })
+})
+
+const handed = (n: number, waits: string, fields: object = {}) => ({
+  kind: 'agent', id: `h${n}`, name: '审阅员', title: '审阅报告', state: 'running', waits, parentId: id(6), parentTitle: '主会话', taskId: null, conversationId: null, updatedAt: n, ...fields
+})
+
+describe('what an agent handed out, on the phone', () => {
+  it('groups it, and counts it as work where nothing else is', () => {
+    const work = AgentWork.parse({ tasks: [], calls: [], runs: [], handedOut: [handed(1, 'owner'), handed(2, 'running')] })
+    expect(workGroups(work).handedOut.map((each) => each.id)).toEqual(['h1', 'h2'])
+    expect(workEmpty(work)).toBe(false)
+    expect(workGroups(AgentWork.parse({ tasks: [], calls: [], runs: [] })).handedOut).toEqual([])
+    expect(workEmpty(AgentWork.parse({ tasks: [], calls: [], runs: [], handedOut: [] }))).toBe(true)
+  })
+
+  it.each([
+    ['owner', true],
+    ['review', true],
+    ['caller', false],
+    ['running', false]
+  ] as const)('says %s in its own word, tinted for the user only where it waits on them', (waits, onUser) => {
+    expect(workHandedOutText(waits)).toBe(strings.workHandedOutStates[waits])
+    expect(workHandedOutWaits({ waits })).toBe(onUser)
+  })
+
+  const chat = (n: number, fields: object = {}) => Conversation.parse({
+    id: id(n), title: 'c', titleLocked: false, agent: 'claude', workspacePath: '/p', projectPaths: ['/p'], managedWorkspace: false, sessionId: 's',
+    chat: { turn: 'idle' }, createdAt: 1, updatedAt: 1, ...fields
+  })
+
+  it('opens its task, else the member, else the conversation that handed it out', () => {
+    const known = { [id(9)]: chat(9), [id(6)]: chat(6) }
+    expect(handedOutTarget(handed(1, 'review', { taskId: 't1', conversationId: id(9) }), known)).toEqual({ kind: 'task', id: 't1' })
+    expect(handedOutTarget(handed(2, 'running', { conversationId: id(9) }), known)).toEqual({ kind: 'chat', id: id(9) })
+    expect(handedOutTarget(handed(3, 'running', { conversationId: id(8) }), known)).toEqual({ kind: 'member', id: id(8) })
+    expect(handedOutTarget(handed(4, 'caller'), known)).toEqual({ kind: 'chat', id: id(6) })
+    expect(handedOutTarget(handed(5, 'caller'), {})).toBeNull()
+  })
+
+  it('reads again as a member\'s turn or question changes, and not for other conversations', () => {
+    const member = chat(9, { parentConversationId: id(6) })
+    const before = handedOutKey({ [id(9)]: member, [id(5)]: chat(5) })
+    expect(handedOutKey({ [id(9)]: member, [id(5)]: chat(5, { updatedAt: 9 }) })).toBe(before)
+    expect(handedOutKey({ [id(9)]: { ...member, chat: { ...member.chat, turn: 'running' } }, [id(5)]: chat(5) })).not.toBe(before)
   })
 })

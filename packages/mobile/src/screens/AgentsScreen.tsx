@@ -3,7 +3,7 @@ import { Text } from 'react-native'
 import { Bot, MessageSquare } from 'lucide-react-native'
 import { conversationAsking, conversationWaiting, conversationWorking, type AgentWork, type Conversation } from '@antumi/protocol'
 import { AgentAvatar, EmptyState, ListGroup, ListRow, Muted, Screen, type AvatarStatus } from '../components/ui'
-import { workEmpty, workGroups, workRunText, workRunWaits } from '../agent-work'
+import { handedOutKey, handedOutTarget, workEmpty, workGroups, workHandedOutText, workHandedOutWaits, workRunText, workRunWaits } from '../agent-work'
 import { homeOf, listedAgents } from '../handed-out'
 import { ago, strings, t } from '../i18n'
 import { agentName } from '../labels'
@@ -44,6 +44,7 @@ export function AgentScreen({ id }: { id: string }) {
   const conversations = useSession((s) => s.conversations)
   const tasks = useSession((s) => s.tasks)
   const online = useSession((s) => s.status === 'online')
+  const members = useSession((s) => handedOutKey(s.conversations))
   const [work, setWork] = useState<AgentWork | null | undefined>(undefined)
   const load = useCallback(async () => {
     setWork(await agentWork(id))
@@ -53,7 +54,7 @@ export function AgentScreen({ id }: { id: string }) {
     if (!online) return
     const timer = setTimeout(() => void load(), 300)
     return () => clearTimeout(timer)
-  }, [online, load, tasks])
+  }, [online, load, tasks, members])
   if (!profile) return <Screen title={t('agents')} onBack={() => pop()}><EmptyState icon={Bot} title={t('noSavedAgents')} /></Screen>
   const home = homeOf(profile, conversations)
   const groups = work ? workGroups(work) : null
@@ -82,6 +83,15 @@ export function AgentScreen({ id }: { id: string }) {
             subtitle={[call.parentTitle ? t('workAskedBy', { title: call.parentTitle }) : null, delegationState(call.state)].filter(Boolean).join(' · ')}
             subtitleTone={call.state === 'awaiting' ? 'waiting' : 'muted'} trailing={time(call.updatedAt)}
             onPress={online ? () => void openAgentCall({ conversationId: call.conversationId }) : undefined} />)}
+        </ListGroup> : null}
+        {groups.handedOut.length > 0 ? <ListGroup title={`${t('workHandedOut')} · ${groups.handedOut.length}`}>
+          {groups.handedOut.map((item) => {
+            const target = handedOutTarget(item, conversations)
+            return <ListRow key={`${item.kind}:${item.id}`} title={item.title} subtitle={`${workHandedOutText(item.waits)} · ${t('workHandedOutTo', { name: item.name, title: item.parentTitle })}`}
+              subtitleLines={2} subtitleTone={workHandedOutWaits(item) ? 'waiting' : item.waits === 'running' ? 'running' : 'muted'} trailing={time(item.updatedAt)}
+              onPress={!target ? undefined : target.kind === 'task' ? () => push({ name: 'task', id: target.id })
+                : target.kind === 'chat' ? () => push({ name: 'chat', id: target.id }) : online ? () => void openAgentCall({ conversationId: target.id }) : undefined} />
+          })}
         </ListGroup> : null}
         {groups.runs.length > 0 ? <ListGroup title={`${t('workRuns')} · ${groups.runs.length}`}>
           {groups.runs.map((run) => {
