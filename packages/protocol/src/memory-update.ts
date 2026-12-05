@@ -25,8 +25,12 @@ export function hasMemoryChanges(changes: MemoryChanges): boolean {
   return changes.added.length > 0 || changes.removed.length > 0
 }
 
-const PREFIX = '（Antumi：你的记忆有更新，由 Antumi 附上，不是用户说的话。'
+// Said plainly as Antumi's own note: read as words inside the user's message, a model doubted it
+// came from the user and said so.
+const PREFIX = '（Antumi 系统说明，不是用户说的话，不必提起：你的记忆有更新。'
 const END = '\n记忆更新到此为止。）'
+// How notes were worded before: messages already stored with them still come off.
+const PREFIXES = [PREFIX, '（Antumi：你的记忆有更新，由 Antumi 附上，不是用户说的话。']
 
 // The note ahead of the message, its entries one to a line; clients show the message without it
 // (withoutMessageNotes).
@@ -38,14 +42,19 @@ export function memoryUpdateMessage(changes: MemoryChanges, text: string): strin
   return `${PREFIX}\n${parts.join('\n')}${END}\n\n${text}`
 }
 
-export function hasMemoryUpdateNote(text: string): boolean {
+function prefixOf(text: string): string | null {
   const trimmed = text.trimStart()
-  return trimmed.startsWith(PREFIX) && trimmed.includes(END, PREFIX.length)
+  return PREFIXES.find((prefix) => trimmed.startsWith(prefix) && trimmed.includes(END, prefix.length)) ?? null
+}
+
+export function hasMemoryUpdateNote(text: string): boolean {
+  return prefixOf(text) !== null
 }
 
 // What was sent after such a note; any other message whole.
 export function withoutMemoryUpdateNote(text: string): string {
-  if (!hasMemoryUpdateNote(text)) return text
+  const prefix = prefixOf(text)
+  if (prefix === null) return text
   const trimmed = text.trimStart()
-  return trimmed.slice(trimmed.indexOf(END, PREFIX.length) + END.length).trimStart()
+  return trimmed.slice(trimmed.indexOf(END, prefix.length) + END.length).trimStart()
 }

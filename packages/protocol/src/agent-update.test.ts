@@ -26,15 +26,17 @@ describe('the note that tells an agent it was edited', () => {
     expect(withoutAgentUpdateNote(message)).toBe('看一圈')
   })
 
-  it('says it comes from Antumi on the user\'s behalf, not as the user\'s own claim', () => {
+  it('says it is Antumi\'s own note, not the user\'s words', () => {
     const message = agentUpdateMessage({ name: '夜班', instructions: '先看检查。' }, '看一圈')
-    expect(message.startsWith('（Antumi（运行你的应用）附上的配置更新，不是用户在对话里说的话')).toBe(true)
+    expect(message.startsWith('（Antumi 系统说明，不是用户说的话')).toBe(true)
     expect(message).not.toContain('（用户修改了你的配置。')
     expect(message).toContain('你是「夜班」，按下面的工作指令工作')
     expect(message).toContain('先看检查。')
   })
 
-  it('takes off a note stored with the old wording too', () => {
+  it('takes off a note stored with an earlier wording too', () => {
+    const earlier = '（Antumi（运行你的应用）附上的配置更新，不是用户在对话里说的话：用户在 Antumi 的智能体设置里修改了你的配置。从这条消息起，你是「夜班」。\n（配置更新到此为止。）\n\n看一圈'
+    expect(withoutMessageNotes(earlier)).toBe('看一圈')
     const old = '（用户修改了你的配置。从这条消息起，你是「夜班」，之前收到的工作指令作废，现在没有另外的工作指令。\n（配置说明到此为止。）\n\n看一圈'
     expect(hasAgentUpdateNote(old)).toBe(true)
     expect(withoutAgentUpdateNote(old)).toBe('看一圈')
