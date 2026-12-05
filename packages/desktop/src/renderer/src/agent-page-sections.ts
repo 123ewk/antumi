@@ -1,7 +1,8 @@
-// The sections of a saved agent's page, in the order the page lists them. The first four are its
+// The sections of an agent's page, in the order the page lists them. The first four are its
 // standing abilities, each shown once it is on; until then what turns one on (the home
-// conversation's projects and button, the patrol switch, where it is used) stays in config.
-export const AGENT_PAGE_SECTIONS = ['home', 'work', 'routines', 'channels', 'memory', 'permissions', 'config'] as const
+// conversation's projects and button, the patrol switch, where it is used) stays in config,
+// which comes next so an agent being made, or one with nothing standing, opens on its top row.
+export const AGENT_PAGE_SECTIONS = ['home', 'work', 'routines', 'channels', 'config', 'memory', 'permissions'] as const
 export type AgentPageSection = (typeof AGENT_PAGE_SECTIONS)[number]
 
 // home: it has a home conversation; work: tasks, delegations or threads on its hands; routines:
