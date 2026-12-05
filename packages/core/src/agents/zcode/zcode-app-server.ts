@@ -87,8 +87,8 @@ export class ZCodeAppServer implements ChatDriver {
   private readonly optionErrors = new Map<string, string>()
   // Answers owed to ZCode's requests, by its request id.
   private readonly owed = new Map<string, unknown>()
-  // Initial switches a resumed session still needs to match what the conversation chose, sent one
-  // at a time: a second sent on the same revision is refused as stale.
+  // Initial switches a session still needs to match what the conversation chose, sent one at a
+  // time: a second sent on the same revision is refused as stale.
   private readonly initial = new Map<string, unknown>()
   private readonly initialTried = new Set<'mode' | 'model'>()
   // The revision the last of them was sent on, until the state it changed comes back.
@@ -115,6 +115,8 @@ export class ZCodeAppServer implements ChatDriver {
   private baseline = 0
   // The frame a fragment completed, for the log to keep in its place.
   private readonly assembled = new Map<string, unknown>()
+  // The deltas of the batch being applied that come after the current one.
+  private ahead: unknown[] = []
   private sessionId: string | null
   private persisted: boolean
   private snapshotRead = false
@@ -289,8 +291,7 @@ export class ZCodeAppServer implements ChatDriver {
       const model = models.find((each) => each.id === value)
       if (!model) throw new Rejection('chat-option-invalid', `ZCode 没有提供模型 ${value}`)
       const [provider, ...rest] = value.split('/')
-      const thought = config.thought && model.efforts.includes(config.thought) ? config.thought : model.efforts[0] ?? config.thought ?? 'disabled'
-      return this.command('switchModelConfig', { provider, model: rest.join('/'), thought }, { baseRevision: this.session.revision ?? 0 }, id)
+      return this.command('switchModelConfig', { provider, model: rest.join('/'), thought: this.thoughtFor(value, null) ?? (config.thought || 'disabled') }, { baseRevision: this.session.revision ?? 0 }, id)
     }
     const current = models.find((each) => each.id === this.currentModelId())
     if (!current?.efforts.includes(value) || !config.provider || !config.model) throw new Rejection('chat-option-invalid', `当前模型不支持 effort: ${value}`)
@@ -417,8 +418,10 @@ export class ZCodeAppServer implements ChatDriver {
     const frame = this.command('createSession', {
       workspaceId: this.options.cwd,
       ...(this.directories().length ? { additionalDirectories: this.directories() } : {}),
-      // Always named: left out, ZCode starts a session in its workspace default, which is yolo.
-      config: { mode: mode.mode, planEnabled: mode.planEnabled, ...(preferred ? { provider: preferred.provider, model: preferred.model } : {}), ...(this.options.preferred?.effort ? { thought: this.options.preferred.effort } : {}) },
+      // Mode always named: left out, ZCode starts a session in its workspace default, which is yolo.
+      // No effort: ZCode 4.1 drops the whole config for one it does not offer, so it is switched to
+      // once the session's levels are known.
+      config: { mode: mode.mode, planEnabled: mode.planEnabled, ...(preferred ? { provider: preferred.provider, model: preferred.model } : {}) },
       ...(this.catalogOnly ? {} : { mcpServers: this.mcpServers() })
     }, {}, ID.create)
     return frame
@@ -437,31 +440,57 @@ export class ZCodeAppServer implements ChatDriver {
     return provider && rest.length ? { provider, model: rest.join('/') } : null
   }
 
-  // A resumed session runs as it last did; what the conversation chose since is switched to once.
+  // A resumed session runs as it last did, and a new one may lack a reasoning level: what the
+  // conversation chose is switched to once.
   private checkInitial(): void {
     if (this.initialSettled || this.initial.size) return
     if (this.catalogOnly) { this.initialSettled = true; return }
     // A switch is judged on the state it changed, which comes with a newer revision.
     if (this.initialRevision !== null && (this.session.revision ?? 0) <= this.initialRevision) return
-    const next = this.options.resume ? this.nextInitial() : null
+    const next = this.nextInitial()
     if (!next) { this.settle(); return }
     this.initialTried.add(next.step)
     this.initialRevision = this.session.revision ?? 0
     this.initial.set(`zcode-initial-${next.step}`, next.frame)
   }
 
-  // What a resumed session still needs to run as the conversation chose: its mode, then its model
-  // with the effort chosen for it.
+  // What a session still needs to run as the conversation chose: a resumed one its mode, then its
+  // model; either one a reasoning level its model offers, as ZCode 4.1 fails every turn of a
+  // selection without one (4.0 filled in its default).
   private nextInitial(): { step: 'mode' | 'model'; frame: unknown } | null {
     const config = this.session.config ?? {}
     const mode = this.startMode()
-    if (!this.initialTried.has('mode') && antumiMode(config, this.readOnlyChosen) !== mode) return { step: 'mode', frame: this.change('permissionMode', mode, 'zcode-initial-mode') }
-    const model = this.intendedModel()
-    const effort = this.intendedEffort(model)
-    if (this.initialTried.has('model') || !model || (model.id === this.currentModelId() && (!effort || effort === config.thought))) return null
-    const [provider, ...rest] = model.id.split('/')
-    const thought = effort ?? (config.thought && model.efforts.includes(config.thought) ? config.thought : model.efforts[0] ?? config.thought ?? 'disabled')
-    return { step: 'model', frame: this.command('switchModelConfig', { provider, model: rest.join('/'), thought }, { baseRevision: this.session.revision ?? 0 }, 'zcode-initial-model') }
+    const resumed = Boolean(this.options.resume)
+    if (resumed && !this.initialTried.has('mode') && antumiMode(config, this.readOnlyChosen) !== mode) return { step: 'mode', frame: this.change('permissionMode', mode, 'zcode-initial-mode') }
+    if (this.initialTried.has('model')) return null
+    // A new session runs the model it was made with; one ZCode did not take is for settle() to refuse.
+    const current = this.currentModelId()
+    const target = resumed ? this.intendedModel()?.id ?? null : current
+    if (!target) return null
+    const thought = this.thoughtFor(target, this.options.preferred?.effort ?? null)
+    if (target === current && (thought === null || thought === config.thought)) return null
+    const [provider, ...rest] = target.split('/')
+    return { step: 'model', frame: this.command('switchModelConfig', { provider, model: rest.join('/'), thought: thought ?? (config.thought || 'disabled') }, { baseRevision: this.session.revision ?? 0 }, 'zcode-initial-model') }
+  }
+
+  // The level to run a model at, among those ZCode offers for it: the one chosen, else the session's
+  // own, else ZCode's default. None where it offers none.
+  private thoughtFor(id: string, chosen: string | null): string | null {
+    const { levels, defaultLevel } = this.reasoning(id)
+    const own = this.session.config?.thought
+    if (chosen && levels.includes(chosen)) return chosen
+    if (own && levels.includes(own)) return own
+    return defaultLevel && levels.includes(defaultLevel) ? defaultLevel : levels[0] ?? null
+  }
+
+  // ZCode's own levels for a model, which may differ from a model provider's efforts for it: from
+  // its catalog, else the session's for the model it runs.
+  private reasoning(id: string): { levels: string[]; defaultLevel: string | null } {
+    const listed = this.settings?.model?.available.find((model) => modelId(model.ref.providerId, model.ref.modelId) === id)?.reasoning
+    if (listed) return { levels: listed.levels.map((level) => level.value), defaultLevel: listed.defaultLevel ?? null }
+    const config = this.session.config ?? {}
+    if (id === this.currentModelId() && config.thoughtLevels?.length) return { levels: config.thoughtLevels, defaultLevel: null }
+    return { levels: this.offered().find((model) => model.id === id)?.efforts ?? [], defaultLevel: null }
   }
 
   // The model the conversation chose, where the stage offers it; none chosen, the one it runs; on a
@@ -471,11 +500,6 @@ export class ZCodeAppServer implements ChatDriver {
     const offered = this.offered()
     const wanted = preferred ? modelId(preferred.provider, preferred.model) : this.currentModelId()
     return offered.find((model) => model.id === wanted) ?? (this.options.providerModels ? offered.find((model) => model.isDefault) ?? offered[0] ?? null : null)
-  }
-
-  private intendedEffort(model: ChatModel | null): string | null {
-    const effort = this.options.preferred?.effort
-    return effort && model?.efforts.includes(effort) ? effort : null
   }
 
   // Ready, once the session runs as chosen: in the chosen mode, as a stage may not run freer than
@@ -703,6 +727,7 @@ export class ZCodeAppServer implements ChatDriver {
       // Nothing changed, so no newer revision comes: what follows need not wait for one.
       if (refused || ack?.status === 'noop' || ack?.status === 'duplicate') this.initialRevision = null
       if (refused && id === 'zcode-initial-model') {
+        if (!this.options.resume) { this.items.notice('warning', `ZCode 没能设置思考强度：${reason}`, at); return }
         if (this.options.providerModels) { this.startError = `ZCode 没能切到服务商的模型：${reason}`; return }
         this.items.notice('warning', `ZCode 未采用保存的模型：${reason}`, at)
       }
@@ -835,7 +860,12 @@ export class ZCodeAppServer implements ChatDriver {
     const topic = TopicFrame.safeParse(whole).data
     if (!topic) return
     if (topic.payload.kind === 'snapshot') { this.snapshot(topic.payload.snapshot, at); return }
-    for (const delta of topic.payload.deltas) this.delta(delta, at)
+    const deltas = topic.payload.deltas
+    deltas.forEach((delta, index) => {
+      this.ahead = deltas.slice(index + 1)
+      this.delta(delta, at)
+    })
+    this.ahead = []
   }
 
   private snapshot(raw: unknown, at: number): void {
@@ -896,7 +926,17 @@ export class ZCodeAppServer implements ChatDriver {
   }
 
   private lastError(): string | null {
-    return this.session.control?.lastError?.message ?? null
+    return errorText(this.session.control?.lastError)
+  }
+
+  // ZCode sends a failed turn's header ahead of the state saying why, in the same batch: the reason
+  // is read from there rather than reordering the batch, which turn handling depends on.
+  private errorAhead(): string | null {
+    for (const delta of this.ahead) {
+      const control = StateUpdated.safeParse(delta).data?.patch.control
+      if (control) return errorText(control.lastError)
+    }
+    return null
   }
 
   private row(row: Row, at: number): void {
@@ -990,7 +1030,7 @@ export class ZCodeAppServer implements ChatDriver {
     }
     // A row of an earlier turn comes again with others; only this turn's own ends it.
     if (this.turn && (this.turn.rowId === row.rowId || (this.turn.rowId === null && message?.ref === this.turn.ref))) {
-      this.finish(headerState(row.state), row.state === 'failed' ? this.lastError() ?? 'ZCode 回合失败' : null, at, row)
+      this.finish(headerState(row.state), row.state === 'failed' ? this.errorAhead() ?? this.lastError() ?? 'ZCode 回合失败' : null, at, row)
     }
   }
 
@@ -1200,6 +1240,14 @@ function phaseState(phase: string): ChatTurnState {
   if (phase === 'completedSuccess') return 'completed'
   if (phase === 'completedInterrupted') return 'interrupted'
   return 'failed'
+}
+
+// ZCode's message, with the provider's own words where they add to it.
+function errorText(error: { message?: string; underlyingErrorMessage?: string } | null | undefined): string | null {
+  const message = error?.message?.trim()
+  const underlying = error?.underlyingErrorMessage?.trim()
+  if (!message) return underlying || null
+  return underlying && !message.includes(underlying) ? `${message}（${underlying}）` : message
 }
 
 function safeJson(text: string): unknown {

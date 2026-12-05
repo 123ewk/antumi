@@ -36,6 +36,10 @@ ZCode Protocol 是它桌面端私有的协议，`@zcode/shared` 没有发布，A
 
 恢复会话时，Antumi 依次切到会话选定的权限模式、模型和思考强度，每次等 ZCode 报回新状态再切下一项；最后权限模式不对（比如会话原来是全部放行，切不回「修改前询问」），阶段拒绝启动，不会比用户选的更宽松地跑。
 
+思考强度不放进 `createSession`：ZCode 4.1 遇到它不提供的强度会把整份配置（连同模式和模型）都丢掉。会话建立、读到模型列表后，若当前模型有思考强度而会话没有（快照里 `config.thought` 为空）或不在 ZCode 自己的列表里，Antumi 先发一次 `switchModelConfig` 再接受消息：用会话选的强度，ZCode 不提供就用它给这个模型的 `defaultLevel`。ZCode 4.1 对没有强度的模型选择每一轮都在建模型时失败（`Reasoning level is required`），4.0 会自己补默认值。强度列表以 ZCode 目录里的为准，可能和服务商设置里填的不同。
+
+回合失败的原因在同一批增量里、失败的回合行之后的 `control.lastError` 里，Antumi 往后看一眼取它，显示 `message`，服务商自己的话（`underlyingErrorMessage`）不同时加在括号里。
+
 在 createSession 时给出的 MCP 服务器只活在那个进程里，冷恢复的会话要在 `session/resume` 里再给一次，否则 Antumi 的工具会消失。ZCode 不带模式新建会话时用工作区默认值 `yolo`，所以 Antumi 总是写明模式。
 
 完整的模型列表只在 `session/resume` 的应答里。`session/read`、`session/subscribe` 和状态变更通知带的都是当前运行的那一个模型（ZCode 源码里写明 `modelAvailability: "current"`：完整目录属于应用状态，不随会话快照返回），协议里也没有单独读目录的方法。所以每个会话建立后 Antumi 都发一次 `session/resume`：冷恢复的会话靠它唤醒，刚新建的会话再 resume 一次只为读列表，ZCode 对进程里已有的会话直接返回快照，不重新激活。新建对话前的模型列表探测也是这样读的。
@@ -73,4 +77,4 @@ ZCode 能跑在设置里的服务商上（Anthropic、Chat、Responses 三种接
 - 启动后不在选定的那个服务商模型上（地址或 Key 错了时，ZCode 会静默地没有模型），阶段拒绝启动；恢复会话时切不到它也一样。
 - 已验证：三种接口用本机模拟服务实测了请求地址和鉴权头；正常请求、401、服务商文件写错时，Key 都不出现在 Antumi 的 wire 日志、ZCode 的会话库、model-io 日志和运行日志里。ZCode 自己的工具（如 Bash）仍能读到这个文件，和其他 Agent 能读到环境变量里的 Key 一样，挡不住。
 
-已验证的版本：`zcode-app-cli 3.16.2-38`（运行时 0.17.0，对应 ZCode 3.16.2），2026-10-23。`session/resume` 读模型列表另在运行时 0.18.0（ZCode 4.0.0）上实测过，2026-12-01。
+已验证的版本：`zcode-app-cli 3.16.2-38`（运行时 0.17.0，对应 ZCode 3.16.2），2026-10-23。`session/resume` 读模型列表另在运行时 0.18.0（ZCode 4.0.0）上实测过，2026-12-01。思考强度的补发和回合失败的原因在 ZCode 4.1.2 上实测过，2026-12-06。
