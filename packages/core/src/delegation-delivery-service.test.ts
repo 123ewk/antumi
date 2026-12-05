@@ -50,6 +50,20 @@ describe('durable delegation result delivery', () => {
     delivery = openDelivery()
   })
   afterEach(async () => { await delivery.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
+  it('tells a caller what the user said sending a task back as a sentence, without the result field naming it', async () => {
+    await delivery.close()
+    delivery = openDelivery()
+    delivery.register(source('task'))
+    const id = randomUUID()
+    const body = { kind: 'task', callId: id, name: 'Codex', title: '修登录', state: 'review', result: '改好了', userSentBack: '按钮改成蓝色' }
+    entries = [{ source: 'task', key: id, version: 2, body }, result('task')]
+    delivery.tick()
+    await expect.poll(() => accepted.size).toBe(1)
+    const text = [...accepted.values()][0]!
+    expect(text).toContain(`任务「修登录」（callId ${id}）：用户验收时打回了它（不是你提的），说：「按钮改成蓝色」`)
+    expect(text).not.toContain('userSentBack')
+    expect(text).toContain('"result":"改好了"')
+  })
   it('batches agent and team results into one caller turn through the same source interface', async () => {
     entries = [result('agent'), result('squad')]
     delivery.tick()

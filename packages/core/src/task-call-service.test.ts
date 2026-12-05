@@ -203,7 +203,7 @@ describe('a conversation handing a task out', () => {
     expect(handedOutItems({ tasks: [store.get(call.id)] })[0]?.sentBack).toBe('按钮颜色不对')
     complete(now, '颜色改好了')
     await waitFor(() => store.get(call.id).state === 'review' && store.get(call.id).version > first)
-    await waitFor(() => sent(parentSession()!).some((text) => text.includes('"userSentBack":"按钮颜色不对"') && text.includes('用户的原话，不是你提的')))
+    await waitFor(() => sent(parentSession()!).some((text) => text.includes('用户验收时打回了它（不是你提的），说：「按钮颜色不对」') && !text.includes('userSentBack')))
     const cancelled = await calls.cancel(parentId, call.id)
     expect(cancelled.state).toBe('cancelled')
     expect(taskService.get(call.taskId).status).toBe('abandoned')
@@ -227,7 +227,7 @@ describe('a conversation handing a task out', () => {
     expect(store.get(call.id)).toMatchObject({ attempt: 1, sentBack: [{ text: '把按钮改成蓝色', attempt: 1 }] })
     complete(taskSession(call.id), '改成蓝色了')
     await waitFor(() => store.get(call.id).state === 'review' && store.get(call.id).deliveredVersion === store.get(call.id).version)
-    expect(sent(parentSession()!).some((text) => text.includes('"userSentBack":"把按钮改成蓝色"'))).toBe(true)
+    expect(sent(parentSession()!).some((text) => text.includes('用户验收时打回了它（不是你提的），说：「把按钮改成蓝色」') && !text.includes('userSentBack'))).toBe(true)
     complete(parentSession()!, '收到')
     // Accepted, nothing is handed back; the caller's next message says so, once.
     await taskService.move(call.taskId, 'done')
