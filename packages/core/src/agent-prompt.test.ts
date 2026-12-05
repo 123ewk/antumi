@@ -109,6 +109,17 @@ describe('what an agent that only coordinates is told', () => {
     expect(note).toContain('自己做')
     expect(coordinatorNote(own, { delegates: true, tasks: false })).not.toContain('antumi_task')
   })
+  it('does as the user asks where they insist on its own edit, but not for a scheduled run or a chat platform\'s asker', () => {
+    const note = coordinatorNote(own, { delegates: true, tasks: true })
+    expect(note).toContain('用户本人明确要你亲手改')
+    expect(note).toContain('可以派成任务交给别人做')
+    expect(note).toContain('「你自己直接改」，就照用户说的自己改')
+    expect(note).toContain('用户本人的话优先于这段说明')
+    expect(note).toContain('「这是我预约的……」')
+    expect(note).toContain('聊天平台上别人提的要求')
+    expect(coordinatorNote(own, { delegates: true, tasks: false })).toContain('可以交给团队做')
+    expect(coordinatorNote(own, { delegates: false, tasks: true })).toContain('可以只把要改的写清楚')
+  })
   it('only looks and reports where it may hand nothing out', () => {
     const note = coordinatorNote(own, { delegates: false, tasks: true })
     expect(note).toContain('这里不能派活')

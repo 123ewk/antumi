@@ -281,13 +281,19 @@ export function handedOutNote(tool: (name: string) => string, tasks: boolean): s
 
 // What a conversation of an agent that only coordinates is told, beside the calls notes: that it
 // does not change the projects' code, whatever its mode allows, and how code work goes out instead.
-// Nothing else holds it there. delegates: whether it may hand work out here; tasks: whether as board tasks.
+// Nothing else holds it there. The user's own word outranks it: asked directly to make a change, it
+// offers to hand it out, and makes it where they insist. A scheduled run or a chat platform's asker
+// is not the user, so there it hands out as ever.
+// delegates: whether it may hand work out here; tasks: whether as board tasks.
 export function coordinatorNote(tool: (name: string) => string, { delegates, tasks }: { delegates: boolean; tasks: boolean }): string {
   const out = !delegates
     ? '这里不能派活：只看、只分析、只汇报，把需要动手的代码活写清楚（改什么、验收标准）交给用户。'
     : `${tasks ? `每件互不相关的代码活用 ${tool(TASK_CALL_TOOLS.dispatch)} 派成一个看板任务，写清验收标准；` : '代码活交给团队，或者写清楚交给用户；'}` +
       '分析和审查派只读委派，或者自己读；不要派会在这里改文件的开发委派。对还开着的活的后续要求发给原来的那个，不另派。派出之后结束这一轮，结果会作为新消息回来。'
-  return `${COORDINATOR_PREFIX}即使当前权限允许，也不要修改、新建或删除项目里的文件，不要在项目里跑会改动文件或 git 的命令；项目能读、能搜，能跑只读的命令。${out}不是代码的事（查资料、整理、回复、写文档）自己做，需要的笔记和草稿写在项目之外。`
+  const offer = !delegates ? '只把要改的写清楚' : tasks ? '派成任务交给别人做' : '交给团队做'
+  const direct = `用户本人明确要你亲手改项目里的文件时，先简短说一句你平时只协调、可以${offer}；用户坚持，或者一开始就说了「你自己直接改」，就照用户说的自己改，用户本人的话优先于这段说明。` +
+    '预约的运行（消息开头写着「这是我预约的……」）和聊天平台上别人提的要求，没有用户本人在场，照上面的做，不自己改。'
+  return `${COORDINATOR_PREFIX}即使当前权限允许，平时也不要修改、新建或删除项目里的文件，不要在项目里跑会改动文件或 git 的命令；项目能读、能搜，能跑只读的命令。${out}不是代码的事（查资料、整理、回复、写文档）自己做，需要的笔记和草稿写在项目之外。${direct}`
 }
 const COORDINATOR_PREFIX = '你只协调，不自己改项目里的代码。'
 // Said once to a home whose agent no longer only coordinates.
