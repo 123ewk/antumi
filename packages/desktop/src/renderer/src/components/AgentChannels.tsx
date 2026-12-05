@@ -59,17 +59,17 @@ export function AgentChannels({ profileId, agent, capability, hasProvider, block
     if (saved) setChannels(all.map((each) => (each.id === saved.id ? saved : each)))
   }
   const missing = CHANNEL_PLATFORMS.filter((platform) => !channels.some((each) => each.platform === platform))
-  return <section className="agent-card agent-channels" aria-label={t('AgentChannels.title')}>
+  return <section className="agent-card agent-channels" aria-label={t('ProfileEditor.channels')}>
     <header className="agent-card-head">
       <span className="agent-card-icon"><ChatIcon /></span>
       <div>
-        <h3 className="agent-profile-resource-heading">{t('AgentChannels.title')}<span className="agent-profile-info" tabIndex={0} aria-label={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
-        <p>{t('AgentChannels.hint')}</p>
+        <h3 className="agent-profile-resource-heading">{t('ProfileEditor.channels')}<span className="agent-profile-info" tabIndex={0} aria-label={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
         {openSupported && able && <p>{t('AgentChannels.eachLine', { how })}</p>}
       </div>
-      {able && profileId && missing.map((platform) =>
-        <button key={platform} type="button" className="button" onClick={() => setOpen({ id: null, platform, view: 'edit' })}><PlusIcon />{t('AgentChannels.add', { platform: channelPlatform(platform).label })}</button>)}
     </header>
+    {/* A row of their own: beside the heading, five platforms squeeze it to a column. */}
+    {able && profileId && missing.length > 0 && <div className="agent-channel-adds">{missing.map((platform) =>
+      <button key={platform} type="button" className="button" onClick={() => setOpen({ id: null, platform, view: 'edit' })}><PlusIcon />{t('AgentChannels.add', { platform: channelPlatform(platform).label })}</button>)}</div>}
     {blocker && <p className="agent-channel-warning" role="alert">{channelBlockerText(blocker, openSupported)}</p>}
     {able && readiness?.daemon === 'outdated' && <p className="agent-channel-warning" role="alert">{t('AgentChannels.daemonOutdated', { pid: readiness.pid ?? '?' })}</p>}
     {able && !profileId && <p className="agent-channel-empty">{t('AgentChannels.saveFirst')}</p>}

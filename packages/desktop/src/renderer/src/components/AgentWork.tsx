@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { channelPlatform, type AgentProfile, type AgentWork as Work } from '@antumi/protocol'
+import { channelPlatform, type AgentWork as Work } from '@antumi/protocol'
 import { workCallText, workHandedOutText, workRunText } from '../agent-work'
 import { timeAgo } from '../conversation-state'
 import { selectConversation, selectTask, setRoutinesOpen, useCore } from '../core-store'
@@ -89,7 +89,7 @@ function HandedOutRow({ item, now }: { item: NonNullable<Work['handedOut']>[numb
   </button></li>
 }
 
-export function AgentWork({ profile, work }: { profile: AgentProfile; work: Work | null }) {
+export function AgentWork({ work }: { work: Work | null }) {
   const headingId = useId()
   const now = useNow(60_000)
   const [allDone, setAllDone] = useState(false)
@@ -99,7 +99,6 @@ export function AgentWork({ profile, work }: { profile: AgentProfile; work: Work
   return <section className="agent-work" aria-labelledby={headingId}>
     <div className="profile-editor-section-heading">
       <h3 id={headingId}>{t('ProfileEditor.work')}</h3>
-      <p>{t('AgentWork.hint', { name: profile.name })}</p>
     </div>
     {!work ? <p className="agent-work-empty muted">{t('DashboardPanel.loading')}</p>
       : work.tasks.length + work.calls.length + handedOut.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>

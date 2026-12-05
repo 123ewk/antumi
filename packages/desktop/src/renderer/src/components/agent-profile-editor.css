@@ -15,7 +15,6 @@
 .profile-editor-summary > div { min-width: 0; }
 .profile-editor-summary h3 { margin: 0; font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
 .profile-editor-summary p { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); }
-.profile-editor-draft { margin-left: auto; flex-shrink: 0; color: var(--text-muted); font-size: 12px; }
 .profile-editor-layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); flex: 1; min-height: 0; }
 .profile-editor-nav { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 24px 16px 24px 0; border-right: 1px solid var(--border); overflow-y: auto; }
 .profile-editor-nav > button { display: flex; align-items: flex-start; gap: 12px; padding: 12px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted); font: inherit; text-align: left; cursor: pointer; }
@@ -98,7 +97,6 @@
   .profile-editor-audience { grid-template-columns: 1fr; }
   .profile-editor-save { flex-wrap: wrap; padding: 12px 0; }
   .profile-editor-save > div { flex-basis: 100%; }
-  .profile-editor-draft { display: none; }
 }
 .profile-editor-connection { border: 0; padding: 0; margin: 0; min-width: 0; }
 .agent-patrol-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }

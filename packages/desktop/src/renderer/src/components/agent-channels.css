@@ -50,8 +50,8 @@
 .agent-channel-detail pre { margin: 0; padding: 8px 12px; border-radius: var(--radius-sm); background: var(--surface-muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-profile-channel { display: inline-flex; align-items: center; gap: 6px; }
 .agent-channel-limits { grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); }
-.agent-channels .agent-card-head .button { flex-shrink: 0; }
-.agent-channels .agent-card-head .button svg { width: 14px; height: 14px; }
+.agent-channel-adds { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-channel-adds .button svg { width: 14px; height: 14px; }
 .agent-channel-row { gap: 12px 14px; }
 /* The platform's own logo in its own colours, on the neutral tile the agent page's cards use. */
 .agent-channel-logo { display: grid; place-items: center; flex-shrink: 0; width: 40px; height: 40px; border-radius: 11px; background: var(--fill-2); }
