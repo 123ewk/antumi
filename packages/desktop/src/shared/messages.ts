@@ -251,6 +251,8 @@ export const MESSAGES = {
   "ProfileEditor.localAvailable": {"zh":"可在 Antumi 中使用","en":"Available in Antumi"},
   "ProfileEditor.platformOnly": {"zh":"仅用于聊天平台","en":"Chat platforms only"},
   "ProfileEditor.unsaved": {"zh":"有未保存的更改","en":"Unsaved changes"},
+  "ProfileEditor.rerollAvatar": {"zh":"换一个","en":"Shuffle"},
+  "ProfileEditor.rerollAvatarHint": {"zh":"随机换一个头像，保存后生效","en":"Pick another face at random; saving keeps it"},
   "ProfileEditor.saved": {"zh":"配置已保存","en":"Configuration saved"},
   "ProfileEditor.savedConfiguration": {"zh":"已保存的配置","en":"Saved configuration"},
   "ProfileEditor.newDraft": {"zh":"新建智能体草稿","en":"New agent draft"},

@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
-import { perform, useReadsByInstruction, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
+import { perform, useReadsByInstruction, useAgentAvatarSupported, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
 import { coordinatesNow, newlyCoordinating } from '../agent-coordinator-fields'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, channelBlockerText } from '../labels'
@@ -13,7 +13,8 @@ import { useAgentProfileDraft } from '../agent-profile-drafts'
 import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '../agent-profile-markdown'
 import { askConfirm } from '../confirm-dialog'
 import { allowingEverything, channelBlocker, everythingAllowed, newlyAllowed, openChannelRun, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
-import { AgentAvatar } from './AgentAvatar'
+import { MascotAvatar } from './AgentAvatar'
+import { rerolledAvatar } from './agent-mascots'
 import { AgentIcon, BoardIcon, BookmarkIcon, ChatIcon, CheckIcon, ClockIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { hasWork, useAgentWork, useAgentWorkSupported, workCounts } from '../agent-work'
 import { agentPageSection, agentPageSections, type AgentPageSection } from '../agent-page-sections'
@@ -108,6 +109,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const modeSupported = useProfileDelegationModeSupported()
   const permissionsSupported = useAgentPermissionsSupported()
   const coordinatorSupported = useAgentCoordinatorSupported()
+  // Only a saved agent has a face to reroll, and only on a core that keeps it.
+  const rerolls = useAgentAvatarSupported() && profile !== null
   const homes = useAgentHomeSupported()
   const patrols = useAgentPatrolSupported()
   // The agent as core has it now, which names its home conversation once one is open.
@@ -314,7 +317,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   }
   return <div className="squad-page-body profile-editor" onKeyDown={(event) => { if (event.target instanceof HTMLElement && event.target.closest('dialog')) return; if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (!busy && (draft.dirty || !profile)) event.currentTarget.querySelector('form')?.requestSubmit() } }}>
     <header className="profile-editor-summary">
-      <span className="profile-editor-avatar">{profile ? <AgentAvatar id={profile.id} /> : <AgentIcon agent={fields.agent} />}</span>
+      <div className="profile-editor-face">
+        <span className="profile-editor-avatar">{profile ? <MascotAvatar id={profile.id} avatar={fields.avatar} /> : <AgentIcon agent={fields.agent} />}</span>
+        {rerolls && <button type="button" className="link-button profile-editor-reroll" disabled={busy} title={t('ProfileEditor.rerollAvatarHint')} onClick={() => setFields({ ...fields, avatar: rerolledAvatar(profile.id, fields.avatar) })}>{t('ProfileEditor.rerollAvatar')}</button>}
+      </div>
       <div><h3>{fields.name.trim() || t('AgentProfiles.create')}</h3><p>{[agentLabel(fields.agent), fields.model].filter(Boolean).join(' · ')} · {t(toChannels ? 'ProfileEditor.platformOnly' : 'ProfileEditor.localAvailable')}{permissionsSupported && !lockedDown && mode === 'bypass' ? ` · ${t('ChatPlan.allowEverything')}` : ''}</p></div>
       <span className="profile-editor-draft">{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</span>
     </header>

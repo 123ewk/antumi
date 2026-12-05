@@ -7,6 +7,11 @@
 .profile-editor-avatar { display: grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; border-radius: var(--radius-lg); background: var(--fill); }
 .profile-editor-avatar > svg { width: 24px; height: 24px; }
 .profile-editor-avatar .agent-avatar { width: 100%; height: 100%; }
+/* A mascot is frameless: no tile behind it. */
+.profile-editor-avatar:has(> .agent-avatar) { background: none; }
+.profile-editor-face { display: flex; flex-direction: column; align-items: center; gap: 4px; flex-shrink: 0; }
+.profile-editor-reroll { margin: 0; font-size: 12px; line-height: 1.2; }
+.profile-editor-reroll:disabled { color: var(--text-muted); text-decoration: none; cursor: default; }
 .profile-editor-summary > div { min-width: 0; }
 .profile-editor-summary h3 { margin: 0; font-size: 18px; font-weight: 650; overflow-wrap: anywhere; }
 .profile-editor-summary p { margin: 4px 0 0; font-size: 12px; color: var(--text-muted); }

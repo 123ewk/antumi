@@ -1628,6 +1628,12 @@ export function useAgentCoordinatorSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-coordinator') ?? false)
 }
 
+// A core that keeps the face the user rerolled for an agent (AgentProfileFields.avatar); an older
+// one drops the field on save.
+export function useAgentAvatarSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-avatar') ?? false)
+}
+
 // A core that keeps a memory for each saved agent (agentMemories.*).
 export function useAgentMemorySupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-memory') ?? false)
