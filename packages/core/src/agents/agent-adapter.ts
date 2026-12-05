@@ -191,6 +191,10 @@ export interface AgentAdapter {
   readonly session: {
     // False where a provider's history cannot be loaded reliably: continue through a handoff.
     nativeResume?: boolean
+    // A session it resumes keeps the instructions it began with, takes none newer, and its model
+    // refuses a note in the message saying otherwise: an agent whose name or instructions changed
+    // goes on in a new session from a handoff, with the instructions it is started with.
+    renewForInstructions?: boolean
     // Antumi names the session before launch, so one that died before its first prompt left an id
     // the agent never saved: only a session that recorded messages is resumed.
     preassignedId: boolean

@@ -295,6 +295,9 @@ export function coordinatorNote(tool: (name: string) => string, { projects, dele
 const COORDINATOR_PREFIX = '你只协调，不自己改项目里的代码。'
 // Said once to a home whose agent no longer only coordinates.
 export const NOT_COORDINATING = '你不再只协调：之前「只协调」的说明作废，代码活可以自己做。'
+// Said by Antumi with the handoff a home goes on from once its agent's session could not take the
+// agent's new name or instructions (renewForInstructions).
+export const RENEWED_HOME_NOTE = '（Antumi 附上的说明：用户在 Antumi 的智能体设置里修改了你的名字或工作指令，所以这条会话换了新的会话接着聊。以你这次启动时收到的指令为准，移交记录里此前的名字和说法不再适用。）'
 
 // What a message sent over ACP, which has no system prompt, carries ahead of the user's words: Antumi's start note (its paragraphs:
 // the role, the calls to agents and teams, the memory, the knowledge base, the to-dos) and the plan-mode note, each followed by a

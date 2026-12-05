@@ -26,8 +26,10 @@ export const codex: AgentAdapter = {
   },
   providerModels: codexProviderModels,
   permissionModes: Object.keys(CODEX_MODES),
-  // A thread is Codex's own, wherever the conversation's folder moved.
-  session: { preassignedId: false, folderBound: false, nativeFork: 'any' },
+  // A thread is Codex's own, wherever the conversation's folder moved. A resumed thread keeps its
+  // first developer instructions: neither -c developer_instructions, thread/resume's
+  // developerInstructions nor a turn's collaborationMode settings replace them (codex-cli 0.173).
+  session: { preassignedId: false, folderBound: false, nativeFork: 'any', renewForInstructions: true },
   // Codex asks only before a tool it reads as acting on the outside world, which Antumi's own are
   // not marked as, so Antumi asks in the chat.
   mcpApproval: 'antumi',

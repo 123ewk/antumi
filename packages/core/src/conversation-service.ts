@@ -30,7 +30,7 @@ import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, NOT_COORDINATING, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, NOT_COORDINATING, RENEWED_HOME_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -1865,8 +1865,11 @@ export class ConversationService {
   // A session taken up again need not take the instructions its process is started with: Claude
   // Code goes on with the system prompt the session first had (2.1.310, tried). So where the
   // conversation has a session to go on with and the agent's name or instructions changed, its
-  // next message says them (homeUpdates, sendNow), whichever agent it runs on.
+  // next message says them (homeUpdates, sendNow). An agent whose session takes no instructions
+  // newer than it began with, and refuses such a message (renewForInstructions), goes on in a new
+  // session from a handoff instead (renewedHomes, startStage).
   private readonly homeUpdates = new Map<string, { name: string; instructions?: string | null; role?: string | null }>()
+  private readonly renewedHomes = new Set<string>()
   private followingHome(conversation: Conversation, agent: AgentKind): Conversation {
     const kept = conversation.profile
     const saved = kept ? this.profileFor?.(kept.id) : null
@@ -1877,7 +1880,10 @@ export class ConversationService {
     // home only where its projects stay attached as they were).
     const role = coordinates(saved) !== coordinates(kept) ? this.coordination(this.get(conversation.id), agent) ?? NOT_COORDINATING : undefined
     const told = role !== undefined || saved.name !== kept.name || (saved.instructions ?? '').trim() !== (kept.instructions ?? '').trim()
-    if (told && this.store.stages(conversation.id).some((stage) => stage.providerSessionId)) this.homeUpdates.set(conversation.id, { name: saved.name, instructions: saved.instructions, role })
+    if (told && this.store.stages(conversation.id).some((stage) => stage.providerSessionId)) {
+      if (adapterOf(agent).session.renewForInstructions) this.renewedHomes.add(conversation.id)
+      else this.homeUpdates.set(conversation.id, { name: saved.name, instructions: saved.instructions, role })
+    }
     if (saved.name !== kept.name && conversation.title === kept.name) this.store.update(conversation.id, { title: saved.name, titleLocked: true })
     const held = agentMode(saved) !== agentMode(kept) ? heldMode(saved, adapterOf(agent).permissionModes) : null
     if (held) this.store.setChatOptions(conversation.id, { permissionMode: held, ...(held === 'bypass' ? { allowBypass: true } : {}) })
@@ -1912,7 +1918,8 @@ export class ConversationService {
     const sameBackend = !previous || prevBackend === nextBackend
     const sameAccount = !previous || !adapter.accountScopedSessions?.(nextBackend) || (previous.account ?? null) === (account?.id ?? null)
     const movedWorkspace = previous?.workspacePath != null && previous.workspacePath !== current.workspacePath
-    const resumable = session.nativeResume !== false && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
+    const renewed = this.renewedHomes.has(id)
+    const resumable = session.nativeResume !== false && !renewed && !movedWorkspace && !(launch.moved && session.folderBound) && (lost === null || previous?.providerSessionId !== lost) && sameRoute(previous?.route, route) && sameBackend && sameAccount
     const saved = resumable && previous?.providerSessionId && (!session.preassignedId || this.store.hasProviderMessages(id, previous.providerSessionId))
       ? previous.providerSessionId : null
     const providerSessionId = saved ?? (session.preassignedId ? randomUUID() : null)
@@ -1924,6 +1931,7 @@ export class ConversationService {
       note = note ? `${backendNote}\n\n${note}` : backendNote
     }
     const needsHandoff = handoff || (missingNativeSession && messages.length > 0)
+    if (renewed && needsHandoff) note = note ? `${RENEWED_HOME_NOTE}\n\n${note}` : RENEWED_HOME_NOTE
     let handoffPath: string | null = null
     this.openedInHandoff.delete(id)
     if (needsHandoff && launch.opening) {
@@ -1948,6 +1956,7 @@ export class ConversationService {
       this.deferredOpenings.set(id, { text: handoffMessage(transfer.path, note), imageIds: [...launch.opening.imageIds], handoffPath: transfer.path })
     }
     if (launch.profile) this.store.setProfile(id, launch.profile)
+    if (renewed) this.renewedHomes.delete(id)
     return { ...started, ...(launch.profile ? { profile: launch.profile, parentConversationId: null, agentCallId: null } : {}), starting: false }
   }
 

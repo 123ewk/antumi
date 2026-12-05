@@ -720,6 +720,60 @@ describe('reusable agent roles and delegated work', () => {
       await waitFor(() => chats.get(home.id).sessionId === null)
     })
 
+    it('goes on in a new Codex thread from a handoff once the agent\'s name or instructions change, as a resumed thread keeps its first ones', async () => {
+      const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+      const frames = (sessionId: string) => daemon.written(sessionId).map((frame) => JSON.stringify(frame))
+      // Answers a Codex start as app-server does: the handshake, then the thread asked for.
+      const opens = async <T>(starting: Promise<T>, thread: string): Promise<{ result: T; sessionId: string; opened: string }> => {
+        const sessionId = `pipe-${daemon.spawns.length + 1}`
+        const asked = (method: string) => frames(sessionId).find((frame) => frame.includes(`"method":"${method}"`))
+        while (!asked('initialize')) await settle()
+        daemon.emit(sessionId, { id: 'antumi-init', result: {} })
+        while (!asked('thread/start') && !asked('thread/resume')) await settle()
+        const opened = asked('thread/resume') ? 'thread/resume' : 'thread/start'
+        daemon.emit(sessionId, { id: 'antumi-thread', result: { thread: { id: thread }, model: 'gpt-x' } })
+        return { result: await starting, sessionId, opened }
+      }
+      const turns = (sessionId: string) => daemon.written(sessionId).flatMap((frame) => {
+        const params = typeof frame === 'object' && frame !== null && Reflect.get(frame, 'method') === 'turn/start' ? Reflect.get(frame, 'params') : null
+        const input = params ? Reflect.get(params, 'input') : null
+        return Array.isArray(input) ? [String(Reflect.get(input[0], 'text'))] : []
+      })
+      const answer = (sessionId: string, turn: string, text: string) => {
+        daemon.emit(sessionId, { method: 'turn/started', params: { turn: { id: turn } } })
+        daemon.emit(sessionId, { method: 'item/completed', params: { item: { type: 'agentMessage', id: `m-${turn}`, text } } })
+        daemon.emit(sessionId, { method: 'turn/completed', params: { turn: { id: turn, status: 'completed', error: null } } })
+      }
+      const coder = profiles.save({ name: 'Coder', agent: 'codex', capability: 'develop', instructions: 'The word is ALPHA.' })
+      const home = await profiles.openHome(coder.id)
+      const first = await opens(chats.continue(home.id), 'thread-1')
+      await chats.send(home.id, 'first', [])
+      answer(first.sessionId, 'turn-1', 'ALPHA')
+      await waitFor(() => chats.get(home.id).chat?.turn === 'idle')
+      await chats.stop(home.id)
+
+      profiles.save({ name: 'Coder Two', agent: 'codex', capability: 'develop', instructions: 'The word is BRAVO.' }, coder.id)
+      const renewed = await opens(chats.continue(home.id), 'thread-2')
+      expect(renewed.opened).toBe('thread/start')
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('The word is BRAVO.')
+      // What was said so far reaches the new thread through a handoff, which says why it is new.
+      await waitFor(() => turns(renewed.sessionId).length === 1)
+      const [handoff] = turns(renewed.sessionId)
+      expect(handoff).toContain('换了新的会话接着聊')
+      const file = /移交文件 (\S+?)，/.exec(handoff!)?.[1]
+      expect(readFileSync(file!, 'utf8')).toContain('first')
+      answer(renewed.sessionId, 'turn-h', 'read it')
+      await waitFor(() => chats.get(home.id).chat?.turn === 'idle')
+      // The new thread has the new instructions: the next message carries no note.
+      await chats.send(home.id, 'second', [])
+      expect(turns(renewed.sessionId).at(-1)).toBe('second')
+      answer(renewed.sessionId, 'turn-2', 'BRAVO')
+      await waitFor(() => chats.get(home.id).chat?.turn === 'idle')
+      await chats.stop(home.id)
+      // Once renewed, it resumes that thread as any other start does.
+      expect((await opens(chats.continue(home.id), 'thread-2')).opened).toBe('thread/resume')
+    })
+
     it('reads a coordinator\'s projects from a folder of its own, tells it it only coordinates, and is another once it stops', async () => {
       const repo = path.join(root, 'project')
       const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, projectPaths: [repo], permissions: { mode: 'acceptEdits' } })

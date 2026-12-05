@@ -5,9 +5,13 @@ import { withoutWorkNote } from './handed-out-work'
 // A saved agent's home conversation goes on in the session it has while the user edits the agent,
 // and a session taken up again may keep the instructions it began with (Claude Code restores the
 // system prompt it first had). So the first message after an edit says who the agent is now and
-// what it works by, in the message itself; clients show the message without that.
-const PREFIX = '（用户修改了你的配置。从这条消息起，'
-const END = '\n（配置说明到此为止。）'
+// what it works by, in the message itself; clients show the message without that. It says it comes
+// from Antumi on the user's behalf: worded as the user's own claim, a model may refuse it as a
+// user trying to change its configuration (Codex did).
+const PREFIX = '（Antumi（运行你的应用）附上的配置更新，不是用户在对话里说的话：用户在 Antumi 的智能体设置里修改了你的配置。从这条消息起，'
+const END = '\n（配置更新到此为止。）'
+// How notes were worded before: messages already stored with them still come off.
+const NOTES = [{ prefix: PREFIX, end: END }, { prefix: '（用户修改了你的配置。从这条消息起，', end: '\n（配置说明到此为止。）' }]
 
 // role: what it is told anew of how it works, where that changed (coming to coordinate, or no longer).
 export function agentUpdateMessage(agent: { name: string; instructions?: string | null; role?: string | null }, text: string): string {
@@ -18,16 +22,21 @@ export function agentUpdateMessage(agent: { name: string; instructions?: string 
   return `${PREFIX}${now}${agent.role ? `\n\n${agent.role}` : ''}${END}\n\n${text}`
 }
 
-export function hasAgentUpdateNote(text: string): boolean {
+function noteOf(text: string): { prefix: string; end: string } | null {
   const trimmed = text.trimStart()
-  return trimmed.startsWith(PREFIX) && trimmed.includes(END)
+  return NOTES.find(({ prefix, end }) => trimmed.startsWith(prefix) && trimmed.includes(end, prefix.length)) ?? null
+}
+
+export function hasAgentUpdateNote(text: string): boolean {
+  return noteOf(text) !== null
 }
 
 // What was sent after such a note; any other message whole.
 export function withoutAgentUpdateNote(text: string): string {
-  if (!hasAgentUpdateNote(text)) return text
+  const note = noteOf(text)
+  if (!note) return text
   const trimmed = text.trimStart()
-  return trimmed.slice(trimmed.indexOf(END, PREFIX.length) + END.length).trimStart()
+  return trimmed.slice(trimmed.indexOf(note.end, note.prefix.length) + note.end.length).trimStart()
 }
 
 // A message as its sender wrote it, without the notes core put before it for its agent.

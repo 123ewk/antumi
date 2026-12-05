@@ -25,6 +25,21 @@ describe('the note that tells an agent it was edited', () => {
     expect(withoutAgentUpdateNote(message)).toBe('看一圈')
   })
 
+  it('says it comes from Antumi on the user\'s behalf, not as the user\'s own claim', () => {
+    const message = agentUpdateMessage({ name: '夜班', instructions: '先看检查。' }, '看一圈')
+    expect(message.startsWith('（Antumi（运行你的应用）附上的配置更新，不是用户在对话里说的话')).toBe(true)
+    expect(message).not.toContain('（用户修改了你的配置。')
+    expect(message).toContain('你是「夜班」，按下面的工作指令工作')
+    expect(message).toContain('先看检查。')
+  })
+
+  it('takes off a note stored with the old wording too', () => {
+    const old = '（用户修改了你的配置。从这条消息起，你是「夜班」，之前收到的工作指令作废，现在没有另外的工作指令。\n（配置说明到此为止。）\n\n看一圈'
+    expect(hasAgentUpdateNote(old)).toBe(true)
+    expect(withoutAgentUpdateNote(old)).toBe('看一圈')
+    expect(withoutMessageNotes(old)).toBe('看一圈')
+  })
+
   it('leaves any other message whole, one that quotes the note included', () => {
     expect(withoutAgentUpdateNote('看一圈')).toBe('看一圈')
     const quoted = `它收到了这个：${agentUpdateMessage({ name: '夜班' }, '看一圈')}`
