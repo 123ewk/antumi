@@ -64,12 +64,24 @@ describe('durable delegation result delivery', () => {
     expect(text).not.toContain('userSentBack')
     expect(text).toContain('"result":"改好了"')
   })
+  it('keeps the team note out of a plain agent or task result', async () => {
+    await delivery.close()
+    delivery = openDelivery()
+    delivery.register(source('task'))
+    entries = [result('agent'), result('task')]
+    delivery.tick()
+    await expect.poll(() => accepted.size).toBe(1)
+    const text = [...accepted.values()][0]!
+    expect(text).not.toContain('团队')
+    expect(text).toContain('请评估结果并继续原任务。派出的任务交回后由用户验收')
+  })
   it('batches agent and team results into one caller turn through the same source interface', async () => {
     entries = [result('agent'), result('squad')]
     delivery.tick()
     await expect.poll(() => accepted.size).toBe(1)
     expect([...accepted.values()][0]).toContain('squad')
     expect([...accepted.values()][0]).toContain('agent')
+    expect([...accepted.values()][0]).toContain('团队任务仍待用户验收')
     expect(entries).toEqual([])
     delivery.tick(); await delivery.close()
     expect(accepted.size).toBe(1)
