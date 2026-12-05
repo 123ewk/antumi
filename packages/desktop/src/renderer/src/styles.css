@@ -7985,8 +7985,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-variant-numeric: tabular-nums;
 }
 .chat-turn:not(.chat-turn-inline) > .chat-turn-performance { flex-wrap: wrap; }
-.chat-turn-metric { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.chat-turn-metric-dot { white-space: nowrap; flex-shrink: 0; }
+.chat-turn-metric { position: relative; display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; min-width: 0; }
+.chat-turn-metric svg { width: 12px; height: 12px; flex-shrink: 0; }
+/* As generated text: a flex item drops the spaces of a leading " · ". */
+.chat-turn-metric::before,
+.chat-turn-requests-toggle::before { content: '·'; margin: 0 0.3em; }
 .chat-turn-requests-anchor { display: inline-flex; align-items: center; flex-shrink: 0; }
 .chat-turn-requests-toggle { display: inline-flex; align-items: center; flex-shrink: 0; }
 /* One request lists only where a narrow chat folds the metrics into it. */
@@ -8040,7 +8043,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-weight: 400;
   display: none;
 }
-@container chat-view (max-width: 680px) {
+@container chat-view (max-width: 600px) {
   .chat-turn-performance[data-collapsible] > .chat-turn-metric { display: none; }
   .chat-turn-performance[data-collapsible] > .chat-turn-requests-toggle { display: inline-flex; }
   .chat-turn-performance[data-collapsible] .chat-turn-requests-summary { display: block; }

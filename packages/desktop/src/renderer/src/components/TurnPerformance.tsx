@@ -1,8 +1,8 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactNode } from 'react'
 import { agentDescriptor, formatTps, formatTtfb, turnPerformance, turnPerformanceVisibility, type AgentKind, type ChatItem } from '@antumi/protocol'
 import { workedFor } from '../chat-tools'
 import { t } from '../i18n'
-import { ChevronDownIcon } from './icons'
+import { ChevronDownIcon, ClockIcon, GaugeIcon } from './icons'
 import { Popover } from './Popover'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
@@ -38,15 +38,10 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
 
   return (
     <span className="chat-turn-performance" data-collapsible={collapsible || undefined} data-multiple={multiple || undefined}>
-      {showTtfb && (
-        <span className="chat-turn-metric"> · {t('ConversationChat.ttfb', { value: formatTurnTtfb(perf.ttfbMs) })}</span>
-      )}
-      {showTps && (
-        <span className="chat-turn-metric"> · {t('ConversationChat.tps', { value: formatTurnTps(perf.tps) })}</span>
-      )}
+      {showTtfb && <Metric icon={<ClockIcon />} value={formatTurnTtfb(perf.ttfbMs)} label={t('ConversationChat.ttfb', { value: formatTurnTtfb(perf.ttfbMs) })} />}
+      {showTps && <Metric icon={<GaugeIcon />} value={formatTurnTps(perf.tps)} label={t('ConversationChat.tps', { value: formatTurnTps(perf.tps) })} />}
       {showTrigger && (
         <span className="chat-turn-requests-toggle">
-          <span className="chat-turn-metric-dot" aria-hidden="true"> · </span>
           <span className="menu-anchor chat-turn-requests-anchor">
             <button
               type="button"
@@ -85,6 +80,18 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
           </span>
         </span>
       )}
+    </span>
+  )
+}
+
+// An icon in place of the metric's name, which the request list spells out; the name is still
+// read aloud and shown on hover.
+function Metric({ icon, value, label }: { icon: ReactNode; value: string; label: string }) {
+  return (
+    <span className="chat-turn-metric" title={label}>
+      {icon}
+      <span aria-hidden="true">{value}</span>
+      <span className="visually-hidden">{label}</span>
     </span>
   )
 }
