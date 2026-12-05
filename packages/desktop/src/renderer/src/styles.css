@@ -11234,6 +11234,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-draft-start > .chat-draft-mode,
 .discussion-draft-start > .chat-draft-hint { align-self: center; text-align: center; }
 .discussion-draft-start p { margin: 0; }
+.discussion-draft-preset { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .discussion-draft-format { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
 .discussion-draft-format-label { color: var(--text-muted); font-size: 13px; }
 .discussion-draft-format-flow { font-size: 12px; }
