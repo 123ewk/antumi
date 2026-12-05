@@ -2,13 +2,16 @@ import { z } from 'zod'
 import { AttachmentId } from './attachments'
 import { Squad } from './squad'
 import { ChatPermissionMode } from './chat'
-import { AgentCallWorktreeOutcome, DelegationQuota } from './agent-profile'
+import { AgentCallWorktreeOutcome, DelegationMode, DelegationQuota } from './agent-profile'
 
 export const SquadCallSource = z.object({ path: z.string(), base: z.string().nullable(), reference: z.boolean() })
 export const SquadCall = z.object({
   id: z.string().uuid(), parentId: z.string().uuid(), taskId: z.string(), ref: z.string(),
   squad: Squad, instruction: z.string(), images: z.array(AttachmentId).default([]), sources: z.array(SquadCallSource),
   permissionMode: ChatPermissionMode, allowBypass: z.boolean(), runId: z.string().uuid().nullable(),
+  // The mode its caller named for it (feature caller-permission-mode): the team never goes wider,
+  // and follows its caller's mode down where that narrows below it.
+  pickedMode: DelegationMode.optional(),
   state: z.enum(['queued', 'starting', 'running', 'awaiting', 'paused', 'review', 'failed', 'cancelled']),
   result: z.string().nullable(), error: z.string().nullable(),
   version: z.number().int().nonnegative(), deliveredVersion: z.number().int().nonnegative(),

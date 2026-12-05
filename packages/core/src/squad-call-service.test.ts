@@ -164,6 +164,20 @@ describe('a chat invoking a team', () => {
     expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('ask')
     expect(store.get(call.id).permissionMode).toBe('ask')
   })
+  it('runs a team in the mode its caller names, following the caller down but never back up past it', async () => {
+    await expect(calls.dispatch(parentId, squad.id, 'Implement feature', 'wide', [], 'bypass')).rejects.toMatchObject({ reason: 'mode-wider-than-caller' })
+    const parent = (await chats.create('claude', [repo], true, { permissionMode: 'bypass' })).id
+    const call = await calls.dispatch(parent, squad.id, 'Implement feature', 'picked', [], 'acceptEdits')
+    expect(call).toMatchObject({ permissionMode: 'acceptEdits', pickedMode: 'acceptEdits', allowBypass: false })
+    await waitFor(() => store.get(call.id).state === 'running')
+    expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('acceptEdits')
+    // The caller narrowing below it takes the team down; going wide again, no wider than named.
+    await chats.setOption(parent, 'permissionMode', 'ask')
+    await waitFor(() => store.get(call.id).permissionMode === 'ask')
+    await chats.setOption(parent, 'permissionMode', 'bypass')
+    await waitFor(() => store.get(call.id).permissionMode === 'acceptEdits')
+    expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('acceptEdits')
+  })
   it.each(['ask', 'acceptEdits', 'bypass'])('passes the parent %s mode to developers and to the leader, which its brief keeps to coordinating', async (permissionMode) => {
     const parent = await chats.create('claude', [repo], true, { permissionMode })
     const call = await calls.dispatch(parent.id, squad.id, 'Implement feature', 'inherit')

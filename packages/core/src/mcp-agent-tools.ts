@@ -1,8 +1,10 @@
 import { z } from 'zod'
-import { AGENT_CALL_TOOLS, AgentCallScope, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, AgentCallScope, DelegationMode, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
 import { memoryNoteText } from './mcp-memory-tools'
 
 const dispatchArguments = z.object({ profileId: z.string().uuid().optional(), ...DirectAgentCall.partial().shape, instruction: z.string().trim().min(1).max(20000), ref: z.string().min(1).max(200) })
+// On a core that takes the mode a caller names for a member; an older one would drop it.
+const PICKED_MODE = { permissionMode: DelegationMode.optional() }
 const argumentsFor = {
   list: z.object({}),
   dispatch: dispatchArguments,
@@ -10,6 +12,7 @@ const argumentsFor = {
   dispatchInWorktree: dispatchArguments.extend({ workspace: AgentCallWorkspace.optional() }),
   // On a core that keeps members to the directories they are given; an older one would drop it.
   dispatchInScope: dispatchArguments.extend({ workspace: AgentCallWorkspace.optional(), scope: AgentCallScope.optional() }),
+  dispatchInMode: dispatchArguments.extend({ workspace: AgentCallWorkspace.optional(), scope: AgentCallScope.optional(), ...PICKED_MODE }),
   status: z.object({}),
   cancel: z.object({ callId: z.string().uuid() }),
   resume: z.object({ callId: z.string().uuid() }),
@@ -58,6 +61,7 @@ const descriptions = {
   resume: '让一项失败或被取消的委派在它原来的子会话里接着做，保留它之前的进度，结果像新委派一样自动送回，并标明是续跑。因中断、额度或报错失败的委派，优先续跑而不是重新委派；已完成、没启动成功或已续跑 3 次的不能续跑。不接受新的任务描述：任务有变化时重新委派。',
   steer: '把用户的一句纠偏或补充转达给正在工作的委派成员，比如用户说「让它别动某个目录」。这句话插进成员正在进行的这一轮，它在这一轮里接住，委派照常完成、结果照常送回。成员的 Agent 不支持插话、成员还没开始或这一轮已经结束时，不会发送，并返回原因。只转达纠偏和补充，不用它下达新任务：任务变了就取消后重新委派。',
   reply: '回答委派成员的提问。成员的提问会在你这一轮结束后作为一条消息交回，带 callId 和 questionId。任务说明里有答案的、用户交代过的，直接回答；推不出来的不要猜，用自己的话问用户，用户答了再用这个工具转给成员。回答后成员在原来的子会话里接着做，结果照常自动送回，所以答完没有别的事就结束回合。成员要用户批准的操作你答不了，只能由用户在 Antumi 里处理。',
+  permissionMode: '成员的权限模式：用户给那个智能体设了模式就用它的；没设时用你传的 permissionMode（ask、acceptEdits、auto、bypass 之一，不能比你当前的模式宽，宽了会被拒绝），不传就跟你当前的模式。只读的活想让成员每步都先问时可以传 ask。',
   interrupt: '被拒绝后确实需要立刻纠正时，带 interrupt: true 重试：打断成员正在做的这一步，让它在原来的子会话里带着这句话接着做，已改的文件保留，委派不会被取消，结果仍自动送回。打断会丢掉成员这一步做到一半的工作，所以只在插不进去时用。'
 }
 const askDescription = `向委派你的主会话提问。只在任务说明里没有答案、又无法合理假设、不弄清就做不下去时问；能合理假设的就按假设做，并在结果里写明。可带最多 6 个选项。问完立即结束这一轮，不要接着做依赖答案的部分：回答会作为新消息发给你，你在这条会话里接着做。一次只能有一个没回答的问题。要用户批准的操作不要用它问，照常走审批。`
@@ -70,7 +74,8 @@ const untrusted = (error: unknown) => error instanceof Error && 'reason' in erro
   ? `项目 ${error.message} 的 setup 命令还没确认，请用户到设置 → 项目确认后再派 worktree 委派` : null
 const reasonOf = (error: unknown) => error instanceof Error ? error.message : String(error)
 // features: what the core serves, read when the tools are made; a worktree member needs
-// delegation-worktree, a member kept to some directories delegation-scope, a word passed on to a
+// delegation-worktree, a member kept to some directories delegation-scope, a mode named for it
+// caller-permission-mode, a word passed on to a
 // member managed-steer, interrupting it agent-call-redirect, and leaving it a note agent-memory.
 export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>, id: string, features: readonly string[] = []) {
   const worktrees = features.includes('delegation-worktree')
@@ -78,9 +83,11 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
   const steers = features.includes('managed-steer')
   const redirects = features.includes('agent-call-redirect')
   const answers = features.includes('agent-call-questions')
-  const describe = (kind: CallKind) => kind === 'dispatch' && worktrees ? `${descriptions.dispatch}${descriptions.workspace}${scopes ? descriptions.scope : ''}`
+  const modes = scopes && features.includes('caller-permission-mode')
+  const describe = (kind: CallKind) => kind === 'dispatch' && worktrees ? `${descriptions.dispatch}${descriptions.workspace}${scopes ? descriptions.scope : ''}${modes ? descriptions.permissionMode : ''}`
     : kind === 'steer' && redirects ? `${descriptions.steer}${descriptions.interrupt}` : descriptions[kind]
-  const schema = (kind: CallKind) => kind === 'dispatch' && scopes ? argumentsFor.dispatchInScope
+  const schema = (kind: CallKind) => kind === 'dispatch' && modes ? argumentsFor.dispatchInMode
+    : kind === 'dispatch' && scopes ? argumentsFor.dispatchInScope
     : kind === 'dispatch' && worktrees ? argumentsFor.dispatchInWorktree
     : kind === 'steer' && redirects ? argumentsFor.steerOrInterrupt : argumentsFor[kind]
   // What the user says of a member's work is said to its caller; on a core that keeps agents'
@@ -114,10 +121,11 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
           return targets.map((target) => listed(target, catalogs.get(target) ?? null))
         })
         else if (kind === 'dispatch') {
-          const parsed = argumentsFor.dispatchInScope.parse(raw)
+          const parsed = argumentsFor.dispatchInMode.parse(raw)
           if (parsed.workspace === 'worktree' && !worktrees) throw new Error('这个 core 不支持 worktree 委派，请不传 workspace')
           if (parsed.scope && !scopes) throw new Error('这个 core 不支持 scope，请不传 scope')
-          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...(scopes ? parsed : worktrees ? argumentsFor.dispatchInWorktree.parse(raw) : argumentsFor.dispatch.parse(raw)) })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
+          if (parsed.permissionMode && !modes) throw new Error('这个 core 不支持指定成员的权限模式，请不传 permissionMode')
+          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...(modes ? parsed : scopes ? argumentsFor.dispatchInScope.parse(raw) : worktrees ? argumentsFor.dispatchInWorktree.parse(raw) : argumentsFor.dispatch.parse(raw)) })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
         }
         else if (kind === 'status') result = await withCore((rpc) => rpc.call('agentCalls.list', { id, read: true }))
         else if (kind === 'cancel') result = await withCore((rpc) => rpc.call('agentCalls.cancel', { id, ...argumentsFor.cancel.parse(raw) }))

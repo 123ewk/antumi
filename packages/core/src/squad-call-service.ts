@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { canDelegate, callerReadOnly, handOutProjects, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
+import { canDelegate, callerReadOnly, handedOutMode, type DelegationMode, handOutProjects, MAX_OPEN_HANDED_OUT, ChatPermissionMode, squadCallOpen, squadModes, squadReadOnlyIssues, type AgentKind, type Conversation, type DelegationQuota, type Squad, type SquadCall, type SquadCallTarget, type SquadRun } from '@antumi/protocol'
 import type { AgentProfileService } from './agent-profile-service'
-import { delegatedMode } from './agent-profile-service'
+import { requirePickedMode } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { committedHead, describeWorktreeOutcome, readWorktreeOutcome } from './delegation-worktree'
@@ -64,7 +64,7 @@ export class SquadCallService {
       if (callerReadOnly(parent)) reason = '当前会话只能规划或读取，不能启动开发团队'
       if (squad.members.some((member) => this.options.disabled().includes(member.agent))) reason = '团队成员使用的外部智能体已停用'
       const modes = squadModes(squad, allowBypass)
-      const mode = ChatPermissionMode.parse(delegatedMode(parent.chatOptions?.permissionMode, allowBypass, modes))
+      const mode = ChatPermissionMode.parse(handedOutMode({ caller: parent.chatOptions?.permissionMode, allowsBypass: allowBypass, offered: modes }))
       if (!modes.includes(mode)) reason = '团队成员不支持当前授权范围内的权限模式'
       const quotas = squad.members.map((member) => ({ memberId: member.id, quota: this.options.quota(member) }))
       if (quotas.find((entry) => entry.memberId === squad.leaderId)?.quota.state === 'exhausted') reason = '队长的额度已用完'
@@ -82,7 +82,8 @@ export class SquadCallService {
     const calls = this.store.list(id).filter(squadCallOpen)
     return { open: calls.length, awaiting: calls.filter((call) => call.state === 'awaiting' || call.state === 'paused').length }
   }
-  async dispatch(id: string, squadId: string, instruction: string, ref: string, images: string[] = []): Promise<SquadCall> {
+  // picked: the mode the caller names for the team, never wider than its own (handedOutMode).
+  async dispatch(id: string, squadId: string, instruction: string, ref: string, images: string[] = [], picked?: DelegationMode): Promise<SquadCall> {
     return this.serially(async () => {
       if (this.closed) throw new Rejection('core-stopping')
       const existing = this.store.list(id).find((call) => call.ref === ref)
@@ -91,8 +92,12 @@ export class SquadCallService {
         return existing
       }
       const parent = this.chats.get(id)
+      const parentAllowsBypass = this.chats.allowsBypass(id)
+      requirePickedMode(picked, parent, parentAllowsBypass)
       const target = this.targets(id).find((entry) => entry.squad.id === squadId)
       if (!target || target.reason || !target.permissionMode) throw new Rejection('squad-call-forbidden', target?.reason ?? '当前会话不能调用这个团队')
+      const permissionMode = picked ? ChatPermissionMode.parse(handedOutMode({ picked, caller: parent.chatOptions?.permissionMode, allowsBypass: parentAllowsBypass, offered: squadModes(target.squad, parentAllowsBypass) })) : target.permissionMode
+      if (!squadModes(target.squad, parentAllowsBypass).includes(permissionMode)) throw new Rejection('squad-call-forbidden', '团队成员不支持指定的权限模式')
       if (this.store.list(id).filter(squadCallOpen).length + this.profiles.calls(id).filter((call) => ['queued', 'starting', 'running', 'awaiting'].includes(call.state)).length + (this.options.openElsewhere?.(id) ?? 0) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
       // A caller that only coordinates hands the projects it reads to the team to work in.
       const { writable, reference } = handOutProjects(parent)
@@ -110,7 +115,7 @@ export class SquadCallService {
       await this.options.trust(writable)
       const at = Date.now()
       const call: SquadCall = { id: randomUUID(), parentId: id, taskId: randomUUID(), ref, squad: target.squad,
-        instruction: instruction.trim(), images, sources, permissionMode: target.permissionMode, allowBypass: target.permissionMode === 'bypass' && this.chats.allowsBypass(id),
+        instruction: instruction.trim(), images, sources, permissionMode, allowBypass: permissionMode === 'bypass' && parentAllowsBypass, ...(picked ? { pickedMode: picked } : {}),
         runId: null, state: 'queued', result: null, error: null, version: 0, deliveredVersion: 0, outcomes: [], createdAt: at, updatedAt: at }
       await this.tasks.createLinkedTask({
         title: call.instruction.split('\n')[0]!.slice(0, 100), details: call.instruction, agent: call.squad.members.find((member) => member.id === call.squad.leaderId)!.agent,
@@ -224,22 +229,23 @@ export class SquadCallService {
       if (callerReadOnly(parent)) throw new Rejection('squad-call-forbidden', '主会话现在只允许读取，不能启动开发团队')
       allowBypass = this.chats.allowsBypass(parent.id)
       const modes = squadModes(call.squad, allowBypass)
-      permissionMode = ChatPermissionMode.parse(delegatedMode(parent.chatOptions?.permissionMode, allowBypass, modes))
+      permissionMode = ChatPermissionMode.parse(handedOutMode({ picked: call.pickedMode, caller: parent.chatOptions?.permissionMode, allowsBypass: allowBypass, offered: modes }))
       if (!modes.includes(permissionMode)) throw new Rejection('chat-option-invalid')
     }
     allowBypass = permissionMode === 'bypass' && allowBypass
     this.patch(call.id, { permissionMode, allowBypass })
     await this.squads.start(call.taskId, allowBypass, { permissionMode }, call.squad.id)
   }
-  // The team works on in the mode its conversation is switched to, picked as when it was called.
-  // A mode set on the run itself stands until the conversation's changes again.
+  // The team works on in the mode its conversation is switched to, picked as when it was called:
+  // the one its caller named while the conversation's is no narrower. A mode set on the run itself
+  // stands until the conversation's changes again.
   private followParent(call: SquadCall, run: SquadRun): void {
     let parent: Conversation
     try { parent = this.chats.get(call.parentId) } catch { return }
     if (parent.archivedAt != null) return
     const parentAllowsBypass = this.chats.allowsBypass(parent.id)
     const modes = squadModes(run.squad, parentAllowsBypass)
-    const mode = ChatPermissionMode.parse(delegatedMode(parent.chatOptions?.permissionMode, parentAllowsBypass, modes))
+    const mode = ChatPermissionMode.parse(handedOutMode({ picked: call.pickedMode, caller: parent.chatOptions?.permissionMode, allowsBypass: parentAllowsBypass, offered: modes }))
     const allowBypass = mode === 'bypass' && parentAllowsBypass
     if ((mode === call.permissionMode && allowBypass === call.allowBypass) || !modes.includes(mode)) return
     this.patch(call.id, { permissionMode: mode, allowBypass })

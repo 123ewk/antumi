@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -44,23 +44,18 @@ export type DelegationSources = { ready(): readonly ReadyAgent[]; disabled(): re
 const NO_SOURCES: DelegationSources = { ready: () => [], disabled: () => [], usage: () => [] }
 const resetClock = (at: number) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
-// Most to least left to the agent. Planning and read-only callers never get here: their members read.
-const DEVELOP_MODES = ['bypass', 'auto', 'acceptEdits', 'ask']
-
-// What a developing member works in: the mode the user set on its profile, or else the caller's own,
-// so delegating neither widens nor narrows what the user allowed there. A mode the member's agent
-// lacks falls to the next one down it has.
-export function delegatedMode(callerMode: string | null | undefined, callerAllowsBypass: boolean, memberModes: readonly string[], profileMode: string | null = null): string {
-  const mode = profileMode ?? (callerMode === 'bypass' && !callerAllowsBypass ? 'acceptEdits' : callerMode ?? 'ask')
-  const from = DEVELOP_MODES.indexOf(mode)
-  return DEVELOP_MODES.slice(from < 0 ? DEVELOP_MODES.length - 1 : from).find((each) => memberModes.includes(each)) ?? 'ask'
+// Refuses a mode a caller names for what it hands out that is wider than its own now (checkCallerMode).
+export function requirePickedMode(picked: DelegationMode | undefined, caller: Pick<Conversation, 'chatOptions'>, allowsBypass: boolean): void {
+  if (!picked || !checkCallerMode(picked, caller.chatOptions?.permissionMode, allowsBypass)) return
+  const own = callerMode(caller.chatOptions?.permissionMode, allowsBypass)
+  throw new Rejection('mode-wider-than-caller', `permissionMode ${picked} 比当前会话的权限模式 ${own} 宽，不能指定；只能指定不比它宽的模式，不传就跟当前会话的模式`)
 }
 // What a squad's leader or its read-only work runs in: the run's mode, so neither asks more than a
 // developing member would, or the next one down its agent has. Their instructions hold them to
 // coordinating and reading.
 export function readerMode(agent: AgentKind, mode: string, allowBypass: boolean): ChatPermissionMode {
   const { startModes, capabilities } = agentDescriptor(agent)
-  return ChatPermissionMode.parse(delegatedMode(mode, allowBypass, [...startModes, ...(capabilities.bypass ? ['bypass'] : [])]))
+  return ChatPermissionMode.parse(handedOutMode({ caller: mode, allowsBypass: allowBypass, offered: [...startModes, ...(capabilities.bypass ? ['bypass'] : [])] }))
 }
 const busy = (conversation: Conversation) => conversation.starting || conversation.chat?.turn === 'running' || conversation.chat?.turn === 'awaiting'
 const failure = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -155,14 +150,14 @@ export class AgentProfileService {
     }
   }
   // The mode the user holds a developing agent to, as its agent has it: the next one down where it
-  // lacks that one (delegatedMode). Null where they set none.
+  // lacks that one (handedOutMode). Null where they set none.
   async heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> {
     const mode = agentMode(profile)
     if (!mode) return null
     const adapter = adapterOf(profile.agent)
     const onProvider = Boolean(profile.modelProvider)
     const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
-    return ChatPermissionMode.parse(delegatedMode(null, false, adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, mode))
+    return ChatPermissionMode.parse(handedOutMode({ user: mode, caller: null, allowsBypass: false, offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes }))
   }
   // Its home conversation: the one it has, or one opened now. Pinned, under the agent's name, and
   // started only by its first message, so opening it spends nothing. It runs in the agent's
@@ -373,7 +368,8 @@ export class AgentProfileService {
   // target: a saved profile's id, or an agent called as it is. workspace: where a developing
   // member works; a worktree of its own needs the caller's one writable project committed.
   // scope: the directories a shared developing member may edit, see AgentCall.scope.
-  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[]): Promise<AgentCall> {
+  // picked: the mode the caller names for the member, never wider than its own (handedOutMode).
+  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[], picked?: DelegationMode): Promise<AgentCall> {
     return this.serially(async () => {
       const parent = this.chats.get(id)
       if (!this.canDelegate(parent)) throw new Rejection('agent-call-unavailable', '当前会话不能委派子任务')
@@ -396,6 +392,7 @@ export class AgentProfileService {
         throw new Rejection('agent-quota-exhausted', `${profile.name} 的额度已用完${reset}。请换一个智能体，或等额度恢复后再委派`)
       }
       if (this.store.calls(id).filter(agentCallOpen).length + this.openElsewhere(id) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
+      requirePickedMode(picked, parent, this.chats.allowsBypass(id))
       const readOnlyCaller = callerReadOnly(parent)
       const readOnly = profile.capability === 'readOnly' || readOnlyCaller
       if (scope && readOnly) throw new Rejection('invalid-params', '只读委派不修改文件，不需要 scope')
@@ -413,10 +410,10 @@ export class AgentProfileService {
       const onProvider = Boolean(profile.modelProvider)
       const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
       // Read-only for a caller that may write is a role, held by the member's instructions: it
-      // works in the caller's mode, so it asks no more than the caller would. Under a caller that
-      // only reads, its agent's read-only mode fences it.
+      // works in the mode the caller named, or else the caller's, so it asks no more than the caller
+      // would. Under a caller that only reads, its agent's read-only mode fences it.
       const permissionMode = readOnlyCaller ? agentDescriptor(profile.agent).readOnlyMode
-        : delegatedMode(parent.chatOptions?.permissionMode, this.chats.allowsBypass(id), adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes, readOnly ? null : agentMode(profile))
+        : handedOutMode({ user: readOnly ? null : agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes })
       await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()

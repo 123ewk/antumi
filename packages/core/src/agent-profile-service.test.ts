@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
-import { AgentProfileService, delegatedMode, readyAgents, type ReadyAgent } from './agent-profile-service'
+import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
@@ -420,6 +420,21 @@ describe('reusable agent roles and delegated work', () => {
     await waitFor(() => store.call(call.id).state === 'running')
     expect(chats.get(call.conversationId).chatOptions?.permissionMode).toBe('bypass')
     expect(chats.allowsBypass(call.conversationId)).toBe(true)
+  })
+  it('runs a member in the mode its caller names, never wider than the caller\'s and never over the user\'s', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+    const repo = chats.get(parentId).projectPaths
+    const asking = (await chats.create('claude', repo, true, { permissionMode: 'ask' })).id
+    await expect(profiles.dispatch(asking, developer.id, 'Implement it', 'wide', 'shared', undefined, 'bypass')).rejects.toMatchObject({ reason: 'mode-wider-than-caller', message: expect.stringContaining('ask') })
+    expect(await profiles.dispatch(asking, developer.id, 'Implement it', 'same', 'shared', undefined, 'ask')).toMatchObject({ permissionMode: 'ask' })
+    await profiles.cancelForParent(asking)
+    const trusted = (await chats.create('claude', repo, true, { permissionMode: 'bypass' })).id
+    expect(await profiles.dispatch(trusted, developer.id, 'Implement it', 'narrow', 'shared', undefined, 'acceptEdits')).toMatchObject({ permissionMode: 'acceptEdits' })
+    expect(await profiles.dispatch(trusted, reviewer.id, 'Only read', 'reads', 'shared', undefined, 'ask')).toMatchObject({ permissionMode: 'ask', readOnlyByInstruction: true })
+    await profiles.cancelForParent(trusted)
+    // What the user set on the agent comes first, wider than the caller even.
+    const held = profiles.save({ name: 'Held', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass' } })
+    expect(await profiles.dispatch(asking, held.id, 'Implement it', 'held', 'shared', undefined, 'ask')).toMatchObject({ permissionMode: 'bypass' })
   })
   it('holds a read-only member to reading by its instructions, in the caller\'s mode with nothing fenced', async () => {
     const trusted = (await chats.create('claude', chats.get(parentId).projectPaths, true, { permissionMode: 'bypass' })).id
@@ -1590,20 +1605,3 @@ describe('reusable agent roles and delegated work', () => {
   })
 })
 
-describe('delegatedMode', () => {
-  const all = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass']
-  it('keeps the caller\'s mode where the member has it', () => {
-    for (const mode of ['ask', 'acceptEdits', 'auto', 'bypass']) expect(delegatedMode(mode, true, all)).toBe(mode)
-    expect(delegatedMode(null, false, all)).toBe('ask')
-  })
-  it('falls to the next mode down the member has, never past what the caller was allowed', () => {
-    expect(delegatedMode('auto', false, ['ask', 'acceptEdits', 'bypass'])).toBe('acceptEdits')
-    expect(delegatedMode('bypass', true, ['ask', 'readOnly'])).toBe('ask')
-    expect(delegatedMode('bypass', false, all)).toBe('acceptEdits')
-  })
-  it('takes the profile\'s mode over the caller\'s, falling down as the caller\'s would', () => {
-    expect(delegatedMode('ask', false, all, 'bypass')).toBe('bypass')
-    expect(delegatedMode('bypass', true, all, 'acceptEdits')).toBe('acceptEdits')
-    expect(delegatedMode('ask', false, ['ask', 'acceptEdits', 'bypass'], 'auto')).toBe('acceptEdits')
-  })
-})

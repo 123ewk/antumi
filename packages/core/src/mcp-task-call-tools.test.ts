@@ -37,4 +37,23 @@ describe('the task tools', () => {
     expect((await run('antumi_task_dispatch', { title: '', brief: 'x', ref: 'r' })).isError).toBe(true)
     expect(sent).toHaveLength(count)
   })
+
+  it('takes the mode a caller names for the task only on a core that takes it', async () => {
+    const sent: { method: string; params: unknown }[] = []
+    const client = createRpcClient((text) => {
+      const frame = z.object({ id: z.number(), method: z.string(), params: z.unknown() }).parse(JSON.parse(text))
+      sent.push(frame)
+      queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: call })))
+    })
+    const rpc: RpcConnection = { ...client, features: ['task-calls', 'caller-permission-mode'], close: () => {}, closed: new Promise(() => {}) }
+    const dispatch = (features: string[]) => taskCallToolsOverCore(async (action) => action(rpc), id, features).find((tool) => tool.spec.name === 'antumi_task_dispatch')!
+    const able = dispatch(['task-calls', 'caller-permission-mode'])
+    expect(JSON.stringify(able.spec.inputSchema)).toContain('"permissionMode"')
+    await able.run({ title: '修登录', brief: '修好', ref: 'login', agent: 'claude', permissionMode: 'ask' })
+    expect(sent.at(-1)).toMatchObject({ method: 'taskCalls.dispatch', params: { permissionMode: 'ask' } })
+    const older = dispatch(['task-calls'])
+    expect(JSON.stringify(older.spec.inputSchema)).not.toContain('"permissionMode"')
+    await older.run({ title: '修登录', brief: '修好', ref: 'login-2', agent: 'claude', permissionMode: 'ask' })
+    expect(sent.at(-1)!.params).not.toHaveProperty('permissionMode')
+  })
 })

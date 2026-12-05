@@ -317,6 +317,14 @@ describe('a conversation handing a task out', () => {
     expect(chats.get(taskService.get(call.taskId).conversationId!).chatOptions?.permissionMode).toBe('ask')
   })
 
+  it('runs a task in the mode its caller names, never wider than the caller\'s own', async () => {
+    await expect(dispatch({ ref: 'wide', permissionMode: 'bypass' })).rejects.toMatchObject({ reason: 'mode-wider-than-caller' })
+    const call = await dispatch({ ref: 'narrow', permissionMode: 'ask' })
+    expect(call.permissionMode).toBe('ask')
+    await started(call.id)
+    expect(chats.get(taskService.get(call.taskId).conversationId!).chatOptions?.permissionMode).toBe('ask')
+  })
+
   it('hands a coordinator\'s code work out in the projects it reads', async () => {
     const builder = profiles.save({ name: 'Builder', agent: 'claude', capability: 'develop' })
     const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true, callableProfiles: [builder.id] })

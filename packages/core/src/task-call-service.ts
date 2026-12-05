@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
   CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
-  checkAskCaller, checkTaskDispatch, checkTaskMessage, checkTaskProfile, handOutProjects, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
+  checkAskCaller, checkTaskDispatch, handedOutMode, type DelegationMode, checkTaskMessage, checkTaskProfile, handOutProjects, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
   withSendBack, withoutMessageNotes,
   type AgentProfile, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, type ChatPermissionMode, type Conversation, type Task,
   type TaskCallFacts, type TaskCallOutcome, type TaskDispatchBlocker, type TaskMessageBlocker, type TaskProfileBlocker
 } from '@antumi/protocol'
 import { adapterOf } from './agents'
 import { handedOutTaskNote } from './agent-prompt'
-import { delegatedMode, type AgentProfileService } from './agent-profile-service'
+import { requirePickedMode, type AgentProfileService } from './agent-profile-service'
 import type { ConversationService } from './conversation-service'
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { readWorktreeOutcome } from './delegation-worktree'
@@ -31,6 +31,8 @@ type Options = {
 }
 export type TaskDispatch = {
   title: string; brief: string; projects?: string[] | undefined; profileId?: string | undefined; plan?: boolean | undefined; ref: string
+  // The mode the caller names for the task, never wider than its own (handedOutMode).
+  permissionMode?: DelegationMode | undefined
   agent?: Task['agent'] | undefined; model?: string | undefined; effort?: string | undefined; modelProvider?: string | null | undefined
 }
 
@@ -124,12 +126,14 @@ export class TaskCallService {
       }
       const parent = this.chats.get(id)
       if (!this.profiles.mayDelegate(id)) throw new Rejection('task-call-unavailable', '当前会话不能派任务')
+      requirePickedMode(input.permissionMode, parent, this.chats.allowsBypass(id))
       const target = this.target(id, input)
       const adapter = adapterOf(target.agent)
       const onProvider = Boolean(target.modelProvider)
       const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
       const modes = adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes
-      const permissionMode = delegatedMode(parent.chatOptions?.permissionMode, this.chats.allowsBypass(id), modes.filter((mode) => mode !== 'plan' && mode !== 'readOnly'), target.profile ? agentMode(target.profile) : null)
+      const permissionMode = handedOutMode({ user: target.profile ? agentMode(target.profile) : null, picked: input.permissionMode, caller: parent.chatOptions?.permissionMode,
+        allowsBypass: this.chats.allowsBypass(id), offered: modes.filter((mode) => mode !== 'plan' && mode !== 'readOnly') })
       const plan = Boolean(input.plan)
       const blocker = checkTaskDispatch({ callerReadOnly: callerReadOnly(parent), open: this.openCount(id) + this.options.openElsewhere(id), plan, agentPlans: modes.includes('plan') })
       if (blocker) throw new Rejection(DISPATCH_REASON[blocker], DISPATCH_BLOCKED[blocker](target.name))
