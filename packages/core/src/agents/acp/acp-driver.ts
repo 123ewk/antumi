@@ -418,7 +418,9 @@ export class AcpDriver implements ChatDriver {
   }
 
   ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && !this.startError && !this.exited }
-  catalogComplete(): boolean { return this.catalogOnly && this.ready() && this.probeModels.length === 0 }
+  catalogComplete(): boolean {
+    return this.catalogOnly && (this.dialect.models ? this.modelsRead : this.ready() && this.probeModels.length === 0)
+  }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
   sessionLost(): boolean { return this.lost }
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
