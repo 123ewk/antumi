@@ -756,19 +756,25 @@ describe('reusable agent roles and delegated work', () => {
       const renewed = await opens(chats.continue(home.id), 'thread-2')
       expect(renewed.opened).toBe('thread/start')
       expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('The word is BRAVO.')
-      // What was said so far reaches the new thread through a handoff, which says why it is new.
-      await waitFor(() => turns(renewed.sessionId).length === 1)
-      const [handoff] = turns(renewed.sessionId)
-      expect(handoff).toContain('换了新的会话接着聊')
-      const file = /移交文件 (\S+?)，/.exec(handoff!)?.[1]
-      expect(readFileSync(file!, 'utf8')).toContain('first')
-      answer(renewed.sessionId, 'turn-h', 'read it')
-      await waitFor(() => chats.get(home.id).chat?.turn === 'idle')
-      // The new thread has the new instructions: the next message carries no note.
+      // What was said so far reaches the new thread through a handoff, named in front of the next
+      // message, which says why the thread is new: one turn, and the chat shows the message alone.
+      await settle()
+      expect(turns(renewed.sessionId)).toEqual([])
       await chats.send(home.id, 'second', [])
-      expect(turns(renewed.sessionId).at(-1)).toBe('second')
+      const [carried] = turns(renewed.sessionId)
+      expect(carried).toContain('换了新的会话接着聊')
+      expect(carried!.endsWith('\n\nsecond')).toBe(true)
+      expect(carried).not.toContain('The word is')
+      const file = /移交文件 (\S+?)，/.exec(carried!)?.[1]
+      expect(readFileSync(file!, 'utf8')).toContain('first')
       answer(renewed.sessionId, 'turn-2', 'BRAVO')
       await waitFor(() => chats.get(home.id).chat?.turn === 'idle')
+      await chats.send(home.id, 'third', [])
+      expect(turns(renewed.sessionId)).toHaveLength(2)
+      expect(turns(renewed.sessionId).at(-1)).toBe('third')
+      answer(renewed.sessionId, 'turn-3', 'BRAVO')
+      await waitFor(() => chats.get(home.id).chat?.turn === 'idle')
+      expect(chats.chatPage(home.id).items.flatMap((item) => item.kind === 'user' ? [withoutMessageNotes(item.text)] : [])).toEqual(['first', 'second', 'third'])
       await chats.stop(home.id)
       // Once renewed, it resumes that thread as any other start does.
       expect((await opens(chats.continue(home.id), 'thread-2')).opened).toBe('thread/resume')

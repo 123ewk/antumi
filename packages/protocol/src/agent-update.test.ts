@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes } from './agent-update'
+import { agentUpdateMessage, hasAgentUpdateNote, hasRenewedHomeNote, RENEWED_HOME_NOTE, renewedHomeMessage, withoutAgentUpdateNote, withoutMessageNotes, withoutRenewedHomeNote } from './agent-update'
+import { handoffMessage, parseHandoffMessage } from './handoff'
 import { branchSwitchMessage } from './branch-switch'
 import { delegationWritingMessage } from './delegation-writing'
 
@@ -51,5 +52,21 @@ describe('the note that tells an agent it was edited', () => {
     const sent = delegationWritingMessage(['Developer 在 /work/app'], agentUpdateMessage({ name: '夜班', instructions: '先看检查。' }, branchSwitchMessage(['app 现在在分支 main'], '看一圈')))
     expect(withoutMessageNotes(sent)).toBe('看一圈')
     expect(withoutMessageNotes('看一圈')).toBe('看一圈')
+  })
+
+  it('names a renewed home\'s handoff in front of the message, as Antumi\'s own word, and comes off again', () => {
+    const message = renewedHomeMessage('/home/sessions/c1/handoffs/h.md', '你现在叫什么？')
+    expect(message).toContain('不是用户说的话')
+    expect(message).toContain('移交文件 /home/sessions/c1/handoffs/h.md，')
+    expect(hasRenewedHomeNote(message)).toBe(true)
+    expect(withoutRenewedHomeNote(message)).toBe('你现在叫什么？')
+    expect(withoutMessageNotes(message)).toBe('你现在叫什么？')
+    expect(withoutRenewedHomeNote('你现在叫什么？')).toBe('你现在叫什么？')
+  })
+
+  it('leaves out of a stored handoff the renewal note it once carried', () => {
+    expect(parseHandoffMessage(handoffMessage('/h.md', RENEWED_HOME_NOTE))).toEqual({ path: '/h.md', note: '' })
+    expect(parseHandoffMessage(handoffMessage('/h.md', `${RENEWED_HOME_NOTE}\n\n看一圈`))).toEqual({ path: '/h.md', note: '看一圈' })
+    expect(parseHandoffMessage(handoffMessage('/h.md', '看一圈'))?.note).toBe('看一圈')
   })
 })

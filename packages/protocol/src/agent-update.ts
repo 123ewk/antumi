@@ -40,7 +40,35 @@ export function withoutAgentUpdateNote(text: string): string {
   return trimmed.slice(trimmed.indexOf(note.end, note.prefix.length) + note.end.length).trimStart()
 }
 
+// A home whose agent's session takes no newer instructions goes on in a new session once the agent
+// was edited (renewForInstructions in core): its first message says why, and where the conversation
+// so far was handed over, in front of what was sent, so it takes one turn and the chat shows only
+// what was sent.
+const RENEWED_PREFIX = '（Antumi 系统说明，不是用户说的话，不必回复或提起：用户在 Antumi 的智能体设置里修改了你的名字或工作指令，所以这条会话换了新的会话接着聊。之前的对话在移交文件 '
+const RENEWED_END = '，先读它了解上下文；以你这次启动时收到的指令为准，移交记录里此前的名字和说法不再适用。下面是这次要处理的消息。）'
+// How a renewal was said before, as the note of a handoff turn of its own (parseHandoffMessage
+// takes it off).
+export const RENEWED_HOME_NOTE = '（Antumi 附上的说明：用户在 Antumi 的智能体设置里修改了你的名字或工作指令，所以这条会话换了新的会话接着聊。以你这次启动时收到的指令为准，移交记录里此前的名字和说法不再适用。）'
+
+export function renewedHomeMessage(handoffPath: string, text: string): string {
+  return `${RENEWED_PREFIX}${handoffPath}${RENEWED_END}\n\n${text}`
+}
+
+export function hasRenewedHomeNote(text: string): boolean {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith(RENEWED_PREFIX)) return false
+  const end = trimmed.indexOf(RENEWED_END, RENEWED_PREFIX.length)
+  return end > RENEWED_PREFIX.length && !/\s/.test(trimmed.slice(RENEWED_PREFIX.length, end))
+}
+
+// What was sent after such a note; any other message whole.
+export function withoutRenewedHomeNote(text: string): string {
+  if (!hasRenewedHomeNote(text)) return text
+  const trimmed = text.trimStart()
+  return trimmed.slice(trimmed.indexOf(RENEWED_END, RENEWED_PREFIX.length) + RENEWED_END.length).trimStart()
+}
+
 // A message as its sender wrote it, without the notes core put before it for its agent.
 export function withoutMessageNotes(text: string): string {
-  return withoutBranchSwitchNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutMemoryUpdateNote(withoutWorkNote(text)))))
+  return withoutBranchSwitchNote(withoutRenewedHomeNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutMemoryUpdateNote(withoutWorkNote(text))))))
 }
