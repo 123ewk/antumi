@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { UsageWindow } from '@antumi/protocol'
 import { UsageFetchError } from '../usage-source'
+import { fetchPlanJson, planOrigin, type PlanUsageReader } from './plan-usage-reader'
 
 // The GLM Coding Plan's quota, as Z.ai's and BigModel's consoles read it: one GET with the plan's
 // API key, from the host the key belongs to.
@@ -45,7 +46,9 @@ function usedOf(limit: z.infer<typeof Limit>): number | null {
 export function parseGlmQuota(raw: unknown): { windows: UsageWindow[]; plan: string | null } {
   const quota = Quota.safeParse(raw).data
   if (!quota?.data || quota.success === false || (quota.code !== undefined && quota.code !== 0 && quota.code !== 200)) {
-    throw new UsageFetchError('request-failed', quota?.msg ?? 'Z.ai 的额度响应无法识别')
+    // 1000–1004: the key is missing, wrong or expired.
+    const refused = quota?.code !== undefined && quota.code >= 1000 && quota.code <= 1004
+    throw new UsageFetchError(refused ? 'auth-expired' : 'request-failed', quota?.msg ?? 'Z.ai 的额度响应无法识别')
   }
   const windows = quota.data.limits.flatMap((raw): UsageWindow[] => {
     const limit = Limit.safeParse(raw).data
@@ -58,4 +61,13 @@ export function parseGlmQuota(raw: unknown): { windows: UsageWindow[]; plan: str
     return [{ kind, model: null, usedPercent: used, windowMinutes: minutes, resetsAt: reset }]
   })
   return { windows, plan: quota.data.level ?? null }
+}
+
+// A provider on the plan (BigModel's or Z.ai's): its key goes as is, with no Bearer, as the
+// consoles send it.
+export const readGlmPlanUsage: PlanUsageReader = async (provider, apiKey) => {
+  const url = glmQuotaUrl(planOrigin(provider, GLM_QUOTA_HOSTS))
+  const response = await fetchPlanJson(provider, url, { Authorization: apiKey, Accept: 'application/json', 'Accept-Language': 'en-US,en' })
+  if (!response.ok) throw new UsageFetchError('request-failed', `${url} answered ${response.status}`)
+  return parseGlmQuota(response.body)
 }

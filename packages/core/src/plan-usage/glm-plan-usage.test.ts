@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { parseGlmQuota } from './glm-plan-usage'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { MODEL_PROVIDER_PRESETS, type ModelProvider } from '@antumi/protocol'
+import { parseGlmQuota, readGlmPlanUsage } from './glm-plan-usage'
 
 const quota = { code: 200, msg: 'ok', success: true, data: { level: 'pro', limits: [
   { type: 'TOKENS_LIMIT', unit: 3, number: 5, usage: 1000, currentValue: 250, remaining: 750, nextResetTime: 1_800_000_000_000 },
@@ -7,6 +8,16 @@ const quota = { code: 200, msg: 'ok', success: true, data: { level: 'pro', limit
   { type: 'TIME_LIMIT', unit: 5, number: 1, usage: 100, currentValue: 10 },
   { type: 'TOKENS_LIMIT', unit: 9, number: 1, percentage: 5 }
 ] } }
+
+const provider = (preset: 'zhipu-glm-coding' | 'zai-glm-coding'): ModelProvider => {
+  const table = MODEL_PROVIDER_PRESETS[preset]
+  return {
+    id: `${preset}-1`, name: 'GLM', preset, anthropic: table.anthropic, openai: table.openai, models: [...table.models],
+    defaultModel: table.defaultModel, smallModel: table.smallModel, agents: [], hasKey: true, revision: 1, createdAt: 0, updatedAt: 0
+  }
+}
+
+afterEach(() => { vi.unstubAllGlobals() })
 
 describe('GLM Coding Plan quota', () => {
   it('reads the 5-hour, weekly and monthly windows, leaving one it cannot place', () => {
@@ -16,5 +27,19 @@ describe('GLM Coding Plan quota', () => {
       { kind: 'monthly', model: null, usedPercent: 10, windowMinutes: 43_200, resetsAt: null }
     ] })
     expect(() => parseGlmQuota({ code: 1001, msg: 'invalid key', success: false })).toThrow('invalid key')
+  })
+
+  it('reads a refused key as auth-expired', () => {
+    expect(() => parseGlmQuota({ code: 1001, msg: 'invalid key', success: false })).toThrow(expect.objectContaining({ code: 'auth-expired' }))
+    expect(() => parseGlmQuota({ code: 500, msg: 'busy', success: false })).toThrow(expect.objectContaining({ code: 'request-failed' }))
+  })
+
+  it('asks the host of the provider\'s plan with its key as is', async () => {
+    const fetch = vi.fn(async () => Response.json(quota))
+    vi.stubGlobal('fetch', fetch)
+    expect(await readGlmPlanUsage(provider('zhipu-glm-coding'), 'zk')).toMatchObject({ plan: 'pro', windows: [{ kind: 'session' }, { kind: 'weekly' }, { kind: 'monthly' }] })
+    expect(fetch).toHaveBeenCalledWith('https://open.bigmodel.cn/api/monitor/usage/quota/limit', expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'zk' }), redirect: 'error' }))
+    await readGlmPlanUsage(provider('zai-glm-coding'), 'zk')
+    expect(fetch).toHaveBeenLastCalledWith('https://api.z.ai/api/monitor/usage/quota/limit', expect.anything())
   })
 })

@@ -109,6 +109,7 @@ import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
+import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
 import { knowledgeBaseSkills } from './skills-recommended'
@@ -954,6 +955,7 @@ const announcements = new ResetAnnouncements(
   (agent, resets) => usage.setGlobalResets(agent, resets)
 )
 usage.onManualRefresh(() => void announcements.refresh())
+usage.onManualRefresh(() => void planUsage.refresh())
 const autoArchive = new ConversationAutoArchive(
   () => chatSettings.current().autoArchiveDays,
   (before) => conversationsStore.idleSince(before),
@@ -969,7 +971,13 @@ const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('ski
 await skills.load()
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
-const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => server?.broadcast('modelProviders.changed', { providers }))
+// Built before the store it reads, which tells it of every change: a provider saved with a new key
+// is read at once.
+const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))
+const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
+  server?.broadcast('modelProviders.changed', { providers })
+  planUsage.sync()
+})
 await modelProviders.load()
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.
@@ -1382,6 +1390,7 @@ await awake.start()
 refreshAwake()
 usage.start()
 modelProviders.startQuotaMonitoring(quotaAlerts)
+planUsage.start()
 pullRequests.current?.start()
 analytics.start()
 automation.start()
@@ -1428,6 +1437,7 @@ async function shutdown(): Promise<void> {
   await schedules.stop()
   await automation.close()
   modelProviders.stopQuotaMonitoring()
+  await planUsage.stop()
   await usage.stop()
   setActiveAgentProxy(null)
   await agentProxy.close()
