@@ -866,7 +866,7 @@ export class ConversationService {
     // Read-only is held by its instructions (an agent that only reads, a member told to read)
     // unless asked to be fenced in its agent's read-only mode: a member of a caller that only reads.
     const fenced = Boolean(start.readOnly && !start.readOnlyByInstruction)
-    if (!locked && (fenced || squad?.readOnly) && !agentSupportsReadOnly(agent)) {
+    if (!locked && fenced && !agentSupportsReadOnly(agent)) {
       throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(agent).label} 不支持只读模式，请选择支持只读的外部智能体`)
     }
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)

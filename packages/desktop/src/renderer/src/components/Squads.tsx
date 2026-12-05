@@ -1,12 +1,12 @@
 import { SupportActions } from './ContactAuthor'
 import { t, tr } from '../i18n'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { agentSupportsReadOnly, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadReadOnlyIssues, type Squad } from '@antumi/protocol'
-import { openConversationDraft, perform, selectSquad, useCore, useSquadsSupported } from '../core-store'
+import { forChannels, takesWork, AgentKind, SquadFields, SquadMember, type Squad } from '@antumi/protocol'
+import { openConversationDraft, perform, selectSquad, useCore, useReadsByInstruction, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
-import { defaultAddedMember, defaultSquadMembers, resolveSquadRoster, saveSquad, squadReadOnlyIssueText } from '../squads'
+import { defaultAddedMember, defaultSquadMembers, readOnlySeat, resolveSquadRoster, saveSquad, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
 import { timeAgo } from '../conversation-state'
 import { AgentIcon, ChevronRightIcon, CopyIcon, PencilIcon, PlusIcon, SquadIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
@@ -102,7 +102,7 @@ function SquadCard({ squad, now }: { squad: Squad; now: number }) {
   const resolved = { ...squad, members: resolveSquadRoster(squad, profiles) }
   const leader = leaderOf(resolved)
   const members = leader ? [leader, ...resolved.members.filter((member) => member !== leader)] : resolved.members
-  const unsupported = squadReadOnlyIssues(resolved).length > 0
+  const unsupported = squadSeatIssues(resolved, useReadsByInstruction()).length > 0
   return (
     <li>
       <button type="button" className="squad-card" data-archived={squad.archivedAt !== null || undefined} onClick={() => selectSquad(squad.id)}>
@@ -169,7 +169,7 @@ function SquadOverview({ squad }: { squad: Squad }) {
   const profiles = useCore((state) => state.agentProfiles)
   const resolved = { ...squad, members: resolveSquadRoster(squad, profiles) }
   const leader = leaderOf(resolved)
-  const issues = squadReadOnlyIssues(resolved)
+  const issues = squadSeatIssues(resolved, useReadsByInstruction())
   const readOnlyIssue = issues[0]
   return (
     <div className="squad-page-body">
@@ -206,7 +206,8 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
   const effectiveEffort = profile ? profile.effort : member.effort
   const modelProvider = profile ? profile.modelProvider : member.modelProvider ?? null
   const catalog = useProviderCatalog(effectiveAgent, modelProvider, open)
-  const supportsReadOnly = agentSupportsReadOnly(effectiveAgent)
+  const byInstruction = useReadsByInstruction()
+  const supportsReadOnly = readOnlySeat(effectiveAgent, byInstruction)
   const readOnlyUnsupported = (leader || member.capability === 'readOnly') && !supportsReadOnly
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
@@ -215,7 +216,7 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
   const referenceName = profile?.name ?? member.profileId ?? ''
   const offered = agents.includes(effectiveAgent) ? agents : [...agents, effectiveAgent]
   const profileOptions = Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && takesWork(item)
-    && (item.id === member.profileId ? !referenceIssue : item.capability === 'readOnly' ? agentSupportsReadOnly(item.agent) : !leader))
+    && (item.id === member.profileId ? !referenceIssue : item.capability === 'readOnly' ? readOnlySeat(item.agent, byInstruction) : !leader))
   return (
     <li className="squad-member-edit" data-open={open || undefined}>
       <div className="squad-member-line">
@@ -256,7 +257,7 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
             <div className="squad-field">{t('AgentProfiles.engine')}
               <ChatPicker label={t('AgentProfiles.engine')} disabled={Boolean(profile)} value={effectiveAgent} placeholder={agentLabel(effectiveAgent)} size="field" placement="below"
                 options={offered.map((agent) => {
-                  const unavailable = leader && !agentSupportsReadOnly(agent)
+                  const unavailable = leader && !readOnlySeat(agent, byInstruction)
                   return { value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} />, disabled: unavailable,
                     description: unavailable ? t('Squads.leaderReadOnlyUnsupportedOption') : agents.includes(agent) ? null : t('AgentPicker.notInstalled') }
                 })}
@@ -305,7 +306,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const [error, setError] = useState<string | null>(null)
   const leader = members.find((member) => member.id === leaderId) ?? null
   const others = members.filter((member) => member.id !== leaderId)
-  const readOnlyIssue = squadReadOnlyIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId })[0] ?? null
+  const readOnlyIssue = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, useReadsByInstruction())[0] ?? null
   const saveError = error ?? (readOnlyIssue ? squadReadOnlyIssueText(readOnlyIssue) : null)
   const change = (next: SquadMember) => {
     setMembers(members.map((each) => each.id === next.id ? next : each))
