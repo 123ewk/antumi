@@ -12434,6 +12434,8 @@ export const MESSAGES = {
     "zh": "这条会话属于一个任务，请从任务那里继续",
     "en": "This conversation belongs to a task. Continue from the task"
   },
+  "ProjectPicker.referenceProjects": {"zh": "参考：{names}", "en": "Reference: {names}"},
+  "ChatProjects.referenceOnly": {"zh": "只读参考项目，不能改动其中的文件", "en": "Read-only reference projects: their files cannot be changed"},
   "ChatProjects.addProject": {"zh": "添加项目…", "en": "Add project…"},
   "ChatProjects.addProjectWhenIdle": {"zh": "等当前回合和委派结束后，可以添加项目", "en": "Add a project after the current turn and delegations finish"},
   "ChatProjects.addProjectConfirmation": {"zh": "将「{project}」添加到当前会话？聊天记录会保留，下一轮将在项目目录中运行。已有文件留在 {path}。", "en": "Add {project} to this chat? The chat history stays here and the next turn runs in the project folder. Existing files stay in {path}."},

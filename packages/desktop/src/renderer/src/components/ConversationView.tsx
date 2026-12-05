@@ -8,7 +8,7 @@ import { usePlans } from '../chat-state'
 import { markRoutineRunSeen, openBeside, openOverview, selectConversation, selectDiscussion, setConversationInspectorOpen, setRoutinesOpen, useCore, useWireLogShown } from '../core-store'
 import { conversationState } from '../conversation-state'
 import { agentLabel } from '../labels'
-import { primaryProjectName } from './ProjectPicker'
+import { primaryProjectName, referenceOnly, referenceProjectNames } from './ProjectPicker'
 import { BranchStatus } from './BranchStatus'
 import { SourceLink } from './SourceLink'
 import { ChannelOrigin } from './ChannelOrigin'
@@ -95,6 +95,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
   // The agent starts with the next message and goes when idle: no continue or stop to press.
   const state = conversationState(conversation)
   const archived = conversation.archivedAt != null
+  const references = referenceOnly(conversation)
   const action = async (run: () => Promise<unknown>) => {
     if (busy) return
     setBusy(true)
@@ -143,7 +144,9 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         </div>
         <span className="muted">{agentLabel(conversation.agent)}</span>
         <RouteBadge conversation={conversation} />
-        <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(conversation.projectPaths)}</span>
+        {references.length > 0
+          ? <span className="muted" title={references.join('\n')}>{referenceProjectNames(references, false)}</span>
+          : <span className="muted" title={conversation.projectPaths.join('\n') || conversation.workspacePath}>{primaryProjectName(conversation.projectPaths)}</span>}
         <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}

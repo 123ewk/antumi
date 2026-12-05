@@ -29,7 +29,7 @@ import { conversationActivity } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { AgentIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon } from './icons'
 import { ProjectIcon } from './ProjectIcon'
-import { projectName, projectNames } from './ProjectPicker'
+import { projectName, projectNames, referenceOnly, referenceProjectNames } from './ProjectPicker'
 import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
 import { TitleEditor } from './TitleEditor'
 import { renameProject } from '../project-names'
@@ -95,7 +95,9 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 }
 
 // Under a project's heading, the primary project goes without saying: only the others it reaches.
-export function metaProjects(paths: readonly string[], underProject: boolean): string | null {
+// Without a project of its own, the ones it only reads are named instead, under any heading.
+export function metaProjects(paths: readonly string[], underProject: boolean, references: readonly string[] = []): string | null {
+  if (paths.length === 0 && references.length > 0) return referenceProjectNames(references)
   if (!underProject) return projectNames(paths)
   const others = paths.slice(1)
   return others.length > 0 ? `+${others.map(projectName).join('、')}` : null
@@ -119,7 +121,7 @@ function ConversationMeta({ conversation, heading = 'none' }: { conversation: Co
   const activity = conversationActivity(conversation, conversation.agent)
   const state = activity?.detail ?? conversationState(conversation).label
   const paths = conversation.projectGroupPath ? [conversation.projectGroupPath, ...conversation.projectPaths.slice(1)] : conversation.projectPaths
-  const projects = metaProjects(paths, heading === 'project')
+  const projects = metaProjects(paths, heading === 'project', referenceOnly(conversation))
   return (
     <>
       {conversation.source && <><span className="conversation-source-info" title={sourceLabel(conversation.source)}>{sourceLabel(conversation.source)}</span><span aria-hidden="true">·</span></>}
