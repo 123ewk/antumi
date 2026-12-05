@@ -19,7 +19,7 @@ import { AnalysisQuestion } from './SourceQuestion'
 import { sourceRunStopText } from '../source-run-stop'
 import { AgentIcon, BoltIcon, ChevronRightIcon, CloseIcon } from './icons'
 import { AgentAvatar } from './AgentAvatar'
-import { hubChoices, withCoordinator, type CoordinatorChoice } from '../source-hub'
+import { hubChoices, hubRunMode, withCoordinator, type CoordinatorChoice } from '../source-hub'
 
 const REASONS = {
   'daily-limit': 'AutoInvestigation.dailyLimitReached', 'agent-capacity': 'AutoInvestigation.capacity',
@@ -267,10 +267,11 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   ] as const
   const model = resolveModel(selected.agent === draft.agent && selected.modelProvider === draft.modelProvider ? catalog : null, draft)
   const hub = draft.profileId ? profiles?.find((each) => each.id === draft.profileId) ?? null : undefined
+  const hubMode = hub ? hubRunMode(hub, draft.permissionMode) : null
   const coordinatorSummary = hub !== undefined && draft.agent ? [
     hub?.name ?? t('AutoInvestigation.profileGone'),
     agentLabel(draft.agent),
-    hub?.capability === 'develop' && (draft.permissionMode ? modeLabel(draft.agent, draft.permissionMode) : t('AutoInvestigation.profileMode'))
+    hub && (hubMode ? modeLabel(draft.agent, hubMode) : t('AutoInvestigation.readsAnalysis'))
   ].filter(Boolean).join(' · ') : draft.agent && coordinator ? [
     agentLabel(draft.agent),
     coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount', { value1: agentLabel(draft.agent) })),

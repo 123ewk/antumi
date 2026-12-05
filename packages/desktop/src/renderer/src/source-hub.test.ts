@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProfile, AutoInvestigationConfig } from '@antumi/protocol'
-import { hubChoices, withCoordinator } from './source-hub'
+import { hubChoices, hubRunMode, withCoordinator } from './source-hub'
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 const profile = (n: number, name: string, fields: Partial<AgentProfile> = {}) => AgentProfile.parse({ id: id(n), name, agent: 'claude', capability: 'develop', archivedAt: null, createdAt: 1, updatedAt: 1, ...fields })
@@ -24,5 +24,16 @@ describe('withCoordinator', () => {
     expect(next.model).toBeUndefined()
     expect(next.permissionMode).toBeUndefined()
     expect(withCoordinator(next, { agent: 'codex', profileId: null })).toMatchObject({ agent: 'codex', profileId: null })
+  })
+})
+
+describe('hubRunMode', () => {
+  it('names the mode the hub runs in: the one picked, else the agent\'s own, else none because it only reads', () => {
+    const bare = profile(1, 'Bare')
+    expect(hubRunMode(bare, undefined)).toBeNull()
+    expect(hubRunMode(bare, 'acceptEdits')).toBe('acceptEdits')
+    expect(hubRunMode(profile(2, 'Held', { permissions: { mode: 'ask' } }), undefined)).toBe('ask')
+    expect(hubRunMode(profile(3, 'Held', { permissions: { mode: 'ask' } }), 'bypass')).toBe('bypass')
+    expect(hubRunMode(profile(4, 'Reader', { capability: 'readOnly', permissions: { mode: 'ask' } }), 'bypass')).toBeNull()
   })
 })
