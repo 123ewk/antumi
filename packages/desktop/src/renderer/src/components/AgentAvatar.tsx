@@ -1,20 +1,22 @@
 import { createAvatar } from '@dicebear/core'
-import * as bottts from '@dicebear/bottts'
+import * as funEmoji from '@dicebear/fun-emoji'
 import type { AgentKind } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { AgentIcon } from './icons'
 
-// The soft grounds a face is drawn on, one picked by its seed. They are part of the drawing, as the
-// robot's own colours are, baked into its SVG; the interface's tokens cannot reach inside an image.
-const TINTS = ['fde8e0', 'fdf1d6', 'e3f1e4', 'dfeefb', 'ece6fb', 'f6e3ef']
+// Only the cheerful faces: a crying, sick or angry one reads as an agent in trouble when it is fine,
+// and trouble already has its status ring.
+export const CHEERFUL_EYES = ['cute', 'wink', 'wink2', 'plain', 'glasses', 'closed', 'love', 'stars', 'shades', 'closed2'] as const
+export const CHEERFUL_MOUTHS = ['plain', 'lilSmile', 'shy', 'cute', 'wideSmile', 'smileTeeth', 'smileLol', 'tongueOut', 'kissHeart'] as const
 const drawn = new Map<string, string>()
 
-// A saved agent's face: DiceBear's bottts robot seeded by the profile's id, so a rename keeps it and
-// nothing is stored for it.
+// A saved agent's face: DiceBear's fun-emoji seeded by the profile's id, so a rename keeps it and
+// nothing is stored for it. Its colours are the drawing's own, baked into the SVG; the interface's
+// tokens cannot reach inside an image. Round, to sit inside a status ring.
 export function avatarUri(id: string): string {
   let uri = drawn.get(id)
   if (!uri) {
-    uri = createAvatar(bottts, { seed: id, radius: 20, scale: 90, backgroundColor: TINTS, backgroundType: ['solid'] }).toDataUri()
+    uri = createAvatar(funEmoji, { seed: id, radius: 50, eyes: [...CHEERFUL_EYES], mouth: [...CHEERFUL_MOUTHS] }).toDataUri()
     drawn.set(id, uri)
   }
   return uri
