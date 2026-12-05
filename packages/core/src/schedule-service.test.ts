@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Task, type AgentKind, type AgentUsage, type ChatItem, type Routine, type ScheduledRun, type ScheduleTaskBlocker, type UnattendedMode } from '@antumi/protocol'
 import { CONTINUE_TEXT, SCHEDULED_GO_TEXT, UNATTENDED_NOTE } from './agent-prompt'
 import { AttachmentStore } from './attachment-store'
@@ -465,7 +465,10 @@ describe('ScheduleService', () => {
 
   it('keeps a capacity-blocked run queued without using retry attempts and starts when a slot opens', async () => {
     conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
+    // At work, so it is not let go to make room.
+    daemon.reply = () => {}
     const live = await conversations.create('claude', [])
+    await conversations.send(live.id, 'still going')
     task = pendingTask()
     const queued = schedules.create({ kind: 'task', taskId: 'task-1' }, null)
     await due()
@@ -476,6 +479,18 @@ describe('ScheduleService', () => {
     await due()
     expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 })
     expect(starts).toHaveLength(1)
+  })
+
+  it('starts a run whose slots only idle agents hold, letting one go for it', async () => {
+    conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
+    const idle = await conversations.create('claude', [])
+    await conversations.send(idle.id, 'done already')
+    task = pendingTask()
+    const queued = schedules.create({ kind: 'task', taskId: 'task-1' }, null)
+    await due()
+    await vi.waitFor(() => expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 }))
+    expect(starts).toHaveLength(1)
+    expect(conversations.get(idle.id).sessionId).toBeNull()
   })
 
   it('does not exhaust retries if capacity becomes full between admission and launch', async () => {

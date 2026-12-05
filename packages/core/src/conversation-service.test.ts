@@ -1965,13 +1965,19 @@ describe('ConversationService', () => {
   it('limits live agents by machine and provider, then admits a new one after a process exits', async () => {
     let released = 0
     service.setCapacity({ maxConcurrentAgents: 2, agentConcurrency: { claude: 1, codex: 2 } }, () => { released++ })
+    // Both at work: neither is let go to make room.
+    daemon.reply = () => {}
     const claude = await service.create('claude', [])
+    await service.send(claude.id, 'still going')
     const codex = await codexOpens(service.create('codex', []))
+    await service.send(codex.id, 'still going')
+    await settle()
     expect(service.capacityAvailable('claude')).toBe(false)
     expect(service.capacityAvailable('codex')).toBe(false)
     await expect(service.create('claude', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
     await expect(service.create('codex', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
     expect(daemon.spawns).toHaveLength(2)
+    expect(daemon.killed).toEqual([])
 
     daemon.exit(claude.sessionId!, 0)
     expect(released).toBeGreaterThan(0)
@@ -1980,6 +1986,55 @@ describe('ConversationService', () => {
     await codexOpens(service.create('codex', []), 'thread-2')
     expect(daemon.spawns).toHaveLength(3)
     expect(service.get(codex.id).sessionId).toBe(codex.sessionId)
+  })
+
+  it('lets idle agents go for a start that finds no slot, the one idle longest first, never one awaiting the user', async () => {
+    service.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 3 } }, () => {})
+    const asking = await service.create('claude', [])
+    daemon.emit(asking.sessionId!, { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask' } })
+    await settle()
+    const oldest = await service.create('claude', [])
+    await service.send(oldest.id, 'first')
+    await settle()
+    const newer = await service.create('claude', [])
+    await service.send(newer.id, 'second')
+    await settle()
+    expect(service.awaitsApproval(asking.id)).toBe(true)
+
+    const started = await service.create('claude', [])
+    expect(started.sessionId).not.toBeNull()
+    expect(service.get(oldest.id)).toMatchObject({ sessionId: null, lastExit: { code: null } })
+    expect(service.get(newer.id).sessionId).not.toBeNull()
+    expect(service.get(asking.id).sessionId).not.toBeNull()
+    // Let go, it takes the next message as after the 30-minute release, on the same session.
+    await service.send(newer.id, 'third')
+    await settle()
+    expect(service.get(asking.id).sessionId).not.toBeNull()
+    expect(service.get(oldest.id).sessionId).toBeNull()
+    expect(service.get(newer.id).sessionId).not.toBeNull()
+  })
+
+  it('lets go only an agent of its own kind when that agent\'s limit is what is full, and tells starts waiting once one went', async () => {
+    let released = 0
+    service.setCapacity({ maxConcurrentAgents: 3, agentConcurrency: { claude: 1, codex: 2 } }, () => { released++ })
+    const codex = await codexOpens(service.create('codex', []))
+    daemon.reply = () => {}
+    const claude = await service.create('claude', [])
+    await service.send(claude.id, 'still going')
+    await settle()
+    // Claude's own limit is full and its one process works: an idle Codex going would not help.
+    await expect(service.create('claude', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
+    expect(service.get(codex.id).sessionId).not.toBeNull()
+
+    // A service asking for a slot (a routine, a delegation) is told once one has been made.
+    daemon.emit(claude.sessionId!, { type: 'result', subtype: 'success', is_error: false, result: 'done', terminal_reason: 'completed', duration_ms: 5 })
+    await settle()
+    released = 0
+    expect(service.capacityAvailable('claude')).toBe(false)
+    await vi.waitFor(() => expect(service.get(claude.id).sessionId).toBeNull())
+    expect(released).toBeGreaterThan(0)
+    expect(service.capacityAvailable('claude')).toBe(true)
+    expect(service.get(codex.id).sessionId).not.toBeNull()
   })
 
   it('counts persisted live sessions while core reconnects to the daemon', async () => {

@@ -395,6 +395,22 @@ export class ChatHost {
     return [...this.lives.values()].filter((live) => live.lastActive < before && this.isIdle(live)).map((live) => live.conversationId)
   }
 
+  // Conversations whose agent sits idle with nothing asked of the user, even where it says it is
+  // idle, the one idle longest first: the ones a start may have let go to make room.
+  idleByAge(): string[] {
+    return [...this.lives.values()].filter((live) => this.asksNothing(live)).sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
+  }
+
+  // Whether idleByAge has this conversation, as it is now.
+  idleAskingNothing(conversationId: string): boolean {
+    const live = this.liveOf(conversationId)
+    return live !== undefined && this.asksNothing(live)
+  }
+
+  private asksNothing(live: Live): boolean {
+    return this.isIdle(live) && openRequests(live.driver).length === 0
+  }
+
   private isIdle(live: Live): boolean {
     return live.attached && live.driver.ready() && live.driver.activity() === 'idle' && this.queued(live).length === 0
   }
