@@ -865,12 +865,12 @@ describe('RoutineService', () => {
       }
     })
 
-    it('takes only an agent a routine can run, and no run held to reading in the home of one that develops', () => {
+    it('takes only an agent a routine can run, and a run into the home that only looks', () => {
       const create = (profileId: string, into: 'new' | 'home' = 'new', readOnly?: true) => () => routines.create({ title: '巡视', schedule: { kind: 'manual' }, target: { kind: 'profile', profileId, into, projectPaths: [], text: '看一圈', ...(readOnly ? { readOnly } : {}) } })
       expect(create(crypto.randomUUID())).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
       expect(create(agent({ name: '归档', archivedAt: 1 }).id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
       expect(create(agent({ name: '平台', audience: 'channels' }).id)).toThrow(expect.objectContaining({ reason: 'profile-for-channels' }))
-      expect(create(agent({ name: '主会话只读' }).id, 'home', true)).toThrow(expect.objectContaining({ reason: 'routine-home-read-only' }))
+      expect(create(agent({ name: '主会话只读' }).id, 'home', true)()).toMatchObject({ target: { kind: 'profile', into: 'home', readOnly: true } })
       expect(create(agent({ name: '主会话' }).id, 'home')()).toMatchObject({ target: { kind: 'profile', into: 'home' } })
       expect(create(agent({ name: '可以' }).id)()).toMatchObject({ target: { kind: 'profile', into: 'new' } })
     })
@@ -883,6 +883,17 @@ describe('RoutineService', () => {
         const routine = routines.create({ title, schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'profile', profileId: profile.id, into: 'home', projectPaths: [], text: '看一圈' } })
         return { routine, dueAt }
       }
+
+      it('tells a run into the home to only look where the routine says so, in that run\'s message alone', async () => {
+        const profile = agent()
+        const dueAt = nextOccurrence({ kind: 'daily', time: hhmm(clock + 60_000) }, clock)!
+        routines.create({ title: '只看', schedule: { kind: 'daily', time: hhmm(dueAt) }, target: { kind: 'profile', profileId: profile.id, into: 'home', readOnly: true, projectPaths: [], text: '看一圈' } })
+        clock = dueAt
+        await tick()
+        const home = saved.get(profile.id)!.homeConversationId!
+        expect(userTexts(home)).toEqual([`${UNATTENDED_NOTE}${LOOK_ONLY_NOTE}\n\n看一圈`])
+        expect(conversations.get(home).workspaceReadOnly ?? false).toBe(false)
+      })
 
       it('opens the home where the agent has none, sends every run there, and settles each when its turn ends', async () => {
         const profile = agent()

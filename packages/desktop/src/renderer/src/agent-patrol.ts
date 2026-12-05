@@ -52,8 +52,7 @@ export function patrolBlockerText(blocker: RoutineProfileBlocker, agent: string)
     case 'profile-for-channels': return t('AgentPatrol.forChannels')
     case 'profile-archived': return t('AgentPatrol.archived')
     case 'profile-not-found': return t('AgentPatrol.notSaved')
-    case 'routine-home-unsupported':
-    case 'routine-home-read-only': return t('AgentPatrol.homeUnsupported')
+    case 'routine-home-unsupported': return t('AgentPatrol.homeUnsupported')
   }
 }
 

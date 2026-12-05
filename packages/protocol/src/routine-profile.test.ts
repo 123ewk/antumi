@@ -30,8 +30,8 @@ describe('checkRoutineProfile', () => {
     expect(checkRoutineProfile({ ...developer, capability: 'readOnly' }, { into: 'home' }, true)).toBeNull()
   })
 
-  it('holds no run of a developing agent to reading in its home, which goes on developing', () => {
-    expect(checkRoutineProfile(developer, { into: 'home', readOnly: true }, true)).toBe('routine-home-read-only')
+  it('lets a run into the home only look, as that is a line in its message', () => {
+    expect(checkRoutineProfile(developer, { into: 'home', readOnly: true }, true)).toBeNull()
     expect(checkRoutineProfile({ ...developer, capability: 'readOnly' }, { into: 'home', readOnly: true }, true)).toBeNull()
   })
 })

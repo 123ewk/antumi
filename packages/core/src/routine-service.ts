@@ -45,8 +45,7 @@ const PROFILE_BLOCKED: Record<RoutineProfileBlocker, string> = {
   'profile-archived': '这个智能体已归档',
   'profile-for-channels': '这个智能体只在聊天平台上回答，不能由例程运行',
   'agent-unattended-unsupported': '这个智能体用的外部智能体不支持无人值守运行',
-  'routine-home-unsupported': '还不能把定时任务发到智能体的主会话',
-  'routine-home-read-only': '发到主会话的运行不能单独设成只读：主会话和智能体一样能改'
+  'routine-home-unsupported': '还不能把定时任务发到智能体的主会话'
 }
 
 export type RoutineDeps = {

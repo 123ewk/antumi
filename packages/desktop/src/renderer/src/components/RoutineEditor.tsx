@@ -84,11 +84,11 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
   const [readOnly, setReadOnly] = useState(routine?.target.kind === 'profile' && routine.target.readOnly === true)
   const profile = runnable.find((each) => each.id === profileId) ?? null
   // Where a saved agent's runs go: a conversation of each run's own, or the agent's home, which
-  // works in the agent's projects and where no run of a developing agent is held to reading.
+  // works in the agent's projects. Either may only look, which the run's message says.
   const homes = useAgentHomeSupported()
   const [into, setInto] = useState<'new' | 'home'>(routine?.target.kind === 'profile' ? routine.target.into : 'new')
   const home = profile !== null && homes && into === 'home'
-  const reads = readOnly && !home
+  const reads = readOnly
   const [agent, setAgent] = useState<RoutineAgent>(bare?.agent ?? installed[0] ?? 'auto')
   const [projectPaths, setProjectPaths] = useState<string[]>(routine?.target.projectPaths ?? [])
   const [model, setModel] = useState<string | null>(bare?.model ?? null)
@@ -228,7 +228,7 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
                   if (picked.success) { setProfileId(null); setAgent(picked.data); setModel(null); setEffort(null); setModelProvider(picked.data === 'auto' ? null : usePreferences.getState().defaultProviders[picked.data] ?? null) }
                 }}
               />
-              {profile?.capability === 'develop' && !home && (
+              {profile?.capability === 'develop' && (
                 <label className="routine-editor-reads"><input type="checkbox" checked={readOnly} disabled={busy} onChange={(event) => setReadOnly(event.target.checked)} />{t('RoutineEditor.readOnlyRun')}</label>
               )}
               {!profileId && providersSupported && agent !== 'auto' && <ProviderPicker agent={agent} value={modelProvider} disabled={busy} onChange={(value) => { setModelProvider(value); setModel(null); setEffort(null) }} />}
