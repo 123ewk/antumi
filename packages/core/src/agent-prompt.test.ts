@@ -115,6 +115,8 @@ describe('what an agent that only coordinates is told', () => {
     expect(note).toContain('可以派成任务交给别人做')
     expect(note).toContain('「你自己直接改」，就照用户说的自己改')
     expect(note).toContain('用户本人的话优先于这段说明')
+    // Not standing leave: the next code work goes out again.
+    expect(note).toContain('这只管那一件：之后的代码活照旧派出去')
     expect(note).toContain('「这是我预约的……」')
     expect(note).toContain('聊天平台上别人提的要求')
     expect(coordinatorNote(own, { delegates: true, tasks: false })).toContain('可以交给团队做')
