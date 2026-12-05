@@ -722,9 +722,10 @@ export const MESSAGES = {
   "McpSettingsSection.noImportTitle": {"zh": "没有可导入的服务器", "en": "No servers available to import"},
   "SettingsPage.quotaAuthExpired": {"zh": "登录已过期，请重新登录；已有读数可能已过时。", "en": "Sign-in expired. Sign in again; existing readings may be outdated."},
   "SettingsPage.quotaRefreshFailed": {"zh": "刷新失败；已有读数可能已过时。", "en": "Refresh failed; existing readings may be outdated."},
+  "SettingsPage.quotaKeyRejected": {"zh": "Key 无效或已过期，请在服务商里更新；已有读数可能已过时。", "en": "The key is invalid or expired. Update it under Model providers; existing readings may be outdated."},
   "SettingsPage.quotaDisplay": {"zh": "显示方式", "en": "Display"},
   "SettingsPage.quotaAgents": {"zh": "Agent 额度与状态栏显示", "en": "Agent quota and status bar visibility"},
-  "SettingsPage.quotaAgentsHint": {"zh": "查看当前额度，选择哪些 Agent 显示在状态栏。", "en": "View current readings and choose which agents appear in the status bar."},
+  "SettingsPage.quotaAgentsHint": {"zh": "查看当前额度，选择哪些 Agent 和服务商显示在状态栏。", "en": "View current readings and choose which agents and providers appear in the status bar."},
   "SettingsPage.quotaBarHidden": {"zh": "状态栏额度已隐藏，以下选择会保留。", "en": "Quota is hidden from the status bar. Your selections are preserved."},
   "SettingsPage.quotaEmptyHint": {"zh": "登录支持额度查询的外部智能体后，这里会显示实际用量。", "en": "Sign in to an external agent that supports quota readings to see its usage here."},
   "SettingsPage.manageNamedAccount": {"zh": "管理账号「{name}」", "en": "Manage account “{name}”"},
@@ -11119,6 +11120,10 @@ export const MESSAGES = {
   "UsageBar.signInCredentialsExpiredRunToRefresh": {
     "zh": "登录凭据已过期，运行一次 {value1} 即可刷新",
     "en": "Sign-in credentials expired. Run {value1} to refresh"
+  },
+  "UsageBar.providerKeyRejected": {
+    "zh": "Key 无效或已过期，请在服务商里更新",
+    "en": "The key is invalid or expired. Update it under Model providers"
   },
   "UsageBar.failedToLoadRetriesAutomatically": {
     "zh": "读取失败，稍后自动重试",
