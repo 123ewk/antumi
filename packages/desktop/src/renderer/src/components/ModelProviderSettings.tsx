@@ -13,7 +13,6 @@ import { formatTokens, pickedIds } from '../provider-model-limits'
 import { blankRow, modelsOfRows, rowOf, rowProblems, withListedRows, withPastedRows, type ModelRow, type RowProblem } from '../provider-model-rows'
 import { formatProviderHeaders, parseProviderHeaders } from '../provider-headers'
 import { Segmented } from './SettingsControls'
-import { PRESET_VENDOR } from '../provider-vendors'
 import { ProviderMark } from './ProviderMark'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, CloudIcon, PlusIcon } from './icons'
@@ -167,9 +166,7 @@ function PresetGrid({ value, onPick }: { value: Choice; onPick: (choice: Choice)
 }
 
 function ChoiceMark({ choice }: { choice: Choice }) {
-  if (choice === 'custom') return <span className="provider-mark" data-vendor="custom" aria-hidden="true">+</span>
-  if (choice === 'cliproxyapi') return <span className="provider-mark" data-vendor="local" aria-hidden="true">C</span>
-  return <span className="provider-mark" data-vendor={PRESET_VENDOR[choice].vendor} aria-hidden="true">{PRESET_VENDOR[choice].mark}</span>
+  return <ProviderMark preset={choice === 'cliproxyapi' ? 'local' : choice} />
 }
 
 const choiceName = (choice: Choice) => (choice === 'custom' ? t('ModelProviderSettings.custom') : choice === 'cliproxyapi' ? 'CLIProxyAPI' : presetName(choice))
@@ -639,7 +636,7 @@ export function ModelProviderSettings() {
         <div className="provider-start-list" aria-label={t('SettingsPage.providerChoosePlan')}>
           <h3>{t('SettingsPage.providerChoosePlan')}</h3>
           {MODEL_PROVIDER_PRESET_IDS.map((preset) => <button type="button" key={preset} className="provider-start-row" onClick={() => setDraft(draftOfPreset(preset))}>
-            <span className="provider-mark" data-vendor={PRESET_VENDOR[preset].vendor} aria-hidden="true">{PRESET_VENDOR[preset].mark}</span>
+            <ProviderMark preset={preset} />
             <span><strong>{presetName(preset)}</strong><span className="settings-quota-note">{MODEL_PROVIDER_PRESETS[preset].agents.map(agentLabel).join(' · ')}</span></span>
             <VerifiedBadge preset={preset} /><ChevronRightIcon />
           </button>)}
