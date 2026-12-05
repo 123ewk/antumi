@@ -27,6 +27,9 @@ let defaultIsland: z.infer<typeof IslandPreference> = 'requests'
 
 // This window's UI preferences. They shape how the desktop looks and behaves,
 // not what a task is, so they stay on this client instead of going to core.
+export const ProjectMark = z.object({ name: z.string(), text: z.string().min(1).max(8), color: z.enum(PROJECT_COLORS) })
+export type ProjectMark = z.infer<typeof ProjectMark>
+
 const Preferences = z.object({
   releaseNotesVersion: z.string().nullable().catch(null),
   ignoredAgentUpdates: z.record(z.string(), z.partialRecord(AgentKind, z.string().min(1))).catch({}),
@@ -36,6 +39,8 @@ const Preferences = z.object({
   // The set of colours the interface is drawn in; each has a light and a dark side.
   palette: z.enum(PALETTES).catch('terracotta'),
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
+  // The letters and colour each project was given when it first showed up, by projectColorKey.
+  projectMarks: z.record(z.string(), ProjectMark).catch({}),
   // Names the user gave projects, by projectColorKey, in place of their folder's.
   projectNames: z.record(z.string(), z.string().max(MAX_PROJECT_NAME)).catch({}),
   markdownTheme: MarkdownThemeSelection.catch('default'),

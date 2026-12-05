@@ -22,6 +22,7 @@ import type { AttachmentUploads } from './attachment-uploads'
 import type { BrowserService } from './browser-service'
 import type { SessionHost } from './daemon-client'
 import { findFiles, searchFiles } from './file-search'
+import { projectIcon } from './project-icon'
 import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
@@ -1272,6 +1273,7 @@ export function createRpcHandlers(
     'worktrees.clean': ({ paths }) => worktrees.clean(paths),
     'projects.findFile': ({ roots, path }) => findFiles(roots, path),
     'projects.searchFiles': ({ roots, query }) => searchFiles(roots, query),
+    'projects.icon': ({ path }) => projectIcon(path),
     'mobile.draftCompletions': async ({ agent, projectPaths, modelProvider, permissionMode, kind, query }) => {
       const recent = projects.recent()
       const roots = await Promise.all(projectPaths.map((folder) => phoneProject(folder, recent)))

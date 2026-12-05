@@ -3,7 +3,7 @@ import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
 import { localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react'
-import { sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type Task } from '@antumi/protocol'
+import { conversationProject, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type Task } from '@antumi/protocol'
 import { openBeside, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
 import { arrangeItems, conversationItem, discussionItem, GROUP_LIMIT, itemArchived, itemConversation, itemMatches, itemShown, shownRows, sortItems, taskItem, type ItemGroup, type ListItem } from '../conversation-list-items'
 import { isListedConversation } from '../search-palette'
@@ -34,6 +34,7 @@ import { projectName, projectNames } from './ProjectPicker'
 import { SidebarSearchField, SidebarSearchToggle } from './SidebarSearch'
 import { TitleEditor } from './TitleEditor'
 import { renameProject } from '../project-names'
+import { assignProjectMarks } from '../project-marks'
 import { ContextUsage } from './ContextUsage'
 
 type GroupBy = Preferences['conversationGroup']
@@ -126,7 +127,7 @@ function ConversationMeta({ conversation, heading = 'none' }: { conversation: Co
       {conversation.autoInvestigationId && <span className="conversation-auto-label">{t('AutoInvestigation.automatic')}</span>}
       {/* The source or a saved agent's avatar can take the main icon's place. */}
       {heading !== 'agent' && (conversation.profile || conversation.source) && <span className="conversation-agent" role="img" aria-label={agent} title={agent}><AgentIcon agent={conversation.agent} /></span>}
-      {projects !== null && <><span className="conversation-projects">{projects}</span>{' · '}</>}
+      {projects !== null && <><span className="conversation-projects">{heading !== 'project' && paths[0] && <ProjectIcon path={paths[0]} />}{projects}</span>{' · '}</>}
       <span className="conversation-live" data-state={activity?.state}>{state}</span>
     </>
   )
@@ -351,6 +352,10 @@ export function ConversationList() {
     }) : [])
   ].filter((item) => itemShown(item, kinds))
   const byId = new Map(free.map((item) => [item.id, item]))
+  const conversationsById = useCore((s) => s.conversations)
+  // Oldest first: the first conversation in a project stands for when it was added.
+  const projectOrder = Object.values(conversationsById).toSorted((a, b) => a.createdAt - b.createdAt).flatMap((conversation) => conversationProject(conversation) ?? []).join('\n')
+  useEffect(() => { if (projectOrder) assignProjectMarks([...new Set(projectOrder.split('\n'))]) }, [projectOrder])
   // Archived ones are out of the list unless asked for in the view menu, then in a group of their
   // own at the end; a search finds them either way.
   const all = free.filter((item) => !itemArchived(item))

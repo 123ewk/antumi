@@ -552,7 +552,7 @@ body.stacked-panel-resizing * {
 }
 
 /* A tab an agent runs a command in: its icon before the command, and once it ends, a mark. */
-.terminal-tab-agent { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.terminal-tab-agent { display: inline-grid; place-items: center; width: 14px; height: 14px; margin-right: 4px; vertical-align: 1px; }
 .terminal-tab-agent svg { width: 12px; height: 12px; }
 .terminal-tab-exit { margin-right: 4px; color: var(--status-done); font-size: 11px; }
 .terminal-tab-exit[data-failed] { color: var(--danger); font-family: var(--mono); }
@@ -5449,14 +5449,25 @@ div.inspector-empty > p { margin: 0 0 8px; }
 
 .project-icon {
   color: var(--project-color);
+  background: color-mix(in srgb, var(--project-color) 18%, transparent);
+  border-radius: var(--radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 16px;
   height: 16px;
   flex-shrink: 0;
+  font-family: var(--font);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
 }
-.project-icon svg { width: 16px; height: 16px; }
+.project-icon[data-wide] { font-size: 9px; letter-spacing: -0.02em; }
+.project-icon[data-image] { background: none; overflow: hidden; box-shadow: 0 0 0 0.5px var(--border); }
+.project-icon img { width: 100%; height: 100%; object-fit: contain; border-radius: var(--radius-xs); }
+.conversation-projects .project-icon { width: 13px; height: 13px; font-size: 8px; margin-right: 4px; vertical-align: 1px; }
+.conversation-projects .project-icon[data-wide] { font-size: 7px; }
 .project-color-swatch {
   display: inline-block;
   width: 12px;
