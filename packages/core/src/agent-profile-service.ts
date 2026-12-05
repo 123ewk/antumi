@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelProfile, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -89,8 +89,10 @@ export class AgentProfileService {
 
   // Whether an agent is on a chat platform: it then stays one that can answer there, and is not
   // archived until taken off (docs/CHANNELS.md).
-  private onChannel: (id: string) => boolean = () => false
-  setChannelGuard(onChannel: (id: string) => boolean): void { this.onChannel = onChannel }
+  // Each connection's open says what its agent kind must be able to do there (checkChannelConnections).
+  private connections: (id: string) => readonly boolean[] = () => []
+  private onChannel(id: string): boolean { return this.connections(id).length > 0 }
+  setChannelGuard(connections: (id: string) => readonly boolean[]): void { this.connections = connections }
   // What else a conversation has handed out and not ended (its tasks), counted against the same limit.
   private openElsewhere: (id: string) => number = () => 0
   setOpenElsewhere(count: (id: string) => number): void { this.openElsewhere = count }
@@ -118,8 +120,8 @@ export class AgentProfileService {
     const existing = id ? this.store.find(id) : null
     const coordinator = savedCoordinator(existing, fields)
     const permitted = { ...fields, ...savedPermissions(existing, fields), ...(coordinator === undefined ? {} : { coordinator }) }
-    // As it will be saved: whether it opens chat platforms is in its permissions.
-    const unfit = channels ? checkChannelProfile(permitted) : null
+    // As it will be saved, on each connection as that is set.
+    const unfit = channels ? checkChannelConnections(permitted, id ? this.connections(id) : []) : null
     if (unfit) throw new Rejection(unfit, `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
     if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
     const profile = this.store.save(permitted, id)

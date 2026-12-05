@@ -351,8 +351,11 @@ describe('ChannelService', () => {
     expect(command.args[command.args.indexOf('--tools') + 1]).toBe('')
   })
 
-  describe('for an agent that opens chat platforms', () => {
-    const developer = AgentProfile.parse({ ...profile, capability: 'develop', mcpServers: ['mine'], callableProfiles: [profile.id], permissions: { channels: 'open' } })
+  describe('on a connection the user opened', () => {
+    const developer = AgentProfile.parse({ ...profile, capability: 'develop', mcpServers: ['mine'], callableProfiles: [profile.id] })
+    beforeEach(async () => {
+      channel = await channels.save({ ...channel, open: true })
+    })
     // Its agent asks before running a command, and waits for the answer.
     const asksFirst = () => {
       daemon.reply = (sessionId) => daemon.emit(sessionId, { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'git push' }, tool_use_id: 'toolu_1' } })
@@ -409,7 +412,7 @@ describe('ChannelService', () => {
       await ask()
       const allowed = await asked()
       await vi.waitFor(() => expect(approval(allowed.id)).toMatchObject({ resolution: 'allowed' }))
-      profiles = [{ ...developer, permissions: { channels: 'open', mode: 'ask' } }]
+      profiles = [{ ...developer, permissions: { mode: 'ask' } }]
       await ask({ text: '再推一次' })
       const waiting = await asked()
       expect(waiting.id).not.toBe(allowed.id)
@@ -436,7 +439,7 @@ describe('ChannelService', () => {
       const conversation = await answered()
       expect(conversation.channel?.open).toBe(true)
       // Locked down since: the thread goes on open, a new one is locked.
-      profiles = [profile]
+      channel = await channels.save({ ...channel, open: false })
       conversations.attend(conversation.id)
       await ask({ thread: first.messageId, text: '那登出呢？' })
       expect((await answered()).id).toBe(conversation.id)
@@ -444,7 +447,7 @@ describe('ChannelService', () => {
       await ask({ text: '另一个问题' })
       expect((await answered()).channel?.open).toBeUndefined()
       // Put away by the owner: the thread goes on in a new conversation, as when it is deleted.
-      profiles = [developer]
+      channel = await channels.save({ ...channel, open: true })
       await conversations.setArchived(conversation.id, true)
       await ask({ thread: first.messageId, text: '还在吗？' })
       const next = await answered()
@@ -453,7 +456,7 @@ describe('ChannelService', () => {
     })
 
     const OWNER_WAITS = '这一步需要主人确认，已经通知主人，确认后会继续。'
-    const asking = { ...developer, permissions: { channels: 'open' as const, mode: 'ask' as const } }
+    const asking = { ...developer, permissions: { mode: 'ask' as const } }
     // A question's turn timers set since the spy was made, by what they run.
     const questionTimers = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.filter((call) => String(call[0]).includes('timedOut'))
     const timers = (spy: { mock: { calls: unknown[][] } }) => questionTimers(spy).map((call) => call[1])
@@ -543,9 +546,9 @@ describe('ChannelService', () => {
       await ask()
       await answered()
       expect(timers(spy)).toEqual([7_200_000])
-      // Saved without it, it stays; null clears it.
+      // Saved without it, as a client from before saves, it stays, and so does the connection's open; null clears it.
       channel = await channels.save({ id: channel.id, profileId: profile.id, platform: 'slack', projectPaths: [repo], allowedUsers: ['U1', 'U2'], allowedPlaces: ['C1'], allowDirect: true, dailyPerUser: 10, dailyTotal: 10 })
-      expect(channel.openTurnTimeoutSec).toBe(7200)
+      expect(channel).toMatchObject({ openTurnTimeoutSec: 7200, open: true })
       channel = await channels.save({ ...channel, openTurnTimeoutSec: null })
       expect(channel.openTurnTimeoutSec).toBeUndefined()
       channel = await channels.save({ ...channel, openTurnTimeoutSec: 0 })
@@ -554,7 +557,7 @@ describe('ChannelService', () => {
       await answered()
       expect(timers(spy)).toEqual([])
       // Locked down: the channel's own, whatever an open one is given.
-      profiles = [profile]
+      channel = await channels.save({ ...channel, open: false })
       spy.mockClear()
       await ask({ text: '第三个' })
       await vi.waitFor(() => expect(channels.requests(channel.id, null, 1).items[0]).toMatchObject({ state: 'answered' }))
@@ -733,13 +736,38 @@ describe('ChannelService', () => {
     })
 
     it('takes any agent that works with nobody watching, and keeps a locked one to an agent that can be locked down', async () => {
-      const base = { profileId: profile.id, platform: 'slack' as const }
+      const base = { profileId: profile.id, platform: 'feishu' as const }
       profiles = [{ ...developer, agent: 'opencode' }]
-      await expect(channels.save(base)).resolves.toMatchObject({ profileId: profile.id })
+      await expect(channels.save({ ...base, open: true })).resolves.toMatchObject({ profileId: profile.id, open: true })
       profiles = [{ ...developer, agent: 'cursor' }]
-      await expect(channels.save(base)).rejects.toMatchObject({ reason: 'agent-unattended-unsupported' })
-      profiles = [{ ...developer, agent: 'opencode', permissions: null }]
+      await expect(channels.save({ ...base, open: true })).rejects.toMatchObject({ reason: 'agent-unattended-unsupported' })
+      // Locked, the agent's own old setting notwithstanding; and locked is what one left out is.
+      profiles = [{ ...developer, agent: 'opencode', permissions: { channels: 'open' } }]
+      await expect(channels.save({ ...base, open: false })).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
       await expect(channels.save(base)).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
+      // An open one made locked again needs the same.
+      await expect(channels.save({ ...channel, open: false })).rejects.toMatchObject({ reason: 'agent-no-lockdown' })
+    })
+
+    it('runs each connection of one agent as the user set it, one locked and one open', async () => {
+      profiles = [developer]
+      const locked = await channels.save({ profileId: profile.id, platform: 'feishu', projectPaths: [repo], allowedUsers: ['U1'], allowedPlaces: ['C1'], credentials: { appId: 'cli_1', appSecret: 's' } })
+      expect(locked.open).toBe(false)
+      fromGateway({ type: 'state', channelId: locked.id, state: 'connected', error: null, tenant: 'T1', tenantName: 'Acme', botUserId: 'B1' })
+      await ask()
+      const opened = await answered()
+      expect(opened).toMatchObject({ channel: { channelId: channel.id, open: true }, projectPaths: [repo], profile: developer })
+      await ask({ channelId: locked.id, text: '另一个平台上问' })
+      const request = await vi.waitFor(() => {
+        const latest = channels.requests(locked.id, null, 1).items[0]
+        expect(latest).toMatchObject({ state: 'answered' })
+        return latest!
+      })
+      const lockedDown = conversations.get(request.conversationId!)
+      expect(isLocked(lockedDown)).toBe(true)
+      expect(lockedDown).toMatchObject({ channel: { channelId: locked.id }, workspaceReadOnly: true, projectPaths: [], profile: { capability: 'readOnly', skills: [], mcpServers: [] } })
+      expect(lockedDown.channel?.open).toBeUndefined()
+      expect(conversations.list(true, true, true).map((each) => each.id)).toEqual([opened.id])
     })
   })
 

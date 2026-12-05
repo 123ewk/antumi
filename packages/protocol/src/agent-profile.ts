@@ -18,7 +18,8 @@ export const AgentPermissions = z.object({
   // The mode it works in whoever calls it, and whether or not anyone watches. With nobody
   // watching, one other than bypass waits for the user instead of being answered for them.
   mode: DelegationMode.optional(),
-  // open: its conversations on a chat platform run as its own do, not locked down.
+  // What it was before each connection had its own (ChannelFields.open): read once to upgrade its
+  // connections, and kept as it was for clients from before. Core no longer writes or reads it.
   channels: z.enum(['locked', 'open']).optional(),
   // A run of it nobody watches may delegate and call teams.
   unattendedDelegation: z.boolean().optional(),

@@ -118,9 +118,9 @@ describe('a channel conversation', () => {
     expect(service.get(conversation.id).chat?.request ?? null).toBeNull()
   })
 
-  describe('opened by its agent', () => {
+  describe('opened on its connection', () => {
     const opened: ConversationChannel = { ...channel, open: true }
-    const developer = AgentProfile.parse({ ...profile, permissions: { channels: 'open' } })
+    const developer = AgentProfile.parse({ ...profile })
     const project = () => {
       const dir = path.join(root, 'app')
       mkdirSync(dir, { recursive: true })

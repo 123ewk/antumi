@@ -479,7 +479,7 @@ describe('a saved agent\'s memory', () => {
       expect(await memories.of(onChannel)).toMatchObject({ profileId: reviewer.id })
       chats.attend(onChannel)
       expect(await status(onChannel)).toBe('pending')
-      const direct = profiles.save({ name: 'Direct', agent: 'claude', capability: 'readOnly', permissions: { memory: 'direct', channels: 'open' } })
+      const direct = profiles.save({ name: 'Direct', agent: 'claude', capability: 'readOnly', permissions: { memory: 'direct' } })
       const directly = open({ profile: direct })
       conversations.setChannel(directly, { ...CHANNEL, open: true })
       expect(await status(directly)).toBe('active')

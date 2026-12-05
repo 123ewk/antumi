@@ -7,11 +7,13 @@ import { unattendedPermission } from './unattended-permission'
 // were permissions, which core keeps the same as permissions.mode on every save (savedPermissions).
 export type Permitted = { capability?: 'readOnly' | 'develop'; delegationMode?: DelegationMode | null; permissions?: AgentPermissions | null }
 
-// Everything as far open as it goes: what allowing an agent everything sets.
-export const ALLOW_EVERYTHING = { mode: 'bypass', channels: 'open', unattendedDelegation: true, memory: 'direct' } as const satisfies AgentPermissions
+// Everything as far open as it goes: what allowing an agent everything sets. Whether its
+// conversations on a chat platform are locked is not the agent's but each connection's
+// (ChannelFields.open), so it is not here.
+export const ALLOW_EVERYTHING = { mode: 'bypass', unattendedDelegation: true, memory: 'direct' } as const satisfies AgentPermissions
 
 export function allowsEverything(profile: Permitted): boolean {
-  return agentMode(profile) === 'bypass' && opensChannels(profile) && delegatesUnattended(profile) && savesMemoryDirectly(profile)
+  return agentMode(profile) === 'bypass' && delegatesUnattended(profile) && savesMemoryDirectly(profile)
 }
 
 // The mode the user set it to work in, wherever it runs: null where they set none, and it goes by
@@ -51,10 +53,6 @@ export function answersAttended(profile: Permitted & { agent: AgentKind }, mode:
   return mode != null && mode === unattendedPermission(profile.agent, 'bypass', offered)
 }
 
-export function opensChannels(profile: Permitted): boolean {
-  return profile.permissions?.channels === 'open'
-}
-
 export function delegatesUnattended(profile: Permitted): boolean {
   return profile.permissions?.unattendedDelegation === true
 }
@@ -69,12 +67,16 @@ export function savesMemoryDirectly(profile: Permitted): boolean {
 // out, as one from before the field leaves them) keeps the mode too; delegationMode null clears it.
 // Either way the two modes come out the same, so a client or core from before reads in
 // delegationMode what the agent is held to. One that only reads has no mode.
+// channels is no longer written: whether a chat platform is locked is each connection's now
+// (ChannelFields.open). What an agent had before stays as it was, for a client from before to read,
+// whatever a writer sends.
 export function savedPermissions(existing: Permitted | null, incoming: Permitted): { delegationMode: DelegationMode | null; permissions: AgentPermissions | null } {
   const known = incoming.permissions !== undefined
-  const { mode: named, ...rest } = (known ? incoming.permissions : existing?.permissions) ?? {}
+  const { mode: named, channels: _sent, ...rest } = (known ? incoming.permissions : existing?.permissions) ?? {}
+  const channels = existing?.permissions?.channels
   const kept = existing ? existing.permissions?.mode ?? existing.delegationMode ?? null : null
   const asked = incoming.delegationMode === undefined && !known ? kept : incoming.delegationMode ?? null
   const mode = incoming.capability === 'develop' ? (known ? named : undefined) ?? asked : null
-  const permissions: AgentPermissions = { ...rest, ...(mode ? { mode } : {}) }
+  const permissions: AgentPermissions = { ...rest, ...(channels ? { channels } : {}), ...(mode ? { mode } : {}) }
   return { delegationMode: mode, permissions: Object.keys(permissions).length ? permissions : null }
 }

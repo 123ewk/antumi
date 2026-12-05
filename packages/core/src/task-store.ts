@@ -606,7 +606,13 @@ export const MIGRATIONS = [
   `ALTER TABLE routines ADD COLUMN patrol INTEGER NOT NULL DEFAULT 0;`,
   // The memory entries a conversation's provider session knows (AgentMemoryNote.known), as JSON;
   // empty on notes kept before, whose own entries say.
-  `ALTER TABLE agent_memory_notes ADD COLUMN known TEXT;`
+  `ALTER TABLE agent_memory_notes ADD COLUMN known TEXT;`,
+  // Locked or open became each connection's (ChannelFields.open): a connection of an agent its
+  // user had opened chat platforms for stays open, every other one is locked. The agent's own
+  // permissions.channels is left as it was, for clients from before.
+  `UPDATE channels SET data = json_set(data, '$.open', json(CASE WHEN EXISTS (SELECT 1 FROM agent_profiles p WHERE p.id = channels.profile_id
+     AND json_valid(p.data) AND json_extract(p.data, '$.permissions.channels') = 'open') THEN 'true' ELSE 'false' END))
+   WHERE json_valid(data);`
 ]
 
 

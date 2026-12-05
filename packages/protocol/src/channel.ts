@@ -2,8 +2,8 @@ import { z } from 'zod'
 import { MAX_TASK_REPOS } from './task-limits'
 
 // An agent on a chat platform (docs/CHANNELS.md): colleagues ask it questions there, and it answers
-// from the projects it is given, locked down unless its agent opens it. What core and the desktop
-// share about it.
+// from the projects it is given, locked down unless the user opens the connection. What core and the
+// desktop share about it.
 
 export const CHANNEL_PLATFORMS = ['slack', 'feishu', 'lark', 'dingtalk', 'wecom'] as const
 export const ChannelPlatform = z.enum(CHANNEL_PLATFORMS)
@@ -74,7 +74,12 @@ export const ChannelFields = z.object({
   dailyTotal: z.number().int().min(1).max(10_000).default(CHANNEL_DEFAULTS.dailyTotal),
   maxConcurrent: z.number().int().min(1).max(5).default(CHANNEL_DEFAULTS.maxConcurrent),
   turnTimeoutSec: z.number().int().min(30).max(1800).default(CHANNEL_DEFAULTS.turnTimeoutSec),
-  // How long a question in a conversation its agent opened there may run: working takes longer
+  // Whether the conversations it opens run open (ConversationChannel.open): as its agent's own do,
+  // in the agent's mode, rather than locked down. The user's to choose for each connection (some are
+  // for themselves alone). Left out, a save keeps what is stored, as a client from before leaves it;
+  // a new one left out is locked. Core always says it.
+  open: z.boolean().optional(),
+  // How long a question in a conversation opened there may run: working takes longer
   // than answering. Absent or null: turnTimeoutSec; 0: no limit. Never read for a locked one.
   openTurnTimeoutSec: z.union([z.literal(0), z.number().int().min(30).max(MAX_OPEN_TURN_TIMEOUT_SEC)]).nullable().optional()
 })
@@ -166,8 +171,8 @@ export type ChannelToolSpec = z.infer<typeof ChannelToolSpec>
 export type ChannelToolCall = z.infer<typeof ChannelToolCall>
 
 // On a conversation opened for a platform's asker: where its answers go and whom they are for.
-// open: set by core when the conversation is opened, from its saved agent's permissions.channels at
-// that moment, and never changed after. Absent, it is locked down and only core speaks in it.
+// open: set by core when the conversation is opened, from its channel's open at that moment, and
+// never changed after. Absent, it is locked down and only core speaks in it.
 export const ConversationChannel = z.object({ channelId: z.string().uuid(), platform: ChannelPlatform, asker: z.string(), place: z.string(), open: z.boolean().optional() })
 export type ConversationChannel = z.infer<typeof ConversationChannel>
 

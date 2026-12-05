@@ -17,7 +17,6 @@ import {
   checkChannelProfile,
   checkTaskProfile,
   isLocked,
-  opensChannels,
   routineProfileRun,
   type AgentKind,
   type AgentProfile,
@@ -273,6 +272,11 @@ export class ChannelService {
     return this.store.channels().some((each) => each.profileId === profileId)
   }
 
+  // Whether each of an agent's connections is open: what its agent kind must stay able to do.
+  openings(profileId: string): boolean[] {
+    return this.store.channels().filter((each) => each.profileId === profileId).map((each) => each.open === true)
+  }
+
   async save(input: ChannelInput): Promise<Channel> {
     const { id, credentials = {}, ...fields } = input
     const existing = id ? this.store.channel(id) : null
@@ -281,7 +285,10 @@ export class ChannelService {
     const profile = this.options.profile(fields.profileId)
     if (!profile || profile.archivedAt != null) throw new Rejection('agent-profile-not-found', 'the agent is gone')
     if (!allowsChannels(profile)) throw new Rejection('profile-not-for-channels', 'the agent is not set to answer from chat platforms')
-    const unfit = checkChannelProfile(profile)
+    // Locked or open is the user's for each connection. Left out, as a client from before leaves
+    // it, it stays as stored; a new one left out is locked.
+    const open = fields.open ?? existing?.open ?? false
+    const unfit = checkChannelProfile(profile, open)
     if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
     // The agent its tasks are given to is one that takes tasks; one named before that no longer
     // does stays named, and its tasks then go to no saved agent (TaskService.createChannelTask).
@@ -338,6 +345,7 @@ export class ChannelService {
       ...(taskProfileId ? { taskProfileId } : {}),
       dailyPerUser: fields.dailyPerUser ?? 20, dailyTotal: fields.dailyTotal ?? 200, maxConcurrent: fields.maxConcurrent ?? 2,
       turnTimeoutSec: fields.turnTimeoutSec ?? 300,
+      open,
       // Left out keeps it, as a client from before leaves it; null clears it.
       ...(openTurnTimeoutSec != null ? { openTurnTimeoutSec } : {}),
       tenant: botId ? `wecom:${botId}` : reconnects ? null : existing.tenant, tenantName: reconnects ? null : existing.tenantName, botUserId: reconnects ? null : existing.botUserId,
@@ -770,7 +778,7 @@ export class ChannelService {
     const stored = channelPlatform(channel.platform).credentials.flatMap(({ key }) => (payload[key] ? [key] : []))
     const live = this.states.get(channel.id)
     const { id, profileId, platform, createdAt, updatedAt, ...rest } = channel
-    return { ...rest, id, profileId, platform, stored, state: channel.enabled ? live?.state ?? (this.ready(channel) ? 'connecting' : 'off') : 'off', error: channel.enabled ? live?.error ?? null : null, createdAt, updatedAt }
+    return { ...rest, open: channel.open === true, id, profileId, platform, stored, state: channel.enabled ? live?.state ?? (this.ready(channel) ? 'connecting' : 'off') : 'off', error: channel.enabled ? live?.error ?? null : null, createdAt, updatedAt }
   }
 
   // Whether it has everything a connection needs.
@@ -1028,9 +1036,11 @@ export class ChannelService {
       const where = { channelId: channel.id, platform: channel.platform, asker: queued.asker, place: queued.place }
       const opening = { deferStart: true, title, modelProvider: profile.modelProvider ?? undefined, model: profile.model ?? undefined, effort: profile.effort ?? undefined }
       let created: Conversation
-      if (opensChannels(profile)) {
-        const unfit = checkChannelProfile(profile)
-        if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
+      // As the connection is set now: a thread begun before it was changed goes on as it began.
+      const open = channel.open === true
+      const unfit = checkChannelProfile(profile, open)
+      if (unfit) throw new Rejection(unfit, `${agentDescriptor(profile.agent).label} cannot answer from a chat platform`)
+      if (open) {
         // Opened, it is the agent as saved, in the channel's projects (or a folder of its own), and
         // starts as a routine's run of it does.
         const { how, permission } = await this.openRun(profile)

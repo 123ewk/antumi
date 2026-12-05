@@ -119,14 +119,20 @@ describe('reusable agent roles and delegated work', () => {
     expect(await profiles.dispatch(parentId, developer.id, 'Implement it')).toMatchObject({ readOnly: false })
   })
 
-  it('lets an agent that opens chat platforms answer there on any agent that works with nobody watching', () => {
-    const open = { channels: 'open' } as const
-    const helper = profiles.save({ name: 'OpenCode helper', agent: 'opencode', capability: 'develop', audience: 'channels', permissions: open })
-    expect(helper).toMatchObject({ agent: 'opencode', permissions: open })
-    expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', capability: 'develop', audience: 'channels', permissions: open })).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
-    expect(() => profiles.save({ name: 'Hermes reader', agent: 'hermes', audience: 'channels', permissions: open })).toThrow(expect.objectContaining({ reason: 'agent-read-only-unsupported' }))
-    // Locked down again, it needs an agent that can be.
-    expect(() => profiles.save({ ...helper, permissions: null }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
+  it('keeps an agent on chat platforms one its agent kind can run on each connection as the user set it', () => {
+    // On none yet, either way will do.
+    const helper = profiles.save({ name: 'OpenCode helper', agent: 'opencode', capability: 'develop', audience: 'channels' })
+    expect(helper).toMatchObject({ agent: 'opencode', permissions: null })
+    expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', capability: 'develop', audience: 'channels' })).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
+    // An open connection needs it to work with nobody watching, and to hold to reading where it only reads.
+    profiles.setChannelGuard((id) => (id === helper.id ? [true] : []))
+    expect(profiles.save({ ...helper, instructions: 'Do what is asked.' }, helper.id).instructions).toBe('Do what is asked.')
+    expect(() => profiles.save({ ...helper, agent: 'cursor' }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
+    expect(() => profiles.save({ ...helper, agent: 'hermes', capability: 'readOnly' }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-read-only-unsupported' }))
+    // A locked one, an agent kind that can be locked down, whatever the agent's own old setting says.
+    profiles.setChannelGuard((id) => (id === helper.id ? [true, false] : []))
+    expect(() => profiles.save({ ...helper, permissions: { channels: 'open' } }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
+    expect(profiles.save({ ...helper, agent: 'claude' }, helper.id).agent).toBe('claude')
   })
 
   it('does not cancel a later turn’s delegation when the scoped interrupt waited in the operation queue', async () => {
@@ -202,7 +208,7 @@ describe('reusable agent roles and delegated work', () => {
 
   it('uses one configured role locally and on channels without discarding local capabilities', async () => {
     const role = profiles.save({ name: 'Both', agent: 'claude', audience: 'both', capability: 'develop', skills: [{ repo: 'r', skill: 's' }], mcpServers: ['mine'], callableProfiles: [reviewer.id] })
-    profiles.setChannelGuard((id) => id === role.id)
+    profiles.setChannelGuard((id) => (id === role.id ? [false] : []))
     expect(profiles.get(role.id)).toEqual(role)
     expect(profiles.available(parentId).map((profile) => profile.id)).toContain(role.id)
     const call = await profiles.dispatch(parentId, role.id, 'Implement feature')
@@ -216,14 +222,14 @@ describe('reusable agent roles and delegated work', () => {
 
   it('keeps an agent with a channel answering from chat platforms, and out of the archive', () => {
     const helper = profiles.save({ name: 'Slack helper', agent: 'claude', audience: 'channels' })
-    profiles.setChannelGuard((id) => id === helper.id)
+    profiles.setChannelGuard((id) => (id === helper.id ? [false] : []))
     expect(() => profiles.save({ ...helper, audience: 'user' }, helper.id)).toThrow(expect.objectContaining({ reason: 'profile-has-channels' }))
     // A client from before audiences leaves it out, which must not take the agent off its platform.
     const { audience: _audience, ...old } = helper
     expect(() => profiles.save(old, helper.id)).toThrow(expect.objectContaining({ reason: 'profile-has-channels' }))
     expect(() => profiles.archive(helper.id, true)).toThrow(expect.objectContaining({ reason: 'profile-has-channels' }))
     expect(profiles.save({ ...helper, instructions: 'Answer in one line.' }, helper.id).instructions).toBe('Answer in one line.')
-    profiles.setChannelGuard(() => false)
+    profiles.setChannelGuard(() => [])
     expect(profiles.save({ ...helper, audience: 'user' }, helper.id).audience).toBe('user')
   })
 
@@ -287,13 +293,13 @@ describe('reusable agent roles and delegated work', () => {
     const note = '用户用 @ 点名智能体时'
     const open = async (profile: AgentProfile) => (await chats.create('claude', paths, true, { profile, channel: { ...channel, open: true }, permissionMode: 'bypass' })).id
 
-    const usual = await open(profiles.save({ name: 'Helper', agent: 'claude', capability: 'develop', audience: 'channels', callableProfiles: [reviewer.id], permissions: { channels: 'open' } }))
+    const usual = await open(profiles.save({ name: 'Helper', agent: 'claude', capability: 'develop', audience: 'channels', callableProfiles: [reviewer.id] }))
     expect(profiles.available(usual)).toEqual([])
     expect(profiles.delegates(usual)).toBe(false)
     expect(told(usual)).not.toContain(note)
     await expect(profiles.dispatch(usual, reviewer.id, 'Look into it')).rejects.toMatchObject({ reason: 'agent-call-unavailable' })
 
-    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', audience: 'channels', callableProfiles: [reviewer.id], permissions: { channels: 'open', unattendedDelegation: true } })
+    const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', audience: 'channels', callableProfiles: [reviewer.id], permissions: { unattendedDelegation: true } })
     const allowed = await open(lead)
     expect(profiles.available(allowed).map((each) => each.id)).toEqual([reviewer.id])
     expect(told(allowed)).toContain(note)
@@ -486,11 +492,11 @@ describe('reusable agent roles and delegated work', () => {
     expect(await profiles.heldMode(profiles.save({ name: 'Unheld', agent: 'claude', capability: 'develop' }))).toBeNull()
   })
   it('keeps an agent\'s permissions for a writer that does not know them, which changes the mode alone', () => {
-    const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass', channels: 'open' } })
+    const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass', memory: 'direct' } })
     const { permissions: _unknown, id, archivedAt: _archived, createdAt: _created, updatedAt: _updated, ...known } = allowed
-    expect(profiles.save({ ...known, description: 'Edited by a client from before' }, id)).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', channels: 'open' } })
-    expect(profiles.save({ ...known, delegationMode: 'acceptEdits' }, id)).toMatchObject({ delegationMode: 'acceptEdits', permissions: { mode: 'acceptEdits', channels: 'open' } })
-    expect(profiles.save({ ...known, delegationMode: null }, id)).toMatchObject({ delegationMode: null, permissions: { channels: 'open' } })
+    expect(profiles.save({ ...known, description: 'Edited by a client from before' }, id)).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
+    expect(profiles.save({ ...known, delegationMode: 'acceptEdits' }, id)).toMatchObject({ delegationMode: 'acceptEdits', permissions: { mode: 'acceptEdits', memory: 'direct' } })
+    expect(profiles.save({ ...known, delegationMode: null }, id)).toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
     // One that knows them takes them all away with null.
     expect(profiles.save({ ...known, delegationMode: null, permissions: null }, id)).toMatchObject({ delegationMode: null, permissions: null })
   })

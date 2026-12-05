@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProfileFields } from './agent-profile'
-import { ALLOW_EVERYTHING, agentMode, allowsEverything, answersAttended, answersUnattended, delegatesUnattended, heldMode, opensChannels, savedPermissions, savesMemoryDirectly } from './agent-permissions'
+import { ALLOW_EVERYTHING, agentMode, allowsEverything, answersAttended, answersUnattended, delegatesUnattended, heldMode, savedPermissions, savesMemoryDirectly } from './agent-permissions'
 
 describe('agent permissions', () => {
   it('leaves them out of a profile saved before there were any, and takes null for none', () => {
@@ -49,19 +49,22 @@ describe('agent permissions', () => {
   })
 
   it('reads each of the rest as closed until the user opens it', () => {
-    for (const read of [opensChannels, delegatesUnattended, savesMemoryDirectly]) {
+    for (const read of [delegatesUnattended, savesMemoryDirectly]) {
       expect(read({})).toBe(false)
       expect(read({ permissions: null })).toBe(false)
-      expect(read({ permissions: { channels: 'locked', unattendedDelegation: false, memory: 'confirm' } })).toBe(false)
+      expect(read({ permissions: { unattendedDelegation: false, memory: 'confirm' } })).toBe(false)
       expect(read({ permissions: ALLOW_EVERYTHING })).toBe(true)
     }
     expect(allowsEverything({ capability: 'develop', permissions: ALLOW_EVERYTHING })).toBe(true)
     expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, memory: 'confirm' } })).toBe(false)
     expect(allowsEverything({ capability: 'readOnly', permissions: ALLOW_EVERYTHING })).toBe(false)
+    // Chat platforms are each connection's: an agent allowed everything before, open there or not, still is.
+    expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, channels: 'open' } })).toBe(true)
+    expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, channels: 'locked' } })).toBe(true)
   })
 
   describe('savedPermissions', () => {
-    const open = { channels: 'open', memory: 'direct' } as const
+    const open = { unattendedDelegation: true, memory: 'direct' } as const
 
     it('takes what a writer that knows them names, with both modes the same', () => {
       expect(savedPermissions(null, { capability: 'develop', delegationMode: null, permissions: ALLOW_EVERYTHING })).toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
@@ -76,7 +79,7 @@ describe('agent permissions', () => {
       const had = { capability: 'develop', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING } as const
       expect(savedPermissions(had, { capability: 'develop', delegationMode: 'bypass' })).toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
       expect(savedPermissions(had, { capability: 'develop', delegationMode: 'ask' })).toEqual({ delegationMode: 'ask', permissions: { ...ALLOW_EVERYTHING, mode: 'ask' } })
-      expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+      expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
       expect(savedPermissions(null, { capability: 'develop', delegationMode: 'auto' })).toEqual({ delegationMode: 'auto', permissions: { mode: 'auto' } })
       expect(savedPermissions(null, { capability: 'develop' })).toEqual({ delegationMode: null, permissions: null })
     })
@@ -88,13 +91,25 @@ describe('agent permissions', () => {
       expect(savedPermissions({ capability: 'develop', delegationMode: 'ask', permissions: null }, { capability: 'develop' })).toEqual({ delegationMode: 'ask', permissions: { mode: 'ask' } })
       // Permissions named without a mode are all of them: none is left over from before.
       expect(savedPermissions(had, { capability: 'develop', permissions: { memory: 'direct' } })).toEqual({ delegationMode: null, permissions: { memory: 'direct' } })
-      expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
-      expect(savedPermissions(had, { capability: 'readOnly' })).toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+      expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
+      expect(savedPermissions(had, { capability: 'readOnly' })).toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
+    })
+
+    it.each([
+      ['a writer that names it open', 'locked', { channels: 'open' }, 'locked'],
+      ['a writer that names it locked', 'open', { channels: 'locked' }, 'open'],
+      ['a writer that leaves it out', 'open', { memory: 'direct' }, 'open'],
+      ['a writer that takes every permission away', 'open', null, 'open'],
+      ['a writer that does not know permissions', 'open', undefined, 'open'],
+      ['a new agent, named open', undefined, { channels: 'open' }, undefined]
+    ] as const)('keeps what the agent had of chat platforms, whatever %s sends', (_writer, had, permissions, kept) => {
+      const existing = had ? { capability: 'develop', permissions: { channels: had } } as const : null
+      expect(savedPermissions(existing, { capability: 'develop', permissions }).permissions?.channels).toBe(kept)
     })
 
     it('leaves an agent that only reads no mode', () => {
       expect(savedPermissions(null, { capability: 'readOnly', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING }))
-        .toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+        .toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
     })
   })
 })
