@@ -1042,7 +1042,7 @@ export const MESSAGES = {
   "AgentCallQuestions.asks": {"zh": "{name} 在问", "en": "{name} asks"},
   "AgentCallQuestions.byCaller": {"zh": "主会话答", "en": "Caller"},
   "AgentCallQuestions.byUser": {"zh": "你答", "en": "You"},
-  "AgentCallQuestions.answer": {"zh": "回答", "en": "Answer"},
+  "AgentCallQuestions.answer": {"zh": "回答的内容", "en": "Your answer"},
   "AgentCallQuestions.placeholder": {"zh": "替主会话回答…", "en": "Answer in the caller's place…"},
   "AgentCallQuestions.send": {"zh": "回答", "en": "Answer"},
   "AgentCallQuestions.hint": {"zh": "主会话会先看能不能自己答；你在这里答了，成员直接接着做。", "en": "The caller answers what it can; an answer here lets the member go on at once."},
