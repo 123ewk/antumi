@@ -603,7 +603,10 @@ export const MIGRATIONS = [
   `ALTER TABLE routines ADD COLUMN paused_reason TEXT;
    ALTER TABLE routines ADD COLUMN resumed_at INTEGER;`,
   // The routine an agent's patrol switch turned on (Routine.patrol).
-  `ALTER TABLE routines ADD COLUMN patrol INTEGER NOT NULL DEFAULT 0;`
+  `ALTER TABLE routines ADD COLUMN patrol INTEGER NOT NULL DEFAULT 0;`,
+  // The memory entries a conversation's provider session knows (AgentMemoryNote.known), as JSON;
+  // empty on notes kept before, whose own entries say.
+  `ALTER TABLE agent_memory_notes ADD COLUMN known TEXT;`
 ]
 
 

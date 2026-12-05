@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { hasReadOnlyFence, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, hasWorkNote, workNoteMessage, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { hasReadOnlyFence, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -82,6 +82,9 @@ type AgentMemoryHooks = {
   prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools: boolean): Promise<string | null>
   given(conversationId: string): string | null
   named(conversationId: string, providerSessionId: string): void
+  // What changed in its memory since its session was given it, said with its next message.
+  changes?(conversationId: string): Promise<{ changes: MemoryChanges; known: KnownMemory[] } | null>
+  told?(conversationId: string, known: readonly KnownMemory[]): void
 }
 // All a start's instructions may run to: they ride on the command line, which Windows holds to
 // 32,767 characters, and Codex takes them JSON-encoded, which grows them.
@@ -2880,13 +2883,17 @@ export class ConversationService {
       // Where what it handed out stands, when that changed since it was last told: before a turn of
       // its own, not into one running.
       const work = how.strict || (how.retry && hasWorkNote(text)) ? null : this.workNotes?.note(id) ?? null
+      // What changed in its memory since its session was given it: never in the way of the message.
+      const memory = how.strict || (how.retry && hasMemoryUpdateNote(withoutWorkNote(text))) ? null
+        : await this.agentMemory?.changes?.(id).catch((error: unknown) => { console.error('[antumi-core] reading memory changes failed', error); return null }) ?? null
       const literal = how.retry?.literalSlashPrompt
-        ?? (note || update || work || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
+        ?? (note || update || work || memory || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
       const prefix = note && branchSwitchMessage(note, '')
       const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + text : text
       const updated = update && !(how.retry && hasAgentUpdateNote(withoutDelegationWritingNote(text))) ? agentUpdateMessage(update, switched) : switched
       const written = how.writing?.length ? delegationWritingMessage(how.writing, updated) : updated
-      const message = work ? workNoteMessage(work.text, written) : written
+      const remembered = memory ? memoryUpdateMessage(memory.changes, written) : written
+      const message = work ? workNoteMessage(work.text, remembered) : remembered
       const images = await this.chatImages(imageIds)
       const placed = how.retry && message === text ? references : chatReferencesFor(text, message, references)
       // A message written to an agent being stopped would fail its turn when the process goes.
@@ -2899,6 +2906,7 @@ export class ConversationService {
       if (note) this.store.setSwitchedBranches(id, {})
       if (update && this.homeUpdates.get(id) === update) this.homeUpdates.delete(id)
       if (work) this.workNotes?.told(id, work.signature)
+      if (memory) this.agentMemory?.told?.(id, memory.known)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
 

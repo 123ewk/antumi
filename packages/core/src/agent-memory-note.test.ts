@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { AgentProfile, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, type Conversation } from '@antumi/protocol'
+import { AgentProfile, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, memoryUpdateMessage, withoutMessageNotes, type AgentMemory, type Conversation } from '@antumi/protocol'
 import { AgentMemoryNotes, MEMORY_NOTE_FRESH_MS, memoryLine, memoryNote } from './agent-memory-note'
 import { askCallerNote } from './agent-prompt'
 import { adapterOf } from './agents'
@@ -259,6 +259,50 @@ describe('the notes an agent starts with', () => {
     expect(told()).toContain('(通用) 又加的')
   })
 
+  it('tells a session it goes on with what was saved or deleted since, once, and nothing its own agent saved', async () => {
+    const said = (sessionId: string) => daemon.written(sessionId).flatMap((frame) => {
+      const message = typeof frame === 'object' && frame !== null && Reflect.get(frame, 'type') === 'user' ? Reflect.get(frame, 'message') : null
+      return message ? [String(Reflect.get(message, 'content'))] : []
+    })
+    const line = (entry: AgentMemory) => ({ id: entry.id, line: memoryLine(entry) })
+    const created = await chats.create('claude', [project], false, { profile: reviewer })
+    const session = created.sessionId!
+    await chats.send(created.id, 'first')
+    await settle()
+    expect(said(session).at(-1)).toBe('first')
+    // Saved on the memory page while the session runs: its next turn hears of it, and only of it.
+    const saved = await memories.save(reviewer.id, '用户的代号是「青鸟七号」', null)
+    await chats.send(created.id, '我的代号是什么？')
+    await settle()
+    expect(said(session).at(-1)).toBe(memoryUpdateMessage({ added: [line(saved)], removed: [] }, '我的代号是什么？'))
+    expect(said(session).at(-1)).not.toContain('结论先行')
+    await chats.send(created.id, 'again')
+    await settle()
+    expect(said(session).at(-1)).toBe('again')
+    // What its own agent saved it knows; what the user deleted it is told.
+    expect((await memories.remember(created.id, { text: '自己记下的' })).memory.status).toBe('active')
+    const gone = memories.list(reviewer.id).memories.find((entry) => entry.text === '结论先行')!
+    memories.remove(gone.id)
+    await chats.send(created.id, 'next')
+    await settle()
+    expect(said(session).at(-1)).toBe(memoryUpdateMessage({ added: [], removed: [line(gone)] }, 'next'))
+    // The chat shows what was typed.
+    expect(chats.chatPage(created.id).items.flatMap((item) => item.kind === 'user' ? [withoutMessageNotes(item.text)] : [])).toEqual(['first', '我的代号是什么？', 'again', 'next'])
+    // Taken up again, the session still knows what it was told, and hears of what came since.
+    await chats.stop(created.id)
+    const later = await memories.save(reviewer.id, '停着时加的', project)
+    await chats.continue(created.id)
+    expect(daemon.spawns.at(-1)!.args).toContain('--resume')
+    const resumed = chats.get(created.id).sessionId!
+    await chats.send(created.id, 'back')
+    await settle()
+    expect(said(resumed).at(-1)).toBe(memoryUpdateMessage({ added: [line(later)], removed: [] }, 'back'))
+    // An entry of its project that reads as none while git fails was not deleted.
+    const failing = new AgentMemoryNotes({ ...memoriesOf(memories), of: async (id) => { const memory = await memories.of(id); return memory && { ...memory, project: null } } }, () => now)
+    expect(await failing.changes(created.id)).toBeNull()
+    expect(await notes.changes(created.id)).toBeNull()
+  })
+
   it('finds a session named only once it opened, and keeps the epoch its memory was read at', async () => {
     const created = await codexOpens(chats.create('codex', [project], false, { profile: as('codex') }), 'thread-9')
     const first = told()
@@ -425,6 +469,7 @@ function memoriesOf(memories: AgentMemoryService) {
   return {
     of: (id: string) => memories.of(id),
     inUse: (memory: Parameters<AgentMemoryService['inUse']>[0]) => memories.inUse(memory),
+    list: (profileId: string) => memories.list(profileId),
     frozenNote: (id: string) => memories.frozenNote(id),
     freezeNote: (note: Parameters<AgentMemoryService['freezeNote']>[0]) => memories.freezeNote(note),
     dropNote: (id: string) => memories.dropNote(id)
