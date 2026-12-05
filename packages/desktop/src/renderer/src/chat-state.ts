@@ -505,14 +505,28 @@ export function chatBlocks(entries: readonly TimelineEntry[], { foldTurns = true
   return [...blocks, ...gatherMemory(body)]
 }
 
+// macOS reaches /tmp, /var and /etc through /private, and agents report either spelling.
+function aliases(root: string): string[] {
+  const own = /^\/(?:tmp|var|etc)(?:\/|$)/.test(root) ? [`/private${root}`] : []
+  const real = /^\/private\/(?:tmp|var|etc)(?:\/|$)/.test(root) ? [root.slice('/private'.length)] : []
+  return [root, ...own, ...real]
+}
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 // Paths inside the conversation's projects read relative to them; with several projects, each
-// keeps its folder's name in front.
+// keeps its folder's name in front. A root counts only where a path starts: not in the middle of
+// a longer one, which would cut /private/tmp/x down to /privatex.
 export function pathShortener(roots: readonly string[]): (text: string) => string {
   const sorted = [...new Set(roots.filter(Boolean))].sort((a, b) => b.length - a.length)
   const name = (root: string) => root.split(/[\\/]/).filter(Boolean).at(-1) ?? root
   // A Windows root is followed by either separator, as agents there write both.
   const below = (root: string) => /^[a-zA-Z]:[\\/]|^\\\\/.test(root) ? [`${root}\\`, `${root}/`] : [`${root}/`]
-  return (text) => sorted.reduce((current, root) => below(root).reduce((each, prefix) => each.split(prefix).join(sorted.length > 1 ? `${name(root)}/` : ''), current), text)
+  const rules = sorted.map((root) => {
+    const prefixes = aliases(root).flatMap(below).map(escapeRegExp).join('|')
+    return { pattern: new RegExp(`(?<![\\w.~/\\\\-])(?:${prefixes})`, 'g'), replacement: sorted.length > 1 ? `${name(root)}/` : '' }
+  })
+  return (text) => rules.reduce((current, { pattern, replacement }) => current.replace(pattern, () => replacement), text)
 }
 
 // An answer as the question card shows it: an option picked, or words of the user's own.
