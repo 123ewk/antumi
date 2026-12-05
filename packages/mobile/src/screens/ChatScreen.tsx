@@ -11,7 +11,7 @@ import {
   WorkingLine, type Tool
 } from '../components/chat'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
-import { DelegationQuestions, HandedOutContext, TaskReviews, WaitersDock, useHandedOut } from '../components/handed-out'
+import { CallerQuestionsDock, DelegationQuestions, HandedOutContext, TaskReviews, WaitersDock, useHandedOut } from '../components/handed-out'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { EmptyState, IconButton, Muted, Screen, confirmTap, tap } from '../components/ui'
 import { t } from '../i18n'
@@ -377,6 +377,7 @@ export function ChatScreen({ id }: { id: string }) {
         <QueuedMessages conversation={conversation} state={state} canInsert={canInsert} />
         <TaskReviews handedOut={handedOut} />
         <WaitersDock id={conversation.id} handedOut={handedOut} />
+        <CallerQuestionsDock handedOut={handedOut} />
         {request && request.kind === 'approval' ? <ApprovalDock key={request.requestId} item={request} conversation={conversation} /> : null}
         {request && request.kind === 'question' ? <QuestionDock key={request.requestId} item={request} conversation={conversation} /> : null}
         {caller ? (

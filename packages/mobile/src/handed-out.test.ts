@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentCall, AgentProfile, CallerQuestion, Conversation, TaskCall, type ChatItem } from '@antumi/protocol'
-import { askedIn, homeOf, listedAgents, waitersOf } from './handed-out'
+import { askedIn, homeOf, listedAgents, openCallerQuestions, waitersOf } from './handed-out'
 
 const CALLER = '11111111-1111-4111-8111-111111111111'
 const MEMBER_CHAT = '22222222-2222-4222-8222-222222222222'
@@ -94,5 +94,26 @@ describe('the agents a phone shows', () => {
     expect(homeOf({ ...owner, agent: 'claude' }, { [MEMBER_CHAT]: home })).toBeNull()
     expect(homeOf({ ...owner, homeConversationId: undefined }, { [MEMBER_CHAT]: home })).toBeNull()
     expect(homeOf(owner, {})).toBeNull()
+  })
+})
+
+describe('openCallerQuestions', () => {
+  const asking = (id: string, at: number) => question({ id, askedAt: at, attempt: 0 })
+
+  it('lists what members and tasks wait on the user to answer, oldest first, by their names', () => {
+    const later = crypto.randomUUID()
+    const earlier = crypto.randomUUID()
+    const docked = openCallerQuestions(
+      [member({ state: 'awaiting', questions: [asking(later, 9)] })],
+      [task({ state: 'awaiting', questions: [asking(earlier, 3)] })]
+    )
+    expect(docked.map((each) => [each.name, each.open?.questionId, each.parentId, each.text, each.options]))
+      .toEqual([['开发', earlier, CALLER, '用哪个库？', ['zod', 'yup']], ['审查员', later, CALLER, '用哪个库？', ['zod', 'yup']]])
+  })
+
+  it('leaves out one answered, one whose work ended, and work that asked nothing', () => {
+    expect(openCallerQuestions([member({ state: 'awaiting', questions: [question({ answer: '用 zod', answeredBy: 'user', attempt: 0 })] })], [])).toEqual([])
+    expect(openCallerQuestions([member({ state: 'completed', questions: [question({ attempt: 0 })] })], [])).toEqual([])
+    expect(openCallerQuestions([member()], [task()])).toEqual([])
   })
 })

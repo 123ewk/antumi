@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { ChevronDown, ChevronRight, ClipboardCheck, Users } from 'lucide-react-native'
 import { taskCallsToReview, type AgentCall, type ChatItem, type TaskCall } from '@antumi/protocol'
-import { askedIn, waitersOf, type AskedQuestion, type Waiter } from '../handed-out'
+import { askedIn, openCallerQuestions, waitersOf, type AskedQuestion, type Waiter } from '../handed-out'
 import { t } from '../i18n'
 import { push } from '../navigation'
 import { openRequest } from '../open-request'
@@ -88,6 +88,25 @@ function WaiterRequest({ waiter }: { waiter: Waiter }) {
         : request?.kind === 'question' ? <QuestionDock key={request.requestId} item={request} conversation={conversation} />
         : <View style={styles.waiterLoading}><Muted>…</Muted></View>}
     </ProjectRoots.Provider>
+  )
+}
+
+// What its members and tasks ask it, above the composer, answered there in its place: the same
+// question is in the stream as a row, but a list that moves under a finger can miss a tap.
+export function CallerQuestionsDock({ handedOut }: { handedOut: HandedOut }) {
+  const theme = useTheme()
+  const questions = useMemo(() => openCallerQuestions(handedOut.calls, handedOut.tasks), [handedOut])
+  if (!questions.length || !canOperate()) return null
+  return (
+    <ScrollView style={[styles.questions, { borderTopColor: theme.border }]} contentContainerStyle={styles.questionsContent} keyboardShouldPersistTaps="handled">
+      {questions.map((asked) => (
+        <View key={`${asked.callId}:${asked.open?.questionId}`} style={styles.asked}>
+          <NoticeLine tone="warning" text={t('waiterQuestion', { name: asked.name })} />
+          <Text selectable style={[type.secondary, { color: theme.text }]}>{asked.text}</Text>
+          {asked.open ? <AnswerInPlace asked={asked} questionId={asked.open.questionId} /> : null}
+        </View>
+      ))}
+    </ScrollView>
   )
 }
 
@@ -177,7 +196,7 @@ export function DelegationQuestions({ item }: { item: Extract<ChatItem, { kind: 
             <View key={each.callId} style={styles.asked}>
               <Text style={[type.caption, styles.stepName, { color: theme.textMuted }]}>{each.open ? each.name : `${each.name} · ${t('questionAnswered')}`}</Text>
               <Text selectable style={[type.secondary, { color: theme.text }]}>{each.text}</Text>
-              {each.open && canOperate() ? <AnswerInPlace asked={each} questionId={each.open.questionId} /> : null}
+              {each.open && canOperate() ? <Text style={[type.caption, { color: theme.waiting }]}>{t('answerBelow')}</Text> : null}
             </View>
           ))}
         </View>
@@ -236,6 +255,8 @@ const styles = StyleSheet.create({
   stepName: { fontWeight: '600', flexShrink: 0 },
   stepBody: { gap: space.md, paddingBottom: space.sm },
   asked: { gap: space.xs },
+  questions: { maxHeight: 360, flexGrow: 0, borderTopWidth: StyleSheet.hairlineWidth },
+  questionsContent: { paddingHorizontal: space.lg, paddingVertical: space.sm, gap: space.md },
   answer: { gap: space.sm, paddingTop: space.xs },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: { borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: 7 }

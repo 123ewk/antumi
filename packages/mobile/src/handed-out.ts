@@ -46,6 +46,19 @@ export function askedIn(item: ChatItem, calls: readonly AgentCall[], tasks: read
   })
 }
 
+// The questions members and tasks wait on the user to answer in their caller's place, oldest
+// first: what the chat docks above its composer, where a list that jumps cannot make a tap miss.
+export function openCallerQuestions(calls: readonly AgentCall[], tasks: readonly TaskCall[]): AskedQuestion[] {
+  const open = [
+    ...calls.map((live) => ({ live, name: live.profile.name, agent: live.profile.agent })),
+    ...tasks.map((live) => ({ live, name: live.name, agent: live.agent }))
+  ].flatMap(({ live, name, agent }) => {
+    const waiting = openQuestion(live)?.question
+    return waiting ? [{ at: waiting.askedAt, asked: { callId: live.id, parentId: live.parentId, name, agent, text: waiting.text, options: waiting.options, open: { questionId: waiting.id } } }] : []
+  })
+  return open.sort((a, b) => a.at - b.at).map(({ asked }) => asked)
+}
+
 // The saved agents a phone lists: the user's own, not archived; one that only answers on chat
 // platforms has no conversation of the user's to go to.
 export function listedAgents(profiles: readonly AgentProfile[]): AgentProfile[] {
