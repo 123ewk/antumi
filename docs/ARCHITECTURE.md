@@ -845,8 +845,10 @@ Agent 可用之后、任务来源之前是「接着聊」一步：从零用一�
 
 **周边**：标题、翻译、提交说明、分支名在服务商会话里直接对服务商发一个请求（`provider-request.ts`，和测试连接共用），用它的小模型，不走 Agent 的 CLI；记成「未计价」，只记 token，不算费用和节省。服务商阶段的用量上报不算 Agent 官方账号的，定时任务和用量上限后的自动续跑也不看官方额度。用户 MCP 服务器经启动器启动时，进程带 `ANTUMI_MODEL_PROVIDER` 标记就去掉 Key 变量，以及指向 ZCode 服务商文件的那几个变量。
 
+**服务商套餐用量**（`core/src/plan-usage/`）：编程或 Token 套餐的额度用服务商里存的 Key 读，跟着服务商下发（`ModelProvider.planUsage`，没有新 RPC，走 `modelProviders.list` / `modelProviders.changed`）。客户端解析不了的读数（比如新版 core 加的窗口类型）只丢掉这一项，`.catch(undefined)`，不弄坏整张列表。哪些预设读得到只写在 `plan-usage/index.ts` 的 `PLAN_USAGE_READERS` 一处：现在是 MiniMax 国内和海外（`GET /v1/token_plan/remains`，404/405 时退回旧路径 `/v1/api/openplatform/coding_plan/remains`，`Bearer` Key；`*_usage_count` 是剩余次数，按量的套餐只给百分比，只取文本模型那一项）和智谱、Z.ai GLM Coding Plan（与 ZCode 共用 `glm-plan-usage.ts` 的解析，Key 不带 Bearer）。读取器的约定见 `plan-usage-reader.ts`：`(provider, apiKey) => { windows, plan }`，Key 被拒（401/403 或服务商的鉴权错误码）抛 `UsageFetchError('auth-expired')`，其余抛 `request-failed`；请求走 `fetchPlanJson`（带服务商的额外请求头、15 秒超时、不跟随重定向、回应超过 256 KB 不读），只发往预设的主机（`planOrigin`）。新增一家只要写一个读取器文件、在注册表加一行，轮询、协议和界面都不用动。`PlanUsageService` 每 15 分钟读一次（30 秒内不重复），用量页「立即刷新」（`usage.refresh` 的 `onManualRefresh`）和保存了新 Key 的服务商（store 的变更回调里 `sync()`）立刻读；每次读取拿一个令牌，服务商改了 Key、地址、预设、请求头或被删时，进行中的读取什么都不写，store 也按同一份标识（`planIdentity`）拒收旧读数。读取失败保留上次的窗口、标为 `error`；`auth-expired` 在界面上读作 Key 无效或已过期、去服务商里更新。桌面端用量页在 Agent 之后逐个列出有读数的服务商，状态栏同样给它们一段，各自的开关存在 `Preferences.hiddenUsageProviders`（服务商 id）。
+
 - **测试连接**（`modelProviders.probe`，`model-provider-probe.ts`）：每个接口、默认模型和小模型各发一个最短的请求，30 秒超时，不跟随重定向，返回服务端原话（截断、去掉 Key）。发往 Anthropic `/v1/messages` 的测试连接和小任务使用去掉 `[1m]` / `[1M]` 后缀的模型 ID。
-- **预设是否「已验证」**：用真 Key 在 Antumi 里把支持它的 Agent 都跑过才标，记下 CLI 版本；现在都还是未验证。额度不在 Antumi 里显示，只给控制台链接。
+- **预设是否「已验证」**：用真 Key 在 Antumi 里把支持它的 Agent 都跑过才标，记下 CLI 版本；现在都还是未验证。读得到套餐用量的预设（见上「服务商套餐用量」）在用量页和状态栏显示额度，其余只给控制台链接。
 - **mock 端到端**：Claude Code、Codex、OpenCode 的注入都用一个本地模拟服务（三种协议、记录请求）实跑过，包括 settings.json 里指向别处的地址和工具能否读到 Key。改了注入方式或升级 CLI 后要重跑。Pi 没走模拟服务，而是用百炼的真实接口（OpenAI 兼容和 Anthropic 两种，后者走 Bearer）当自定义服务商跑过：模型切到服务商的、bash 和 MCP 服务读不到 Key、命令行和日志里没有 Key、花费不计。
 
 ### 账号
