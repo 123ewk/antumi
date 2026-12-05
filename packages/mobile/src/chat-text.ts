@@ -57,6 +57,18 @@ export function turnPerformanceText(item: Pick<Turn, 'state' | 'requests'>, capa
   return parts.join(' · ')
 }
 
+// The summary's values without their names, which TurnEnd shows as icons; turnPerformanceText
+// spells them out for screen readers.
+export function turnMetricValues(item: Pick<Turn, 'state' | 'requests'>, capability?: TurnMetricsCapability): Array<{ metric: 'ttfb' | 'tps'; value: string }> {
+  const perf = turnPerformance(item)
+  const { visible, showTtfb, showTps } = turnPerformanceVisibility(item, capability, perf)
+  if (!visible) return []
+  return [
+    ...(showTtfb ? [{ metric: 'ttfb' as const, value: formatTurnTtfb(perf.ttfbMs) }] : []),
+    ...(showTps ? [{ metric: 'tps' as const, value: formatTurnTps(perf.tps) }] : [])
+  ]
+}
+
 export function turnRequestLines(item: Pick<Turn, 'state' | 'requests'>, capability?: TurnMetricsCapability): string[] {
   const perf = turnPerformance(item)
   const { visible, showTtfb, showTps } = turnPerformanceVisibility(item, capability, perf)

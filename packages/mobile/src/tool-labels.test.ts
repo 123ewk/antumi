@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, agentDescriptor, shouldShowTurnPerformance, type ChatItem } from '@antumi/protocol'
-import { readableNotice, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from './chat-text'
+import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from './chat-text'
 import { fill, strings } from './i18n'
 import { runSummary, toolLabel } from './tool-labels'
 
@@ -71,6 +71,7 @@ describe('the chat’s own lines', () => {
     expect(shouldShowTurnPerformance(legacy, claudeCap)).toBe(false)
     expect(turnPerformanceText(legacy, claudeCap)).toBe('')
     expect(turnRequestLines(legacy, claudeCap)).toEqual([])
+    expect(turnMetricValues(legacy, claudeCap)).toEqual([])
 
     const cursorTurn = turn({
       durationMs: 2000,
@@ -88,6 +89,7 @@ describe('the chat’s own lines', () => {
       ]
     })
     expect(turnPerformanceText(codexMulti, codexCap)).toBe(fill(strings.turnTps, { value: '84.0 tokens/s' }))
+    expect(turnMetricValues(codexMulti, codexCap)).toEqual([{ metric: 'tps', value: '84.0 tokens/s' }])
     expect(turnRequestLines(codexMulti, codexCap)).toEqual([
       `${fill(strings.turnRequestItem, { index: 1 })} · ${fill(strings.turnTps, { value: strings.noMetricData })}`,
       `${fill(strings.turnRequestItem, { index: 2 })} · ${fill(strings.turnTps, { value: '84.0 tokens/s' })}`
@@ -104,6 +106,7 @@ describe('the chat’s own lines', () => {
       fill(strings.turnTtfb, { value: '650 ms' }),
       fill(strings.turnTps, { value: '84.0 tokens/s' })
     ].join(' · '))
+    expect(turnMetricValues(claudeMulti, claudeCap)).toEqual([{ metric: 'ttfb', value: '650 ms' }, { metric: 'tps', value: '84.0 tokens/s' }])
     expect(turnRequestLines(claudeMulti, claudeCap)).toEqual([
       `${fill(strings.turnRequestItem, { index: 1 })} · ${fill(strings.turnTtfb, { value: strings.noMetricData })} · ${fill(strings.turnTps, { value: strings.noMetricData })}`,
       `${fill(strings.turnRequestItem, { index: 2 })} · ${fill(strings.turnTtfb, { value: '650 ms' })} · ${fill(strings.turnTps, { value: '84.0 tokens/s' })}`

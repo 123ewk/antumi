@@ -1,7 +1,7 @@
-import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { ActivityIndicator, Animated, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import {
-  Brain, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, FilePen, FileText, Globe, Hand, Info, ListChecks, RotateCcw, Search, ShieldQuestion, Terminal, Users, Wrench,
+  Brain, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, Clock, FilePen, FileText, Gauge, Globe, Hand, Info, ListChecks, RotateCcw, Search, ShieldQuestion, Terminal, Users, Wrench,
   type LucideIcon
 } from 'lucide-react-native'
 import {
@@ -9,7 +9,7 @@ import {
   isTerminalRunTool, parseHandoffMessage, parseQuotes, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutBranchSwitchNote, withoutDelegationWritingNote,
   type AgentKind, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
 } from '@antumi/protocol'
-import { readableNotice, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from '../chat-text'
+import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from '../chat-text'
 import { parseDiffLines } from '../diff-lines'
 import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
@@ -569,6 +569,8 @@ export function TurnEnd({ item, agent }: { item: Extract<ChatItem, { kind: 'turn
   const showMetrics = shouldShowTurnPerformance(item, capability)
   const requests = showMetrics ? turnRequestLines(item, capability) : []
   const expandable = requests.length > 1
+  const count = expandable ? t('turnRequestsCount', { count: requests.length }) : null
+  const muted = [type.micro, { color: theme.text3 }]
   return (
     <View style={styles.turnWrap}>
       {item.state !== 'completed'
@@ -576,16 +578,23 @@ export function TurnEnd({ item, agent }: { item: Extract<ChatItem, { kind: 'turn
         : <Text style={[type.micro, styles.turnEnd, { color: theme.text3 }]}>{turnText(item)}</Text>}
       {showMetrics ? (
         <Pressable
+          accessible
+          accessibilityLabel={[turnPerformanceText(item, capability), count].filter(Boolean).join(' · ')}
           accessibilityRole={expandable ? 'button' : undefined}
           accessibilityState={expandable ? { expanded: open } : undefined}
           disabled={!expandable}
           onPress={() => setOpen((value) => !value)}
           style={styles.turnMetricsRow}
         >
-          <Text style={[type.micro, { color: theme.text3 }]}>
-            {turnPerformanceText(item, capability)}
-            {expandable ? ` · ${t('turnRequestsCount', { count: requests.length })}` : ''}
-          </Text>
+          {/* Icons in place of the names, which the expanded list spells out. */}
+          {turnMetricValues(item, capability).map(({ metric, value }, index) => (
+            <Fragment key={metric}>
+              {index > 0 ? <Text style={muted}>·</Text> : null}
+              {metric === 'ttfb' ? <Clock size={12} color={theme.text3} /> : <Gauge size={12} color={theme.text3} />}
+              <Text style={muted}>{value}</Text>
+            </Fragment>
+          ))}
+          {count ? <Text style={muted}>· {count}</Text> : null}
           {expandable ? (open ? <ChevronDown size={12} color={theme.text3} /> : <ChevronRight size={12} color={theme.text3} />) : null}
         </Pressable>
       ) : null}
