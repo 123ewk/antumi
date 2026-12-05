@@ -12,3 +12,13 @@ describe('agentProfiles.save params', () => {
     expect(() => params.parse({ ...base, delegationMode: 'plan' })).toThrow()
   })
 })
+
+describe('agentCalls.dispatch params', () => {
+  const params = rpcSchemas['agentCalls.dispatch'].params
+  const id = '11111111-1111-4111-8111-111111111111'
+
+  it('keeps the capability named beside a saved agent, which core reads as read-only for this call', () => {
+    expect(params.parse({ id, profileId: id, capability: 'readOnly', instruction: 'Look' })).toMatchObject({ profileId: id, capability: 'readOnly' })
+    expect(params.parse({ id, profileId: id, instruction: 'Look' }).capability).toBeUndefined()
+  })
+})

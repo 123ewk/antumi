@@ -186,6 +186,17 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.calls(parentId).filter((call) => call.profile.id === developer.id)).toEqual([])
   })
 
+  it('delegates to a developing agent that only reads when the caller says so, and never the other way round', async () => {
+    const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop', delegationMode: 'acceptEdits' })
+    const reader = profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly' })
+    expect(await profiles.dispatch(parentId, developer.id, 'Inspect', 'look', 'shared', undefined, undefined, 'readOnly'))
+      .toMatchObject({ readOnly: true, readOnlyByInstruction: true, permissionMode: 'acceptEdits', profile: { id: developer.id } })
+    await expect(profiles.dispatch(parentId, developer.id, 'Inspect', 'look-scoped', 'shared', ['src'], undefined, 'readOnly')).rejects.toMatchObject({ reason: 'invalid-params' })
+    expect(await profiles.dispatch(parentId, developer.id, 'Fix', 'fix', 'shared', undefined, undefined, 'develop')).toMatchObject({ readOnly: false })
+    expect(await profiles.dispatch(parentId, reader.id, 'Inspect', 'reader', 'shared', undefined, undefined, 'develop')).toMatchObject({ readOnly: true })
+    await profiles.cancelForParent(parentId)
+  })
+
   it('saves and dispatches an Antigravity developer with a non-default model and its effort', async () => {
     const probe = vi.spyOn(antigravity, 'catalog').mockResolvedValue({ models: [
       { id: 'flash', label: 'Flash', description: null, efforts: ['low', 'medium', 'high'], isDefault: true },

@@ -375,7 +375,9 @@ export class AgentProfileService {
   // member works; a worktree of its own needs the caller's one writable project committed.
   // scope: the directories a shared developing member may edit, see AgentCall.scope.
   // picked: the mode the caller names for the member, never wider than its own (handedOutMode).
-  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[], picked?: DelegationMode): Promise<AgentCall> {
+  // asked: the capability the caller names for a saved profile; it may only narrow, so a developing
+  // profile asked to read does, and a reading one stays reading however it is asked.
+  async dispatch(id: string, target: string | DirectAgentCall, instruction: string, ref?: string, workspace: AgentCallWorkspace = 'shared', scope?: readonly string[], picked?: DelegationMode, asked?: 'readOnly' | 'develop'): Promise<AgentCall> {
     return this.serially(async () => {
       const parent = this.chats.get(id)
       if (!this.canDelegate(parent)) throw new Rejection('agent-call-unavailable', '当前会话不能委派子任务')
@@ -403,7 +405,7 @@ export class AgentProfileService {
       // Fenced in its agent's read-only mode only under a caller that itself reads in one, plans or
       // is fenced; any other read-only member is told to read, in the mode the order gives it.
       const fencedCaller = callerFenced(parent)
-      const readOnly = profile.capability === 'readOnly' || readOnlyCaller
+      const readOnly = profile.capability === 'readOnly' || asked === 'readOnly' || readOnlyCaller
       if (scope && readOnly) throw new Rejection('invalid-params', '只读委派不修改文件，不需要 scope')
       if (fencedCaller && !agentSupportsReadOnly(profile.agent)) {
         throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(profile.agent).label} 不支持只读模式，当前会话只能委派支持只读的智能体`)
