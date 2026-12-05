@@ -351,6 +351,7 @@ export function DiscussionDraft({ from }: { from: Discussion | null }) {
                 {members.length < MAX_DISCUSSION_MEMBERS && (
                   <button type="button" className="link-button discussion-draft-add" disabled={busy} onClick={add}>{t('DiscussionDraft.addMember')}</button>
                 )}
+                <p className="chat-draft-hint muted">{t('DiscussionDraft.profilesComingSoon')}</p>
                 {clash && <p className="discussion-draft-error">{tr('DiscussionDraft.twoMembersAreNamedRenameOneSoThey', { clash: clash })}</p>}
               </div>
               <div className="discussion-draft-settings" data-open={optionsOpen || undefined}>

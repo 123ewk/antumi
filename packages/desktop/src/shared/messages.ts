@@ -5340,6 +5340,7 @@ export const MESSAGES = {
     "zh": "＋ 添加成员",
     "en": "＋ Add member"
   },
+  "DiscussionDraft.profilesComingSoon": {"zh": "功能预告：后续将可直接选择已定义好的智能体作为成员。", "en": "Coming soon: pick one of your saved agents as a member."},
   "DiscussionDraft.twoMembersAreNamedRenameOneSoThey": {
     "zh": "有两个成员都叫「{clash}」，改一个名字，好在消息里 @ 它。",
     "en": "Two members are named “{clash}”. Rename one so they can be @mentioned."
