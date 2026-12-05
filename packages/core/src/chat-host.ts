@@ -844,6 +844,7 @@ export class ChatHost {
       records.push(note)
     }
     let end: number | null = null
+    const busy = live.driver.activity() !== 'idle'
     for (const line of lines) {
       end = line.end
       let frame: unknown
@@ -884,7 +885,9 @@ export class ChatHost {
       }
     }
     live.log.append(records)
-    if (lines.length) live.lastActive = this.now()
+    // What the driver drops of an idle agent (ZCode's minutely resource samples) is no activity,
+    // or it would never count as idle; a turn's dropped frames are.
+    if (records.length || (lines.length && (busy || live.driver.activity() !== 'idle'))) live.lastActive = this.now()
     if (end !== null) this.sink.offset(live.stageId, end)
   }
 
