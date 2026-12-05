@@ -20,7 +20,7 @@
 .profile-editor-nav strong { display: block; font-size: 14px; font-weight: 600; }
 .profile-editor-nav small { display: block; margin-top: 4px; font-size: 12px; line-height: 1.5; }
 .profile-editor-content { min-width: 0; overflow-y: auto; padding: 24px 24px 32px; scrollbar-gutter: stable; }
-.profile-editor-fields, .profile-editor-fields > fieldset, .profile-editor-basics, .profile-editor-routines { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
+.profile-editor-fields, .profile-editor-fields > fieldset, .profile-editor-basics { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 .profile-editor-fields > fieldset { border: 0; padding: 0; margin: 0; }
 .profile-editor [hidden] { display: none !important; }
 .profile-editor-section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -62,10 +62,15 @@
 .profile-editor-empty h4 { margin: 0 0 8px; font-size: 14px; }
 .profile-editor-empty p { color: var(--text-muted); font-size: 12px; line-height: 1.7; }
 .profile-editor-connection > .agent-channels { padding: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; }
-.profile-editor-platforms .agent-card-head { flex-wrap: wrap; }
-.profile-editor-platforms .agent-card-head > .agent-card-icon { display: none; }
-.profile-editor-platforms .agent-card-head > div { flex-basis: 100%; }
-.profile-editor-platforms .agent-card-head > div > h3 { display: none; }
+.agent-channel-status-heading { display: flex; align-items: flex-start; gap: 16px; }
+.agent-channel-status-heading > div { flex: 1; min-width: 0; }
+.agent-channel-status-heading > .button { flex-shrink: 0; }
+.agent-channel-status-state { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The connections' own block, below the form because it keeps its own forms, set as a configuration section is. */
+.profile-editor-connections { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--border); }
+.profile-editor-connections .agent-card-head > .agent-card-icon { display: none; }
+.profile-editor-connections .agent-card-head h3 { font-size: 16px; font-weight: 650; }
+.profile-editor-connections .agent-card-head p { margin: 4px 0 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
 .profile-editor-save { display: flex; align-items: center; gap: 12px; flex-shrink: 0; padding: 16px 0; border-top: 1px solid var(--border-2); background: var(--bg); }
 .profile-editor-save > div { margin-right: auto; min-width: 0; }
 .profile-editor-save strong { display: block; font-size: 12px; font-weight: 550; }

@@ -5,7 +5,8 @@ const none: AgentPageFacts = { home: false, work: false, routines: false, channe
 
 describe('agentPageSections', () => {
   it.each([
-    ['an agent being made', none, ['config']],
+    ['an agent being made, as a plain saved one', { ...none, memory: true, permissions: true }, ['config', 'memory', 'permissions']],
+    ['one where memory is not kept', none, ['config']],
     ['a plain saved agent, config on top', { ...none, memory: true, permissions: true }, ['config', 'memory', 'permissions']],
     ['one with a home', { ...none, home: true, memory: true, permissions: true }, ['home', 'config', 'memory', 'permissions']],
     ['one with work only', { ...none, work: true, memory: true }, ['work', 'config', 'memory']],

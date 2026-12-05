@@ -7,8 +7,9 @@ import { useNow } from '../usage-format'
 import { Group, RunRow } from './AgentWork'
 import './agent-work.css'
 
-// The routines that run a saved agent and how their latest runs went, on its own page. They are
-// edited on the routines page, which each row opens.
+// The routines that run a saved agent and how their latest runs went, on its own page: what it is
+// doing on a schedule. They are made and edited on the routines page, which each row opens; the
+// patrol switch is in its configuration.
 export function AgentRoutines({ profile, work }: { profile: AgentProfile; work: Work | null }) {
   const headingId = useId()
   const now = useNow(60_000)

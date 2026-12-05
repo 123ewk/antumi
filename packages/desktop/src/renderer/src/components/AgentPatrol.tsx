@@ -8,8 +8,22 @@ import { agentLabel } from '../labels'
 import { pausedText, scheduleText } from '../routines'
 import { ClockIcon } from './icons'
 
-// The patrol switch on a saved agent's page: it acts at once, on the agent as saved, not on the form.
-export function AgentPatrol({ profile: opened }: { profile: AgentProfile }) {
+// The patrol switch, in the agent's configuration: it acts at once, on the agent as saved, not on
+// the form, so an agent not yet saved shows it off and out of reach.
+export function AgentPatrol({ profile }: { profile: AgentProfile | null }) {
+  return profile ? <SavedPatrol profile={profile} /> : <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><ClockIcon /></span><div><h3>{t('AgentPatrol.title')}</h3><p>{t('AgentPatrol.hint')}</p></div></header>
+    <div className="agent-patrol-switch">
+      <label className="switch">
+        <input type="checkbox" role="switch" checked={false} disabled />
+        <span className="switch-track" aria-hidden="true" />
+        <span>{t('AgentPatrol.switch')}</span>
+      </label>
+    </div>
+    <p className="squad-block-hint muted" role="status">{t('ProfileEditor.afterSaving')}</p>
+  </section>
+}
+
+function SavedPatrol({ profile: opened }: { profile: AgentProfile }) {
   const profile = useCore((state) => state.agentProfiles[opened.id]) ?? opened
   const routine = useCore((state) => patrolRoutine(state.routines, profile.id))
   const homes = useAgentHomeSupported()

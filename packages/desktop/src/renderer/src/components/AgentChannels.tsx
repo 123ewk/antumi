@@ -476,7 +476,7 @@ function ChannelDialog({ profileId, platform, channel, agent, capability, hasPro
 
 const PAGE = 30
 
-function ChannelRequests({ channel }: { channel: Channel }) {
+export function ChannelRequests({ channel }: { channel: Channel }) {
   const [items, setItems] = useState<ChannelRequest[] | null>(null)
   const [before, setBefore] = useState<number | null>(null)
   const [opened, setOpened] = useState<string | null>(null)

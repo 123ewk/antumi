@@ -60,7 +60,7 @@ export function RunRow({ run, now }: { run: Work['runs'][number]; now: number })
 }
 
 // A thread an asker holds with it on a chat platform, opened for the agent there (channels: open).
-function ThreadRow({ thread, now }: { thread: NonNullable<Work['threads']>[number]; now: number }) {
+export function ThreadRow({ thread, now }: { thread: NonNullable<Work['threads']>[number]; now: number }) {
   const listed = useCore((s) => Boolean(s.conversations[thread.conversationId]))
   const platform = channelPlatform(thread.platform).label
   return <li><button type="button" className="agent-work-row" disabled={!listed} onClick={() => selectConversation(thread.conversationId)}>
