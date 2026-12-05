@@ -127,6 +127,28 @@ describe('request-level TTFB and TPS collection and ChatLog replay', () => {
     expect(liveTurn?.usage).toEqual({ input: 220, output: 210 })
   })
 
+  it('ClaudeStream: takes visible tokens from message_delta as Claude Code sends it, not the snapshot on complete frames', () => {
+    // Shapes as Claude Code 2.1 streams them: message_delta's delta carries stop_reason and no type,
+    // and each complete assistant frame repeats message_start's usage (output_tokens 3).
+    const start = { input_tokens: 2, cache_read_input_tokens: 32978, output_tokens: 3 }
+    const driver = new ClaudeStream('stage-1', OPTIONS)
+    const records: ChatRecord[] = [
+      { dir: 'out', at: 1000, ref: 'ref-1', frame: { type: 'user', message: { role: 'user', content: '读一下 notes.txt' } } },
+      { dir: 'in', at: 1600, frame: { type: 'stream_event', parent_tool_use_id: null, ttft_ms: 581, event: { type: 'message_start', message: { id: 'msg-1', usage: start } } } },
+      { dir: 'in', at: 1610, frame: { type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } } } },
+      { dir: 'in', at: 1900, frame: { type: 'assistant', message: { id: 'msg-1', role: 'assistant', content: [{ type: 'thinking', thinking: '看文件' }], usage: start } } },
+      { dir: 'in', at: 2000, frame: { type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } } } },
+      { dir: 'in', at: 2010, frame: { type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'notes.txt 里' } } } },
+      { dir: 'in', at: 2510, frame: { type: 'stream_event', parent_tool_use_id: null, event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '只有 hello。' } } } },
+      { dir: 'in', at: 2520, frame: { type: 'assistant', message: { id: 'msg-1', role: 'assistant', content: [{ type: 'text', text: 'notes.txt 里只有 hello。' }], usage: start } } },
+      { dir: 'in', at: 2530, frame: { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { ...start, output_tokens: 92, output_tokens_details: { thinking_tokens: 71 } } } } },
+      { dir: 'in', at: 2540, frame: { type: 'stream_event', parent_tool_use_id: null, event: { type: 'message_stop' } } },
+      { dir: 'in', at: 2600, frame: { type: 'result', subtype: 'success', is_error: false, duration_ms: 1600, num_turns: 1, result: 'notes.txt 里只有 hello。', usage: { input_tokens: 2, output_tokens: 92 } } }
+    ]
+    records.forEach((record) => driver.apply(record))
+    expect(driver.takeTurnRequests()).toEqual([{ turn: 'turn:ref-1', requests: [{ startedAt: 1019, firstTextAt: 2010, streamEndedAt: 2510, outputTokens: 21 }] }])
+  })
+
   it('ClaudeStream: handles missing ttft_ms as TTFB=null, marks redacted_thinking without thinking_tokens as TPS=null, and leaves legacy logs without fabricated metrics', () => {
     const redactedRecords: ChatRecord[] = [
       { dir: 'out', at: 1000, ref: 'r-red', frame: { type: 'user', message: { role: 'user', content: 'encrypted thought' } } },

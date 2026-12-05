@@ -144,7 +144,8 @@ const StreamFrame = z.looseObject({
     index: z.number().optional(),
     message: z.looseObject({ id: z.string() }).optional(),
     content_block: Block.optional(),
-    delta: z.looseObject({ type: z.string(), text: z.string().optional(), thinking: z.string().optional() }).optional(),
+    // message_delta's delta (stop_reason) has no type; its usage holds the request's final counts.
+    delta: z.looseObject({ type: z.string().optional(), text: z.string().optional(), thinking: z.string().optional() }).optional(),
     usage: Usage.optional().catch(undefined)
   })
 })
@@ -1085,14 +1086,6 @@ export class ClaudeStream implements ChatDriver {
         if (draft) draft.hadToolCall = true
         this.toolUse(block, at, named.get(block.id) ?? null)
       }
-    }
-    if (draft && usage && draft.outputTokens === null) {
-      draft.outputTokens = visibleOutputTokens({
-        totalOutput: usage.output_tokens,
-        thinkingTokens: usage.output_tokens_details?.thinking_tokens,
-        hadThinking: draft.hadThinking,
-        hadToolCall: draft.hadToolCall
-      })
     }
   }
 
