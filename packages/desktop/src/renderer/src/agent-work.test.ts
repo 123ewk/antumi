@@ -1,31 +1,29 @@
 import { describe, expect, it } from 'vitest'
 import { AgentWork, Conversation } from '@antumi/protocol'
-import { hasWork, openThreadsKey, openWork, workCallText, workRunText } from './agent-work'
+import { hasWork, openThreadsKey, workCallText, workCounts, workRunText } from './agent-work'
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 
 const handed = (waits: string) => ({ kind: 'task', id: id(3), name: 'Codex', title: '修登录', state: waits, waits, parentId: id(4), parentTitle: '主会话', taskId: 'task-1', conversationId: null, updatedAt: 1 })
 
-describe('openWork', () => {
-  it('counts the tasks not yet done and the delegations still under way', () => {
-    const task = (n: number, status: string) => ({ id: id(n), title: 't', status, awaitingInput: false, via: 'assigned', updatedAt: n })
-    const work = AgentWork.parse({
-      tasks: [task(1, 'pending'), task(2, 'running'), task(3, 'review'), task(4, 'done')],
-      calls: [{ id: id(5), parentId: id(6), parentTitle: '主会话', conversationId: id(9), instruction: '查一下', state: 'queued', updatedAt: 1 }],
-      runs: [{ id: id(7), routineId: id(8), title: '晨报', status: 'started', outcome: 'completed', conversationId: null, at: 1 }]
-    })
-    expect(openWork(work)).toBe(4)
-    expect(openWork({ tasks: [], calls: [], runs: [] })).toBe(0)
-  })
+describe('workCounts', () => {
+  const task = (n: number, status: string, awaitingInput = false) => ({ id: id(n), title: 't', status, awaitingInput, via: 'assigned', updatedAt: n })
+  const call = (n: number, state: string) => ({ id: id(n), parentId: id(6), parentTitle: '主会话', conversationId: id(9), instruction: '查一下', state, updatedAt: 1 })
+  const thread = (n: number, awaiting: boolean, working: boolean) => ({ conversationId: id(n), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting, working, updatedAt: n })
+  const counts = (fields: object) => workCounts(AgentWork.parse({ tasks: [], calls: [], runs: [], ...fields }))
 
-  it('counts its open threads on chat platforms that work or wait, from a core that lists them', () => {
-    const thread = (n: number, awaiting: boolean, working: boolean) => ({ conversationId: id(n), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting, working, updatedAt: n })
-    const work = AgentWork.parse({ tasks: [], calls: [], runs: [], threads: [thread(1, true, false), thread(2, false, true), thread(3, false, false)] })
-    expect(openWork(work)).toBe(2)
-  })
-
-  it('counts all its conversations handed out and has not ended', () => {
-    expect(openWork(AgentWork.parse({ tasks: [], calls: [], runs: [], handedOut: [handed('review'), handed('running'), handed('owner')] }))).toBe(3)
+  it.each([
+    ['nothing', {}, { underWay: 0, waiting: 0 }],
+    ['a task not started or running', { tasks: [task(1, 'pending'), task(2, 'running')] }, { underWay: 2, waiting: 0 }],
+    ['a task waiting for review, or a running one waiting on an answer', { tasks: [task(1, 'review'), task(2, 'running', true)] }, { underWay: 0, waiting: 2 }],
+    ['a finished task', { tasks: [task(1, 'done')] }, { underWay: 0, waiting: 0 }],
+    ['a delegation queued or running, and one asking', { calls: [call(5, 'queued'), call(6, 'running'), call(7, 'awaiting')] }, { underWay: 2, waiting: 1 }],
+    ['threads that work, wait or are idle', { threads: [thread(1, true, false), thread(2, false, true), thread(3, false, false)] }, { underWay: 1, waiting: 1 }],
+    ['a routine run, listed with its routines', { runs: [{ id: id(7), routineId: id(8), title: '晨报', status: 'started', outcome: null, conversationId: null, at: 1 }] }, { underWay: 0, waiting: 0 }],
+    ['only a handed-out task waiting for review', { handedOut: [handed('review')] }, { underWay: 0, waiting: 1 }],
+    ['what is handed out, by whom it waits on', { handedOut: [handed('review'), handed('running'), handed('owner'), handed('caller')] }, { underWay: 2, waiting: 2 }]
+  ])('%s', (_name, fields, expected) => {
+    expect(counts(fields)).toEqual(expected)
   })
 })
 

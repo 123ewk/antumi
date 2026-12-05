@@ -15,7 +15,7 @@ import { askConfirm } from '../confirm-dialog'
 import { allowingEverything, channelBlocker, everythingAllowed, newlyAllowed, openChannelRun, withChannels, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentIcon, BoardIcon, BookmarkIcon, ChatIcon, CheckIcon, ClockIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
-import { hasWork, openWork, useAgentWork, useAgentWorkSupported } from '../agent-work'
+import { hasWork, useAgentWork, useAgentWorkSupported, workCounts } from '../agent-work'
 import { agentPageSection, agentPageSections, type AgentPageSection } from '../agent-page-sections'
 import { AgentWork } from './AgentWork'
 import { AgentModelPicker } from './AgentModelPicker'
@@ -237,7 +237,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const working = useAgentWorkSupported() ? profile : null
   // Read while the page is open: whether there is any decides if its section shows.
   const work = useAgentWork(working?.id ?? null, true)
-  const underWay = work ? openWork(work) : 0
+  const { underWay, waiting: waitingOnUser } = work ? workCounts(work) : { underWay: 0, waiting: 0 }
+  const workSummary = [underWay > 0 && t('ProfileEditor.workUnderWay', { count: underWay }), waitingOnUser > 0 && t('ProfileEditor.workWaiting', { count: waitingOnUser })].filter(Boolean).join(' · ')
   // What the user lets it do, wherever it runs. An agent that only reads has no mode to be held to.
   const develops = fields.capability === 'develop'
   const mode = agentMode(fields)
@@ -273,7 +274,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   })
   const nav: Record<ProfileEditorSection, { title: string; detail: string; icon: typeof PersonIcon }> = {
     home: { title: t('AgentHome.title'), detail: t('ProfileEditor.homeNav'), icon: ChatIcon },
-    work: { title: t('ProfileEditor.work'), detail: underWay > 0 ? t('ProfileEditor.workUnderWay', { count: underWay }) : t('ProfileEditor.workHint'), icon: BoardIcon },
+    work: { title: t('ProfileEditor.work'), detail: workSummary || t('ProfileEditor.workHint'), icon: BoardIcon },
     routines: { title: t('ProfileEditor.routines'), detail: t('ProfileEditor.routineCount', { count: routines }), icon: ClockIcon },
     channels: { title: t('ProfileEditor.channels'), detail: channelSummary, icon: GroupChatIcon },
     memory: { title: t('ProfileEditor.memory'), detail: memorySummary, icon: BookmarkIcon },

@@ -56,11 +56,18 @@ export function hasWork(work: AgentWork): boolean {
   return work.tasks.length + work.calls.length + (work.threads?.length ?? 0) + (work.handedOut?.length ?? 0) > 0
 }
 
-// How many of them wait on the user or are under way: what the section says of itself. All it
-// handed out is listed only until it ends.
-export function openWork(work: AgentWork): number {
-  return work.tasks.filter((task) => task.status === 'pending' || task.status === 'running' || task.status === 'review').length + work.calls.length
-    + (work.threads ?? []).filter((thread) => thread.awaiting || thread.working).length + (work.handedOut?.length ?? 0)
+// What the section says of itself: how much is under way (running, or queued to start) and how
+// much waits on the user (to approve, answer or accept), each counted once. All it handed out is
+// listed only until it ends; what waits on its own answer is still its to do.
+export function workCounts(work: AgentWork): { underWay: number; waiting: number } {
+  let underWay = 0
+  let waiting = 0
+  const count = (waits: boolean) => { if (waits) waiting += 1; else underWay += 1 }
+  for (const task of work.tasks) if (task.status === 'pending' || task.status === 'running' || task.status === 'review') count(task.status === 'review' || task.awaitingInput)
+  for (const call of work.calls) count(call.state === 'awaiting')
+  for (const thread of work.threads ?? []) if (thread.awaiting || thread.working) count(thread.awaiting)
+  for (const item of work.handedOut ?? []) count(item.waits === 'owner' || item.waits === 'review')
+  return { underWay, waiting }
 }
 
 // Where something it handed out stands, in a word: on the user (to approve, answer or accept), on

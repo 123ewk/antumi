@@ -142,6 +142,7 @@ export const MESSAGES = {
   "SidebarPinnedAgents.unread": {"zh": "有未读", "en": "Unread"},
   "AgentRoutines.paused": {"zh": "已暂停", "en": "Paused"},
   "ProfileEditor.workUnderWay": {"zh": "{count} 项进行中", "en": "{count} under way"},
+  "ProfileEditor.workWaiting": {"zh": "{count} 项待你处理", "en": "{count} waiting on you"},
   "ProfileEditor.workSaveHint": {"zh": "这里只是查看，点一行打开对应的任务或会话。", "en": "This page only shows. Click a row to open its task or conversation."},
   "AgentWork.hint": {"zh": "「{name}」手上的事：交给它的任务、它的聊天平台连接收来的任务、还没结束的委派、聊天平台上的对话，以及它的会话派出去还没结束的活。", "en": "What “{name}” has on its hands: tasks given to it, tasks its chat platform connections collected, delegations still under way, its chat platform threads, and what its conversations handed out that has not ended."},
   "AgentWork.handedOut": {"zh": "派出去的活", "en": "Handed out"},
