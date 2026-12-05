@@ -1,4 +1,4 @@
-import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WORK_LIST_TOOL, antumiToolName, type ChatItem } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, TASK_CALL_TOOLS, WORK_LIST_TOOL, antumiToolName, savedAgentName, type AgentProfile, type ChatItem } from '@antumi/protocol'
 import { t, type MessageKey } from './i18n'
 
 type ToolName = typeof MANAGEMENT_TOOLS[keyof typeof MANAGEMENT_TOOLS]
@@ -79,7 +79,11 @@ function resultOf(output: string | null): unknown {
   return parsed(blocks.filter((block) => block.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n'))
 }
 
-export function antumiToolTitle(tool: Pick<Extract<ChatItem, { kind: 'tool' }>, 'name' | 'title' | 'input' | 'output' | 'status'>): string | null {
+export type SavedAgents = Iterable<Pick<AgentProfile, 'id' | 'name'>>
+const NO_AGENTS: SavedAgents = []
+
+// agents: the saved ones, so a delegation names its agent as the user does rather than by its id.
+export function antumiToolTitle(tool: Pick<Extract<ChatItem, { kind: 'tool' }>, 'name' | 'title' | 'input' | 'output' | 'status'>, agents: SavedAgents = NO_AGENTS): string | null {
   const definition = antumiToolPresentation(tool.name)
   if (!definition) return null
   const input = parsed(tool.input)
@@ -87,9 +91,12 @@ export function antumiToolTitle(tool: Pick<Extract<ChatItem, { kind: 'tool' }>, 
   if (definition.subject === null) return Array.isArray(result) ? t('antumiTools.resultCount', { count: result.length }) : ''
   let subject = ''
   switch (definition.subject) {
-    case 'delegation':
-      subject = text(input, 'ref') || text(field(result, 'profile'), 'name') || text(input, 'profileId') || text(input, 'callId')
+    case 'delegation': {
+      const profileId = text(input, 'profileId')
+      const saved = savedAgentName(profileId, agents)
+      subject = text(input, 'ref') || (saved === profileId ? '' : saved) || text(field(result, 'profile'), 'name') || profileId || text(input, 'callId')
       break
+    }
     case 'member':
       subject = text(input, 'memberId')
       break

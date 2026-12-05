@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { AGENT_CALL_TOOLS, MANAGEMENT_TOOLS, PULL_REQUEST_TOOLS, SQUAD_TOOL_NAMES, type ChatItem } from '@antumi/protocol'
 import { readableNotice, turnText, usageLimitText, workedFor } from './chat-text'
 import { fill, strings } from './i18n'
-import { runSummary, toolLabel } from './tool-labels'
+import { runSummary, toolDetail, toolLabel } from './tool-labels'
 
 // In whichever language the test machine runs: the words come from strings, the logic is checked.
 
@@ -60,5 +60,23 @@ describe('the chat’s own lines', () => {
   it('reads Claude’s epoch reset time as a clock time', () => {
     expect(readableNotice('Claude AI usage limit reached|1700000000')).not.toContain('1700000000')
     expect(readableNotice('plain words')).toBe('plain words')
+  })
+})
+
+describe('what a call was given', () => {
+  const id = 'fb17b355-1111-4111-8111-111111111111'
+  const agents = [{ id, name: '审阅员' }]
+  const dispatch = `mcp__antumi__${AGENT_CALL_TOOLS.dispatch}`
+
+  it('names the agent a delegation went to as it is saved, whole or cut off, else by its id', () => {
+    expect(toolDetail({ name: dispatch, title: id, description: null }, agents)).toBe('审阅员')
+    expect(toolDetail({ name: dispatch, title: 'fb17b355-…', description: null }, agents)).toBe('审阅员')
+    expect(toolDetail({ name: dispatch, title: id, description: null }, [])).toBe(id)
+    expect(toolDetail({ name: dispatch, title: id, description: null }, null)).toBe(id)
+    expect(toolDetail({ name: dispatch, title: 'ignored', description: 'review' }, agents)).toBe('review')
+  })
+
+  it('leaves other calls as they are', () => {
+    expect(toolDetail({ name: 'Bash', title: id, description: null }, agents)).toBe(id)
   })
 })
