@@ -1,6 +1,7 @@
 import { t } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import type { AgentKind, ChatItem, Conversation, Discussion, DiscussionMember } from '@antumi/protocol'
+import type { AskedCall } from '../agent-requests'
 import { openAgentCall, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { tasksWaitingOnYou, useTaskCalls } from '../task-calls'
 import { pathShortener } from '../chat-state'
@@ -12,12 +13,16 @@ import { ChatRoots } from './ChatMarkdown'
 import type { RequestItem } from './ChatRequestCards'
 import { ChatPaths } from './ChatToolCard'
 import { AgentIcon } from './icons'
+import { AgentCallQuestions } from './AgentCallQuestions'
+import { waiterShows } from '../agent-requests'
 
 type StateItem = Extract<ChatItem, { kind: 'state' }>
 
 // An agent working for the page in a conversation of its own (a group chat member, a delegated
 // agent) that waits on the user. open: its own conversation, where all of its turn is.
-export type Waiter = { id: string; name: string; agent: AgentKind; conversationId: string; open: () => void }
+// asked: the delegation it asks its caller through, whose open question it waits on instead of an
+// approval of its own.
+export type Waiter = { id: string; name: string; agent: AgentKind; conversationId: string; open: () => void; asked?: AskedCall }
 
 // A member's own conversation, where all of its turn is: it is kept out of the list, so it may need
 // fetching before it can be shown.
@@ -40,7 +45,9 @@ function WaiterRequest({ waiter, conversation }: { waiter: Waiter; conversation:
     const open = () => waiter.open()
     return { ...conversationSurface(conversation), showPlan: open, showChanges: open, showFileChange: open, showBrowser: open, handoff: null, fork: null }
   }, [conversation, waiter])
-  if (pending.length === 0) return <p className="agent-request-loading muted">{t('DashboardPanel.loading')}</p>
+  const shows = waiterShows(pending.length, waiter.asked)
+  if (shows === 'question' && waiter.asked) return <AgentCallQuestions call={waiter.asked} name={waiter.name} />
+  if (shows === 'loading') return <p className="agent-request-loading muted">{t('DashboardPanel.loading')}</p>
   return (
     <ChatSurfaceContext.Provider value={surface}>
       <ChatPaths.Provider value={shorten}>
@@ -100,7 +107,7 @@ export function DelegationRequests({ conversation }: { conversation: Conversatio
   const { calls: tasks } = useTaskCalls(supported ? conversation.id : null)
   const waiting = useMemo(() => [
     ...(calls ?? []).filter((call) => call.state === 'awaiting').map((call): Waiter => ({
-      id: call.id, name: call.profile.name, agent: call.profile.agent, conversationId: call.conversationId, open: () => void openAgentCall(call)
+      id: call.id, name: call.profile.name, agent: call.profile.agent, conversationId: call.conversationId, open: () => void openAgentCall(call), asked: call
     })),
     ...tasksWaitingOnYou(tasks ?? []).map((call): Waiter => ({
       id: call.id, name: t('HandedOutTasks.waiterName', { name: call.name, title: call.title }), agent: call.agent, conversationId: call.conversationId, open: () => selectTask(call.taskId)
