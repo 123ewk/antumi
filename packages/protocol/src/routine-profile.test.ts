@@ -44,6 +44,7 @@ describe('routineProfileRun', () => {
     expect(routineProfileRun({ capability: 'readOnly', permissions: ALLOW_EVERYTHING }, {})).toEqual({ kind: 'allowed', mode: 'bypass' })
     expect(routineProfileRun({ capability: 'develop', permissions: ALLOW_EVERYTHING }, { readOnly: true })).toEqual({ kind: 'allowed', mode: 'bypass' })
     expect(routineProfileRun({ capability: 'develop', permissions: { mode: 'ask' } }, { readOnly: true })).toEqual({ kind: 'waits', mode: 'ask' })
+    expect(routineProfileRun({ capability: 'readOnly', permissions: { mode: 'ask' } }, {})).toEqual({ kind: 'waits', mode: 'ask' })
   })
 
   it('allows everything for an agent held to no mode, or to that one, as a run of a bare agent is', () => {

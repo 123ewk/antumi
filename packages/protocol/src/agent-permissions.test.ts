@@ -9,12 +9,12 @@ describe('agent permissions', () => {
     expect(AgentProfileFields.safeParse({ name: 'a', agent: 'claude', permissions: { mode: 'plan' } }).success).toBe(false)
   })
 
-  it('reads the mode the user set, from either field, and none for an agent that only reads', () => {
+  it('reads the mode the user set, from either field, an agent that only reads included', () => {
     expect(agentMode({ capability: 'develop' })).toBeNull()
     expect(agentMode({ capability: 'develop', delegationMode: 'acceptEdits' })).toBe('acceptEdits')
     expect(agentMode({ capability: 'develop', delegationMode: 'acceptEdits', permissions: { mode: 'bypass' } })).toBe('bypass')
-    expect(agentMode({ capability: 'readOnly', delegationMode: 'bypass', permissions: { mode: 'bypass' } })).toBeNull()
-    expect(agentMode({ permissions: { mode: 'bypass' } })).toBeNull()
+    expect(agentMode({ capability: 'readOnly', delegationMode: 'bypass', permissions: { mode: 'bypass' } })).toBe('bypass')
+    expect(agentMode({ capability: 'readOnly' })).toBeNull()
   })
 
   it('holds it to the mode set where its agent has it, and to the next one down where it does not', () => {
@@ -57,7 +57,7 @@ describe('agent permissions', () => {
     }
     expect(allowsEverything({ capability: 'develop', permissions: ALLOW_EVERYTHING })).toBe(true)
     expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, memory: 'confirm' } })).toBe(false)
-    expect(allowsEverything({ capability: 'readOnly', permissions: ALLOW_EVERYTHING })).toBe(false)
+    expect(allowsEverything({ capability: 'readOnly', permissions: ALLOW_EVERYTHING })).toBe(true)
     // Chat platforms are each connection's: an agent allowed everything before, open there or not, still is.
     expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, channels: 'open' } })).toBe(true)
     expect(allowsEverything({ capability: 'develop', permissions: { ...ALLOW_EVERYTHING, channels: 'locked' } })).toBe(true)
@@ -92,7 +92,8 @@ describe('agent permissions', () => {
       // Permissions named without a mode are all of them: none is left over from before.
       expect(savedPermissions(had, { capability: 'develop', permissions: { memory: 'direct' } })).toEqual({ delegationMode: null, permissions: { memory: 'direct' } })
       expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
-      expect(savedPermissions(had, { capability: 'readOnly' })).toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
+      // Made to only read, it keeps the mode the user set: reading is said, not a mode.
+      expect(savedPermissions(had, { capability: 'readOnly' })).toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
     })
 
     it.each([
@@ -107,9 +108,9 @@ describe('agent permissions', () => {
       expect(savedPermissions(existing, { capability: 'develop', permissions }).permissions?.channels).toBe(kept)
     })
 
-    it('leaves an agent that only reads no mode', () => {
+    it('keeps the mode of an agent that only reads, as it is the user\'s', () => {
       expect(savedPermissions(null, { capability: 'readOnly', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING }))
-        .toEqual({ delegationMode: null, permissions: { unattendedDelegation: true, memory: 'direct' } })
+        .toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
     })
   })
 })

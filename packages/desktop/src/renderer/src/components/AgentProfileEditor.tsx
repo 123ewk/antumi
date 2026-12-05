@@ -236,6 +236,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const workSummary = [underWay > 0 && t('ProfileEditor.workUnderWay', { count: underWay }), waitingOnUser > 0 && t('ProfileEditor.workWaiting', { count: waitingOnUser })].filter(Boolean).join(' · ')
   // What the user lets it do, wherever it runs. An agent that only reads has no mode to be held to.
   const develops = fields.capability === 'develop'
+  // One that only reads has a mode of its own on a core that holds it to reading by its instructions.
+  const holdsMode = develops || readsByInstruction
   const mode = agentMode(fields)
   const direct = savesMemoryDirectly(fields)
   // What this core has come to read beyond the mode and the memory: offered once there is an entry that reads it.
@@ -253,7 +255,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     t('AgentCoordinator.coordinatesHint'),
     ...(offers.unattendedDelegation && !delegating ? [t('AgentCoordinator.unattendedHint')] : [])
   ].join('') : t('AgentCoordinator.handsHint')
-  const everything = develops && everythingAllowed(fields, offers)
+  const everything = holdsMode && everythingAllowed(fields, offers)
   const widest = heldMode({ capability: 'develop', permissions: { mode: 'bypass' } }, Object.keys(agentDescriptor(fields.agent).modes))
   const ownBypass = 'bypass' in agentDescriptor(fields.agent).modes
   const permissionBase = mode ? (mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)) : direct ? t('AgentPermissions.memoryDirect') : null
@@ -384,12 +386,12 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     {permissionsShown && <div hidden={section !== 'permissions'}>
       <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><LockIcon /></span><div><h3>{t('AgentPermissions.title')}</h3><p>{t('AgentPermissions.hint')}</p></div></header>
         <div className="agent-permissions-preset">
-          <p className="muted" role="status">{t(!develops ? 'AgentPermissions.everythingReadOnly' : everything ? 'AgentPermissions.everythingOn' : 'AgentPermissions.everythingHint')}</p>
+          <p className="muted" role="status">{t(!holdsMode ? 'AgentPermissions.everythingReadOnly' : everything ? 'AgentPermissions.everythingOn' : 'AgentPermissions.everythingHint')}</p>
           {everything ? <button type="button" className="button" onClick={() => setFields(withNothingAllowed(fields))}>{t('AgentPermissions.backToDefault')}</button>
-            : <button type="button" className="button" disabled={!develops} onClick={() => setFields(allowingEverything(fields, offers))}>{t('ChatPlan.allowEverything')}</button>}
+            : <button type="button" className="button" disabled={!holdsMode} onClick={() => setFields(allowingEverything(fields, offers))}>{t('ChatPlan.allowEverything')}</button>}
         </div>
         <div className="agent-profile-options">
-          {develops && <div className="squad-field">{t('ChatHandoff.permissionMode')}<ChatPicker label={t('ChatHandoff.permissionMode')} value={mode ?? CALLER_MODE} placeholder="" size="field" placement="below"
+          {holdsMode && <div className="squad-field">{t('ChatHandoff.permissionMode')}<ChatPicker label={t('ChatHandoff.permissionMode')} value={mode ?? CALLER_MODE} placeholder="" size="field" placement="below"
             options={[{ value: CALLER_MODE, label: t('AgentPermissions.modeUnset') }, ...modeOptions(fields.agent, heldModes(fields.agent)),
               ...(ownBypass ? modeOptions(fields.agent, ['bypass']) : [{ value: 'bypass', label: t('ChatPlan.allowEverything'), description: t('AgentPermissions.bypassAnswered', { mode: widest ? modeLabel(fields.agent, widest) : '' }) }])]}
             onChange={(value) => setFields(withMode(fields, [...heldModes(fields.agent), 'bypass' as const].find((each) => each === value) ?? null))} /></div>}
@@ -400,7 +402,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
             options={[{ value: REFUSED, label: t('AgentPermissions.refused') }, { value: ALLOWED, label: t('AgentPermissions.allowed') }]}
             onChange={(value) => setFields(withUnattendedDelegation(fields, value === ALLOWED))} /></div>}
         </div>
-        <p className="squad-block-hint muted">{t(!develops ? 'AgentPermissions.modeReadOnly' : !mode ? 'AgentPermissions.modeUnsetHint' : mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint',
+        <p className="squad-block-hint muted">{t(!holdsMode ? 'AgentPermissions.modeReadOnly' : !mode ? (develops ? 'AgentPermissions.modeUnsetHint' : 'AgentPermissions.modeReadOnlyHeld') : mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint',
           { agent: agentLabel(fields.agent), mode: widest ? modeLabel(fields.agent, widest) : '' })}</p>
         {remembering && <p className="squad-block-hint muted">{t(direct ? 'AgentPermissions.memoryDirectHint' : 'AgentPermissions.memoryConfirmHint')}</p>}
         {offers.unattendedDelegation && <p className="squad-block-hint muted">{t(delegating ? 'AgentPermissions.unattendedDelegationOnHint' : 'AgentPermissions.unattendedDelegationOffHint')}</p>}

@@ -468,11 +468,10 @@ describe('reusable agent roles and delegated work', () => {
     const planning = (await chats.create('claude', chats.get(parentId).projectPaths, false, { permissionMode: 'plan' })).id
     expect(await profiles.dispatch(planning, trusted.id, 'Look first')).toMatchObject({ readOnly: true, permissionMode: 'ask' })
   })
-  it('keeps no delegation mode on a read-only profile', () => {
-    expect(profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly', delegationMode: 'bypass' }).delegationMode).toBeNull()
-    // Nor a mode among its permissions; the rest it keeps.
+  it('keeps the mode the user sets on a read-only profile, in both fields', () => {
+    expect(profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly', delegationMode: 'bypass' })).toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass' } })
     expect(profiles.save({ name: 'Open reader', agent: 'claude', capability: 'readOnly', permissions: { mode: 'bypass', memory: 'direct' } }))
-      .toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
+      .toMatchObject({ delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
   })
   it('holds a member to the mode its permissions name, whatever the caller\'s, and reads it in delegationMode too', async () => {
     const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass', memory: 'direct' } })
@@ -682,6 +681,14 @@ describe('reusable agent roles and delegated work', () => {
       const reading = await profiles.openHome(reviewer.id)
       expect(reading).toMatchObject({ workspaceReadOnly: true, projectPaths: [], profile: { id: reviewer.id } })
       expect((await profiles.openHome(reviewer.id)).id).toBe(reading.id)
+    })
+
+    it('runs an agent that only reads in the mode the user set on it, wherever it goes', async () => {
+      const careful = profiles.save({ name: 'Careful reader', agent: 'claude', capability: 'readOnly', permissions: { mode: 'acceptEdits' } })
+      expect(profiles.get(careful.id)).toMatchObject({ delegationMode: 'acceptEdits', permissions: { mode: 'acceptEdits' } })
+      expect(await profiles.openHome(careful.id)).toMatchObject({ readOnlyByInstruction: true, chatOptions: { permissionMode: 'acceptEdits' } })
+      const trusted = (await chats.create('claude', chats.get(parentId).projectPaths, true, { permissionMode: 'bypass' })).id
+      expect(await profiles.dispatch(trusted, careful.id, 'Only read')).toMatchObject({ readOnly: true, readOnlyByInstruction: true, permissionMode: 'acceptEdits' })
     })
 
     it('holds an agent that only reads to reading by its instructions, in a mode the user may switch, and hands its members its mode', async () => {

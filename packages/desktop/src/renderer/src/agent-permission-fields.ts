@@ -35,9 +35,10 @@ export function withUnattendedDelegation<T extends Permitted>(fields: T, allowed
 // each connection's (ChannelFields.open), set where the connection is.
 export type PermissionOffers = { unattendedDelegation: boolean }
 
-// Everything the editor offers, as far open as it goes. An agent that only reads has no mode to open.
+// Everything the editor offers, as far open as it goes, for an agent that only reads too: its
+// instructions, not its mode, keep it to reading.
 export function allowingEverything<T extends Permitted>(fields: T, offers: PermissionOffers): T {
-  const open = withMemory(fields.capability === 'develop' ? withMode(fields, 'bypass') : fields, true)
+  const open = withMemory(withMode(fields, 'bypass'), true)
   return offers.unattendedDelegation ? withUnattendedDelegation(open, true) : open
 }
 
@@ -64,12 +65,13 @@ export function withNothingAllowed<T extends Permitted>(fields: T): T {
 //   agent held to no mode runs this way too.
 // - waits: in the mode it is held to (the next one down its agent has, as heldMode), what it asks
 //   waiting for the user in Antumi.
-// - reads: one that only reads, everything allowed as well, told to read and change nothing.
+// - reads: one that only reads, held to no mode or to allowing everything: everything allowed as
+//   well, told to read and change nothing.
 export type OpenChannelRun = { kind: 'allowed'; modeSet: boolean } | { kind: 'waits'; mode: string } | { kind: 'reads' }
 
 export function openChannelRun(fields: Permitted & { agent: AgentKind }): OpenChannelRun {
-  if (fields.capability !== 'develop') return { kind: 'reads' }
   const run = routineProfileRun(fields, {})
+  if (run.kind === 'allowed' && fields.capability !== 'develop') return { kind: 'reads' }
   if (run.kind === 'allowed') return { kind: 'allowed', modeSet: agentMode(fields) !== null }
   return { kind: 'waits', mode: heldMode(fields, Object.keys(agentDescriptor(fields.agent).modes)) ?? run.mode }
 }

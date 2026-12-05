@@ -18,9 +18,9 @@ export function allowsEverything(profile: Permitted): boolean {
 
 // The mode the user set it to work in, wherever it runs: null where they set none, and it goes by
 // the entry's own rule (the caller's mode when delegated to, the one picked for a conversation or a
-// task, everything allowed in a run nobody watches). One that only reads has none.
+// task, everything allowed in a run nobody watches). One that only reads may have one too: reading
+// is held by its instructions, not by a mode.
 export function agentMode(profile: Permitted): DelegationMode | null {
-  if (profile.capability !== 'develop') return null
   return profile.permissions?.mode ?? profile.delegationMode ?? null
 }
 
@@ -66,7 +66,7 @@ export function savesMemoryDirectly(profile: Permitted): boolean {
 // alone, through delegationMode, the one field it knows. A writer that knows neither (both left
 // out, as one from before the field leaves them) keeps the mode too; delegationMode null clears it.
 // Either way the two modes come out the same, so a client or core from before reads in
-// delegationMode what the agent is held to. One that only reads has no mode.
+// delegationMode what the agent is held to, whether it develops or only reads.
 // channels is no longer written: whether a chat platform is locked is each connection's now
 // (ChannelFields.open). What an agent had before stays as it was, for a client from before to read,
 // whatever a writer sends.
@@ -76,7 +76,7 @@ export function savedPermissions(existing: Permitted | null, incoming: Permitted
   const channels = existing?.permissions?.channels
   const kept = existing ? existing.permissions?.mode ?? existing.delegationMode ?? null : null
   const asked = incoming.delegationMode === undefined && !known ? kept : incoming.delegationMode ?? null
-  const mode = incoming.capability === 'develop' ? (known ? named : undefined) ?? asked : null
+  const mode = (known ? named : undefined) ?? asked
   const permissions: AgentPermissions = { ...rest, ...(channels ? { channels } : {}), ...(mode ? { mode } : {}) }
   return { delegationMode: mode, permissions: Object.keys(permissions).length ? permissions : null }
 }

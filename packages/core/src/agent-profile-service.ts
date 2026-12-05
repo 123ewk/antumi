@@ -415,7 +415,7 @@ export class AgentProfileService {
       // named, or else the caller's, so it asks no more than the caller would. Under a caller fenced
       // in a read-only mode, its agent's read-only mode fences it.
       const permissionMode = fencedCaller ? agentDescriptor(profile.agent).readOnlyMode
-        : handedOutMode({ user: readOnly ? null : agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes })
+        : handedOutMode({ user: agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes })
       await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()

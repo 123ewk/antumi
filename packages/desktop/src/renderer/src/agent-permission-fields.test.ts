@@ -22,12 +22,12 @@ describe('agent permission fields', () => {
     expect(withMemory({ ...developer, permissions: { mode: 'auto', channels: 'open' } }, false).permissions).toEqual({ mode: 'auto', channels: 'open' })
   })
 
-  it('opens everything it offers, less the mode for an agent that only reads, and takes it all back', () => {
+  it('opens everything it offers, the mode of an agent that only reads too, and takes it all back', () => {
     const open = allowingEverything(developer, basic)
     expect(open).toEqual({ capability: 'develop', delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
     expect(everythingAllowed(open, basic)).toBe(true)
     expect(everythingAllowed(withMemory(open, false), basic)).toBe(false)
-    expect(allowingEverything({ capability: 'readOnly' }, basic)).toEqual({ capability: 'readOnly', permissions: { memory: 'direct' } })
+    expect(allowingEverything({ capability: 'readOnly' }, basic)).toEqual({ capability: 'readOnly', delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
     expect(withNothingAllowed(open)).toEqual({ capability: 'develop', delegationMode: null, permissions: null })
   })
 
@@ -91,7 +91,8 @@ describe('agent permission fields', () => {
     ['allowed everything runs so', 'claude', 'develop', { mode: 'bypass' as const }, { kind: 'allowed', modeSet: true }],
     ['held to a mode that asks waits in it', 'claude', 'develop', { mode: 'acceptEdits' as const }, { kind: 'waits', mode: 'acceptEdits' }],
     ['held to a mode its agent lacks waits in the next one down', 'codex', 'develop', { mode: 'auto' as const }, { kind: 'waits', mode: 'acceptEdits' }],
-    ['that only reads runs allowed everything, told to read', 'hermes', 'readOnly', null, { kind: 'reads' }]
+    ['that only reads runs allowed everything, told to read', 'hermes', 'readOnly', null, { kind: 'reads' }],
+    ['that only reads, held to a mode that asks, waits in it', 'claude', 'readOnly', { mode: 'acceptEdits' as const }, { kind: 'waits', mode: 'acceptEdits' }]
   ] as const)('says an agent %s on a connection the user opened', (_name, agent, capability, permissions, run) => {
     expect(openChannelRun({ agent, capability, permissions })).toEqual(run)
   })
