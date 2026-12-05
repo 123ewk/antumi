@@ -184,6 +184,9 @@ const Preferences = z.object({
   pinnedAgentIds: z.array(z.string().uuid()).catch([]),
   // Conversation groups folded in the sidebar, by grouping and group ("project:group:antumi").
   foldedConversationGroups: z.array(z.string()).catch([]),
+  // Families in the list (a row with what was delegated, forked or drafted from it) opened by the
+  // user, by their root row's id; the rest stay folded.
+  expandedConversationFamilies: z.array(z.string()).catch([]),
   conversationSort: z.enum(CONVERSATION_SORTS).catch('recent'),
   // Compact, a conversation's row is its title alone; the rest is in the details its row shows on hover.
   conversationDensity: z.enum(CONVERSATION_DENSITIES).catch('comfortable'),

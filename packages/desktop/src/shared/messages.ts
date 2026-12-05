@@ -4833,6 +4833,18 @@ export const MESSAGES = {
     "zh": "收起",
     "en": "Show less"
   },
+  "ConversationList.familyDelegated": { "zh": "{count} 委派", "en": "{count} delegated" },
+  "ConversationList.familyForked": { "zh": "{count} 分叉", "en": "{count} {count, plural, one {fork} other {forks}}" },
+  "ConversationList.familyInvestigated": { "zh": "{count} 任务", "en": "{count} {count, plural, one {task} other {tasks}}" },
+  "ConversationList.familyToggle": { "zh": "「{value1}」的派生会话", "en": "What came from “{value1}”" },
+  "ConversationList.childDelegated": { "zh": "由此委派", "en": "Delegated here" },
+  "ConversationList.childForked": { "zh": "分叉自此", "en": "Forked from this" },
+  "ConversationList.childInvestigated": { "zh": "来自调查", "en": "From this investigation" },
+  "ConversationList.delegatedFrom": { "zh": "由「{value1}」委派", "en": "Delegated by “{value1}”" },
+  "ConversationList.forkedFrom": { "zh": "分叉自「{value1}」", "en": "Forked from “{value1}”" },
+  "ConversationList.investigatedFrom": { "zh": "来自调查「{value1}」", "en": "From investigation “{value1}”" },
+  "ConversationList.forkedFromDeleted": { "zh": "分叉自已删除的会话", "en": "Forked from a deleted conversation" },
+  "ConversationList.openSource": { "zh": "打开来源会话", "en": "Open source conversation" },
   "GuideView.guide": {
     "zh": "使用指南",
     "en": "User guide"
@@ -11505,6 +11517,7 @@ export const MESSAGES = {
     "zh": "刚刚",
     "en": "Just now"
   },
+  "conversationState.now": {"zh": "刚刚", "en": "now"},
   "conversationState.minutesAgo": {
     "zh": "{minutes} 分钟前",
     "en": "{minutes} {minutes, plural, one {minute} other {minutes}} ago"
