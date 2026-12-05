@@ -5500,6 +5500,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .settings-project .title-editor { flex: 0 1 220px; width: auto; min-width: 120px; font-weight: 600; }
 
 .settings-project-config { flex-shrink: 0; font-size: 12px; white-space: nowrap; }
+.settings-project-actions { display: flex; flex-shrink: 0; gap: 2px; margin-left: -6px; }
 
 .settings-project-path {
   flex: 1;
