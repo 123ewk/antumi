@@ -19,7 +19,7 @@ import { AnalysisQuestion } from './SourceQuestion'
 import { sourceRunStopText } from '../source-run-stop'
 import { AgentIcon, BoltIcon, ChevronRightIcon, CloseIcon } from './icons'
 import { AgentAvatar } from './AgentAvatar'
-import { hubChoices, hubRunMode, withCoordinator, type CoordinatorChoice } from '../source-hub'
+import { bareHubRunMode, hubChoices, hubRunMode, withCoordinator, type CoordinatorChoice } from '../source-hub'
 
 const REASONS = {
   'daily-limit': 'AutoInvestigation.dailyLimitReached', 'agent-capacity': 'AutoInvestigation.capacity',
@@ -124,7 +124,7 @@ export function AutoInvestigationHistory({ provider, instance, onClose }: { prov
 type CoordinatorConfig = CoordinatorChoice
 
 const PROFILE = 'profile:'
-// No mode picked for a hub run as a saved agent: it goes by the agent's.
+// No mode picked: a hub run as a saved agent goes by the agent's, a bare one only reads.
 const AGENT_MODE = ''
 
 // The saved agents the hub can run as, by name; none where core does not know of it.
@@ -160,7 +160,7 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
   const descriptor = agent ? agentDescriptor(agent) : null
   const available = agent ? startModes(agent, resolveModel(catalog, choice).model, backend) : []
   const modes = restrictPermissions ? available.filter((mode) => mode === descriptor?.readOnlyMode || mode === descriptor?.discussionMode) : available
-  const configuredMode = choice.permissionMode ?? descriptor?.discussionMode
+  const configuredMode = descriptor ? bareHubRunMode(choice.permissionMode, descriptor.discussionMode, configuredPermissions) : choice.permissionMode
   const mode = restrictPermissions && !modes.some((mode) => mode === configuredMode) ? descriptor?.readOnlyMode : configuredMode
   const close = () => { dialog.current?.close(); onClose() }
   return <dialog ref={dialog} className="modal source-coordinator-dialog" aria-labelledby={titleId} onCancel={(event) => { event.preventDefault(); close() }}>
@@ -215,12 +215,17 @@ function CoordinatorDialog({ choice, installed, profiles, catalog, restrictPermi
               onChange({ ...choice, permissionMode: next.success ? next.data : undefined })
             }} />
         </div>}
-        {!profile && agent && mode && <div className="modal-field">
+        {!profile && agent && (mode || configuredPermissions) && <div className="modal-field">
           <span className="modal-label">{t('ChatHandoff.permissionMode')}</span>
-          <ChatPicker size="field" placement="below" label={t('ChatHandoff.permissionMode')} placeholder={t('ChatHandoff.permissionMode')} value={mode} options={modeOptions(agent, modes.includes(mode) ? modes : [mode, ...modes], modes)} tone={modeTone(mode)} onChange={(value) => {
-            const next = ChatPermissionMode.safeParse(value)
-            if (next.success) onChange({ ...choice, permissionMode: next.data })
-          }} />
+          <ChatPicker size="field" placement="below" label={t('ChatHandoff.permissionMode')} placeholder={t('ChatHandoff.permissionMode')} value={mode ?? AGENT_MODE}
+            options={[
+              ...(configuredPermissions ? [{ value: AGENT_MODE, label: t('AutoInvestigation.readsAnalysis'), description: t('AutoInvestigation.readsAnalysisDescription') }] : []),
+              ...(mode ? modeOptions(agent, modes.includes(mode) ? modes : [mode, ...modes], modes) : modeOptions(agent, modes))
+            ]} tone={mode ? modeTone(mode) : undefined} onChange={(value) => {
+              const next = ChatPermissionMode.safeParse(value)
+              if (next.success) onChange({ ...choice, permissionMode: next.data })
+              else if (configuredPermissions) onChange({ ...choice, permissionMode: undefined })
+            }} />
         </div>}
       </div>
       {profile ? <p className="settings-field-hint">{t(profile.capability === 'develop' ? 'AutoInvestigation.profileModeHint' : 'AutoInvestigation.profileReadsHint')}</p>
@@ -256,7 +261,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
   const autoFix = draft.autoFix ?? { enabled: false }
   const tasksSupported = rpc.features.includes('source-hub-tasks')
   const coordinator = draft.agent ? agentDescriptor(draft.agent) : null
-  const configuredMode = draft.permissionMode ?? coordinator?.discussionMode
+  const configuredMode = coordinator ? bareHubRunMode(draft.permissionMode, coordinator.discussionMode, configuredPermissions) : draft.permissionMode
   const mode = restrictPermissions && configuredMode !== coordinator?.discussionMode && configuredMode !== coordinator?.readOnlyMode ? coordinator?.readOnlyMode : configuredMode
   const steps = [
     ...(taskFirst ? ['SourceAutomation.task'] as const : []),
@@ -277,7 +282,7 @@ export function AutoInvestigationSettings({ provider, instance, info, connected 
     coordinator.capabilities.modelProviders.length > 0 && (draft.modelProvider ? providerName ?? t('ProviderPicker.unavailable') : t('ProviderPicker.ownAccount', { value1: agentLabel(draft.agent) })),
     model.model?.label ?? draft.model,
     model.effort && effortLabel(model.effort),
-    mode && modeLabel(draft.agent, mode)
+    mode ? modeLabel(draft.agent, mode) : configuredPermissions && t('AutoInvestigation.readsAnalysis')
   ].filter(Boolean).join(' · ') : t('AutoInvestigation.chooseAgent')
   // An empty note is the default prompt, shown so it can be edited from.
   const prompt = draft.note || DEFAULT_INVESTIGATION_PROMPT[getLocale()]

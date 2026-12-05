@@ -1,4 +1,4 @@
-import { checkHubProfile, sourceHubRun, type AgentProfile, type AutoInvestigationConfig } from '@antumi/protocol'
+import { checkHubProfile, sourceHubRun, type AgentProfile, type AutoInvestigationConfig, type ChatPermissionMode } from '@antumi/protocol'
 
 export type CoordinatorChoice = Pick<AutoInvestigationConfig, 'agent' | 'modelProvider' | 'model' | 'effort' | 'permissionMode' | 'profileId'>
 
@@ -20,4 +20,11 @@ export function withCoordinator<T extends CoordinatorChoice>(settings: T, choice
 export function hubRunMode(profile: Pick<AgentProfile, 'capability' | 'delegationMode' | 'permissions'>, picked: AutoInvestigationConfig['permissionMode']): string | null {
   const run = sourceHubRun(profile, picked)
   return run.kind === 'picked' || run.kind === 'held' ? run.mode : null
+}
+
+// The mode a bare agent's hub runs in, as the summary and the picker name it: the one picked, else
+// null where core only reads (answering for the user) because it has no mode of its own to follow.
+// A core before that still ran in the agent's discussion mode.
+export function bareHubRunMode(picked: AutoInvestigationConfig['permissionMode'], discussion: ChatPermissionMode, readsUnpicked: boolean): ChatPermissionMode | null {
+  return picked ?? (readsUnpicked ? null : discussion)
 }

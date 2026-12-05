@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProfile, AutoInvestigationConfig } from '@antumi/protocol'
-import { hubChoices, hubRunMode, withCoordinator } from './source-hub'
+import { bareHubRunMode, hubChoices, hubRunMode, withCoordinator } from './source-hub'
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 const profile = (n: number, name: string, fields: Partial<AgentProfile> = {}) => AgentProfile.parse({ id: id(n), name, agent: 'claude', capability: 'develop', archivedAt: null, createdAt: 1, updatedAt: 1, ...fields })
@@ -35,5 +35,14 @@ describe('hubRunMode', () => {
     expect(hubRunMode(profile(2, 'Held', { permissions: { mode: 'ask' } }), undefined)).toBe('ask')
     expect(hubRunMode(profile(3, 'Held', { permissions: { mode: 'ask' } }), 'bypass')).toBe('bypass')
     expect(hubRunMode(profile(4, 'Reader', { capability: 'readOnly', permissions: { mode: 'ask' } }), 'bypass')).toBeNull()
+  })
+})
+
+describe('bareHubRunMode', () => {
+  it('names no mode for a bare hub with none picked, which only reads, but takes the one picked literally', () => {
+    expect(bareHubRunMode(undefined, 'plan', true)).toBeNull()
+    expect(bareHubRunMode('plan', 'plan', true)).toBe('plan')
+    expect(bareHubRunMode('bypass', 'plan', true)).toBe('bypass')
+    expect(bareHubRunMode(undefined, 'plan', false)).toBe('plan')
   })
 })
