@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
-  CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelPlatform, translatedText,
+  CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelPlatform, checkChannelProfile, translatedText,
   type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelProfileBlocker, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
 } from '@antumi/protocol'
 import { setChannels, useChannelFollowUpsSupported, useChannelOpenSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
@@ -10,6 +10,7 @@ import { timeAgo } from '../conversation-state'
 import { perform, useCore } from '../core-store'
 import { t, useLocale } from '../i18n'
 import { agentLabel, channelBlockerText, channelProblemText } from '../labels'
+import { opensConnection } from '../agent-permission-fields'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { CopyButton } from './CopyButton'
 import { ChannelRequestDetail } from './ChannelRequestDetail'
@@ -35,10 +36,9 @@ export function channelStateText(channel: Pick<Channel, 'state' | 'error' | 'ten
   return t(channel.state === 'connecting' ? 'AgentChannels.stateConnecting' : 'AgentChannels.stateOff')
 }
 
-// blocker: what keeps the agent off chat platforms on its agent kind (checkChannelProfile), as this
-// core reads it. opened: whether it is open there, which a core that cannot open them never says;
-// how: then how it runs there, in words.
-export function AgentChannels({ profileId, agent, hasProvider, blocker, open: opened, how }: { profileId: string | null; agent: AgentKind; hasProvider: boolean; blocker: ChannelProfileBlocker | null; open: boolean; how: string }) {
+// blocker: what keeps the agent off its connections on its agent kind (checkChannelConnections), as
+// this core reads it. how: how it runs on a connection the user opened, in words.
+export function AgentChannels({ profileId, agent, capability, hasProvider, blocker, how }: { profileId: string | null; agent: AgentKind; capability: Capability; hasProvider: boolean; blocker: ChannelProfileBlocker | null; how: string }) {
   const supported = useChannelsSupported()
   const openSupported = useChannelOpenSupported()
   const all = useChannels()
@@ -63,9 +63,9 @@ export function AgentChannels({ profileId, agent, hasProvider, blocker, open: op
     <header className="agent-card-head">
       <span className="agent-card-icon"><ChatIcon /></span>
       <div>
-        <h3 className="agent-profile-resource-heading">{t('AgentChannels.title')}<span className="agent-profile-info" tabIndex={0} aria-label={t(opened ? 'AgentChannels.hintDetailOpen' : 'AgentChannels.hintDetail')} data-tooltip={t(opened ? 'AgentChannels.hintDetailOpen' : 'AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
+        <h3 className="agent-profile-resource-heading">{t('AgentChannels.title')}<span className="agent-profile-info" tabIndex={0} aria-label={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip={t(openSupported ? 'AgentChannels.hintDetailEach' : 'AgentChannels.hintDetail')} data-tooltip-side="top"><InfoIcon /></span></h3>
         <p>{t('AgentChannels.hint')}</p>
-        {openSupported && able && <p>{opened ? t('AgentChannels.openLine', { how }) : t('AgentChannels.lockedLine')}</p>}
+        {openSupported && able && <p>{t('AgentChannels.eachLine', { how })}</p>}
       </div>
       {able && profileId && missing.map((platform) =>
         <button key={platform} type="button" className="button" onClick={() => setOpen({ id: null, platform, view: 'edit' })}><PlusIcon />{t('AgentChannels.add', { platform: channelPlatform(platform).label })}</button>)}
@@ -74,9 +74,10 @@ export function AgentChannels({ profileId, agent, hasProvider, blocker, open: op
     {able && readiness?.daemon === 'outdated' && <p className="agent-channel-warning" role="alert">{t('AgentChannels.daemonOutdated', { pid: readiness.pid ?? '?' })}</p>}
     {able && !profileId && <p className="agent-channel-empty">{t('AgentChannels.saveFirst')}</p>}
     {able && profileId && channels.length === 0 && <p className="agent-channel-empty">{t('AgentChannels.none')}</p>}
-    {able && profileId && channels.length > 0 && <ul className="agent-channel-list">
+    {/* Kept in view though its agent kind no longer suits one of them, so that one can be changed or taken off. */}
+    {profileId && channels.length > 0 && <ul className="agent-channel-list">
       {channels.map((channel) => <li key={channel.id} className="agent-channel">
-        <ChannelRow channel={channel} requestsOpen={open?.id === channel.id && open.view === 'requests'}
+        <ChannelRow channel={channel} openShown={openSupported} requestsOpen={open?.id === channel.id && open.view === 'requests'}
           onToggle={(enabled) => void toggle(channel, enabled)}
           onRequests={() => setOpen(open?.id === channel.id && open.view === 'requests' ? null : { id: channel.id, platform: channel.platform, view: 'requests' })}
           onEdit={() => setOpen({ id: channel.id, platform: channel.platform, view: 'edit' })}
@@ -84,16 +85,18 @@ export function AgentChannels({ profileId, agent, hasProvider, blocker, open: op
         {open?.id === channel.id && open.view === 'requests' && <ChannelRequests channel={channel} />}
       </li>)}
     </ul>}
-    {able && profileId && open?.view === 'edit' && <ChannelDialog key={open.id ?? open.platform} profileId={profileId} platform={open.platform} agent={agent} hasProvider={hasProvider} opened={opened}
+    {profileId && open?.view === 'edit' && (able || open.id) && <ChannelDialog key={open.id ?? open.platform} profileId={profileId} platform={open.platform} agent={agent} capability={capability} hasProvider={hasProvider} how={how}
       channel={channels.find((each) => each.id === open.id) ?? null} onClose={() => setOpen(null)} />}
   </section>
 }
 
-function ChannelRow({ channel, requestsOpen, onToggle, onRequests, onEdit, onRemove }: { channel: Channel; requestsOpen: boolean; onToggle: (enabled: boolean) => void; onRequests: () => void; onEdit: () => void; onRemove: () => void }) {
+// openShown: whether this core lets a connection be open, so each says which it is.
+function ChannelRow({ channel, openShown, requestsOpen, onToggle, onRequests, onEdit, onRemove }: { channel: Channel; openShown: boolean; requestsOpen: boolean; onToggle: (enabled: boolean) => void; onRequests: () => void; onEdit: () => void; onRemove: () => void }) {
   const labelId = useId()
   const ready = channelPlatform(channel.platform).credentials.every(({ key }) => channel.stored.includes(key))
   const shown = channel.enabled ? channel.state : 'off'
   const chips = [
+    ...(openShown ? [t(channel.open ? 'AgentChannels.openChip' : 'AgentChannels.lockedChip')] : []),
     t('AgentChannels.scopeProjects', { count: channel.projectPaths.length }),
     t('AgentChannels.scopeAskers', { count: channel.allowedUsers.length }),
     t('AgentChannels.scopeDaily', { count: channel.dailyPerUser }),
@@ -108,7 +111,7 @@ function ChannelRow({ channel, requestsOpen, onToggle, onRequests, onEdit, onRem
     <div className="agent-channel-name">
       <span className="agent-channel-title"><strong id={labelId}>{channelPlatform(channel.platform).label}</strong>
         <span className="agent-channel-state" data-state={shown}><span className="agent-channel-dot" data-state={shown} aria-hidden="true" />{ready ? channelStateText(channel) : t('AgentChannels.missingCredentials')}</span></span>
-      <span className="agent-channel-chips">{chips.map((chip) => <span key={chip}>{chip}</span>)}</span>
+      <span className="agent-channel-chips">{chips.map((chip, index) => <span key={chip} data-open={openShown && index === 0 && channel.open ? '' : undefined}>{chip}</span>)}</span>
     </div>
     <div className="agent-channel-actions">
       <button type="button" className="button small" aria-expanded={requestsOpen} onClick={onRequests}>{t('AgentChannels.requests')}</button>
@@ -151,8 +154,12 @@ function Option({ checked, onChange, label, info }: { checked: boolean; onChange
   </div>
 }
 
+type Capability = 'readOnly' | 'develop' | undefined
+
 type Draft = {
   credentials: Partial<Record<ChannelCredentialKey, string>>
+  // Locked down or open, the user's to choose: null on a new connection until they do.
+  open: boolean | null
   projectPaths: string[]; users: string; places: string; allowDirect: boolean; allowTaskCreation: boolean
   // undefined until chosen: turning task creation on then ticks it.
   reportTasks: boolean | undefined
@@ -179,7 +186,7 @@ function openTimeoutDraft(seconds: number | null | undefined): Pick<Draft, 'open
 }
 
 // Its own view, with its own save: a channel is kept apart from the agent's form.
-function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opened, onClose }: { profileId: string; platform: ChannelPlatform; channel: Channel | null; agent: AgentKind; hasProvider: boolean; opened: boolean; onClose: () => void }) {
+function ChannelDialog({ profileId, platform, channel, agent, capability, hasProvider, how, onClose }: { profileId: string; platform: ChannelPlatform; channel: Channel | null; agent: AgentKind; capability: Capability; hasProvider: boolean; how: string; onClose: () => void }) {
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
@@ -199,11 +206,13 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
   const cardsSupported = useChannelTaskCardsSupported() && descriptor.features.cards
   const toolCatalog = useChannelPlatformToolsSupported() ? descriptor.tools : undefined
   const followUpsSupported = useChannelFollowUpsSupported() && descriptor.features.followUps
+  // A core that cannot open a connection keeps every one locked down, and is not asked.
+  const openSupported = useChannelOpenSupported()
   const locale = useLocale((state) => state.locale)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft>(() => ({
-    credentials: {},
+    credentials: {}, open: channel ? channel.open === true : openSupported ? null : false,
     projectPaths: channel?.projectPaths ?? [], users: (channel?.allowedUsers ?? []).join('\n'), places: (channel?.allowedPlaces ?? []).join('\n'), allowDirect: channel?.allowDirect ?? false, allowTaskCreation: channel?.allowTaskCreation ?? false,
     reportTasks: channel?.reportTasks,
     taskProfileId: channel?.taskProfileId ?? null,
@@ -225,7 +234,11 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
   const offered = [...new Set([...(channel?.projectPaths ?? []), ...projects, ...draft.projectPaths])]
   const query = filter.trim().toLowerCase()
   const shown = query ? offered.filter((project) => project.toLowerCase().includes(query)) : offered
+  const opened = draft.open === true
+  // What the agent's kind allows each way, so a way it cannot run is not offered.
+  const unfit = { locked: checkChannelProfile({ agent, capability }, false), open: checkChannelProfile({ agent, capability }, true) }
   const save = async () => {
+    if (draft.open === null) { setError(t('AgentChannels.runRequired')); return }
     const credentials = Object.fromEntries(descriptor.credentials.flatMap(({ key }) => (draft.credentials[key]?.trim() ? [[key, draft.credentials[key].trim()]] : [])))
     const parsed = ChannelInput.safeParse({
       ...(channel ? { id: channel.id } : {}), profileId, platform, enabled: channel?.enabled ?? true, credentials,
@@ -244,9 +257,12 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
       } : {}),
       dailyPerUser: Number(draft.dailyPerUser), dailyTotal: Number(draft.dailyTotal), maxConcurrent: Number(draft.maxConcurrent), turnTimeoutSec: Number(draft.turnTimeoutSec),
       // Left out where it is not offered, which keeps what the channel has.
-      ...(opened ? { openTurnTimeoutSec: draft.openTimeout === 'follow' ? null : draft.openTimeout === 'none' ? 0 : openTimeoutSeconds(draft.openTimeoutMinutes) } : {})
+      ...(opened ? { openTurnTimeoutSec: draft.openTimeout === 'follow' ? null : draft.openTimeout === 'none' ? 0 : openTimeoutSeconds(draft.openTimeoutMinutes) } : {}),
+      ...(openSupported ? { open: opened } : {})
     })
     if (!parsed.success) { setError(t('AgentChannels.invalid', { field: parsed.error.issues[0]?.path.join('.') ?? '' })); return }
+    // Opening it is said out loud once, before it takes effect: allowed people's words then drive the agent.
+    if (opensConnection(channel, opened) && !await askConfirm({ message: t('AgentChannels.confirmOpen', { platform: descriptor.label, how }), confirm: t('AgentChannels.openConfirm') })) return
     setBusy(true); setError(null)
     const saved = await perform((rpc) => rpc.call('channels.save', parsed.data))
     setBusy(false)
@@ -262,8 +278,10 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
   }
   const number = (key: 'dailyPerUser' | 'dailyTotal' | 'maxConcurrent' | 'turnTimeoutSec', label: string, min: number, max: number) =>
     <div className="squad-field"><label htmlFor={`${formId}-${key}`}>{label}</label><input id={`${formId}-${key}`} className="input" type="number" min={min} max={max} value={draft[key]} onKeyDown={onEnter} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} /></div>
-  // Steps after the projects are numbered as they appear: the platform may have no tools, core no tasks.
-  const toolsStep = 5 + Number(taskCreationSupported)
+  // Steps after the credentials are numbered as they appear: core may not open a connection, the
+  // platform may have no tools, core no tasks.
+  const projectsStep = 3 + Number(openSupported)
+  const toolsStep = projectsStep + 2 + Number(taskCreationSupported)
   const limitsStep = toolsStep + Number(Boolean(toolCatalog))
   const heading = (step: number, text: string, info?: string, extra?: ReactNode) =>
     <h4><span className="agent-channel-step-number" aria-hidden="true">{step}</span>{text}{info && <Info text={info} />}{extra}</h4>
@@ -293,8 +311,21 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
         </div>)}
       </div>
     </div>
+    {openSupported && <div className="agent-channel-step">
+      {heading(3, t('AgentChannels.stepRun'), t('AgentChannels.stepRunHint'))}
+      <div className="agent-channel-run" role="radiogroup" aria-label={t('AgentChannels.stepRun')}>
+        {([false, true] as const).map((open) => {
+          const blocked = unfit[open ? 'open' : 'locked']
+          return <label key={String(open)} className="agent-channel-run-choice" data-checked={draft.open === open ? '' : undefined} data-disabled={blocked ? '' : undefined}>
+            <input type="radio" name={`${formId}-run`} checked={draft.open === open} disabled={blocked !== null} onChange={() => setDraft({ ...draft, open })} />
+            <span><strong>{t(open ? 'AgentChannels.runOpen' : 'AgentChannels.runLocked')}</strong>
+              <span className="muted">{blocked ? channelBlockerText(blocked, true) : open ? t('AgentChannels.runOpenHint', { how }) : t('AgentChannels.runLockedHint')}</span></span>
+          </label>
+        })}
+      </div>
+    </div>}
     <div className="agent-channel-step">
-      {heading(3, t('AgentChannels.step3'), t(opened ? 'AgentChannels.projectsHintOpen' : 'AgentChannels.projectsHint'), draft.projectPaths.length > 0 && <span className="agent-channel-step-count">{t('AgentChannels.projectsPicked', { count: draft.projectPaths.length })}</span>)}
+      {heading(projectsStep, t('AgentChannels.step3'), t(opened ? 'AgentChannels.projectsHintOpen' : 'AgentChannels.projectsHint'), draft.projectPaths.length > 0 && <span className="agent-channel-step-count">{t('AgentChannels.projectsPicked', { count: draft.projectPaths.length })}</span>)}
       {offered.length > FILTER_FROM && <input className="input" type="search" value={filter} onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault() }} onChange={(event) => setFilter(event.target.value)} placeholder={t('AgentChannels.filterProjects')} aria-label={t('AgentChannels.filterProjects')} />}
       {offered.length === 0 ? <p className="squad-block-hint muted">{t('AgentChannels.noProjects')}</p> : <div className="agent-channel-projects">
         {shown.map((project) => <label key={project} className="agent-profile-check" title={project}>
@@ -305,7 +336,7 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
       </div>}
     </div>
     <div className="agent-channel-step">
-      {heading(4, t('AgentChannels.step4'))}
+      {heading(projectsStep + 1, t('AgentChannels.step4'))}
       <div className="agent-channel-grid">
         <div className="squad-field"><label htmlFor={`${formId}-users`}>{t('AgentChannels.users')}</label><textarea id={`${formId}-users`} className="input" rows={3} spellCheck={false} value={draft.users} onChange={(event) => setDraft({ ...draft, users: event.target.value })} /></div>
         <div className="squad-field"><label htmlFor={`${formId}-places`}>{t('AgentChannels.places')}</label><textarea id={`${formId}-places`} className="input" rows={3} spellCheck={false} value={draft.places} onChange={(event) => setDraft({ ...draft, places: event.target.value })} /></div>
@@ -319,7 +350,7 @@ function ChannelDialog({ profileId, platform, channel, agent, hasProvider, opene
       </div>}
     </div>
     {taskCreationSupported && <div className="agent-channel-step">
-      {heading(5, t('AgentChannels.stepTasks'), t('AgentChannels.stepTasksHint'))}
+      {heading(projectsStep + 2, t('AgentChannels.stepTasks'), t('AgentChannels.stepTasksHint'))}
       <Option checked={draft.allowTaskCreation} onChange={(allowTaskCreation) => setDraft({ ...draft, allowTaskCreation, reportTasks: draft.reportTasks ?? (allowTaskCreation || undefined) })} label={t('AgentChannels.allowTaskCreation')} info={t('AgentChannels.taskCreationHint')} />
       {/* The one set stays in view with collecting off, so it can be seen and taken off. */}
       {taskProfileSupported && (draft.allowTaskCreation || draft.taskProfileId) && (taskProfiles.length > 0 || draft.taskProfileId) && <div className="squad-field agent-channel-task-profile">

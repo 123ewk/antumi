@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, allowsChannels, heldMode, opensChannels, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
@@ -12,7 +12,7 @@ import { usePreferences } from '../preferences'
 import { useAgentProfileDraft } from '../agent-profile-drafts'
 import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '../agent-profile-markdown'
 import { askConfirm } from '../confirm-dialog'
-import { allowingEverything, channelBlocker, everythingAllowed, newlyAllowed, openChannelRun, withChannels, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
+import { allowingEverything, channelBlocker, everythingAllowed, newlyAllowed, openChannelRun, withMemory, withMode, withNothingAllowed, withUnattendedDelegation } from '../agent-permission-fields'
 import { AgentAvatar } from './AgentAvatar'
 import { AgentIcon, BoardIcon, BookmarkIcon, ChatIcon, CheckIcon, ClockIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { hasWork, useAgentWork, useAgentWorkSupported, workCounts } from '../agent-work'
@@ -61,8 +61,6 @@ const MEMORY_CONFIRM = 'confirm'
 const MEMORY_DIRECT = 'direct'
 const ALLOWED = 'allowed'
 const REFUSED = 'refused'
-const CHANNELS_OPEN = 'open'
-const CHANNELS_LOCKED = 'locked'
 const HANDS = 'hands'
 const COORDINATES = 'coordinates'
 
@@ -157,19 +155,12 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     if (!fields.name.trim()) { setError(t('ProfileEditor.nameRequired')); setSection('config'); requestAnimationFrame(() => document.getElementById(`${formId}-name`)?.focus()); return }
     const parsed = AgentProfileFields.safeParse(permissionsSupported ? { ...fields, permissions: fields.permissions ?? null } : fields)
     if (!parsed.success) { setError(parsed.error.issues[0]?.message ?? ''); return }
-    // Allowing everything, or opening chat platforms, is said out loud once more before it takes
-    // effect, however it got into the form: picked here, copied from another agent or read from a
-    // file. One dialog a save: allowing everything says the rest. Opening chat platforms is said even
-    // for an agent on none yet, as it takes effect once one is connected, with nothing said then.
-    // Turned down, the form stays as it is, to change the mode first.
+    // Allowing everything is said out loud once more before it takes effect, however it got into
+    // the form: picked here, copied from another agent or read from a file. Opening a chat platform
+    // is said where its connection is opened (AgentChannels). Turned down, the form stays as it is.
     const opening = newlyAllowed(profile, parsed.data)
-    const opensChannelsNow = permissionsSupported && offers.channels && opening.channels
     if (permissionsSupported && opening.everything && !await askConfirm({
-      message: t('AgentPermissions.confirmEverything', { name: parsed.data.name }) + (opening.memory ? t('AgentPermissions.confirmMemory') : '')
-        + (opensChannelsNow ? t('AgentPermissions.confirmChannels') : ''), confirm: t('ChatPlan.allowEverything')
-    })) return
-    if (!(permissionsSupported && opening.everything) && opensChannelsNow && !await askConfirm({
-      message: t('AgentPermissions.confirmChannelsOpen', { name: parsed.data.name, how: openChannelRunText(parsed.data) }), confirm: t('AgentPermissions.channelsOpen')
+      message: t('AgentPermissions.confirmEverything', { name: parsed.data.name }) + (opening.memory ? t('AgentPermissions.confirmMemory') : ''), confirm: t('ChatPlan.allowEverything')
     })) return
     // Coming to only coordinate changes where its conversations work and what it takes, said once;
     // going back to doing the work itself is not asked about.
@@ -198,10 +189,12 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const audience = fields.audience ?? 'user'
   const toChannels = audience === 'channels'
   const channelsEnabled = audience !== 'user'
-  // Open on chat platforms, as this core reads it: it runs there as it does anywhere else. Kept
-  // locked down, an agent that only answers there has no tools, mode or memory of its own to set.
+  // Open on a connection of its, which is the user's choice for each (ChannelFields.open): there it
+  // runs as it does anywhere else. Locked down on all, an agent that only answers on chat platforms
+  // has no tools, mode or memory of its own to set.
   const channelOpen = useChannelOpenSupported()
-  const opened = channelOpen && opensChannels(fields)
+  const ownedChannels = channels.filter((channel) => channel.profileId === profile?.id)
+  const opened = channelOpen && ownedChannels.some((channel) => channel.open === true)
   const lockedDown = toChannels && !opened
   const targets = [
     {
@@ -218,17 +211,17 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     const missing = selected.filter((id) => !group.available.some((item) => item.id === id))
     return { ...group, selected, missing }
   })
-  // An agent for a chat platform is one its agent kind can run there, locked down or open.
-  const blocker = channelsEnabled ? channelBlocker(fields, { channels: channelOpen }) : null
+  // An agent for a chat platform is one its agent kind can run on each of its connections as set.
+  const opens = channelOpen ? ownedChannels.map((channel) => channel.open === true) : null
+  const blocker = channelsEnabled ? channelBlocker(fields, opens) : null
   const platformUnsupported = blocker !== null
   const problem = error ?? (blocker ? channelBlockerText(blocker, channelOpen) : readOnlyUnsupported ? t('AgentTemplates.readOnlyUnsupported') : null)
-  const ownedChannels = channels.filter((channel) => channel.profileId === profile?.id)
   const channelSummary = !channelsEnabled ? t('ProfileEditor.notEnabled') : ownedChannels.length === 0 ? t('ProfileEditor.notConnected') : t('ProfileEditor.connectionCount', { count: ownedChannels.length })
   // Who has a memory is core's to say, a conversation at a time (docs/ARCHITECTURE.md, 智能体记忆);
   // this only leaves out a page that would stay empty. A saved agent's conversations have one
   // except those a chat platform opens locked down, and an agent that only answers there locked
   // down has no others. core still keeps and lists one for it, should it come to work for the user.
-  const remembering = useAgentMemorySupported() && profile !== null && (!forChannels(profile) || (channelOpen && opensChannels(profile))) ? profile : null
+  const remembering = useAgentMemorySupported() && profile !== null && (!forChannels(profile) || opened) ? profile : null
   const memory = useAgentMemories(remembering?.id ?? null)
   const waiting = memory?.memories.filter((each) => each.status === 'pending').length ?? 0
   const memorySummary = !memory ? t('ProfileEditor.memoryHint') : !memory.enabled ? t('ProfileEditor.memoryOff')
@@ -244,7 +237,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const mode = agentMode(fields)
   const direct = savesMemoryDirectly(fields)
   // What this core has come to read beyond the mode and the memory: offered once there is an entry that reads it.
-  const offers = { unattendedDelegation: useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false), channels: channelOpen }
+  const offers = { unattendedDelegation: useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false) }
   const delegating = delegatesUnattended(fields)
   // How it works, for a developing agent of the user's own: doing the work too, or coordinating only.
   const workModes = coordinatorSupported && develops && !toChannels
@@ -263,7 +256,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const widest = heldMode({ capability: 'develop', permissions: { mode: 'bypass' } }, Object.keys(agentDescriptor(fields.agent).modes))
   const ownBypass = 'bypass' in agentDescriptor(fields.agent).modes
   const permissionBase = mode ? (mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)) : direct ? t('AgentPermissions.memoryDirect') : null
-  // "Default" would hide that it is open on chat platforms, where no mode means everything allowed.
+  // "Default" would hide that it is open on a chat platform, where no mode means everything allowed.
   const permissionSummary = everything ? t('ChatPlan.allowEverything') : opened ? [permissionBase, t('AgentPermissions.summaryChannelsOpen')].filter(Boolean).join(' · ') : permissionBase ?? t('AgentPermissions.summaryDefault')
   // Its standing abilities, each a section once on: until then what turns it on stays in config.
   const routines = useCore((state) => profile ? state.routines.filter((routine) => routine.target.kind === 'profile' && routine.target.profileId === profile.id).length : 0)
@@ -328,7 +321,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       {channelsSupported && <div className="profile-editor-audience" role="group" aria-label={t('AgentProfiles.audience')}>
         {([['user', PersonIcon, 'AgentProfiles.audienceUser', 'AgentProfiles.audienceUserHint', null], ['channels', GroupChatIcon, 'AgentProfiles.audienceChannels', 'AgentProfiles.audienceChannelsHint', 'AgentProfiles.audienceChannelsDetail']] as const).map(([value, Icon, title, hint, detail]) =>
           <button key={value} type="button" role="checkbox" aria-checked={value === 'user' ? !toChannels : channelsEnabled} className="profile-editor-entry" disabled={(audience === value) || (onPlatform && value === 'channels' && channelsEnabled)}
-            title={onPlatform && value === 'channels' ? t('AgentProfiles.audienceLocked') : undefined} data-tooltip={detail ? t(opened ? 'AgentProfiles.audienceChannelsOpenDetail' : detail) : undefined}
+            title={onPlatform && value === 'channels' ? t('AgentProfiles.audienceLocked') : undefined} data-tooltip={detail ? t(channelOpen ? 'AgentProfiles.audienceChannelsOpenDetail' : detail) : undefined}
             onClick={() => setFields({ ...fields, audience: audience === 'both' ? (value === 'user' ? 'channels' : 'user') : 'both' })}>
             <span className="profile-editor-entry-icon"><Icon /></span>
             <span className="profile-editor-entry-text"><strong>{t(title)}</strong><span>{t(hint)}</span></span>
@@ -341,7 +334,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <div className="squad-field"><label htmlFor={`${formId}-instructions`}>{t('AgentProfiles.instructions')}</label><textarea id={`${formId}-instructions`} className="input" rows={6} maxLength={20000} value={fields.instructions ?? ''} onChange={(event) => setFields({ ...fields, instructions: event.target.value })} /></div>
       </section>
       <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><SlidersIcon /></span><div><h3>{t('AgentProfiles.sectionRuntime')}</h3><p>{t('AgentProfiles.sectionRuntimeHint')}</p></div></header>
-      <div className="agent-profile-options"><div className="squad-field">{t('AgentProfiles.engine')}<ChatPicker label={t('AgentProfiles.engine')} value={fields.agent} placeholder="" size="field" placement="below" options={(channelsEnabled ? agents.filter((agent) => !channelBlocker({ ...fields, agent }, { channels: channelOpen })) : agents).map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))} onChange={(value) => { const agent = agents.find((item) => item === value); if (agent) { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) } }} /></div>
+      <div className="agent-profile-options"><div className="squad-field">{t('AgentProfiles.engine')}<ChatPicker label={t('AgentProfiles.engine')} value={fields.agent} placeholder="" size="field" placement="below" options={(channelsEnabled ? agents.filter((agent) => !channelBlocker({ ...fields, agent }, opens)) : agents).map((agent) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }))} onChange={(value) => { const agent = agents.find((item) => item === value); if (agent) { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) } }} /></div>
         {hasProviders && <div className="squad-field">{t('ProviderPicker.provider')}<ProviderPicker agent={fields.agent} value={fields.modelProvider ?? null} size="field" placement="below" onChange={(modelProvider) => { setImportedModelCheck(false); setFields({ ...fields, modelProvider, model: null, effort: null }); setModelPending(Boolean(template)) }} /></div>}
         <div className="squad-field">{t('AgentModelPicker.model')}<AgentModelPicker catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} size="field" onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} /></div>
         {!lockedDown && <div className="squad-field">{t('Squads.capability_1905')}<ChatPicker label={t('Squads.capability_1905')} value={fields.capability ?? 'readOnly'} placeholder="" size="field" placement="below" options={[{ value: 'readOnly', label: t('Squads.readOnlyAnalysis') }, { value: 'develop', label: t('Squads.developmentTesting') }]} onChange={(value) => setFields(value === 'develop' ? { ...fields, capability: 'develop' } : permissionsSupported ? { ...withMode(fields, null), capability: 'readOnly' } : { ...fields, capability: 'readOnly', delegationMode: null })} /></div>}
@@ -405,27 +398,23 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           {offers.unattendedDelegation && <div className="squad-field">{t('AgentPermissions.unattendedDelegation')}<ChatPicker label={t('AgentPermissions.unattendedDelegation')} value={delegating ? ALLOWED : REFUSED} placeholder="" size="field" placement="below"
             options={[{ value: REFUSED, label: t('AgentPermissions.refused') }, { value: ALLOWED, label: t('AgentPermissions.allowed') }]}
             onChange={(value) => setFields(withUnattendedDelegation(fields, value === ALLOWED))} /></div>}
-          {offers.channels && <div className="squad-field">{t('AgentPermissions.channels')}<ChatPicker label={t('AgentPermissions.channels')} value={opened ? CHANNELS_OPEN : CHANNELS_LOCKED} placeholder="" size="field" placement="below"
-            options={[{ value: CHANNELS_LOCKED, label: t('AgentPermissions.channelsLocked') }, { value: CHANNELS_OPEN, label: t('AgentPermissions.channelsOpen') }]}
-            onChange={(value) => setFields(withChannels(fields, value === CHANNELS_OPEN))} /></div>}
         </div>
         <p className="squad-block-hint muted">{t(!develops ? 'AgentPermissions.modeReadOnly' : !mode ? 'AgentPermissions.modeUnsetHint' : mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint',
           { agent: agentLabel(fields.agent), mode: widest ? modeLabel(fields.agent, widest) : '' })}</p>
         {remembering && <p className="squad-block-hint muted">{t(direct ? 'AgentPermissions.memoryDirectHint' : 'AgentPermissions.memoryConfirmHint')}</p>}
         {offers.unattendedDelegation && <p className="squad-block-hint muted">{t(delegating ? 'AgentPermissions.unattendedDelegationOnHint' : 'AgentPermissions.unattendedDelegationOffHint')}</p>}
-        {offers.channels && <p className="squad-block-hint muted">{opened ? t('AgentPermissions.channelsOpenHint', { how: openChannelRunText(fields) }) : t('AgentPermissions.channelsLockedHint')}</p>}
       </section>
     </div>}
     </fieldset>
   </form>
   <section hidden={section !== 'channels'} className="profile-editor-platforms">
     <div className="profile-editor-section-heading"><h3>{t('ProfileEditor.channels')}</h3><p>{t('ProfileEditor.channelsHint')}</p></div>
-    <p className="profile-editor-note">{t(opened ? 'AgentProfiles.channelsOpenRunHint' : 'AgentProfiles.channelsRunHint')}</p>
+    <p className="profile-editor-note">{t(channelOpen ? 'AgentProfiles.channelsEachRunHint' : 'AgentProfiles.channelsRunHint')}</p>
     {!channelsEnabled ? <div className="profile-editor-empty"><h4>{t('ProfileEditor.platformDisabled')}</h4><p>{t('ProfileEditor.platformDisabledHint')}</p><button type="button" className="button" onClick={() => setSection('config')}>{t('ProfileEditor.toUsage')}</button></div>
       : <>
         {(draft.dirty || !profile || !allowsChannels(profile)) && <p className="profile-editor-note">{t('ProfileEditor.saveBeforeConnect')}</p>}
         <fieldset className="profile-editor-connection" disabled={draft.dirty || busy} aria-label={t('ProfileEditor.channels')}><AgentChannels profileId={profile && allowsChannels(profile) ? profile.id : null} agent={profile?.agent ?? fields.agent} hasProvider={Boolean(profile ? profile.modelProvider : fields.modelProvider)}
-          blocker={channelBlocker(profile ?? fields, { channels: channelOpen })} open={channelOpen && opensChannels(profile ?? fields)} how={openChannelRunText(profile ?? fields)} /></fieldset>
+          capability={profile?.capability ?? fields.capability} blocker={channelBlocker(profile ?? fields, opens)} how={openChannelRunText(profile ?? fields)} /></fieldset>
       </>}
   </section>
   {remembering && <div hidden={section !== 'memory'}><AgentMemories profile={remembering} /></div>}

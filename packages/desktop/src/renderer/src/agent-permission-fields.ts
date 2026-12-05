@@ -1,11 +1,13 @@
-import { agentDescriptor, agentMode, checkChannelProfile, delegatesUnattended, heldMode, opensChannels, routineProfileRun, savesMemoryDirectly, type AgentKind, type AgentPermissions, type AgentProfileFields, type ChannelProfileBlocker, type DelegationMode } from '@antumi/protocol'
+import { agentDescriptor, agentMode, checkChannelConnections, checkChannelProfile, delegatesUnattended, heldMode, routineProfileRun, savesMemoryDirectly, type AgentKind, type AgentPermissions, type AgentProfileFields, type ChannelProfileBlocker, type DelegationMode } from '@antumi/protocol'
 
 // What the editor reads and writes of an agent's permissions. It always names them (null for none),
 // so core knows this writer knows them, and keeps delegationMode the same as the mode, as core does:
 // the file an agent is exported to and a core from before read the mode there.
 type Permitted = Pick<AgentProfileFields, 'capability' | 'delegationMode' | 'permissions'>
 
-// Only what is open is kept: closed is how an agent starts, and what leaving it out means.
+// Only what is open is kept: closed is how an agent starts, and what leaving it out means. channels,
+// what an agent had before each connection chose for itself, is carried as it came: core keeps the
+// agent's own whatever is sent, and a core from before reads it still.
 function kept(permissions: AgentPermissions): AgentPermissions | null {
   const { mode, channels, unattendedDelegation, memory } = permissions
   const open: AgentPermissions = {
@@ -28,32 +30,27 @@ export function withUnattendedDelegation<T extends Permitted>(fields: T, allowed
   return { ...fields, permissions: kept({ ...fields.permissions, unattendedDelegation: allowed || undefined }) }
 }
 
-// Open on chat platforms: it does there what colleagues ask, as it does in the user's own conversations.
-export function withChannels<T extends Permitted>(fields: T, open: boolean): T {
-  return { ...fields, permissions: kept({ ...fields.permissions, channels: open ? 'open' : undefined }) }
-}
-
 // What the editor offers beyond the mode and the memory, which every core with permissions reads:
-// whatever this core has come to read since.
-export type PermissionOffers = { unattendedDelegation: boolean; channels: boolean }
+// whatever this core has come to read since. Chat platforms are not among them: locked or open is
+// each connection's (ChannelFields.open), set where the connection is.
+export type PermissionOffers = { unattendedDelegation: boolean }
 
 // Everything the editor offers, as far open as it goes. An agent that only reads has no mode to open.
 export function allowingEverything<T extends Permitted>(fields: T, offers: PermissionOffers): T {
   const open = withMemory(fields.capability === 'develop' ? withMode(fields, 'bypass') : fields, true)
-  const delegating = offers.unattendedDelegation ? withUnattendedDelegation(open, true) : open
-  return offers.channels ? withChannels(delegating, true) : delegating
+  return offers.unattendedDelegation ? withUnattendedDelegation(open, true) : open
 }
 
-// An agent allowed everything before a setting was offered is not, once it is: the user opens that too.
+// An agent allowed everything before a setting was offered is not, once it is: the user opens that
+// too. One allowed everything when chat platforms counted still is, open there or not.
 export function everythingAllowed(fields: Permitted, offers: PermissionOffers): boolean {
   return agentMode(fields) === 'bypass' && savesMemoryDirectly(fields) && (!offers.unattendedDelegation || delegatesUnattended(fields))
-    && (!offers.channels || opensChannels(fields))
 }
 
-// What keeps it from answering on chat platforms on its agent kind (checkChannelProfile), as this
-// core reads it: one that does not offer opening them keeps every agent there locked down.
-export function channelBlocker(fields: Permitted & { agent: AgentKind }, offers: Pick<PermissionOffers, 'channels'>): ChannelProfileBlocker | null {
-  return checkChannelProfile(offers.channels ? fields : withChannels(fields, false))
+// What keeps it from answering on its connections on its agent kind (checkChannelConnections):
+// opens, whether each is open; null where this core cannot open one, so every connection is locked.
+export function channelBlocker(fields: Permitted & { agent: AgentKind }, opens: readonly boolean[] | null): ChannelProfileBlocker | null {
+  return opens ? checkChannelConnections(fields, opens) : checkChannelProfile(fields, false)
 }
 
 // As an agent starts: held to no mode, with nothing opened.
@@ -61,7 +58,7 @@ export function withNothingAllowed<T extends Permitted>(fields: T): T {
   return { ...fields, delegationMode: null, permissions: null }
 }
 
-// How an agent open on chat platforms runs there, as core runs it (ChannelService.openRun), which
+// How an agent runs on a connection the user opened, as core runs it (ChannelService.openRun), which
 // is how a routine's run of it goes (routineProfileRun):
 // - allowed: everything allowed, nobody asked; modeSet says whether the user chose that, since an
 //   agent held to no mode runs this way too.
@@ -78,12 +75,15 @@ export function openChannelRun(fields: Permitted & { agent: AgentKind }): OpenCh
 }
 
 // What a save opens that was closed as last saved, which is said aloud before it takes effect: an
-// agent newly allowed everything, and with it whether its memory newly takes what it saves at once
-// and whether it newly does what colleagues ask on chat platforms.
-export function newlyAllowed(saved: Permitted | null, next: Permitted): { everything: boolean; memory: boolean; channels: boolean } {
+// agent newly allowed everything, and with it whether its memory newly takes what it saves at once.
+export function newlyAllowed(saved: Permitted | null, next: Permitted): { everything: boolean; memory: boolean } {
   return {
     everything: agentMode(next) === 'bypass' && (!saved || agentMode(saved) !== 'bypass'),
-    memory: savesMemoryDirectly(next) && !(saved && savesMemoryDirectly(saved)),
-    channels: opensChannels(next) && !(saved && opensChannels(saved))
+    memory: savesMemoryDirectly(next) && !(saved && savesMemoryDirectly(saved))
   }
+}
+
+// Whether saving a connection opens it, which is said aloud first: new and open, or locked as saved and open now.
+export function opensConnection(saved: { open?: boolean } | null, open: boolean): boolean {
+  return open && saved?.open !== true
 }

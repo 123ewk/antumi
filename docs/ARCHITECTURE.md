@@ -72,7 +72,7 @@
 
 ### 聊天平台
 
-智能体可以接到聊天平台上（目前是 Slack、飞书、Lark 和钉钉），同事 @ 它提问。core 在有接入时启动第二个子进程「聊天平台网关」（`core/src/channel-gateway-main.ts`，打包后是 `channel-gateway.mjs`），由它向平台发起长连接；它只经 IPC 和 core 说话，手里没有 core 的 token。去重、谁能问、每天几次、哪个会话、发什么回去，都在 core 的 `ChannelService` 里。回答问题的 Agent 默认是锁死启动的（descriptor 的 `capabilities.lockdown`）：没有自己的工具，不加载用户的设置、MCP 和技能，只有 core 提供的几个项目读取工具，环境变量也是清过的（daemon 的 `spawnPipeClean`）。这类会话不进任何列表，客户端只能查看、停止和删除。用户在智能体的「权限」里把聊天平台设成放开后，新开的串不再锁死：会话像这个智能体的普通会话一样启动，按它的权限模式运行，也进会话列表（`isLocked`，feature `channel-open`）。设计、协议细节和验证情况见 [CHANNELS.md](CHANNELS.md)。
+智能体可以接到聊天平台上（目前是 Slack、飞书、Lark 和钉钉），同事 @ 它提问。core 在有接入时启动第二个子进程「聊天平台网关」（`core/src/channel-gateway-main.ts`，打包后是 `channel-gateway.mjs`），由它向平台发起长连接；它只经 IPC 和 core 说话，手里没有 core 的 token。去重、谁能问、每天几次、哪个会话、发什么回去，都在 core 的 `ChannelService` 里。回答问题的 Agent 默认是锁死启动的（descriptor 的 `capabilities.lockdown`）：没有自己的工具，不加载用户的设置、MCP 和技能，只有 core 提供的几个项目读取工具，环境变量也是清过的（daemon 的 `spawnPipeClean`）。这类会话不进任何列表，客户端只能查看、停止和删除。锁不锁是用户为每个接入选的（`ChannelFields.open`，feature `channel-connection-open`）：放开的接入上新开的串不再锁死，会话像这个智能体的普通会话一样启动，按它的权限模式运行，也进会话列表（`isLocked`，feature `channel-open`）。设计、协议细节和验证情况见 [CHANNELS.md](CHANNELS.md)。
 
 ### 状态流转
 
@@ -145,7 +145,7 @@ GitLab 的凭据按序是 GitLab 来源插件（来源 ID `gitlab`）每个实�
 
 智能体可同时开启「Antumi 本地」和「聊天平台」。身份、模型和工作指令共用，本地能力配置不会因切换入口而清空；锁死的渠道会话仍生成受限运行快照，不加载本地技能、用户 MCP 或委派工具；放开的渠道会话带智能体原样的配置。两者都不共享本地历史。旧配置保留原用途。`audience` 的 `both` 和团队引用类型需要协议 19，旧桌面端与后端必须配套更新。
 
-**权限**：智能体能做到哪一步由用户定（`AgentProfile.permissions`，core 以 feature `agent-permissions` 声明；规则是 `protocol/src/agent-permissions.ts` 里的纯函数）。每一项不设就和没有这个字段时一样。`mode` 是它在哪儿运行都用的权限模式（`agentMode`）：被委派时不论主会话是什么模式都按它（`delegatedMode` 的 `profileMode`，原来只有 `delegationMode`），和它开会话而没选模式时也按它（`conversations.create`，全部放行不需要这次启动带 `allowBypass`，那是用户记在智能体上的）；只读智能体没有。`memory: 'direct'` 让它的记忆写入不进待确认（`AgentMemoryService.held`），用户清空记忆之后的旧会话仍然要等。`unattendedDelegation` 让它在没人看着的运行里也能委派和派团队（`canDelegate` 对定时任务的会话原本一律说不，现在看智能体当前保存的这一项，不看会话启动时冻结的那份；core 以 feature `routine-profiles` 声明后桌面端才显示这一项）。`channels: 'open'` 让它在聊天平台上新开的串不锁死，像它的普通会话一样跑（feature `channel-open`，见 CHANNELS.md「放开的会话」）；桌面端在 core 声明这个 feature 后才显示这一项，并把它算进「全部放行」。外部智能体没有全部放行模式时（Hermes），`mode: 'bypass'` 的意思是用它最宽的模式运行，它还要问的由 core 代答同意，有人在的会话里也一样（`ConversationService.answerAllowed`，按 `answersAttended` 判断）；会话被用户调到别的模式就不代答，计划和提问始终留给用户。
+**权限**：智能体能做到哪一步由用户定（`AgentProfile.permissions`，core 以 feature `agent-permissions` 声明；规则是 `protocol/src/agent-permissions.ts` 里的纯函数）。每一项不设就和没有这个字段时一样。`mode` 是它在哪儿运行都用的权限模式（`agentMode`）：被委派时不论主会话是什么模式都按它（`delegatedMode` 的 `profileMode`，原来只有 `delegationMode`），和它开会话而没选模式时也按它（`conversations.create`，全部放行不需要这次启动带 `allowBypass`，那是用户记在智能体上的）；只读智能体没有。`memory: 'direct'` 让它的记忆写入不进待确认（`AgentMemoryService.held`），用户清空记忆之后的旧会话仍然要等。`unattendedDelegation` 让它在没人看着的运行里也能委派和派团队（`canDelegate` 对定时任务的会话原本一律说不，现在看智能体当前保存的这一项，不看会话启动时冻结的那份；core 以 feature `routine-profiles` 声明后桌面端才显示这一项）。聊天平台锁不锁不在这里，是每个接入的设置（`ChannelFields.open`，见 CHANNELS.md「放开的会话」）；原来的 `channels` 一项升级时搬到了接入上，core 不再读写它，「全部放行」也不包括它。外部智能体没有全部放行模式时（Hermes），`mode: 'bypass'` 的意思是用它最宽的模式运行，它还要问的由 core 代答同意，有人在的会话里也一样（`ConversationService.answerAllowed`，按 `answersAttended` 判断）；会话被用户调到别的模式就不代答，计划和提问始终留给用户。
 
 保存时 core 让 `permissions.mode` 和 `delegationMode` 保持一致（`savedPermissions`）：旧客户端、旧 core 和导出的 `.md` 只认 `delegationMode`。不带 `permissions` 的写入（旧桌面端、导入）保留智能体已有的各项，只按 `delegationMode` 改模式；带 `null` 才是全部收回。这些只有用户能设：Antumi 的管理工具不接受 `permissions`，和 `delegationMode` 一样，否则 Agent 可以给自己全部放行。桌面端在保存时确认一次「全部放行」，不论它是在表单里选的、从别的智能体复制来的还是从文件读进来的（`agent-permission-fields.ts` 的 `newlyAllowed`）。
 

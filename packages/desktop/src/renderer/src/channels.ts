@@ -31,10 +31,11 @@ export function useChannelTaskCardsSupported(): boolean {
   return useCore((state) => state.rpc?.features.includes('channel-task-cards') ?? false)
 }
 
-// Whether an agent can be opened on chat platforms (permissions.channels): without it, every agent
-// there is locked down, whatever its permissions say.
+// Whether a connection's conversations can be open (ChannelFields.open), the user's choice for each
+// connection. A core from before it read the choice off the agent (permissions.channels), which this
+// no longer offers: there every connection shows as locked down and can only stay as it is.
 export function useChannelOpenSupported(): boolean {
-  return useCore((state) => state.rpc?.features.includes('channel-open') ?? false)
+  return useCore((state) => state.rpc?.features.includes('channel-connection-open') ?? false)
 }
 
 export function useChannelTaskProfileSupported(): boolean {
