@@ -1,32 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import { agentPageSection, agentPageSections, type AgentPageFacts } from './agent-page-sections'
+import { agentPageSection, agentPageSections, type AgentPageActivity, type AgentPageSupport } from './agent-page-sections'
 
-const none: AgentPageFacts = { home: false, work: false, routines: false, channels: false, memory: false, permissions: false }
+const all: AgentPageSupport = { home: true, work: true, routines: true, channels: true, memory: true, permissions: true }
+const quiet: AgentPageActivity = { home: false, work: false, routines: false, channels: false }
+const every = ['config', 'home', 'work', 'routines', 'channels', 'memory', 'permissions'] as const
 
 describe('agentPageSections', () => {
   it.each([
-    ['an agent being made, as a plain saved one', { ...none, memory: true, permissions: true }, ['config', 'memory', 'permissions']],
-    ['one where memory is not kept', none, ['config']],
-    ['a plain saved agent, config on top', { ...none, memory: true, permissions: true }, ['config', 'memory', 'permissions']],
-    ['one with a home', { ...none, home: true, memory: true, permissions: true }, ['home', 'config', 'memory', 'permissions']],
-    ['one with work only', { ...none, work: true, memory: true }, ['work', 'config', 'memory']],
-    ['one a routine runs', { ...none, routines: true, permissions: true }, ['routines', 'config', 'permissions']],
-    ['one on chat platforms', { ...none, channels: true }, ['channels', 'config']],
-    ['one with everything', { home: true, work: true, routines: true, channels: true, memory: true, permissions: true },
-      ['home', 'work', 'routines', 'channels', 'config', 'memory', 'permissions']]
-  ] as const)('%s', (_name, facts, sections) => {
-    expect(agentPageSections(facts)).toEqual(sections)
+    ['every section this core and agent support, configuration first', all, every],
+    ['the same for an agent being made, with nothing on yet', all, every],
+    ['none of an ability this core lacks', { ...all, home: false, routines: false }, ['config', 'work', 'channels', 'memory', 'permissions']],
+    ['no memory where it is not kept', { ...all, memory: false }, ['config', 'home', 'work', 'routines', 'channels', 'permissions']],
+    ['configuration alone on a core with none of them', { home: false, work: false, routines: false, channels: false, memory: false, permissions: false }, ['config']]
+  ] as const)('%s', (_name, support, sections) => {
+    expect(agentPageSections(support)).toEqual(sections)
   })
 })
 
 describe('agentPageSection', () => {
   it.each([
-    ['the one picked, where shown', ['home', 'config', 'memory'], 'memory', 'memory'],
-    ['the first standing one, with none picked', ['work', 'routines', 'config', 'memory'], null, 'work'],
-    ['the first standing one, for one picked that is gone', ['channels', 'config', 'memory'], 'home', 'channels'],
-    ['config where nothing stands, never memory or permissions', ['config', 'memory', 'permissions'], null, 'config'],
-    ['config for a picked one gone where nothing stands', ['config', 'memory'], 'work', 'config']
-  ] as const)('%s', (_name, sections, picked, opened) => {
-    expect(agentPageSection(sections, picked)).toBe(opened)
+    ['the one picked, where listed', every, 'memory', quiet, 'memory'],
+    ['the one picked, though nothing goes on there', every, 'routines', quiet, 'routines'],
+    ['configuration for a new agent, or one with nothing going on', every, null, quiet, 'config'],
+    ['its home conversation first', every, null, { ...quiet, home: true, work: true }, 'home'],
+    ['the first ability with something going on', every, null, { ...quiet, routines: true, channels: true }, 'routines'],
+    ['chat platforms where only they have something', every, null, { ...quiet, channels: true }, 'channels'],
+    ['past an ability the page does not list', ['config', 'work', 'memory'], null, { ...quiet, home: true, work: true }, 'work'],
+    ['what goes on, for one picked that is not listed', ['config', 'work', 'memory'], 'home', { ...quiet, work: true }, 'work'],
+    ['configuration, never memory or permissions, for one picked that is not listed', ['config', 'memory', 'permissions'], 'channels', quiet, 'config']
+  ] as const)('%s', (_name, sections, picked, activity, opened) => {
+    expect(agentPageSection(sections, picked, activity)).toBe(opened)
   })
 })

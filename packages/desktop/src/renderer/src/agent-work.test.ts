@@ -18,7 +18,7 @@ describe('workCounts', () => {
     ['a task waiting for review, or a running one waiting on an answer', { tasks: [task(1, 'review'), task(2, 'running', true)] }, { underWay: 0, waiting: 2 }],
     ['a finished task', { tasks: [task(1, 'done')] }, { underWay: 0, waiting: 0 }],
     ['a delegation queued or running, and one asking', { calls: [call(5, 'queued'), call(6, 'running'), call(7, 'awaiting')] }, { underWay: 2, waiting: 1 }],
-    ['threads that work, wait or are idle', { threads: [thread(1, true, false), thread(2, false, true), thread(3, false, false)] }, { underWay: 1, waiting: 1 }],
+    ['threads on chat platforms, counted with its connections', { threads: [thread(1, true, false), thread(2, false, true)] }, { underWay: 0, waiting: 0 }],
     ['a routine run, listed with its routines', { runs: [{ id: id(7), routineId: id(8), title: '晨报', status: 'started', outcome: null, conversationId: null, at: 1 }] }, { underWay: 0, waiting: 0 }],
     ['only a handed-out task waiting for review', { handedOut: [handed('review')] }, { underWay: 0, waiting: 1 }],
     ['what is handed out, by whom it waits on', { handedOut: [handed('review'), handed('running'), handed('owner'), handed('caller')] }, { underWay: 2, waiting: 2 }]
@@ -34,7 +34,7 @@ describe('hasWork', () => {
     ['only routine runs, listed with its routines', { runs: [run] }, false],
     ['a finished task', { tasks: [{ id: id(1), title: 't', status: 'done', awaitingInput: false, via: 'assigned', updatedAt: 1 }] }, true],
     ['a delegation', { calls: [{ id: id(5), parentId: id(6), parentTitle: '主会话', conversationId: id(9), instruction: '查一下', state: 'running', updatedAt: 1 }] }, true],
-    ['a thread', { threads: [{ conversationId: id(2), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting: false, working: false, updatedAt: 1 }] }, true],
+    ['only a thread, listed with its connections', { threads: [{ conversationId: id(2), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting: false, working: false, updatedAt: 1 }] }, false],
     ['only what its conversations handed out', { handedOut: [handed('review')] }, true]
   ])('%s', (_name, fields, expected) => {
     expect(hasWork(AgentWork.parse({ tasks: [], calls: [], runs: [], ...fields }))).toBe(expected)

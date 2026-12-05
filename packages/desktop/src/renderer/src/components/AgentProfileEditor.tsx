@@ -17,6 +17,7 @@ import { AgentAvatar } from './AgentAvatar'
 import { AgentIcon, BoardIcon, BookmarkIcon, ChatIcon, CheckIcon, ClockIcon, DownloadIcon, GroupChatIcon, LockIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { hasWork, useAgentWork, useAgentWorkSupported, workCounts } from '../agent-work'
 import { agentPageSection, agentPageSections, type AgentPageSection } from '../agent-page-sections'
+import { conversationState } from '../conversation-state'
 import { AgentWork } from './AgentWork'
 import { AgentModelPicker } from './AgentModelPicker'
 import { ChatPicker } from './ChatPicker'
@@ -34,7 +35,7 @@ import { useAgentPatrolSupported } from '../agent-patrol'
 import { AgentPatrol } from './AgentPatrol'
 import { AgentRoutines } from './AgentRoutines'
 import { AgentHomeStatus } from './AgentHomeStatus'
-import { AgentChannelStatus } from './AgentChannelStatus'
+import { AgentChannelThreads } from './AgentChannelThreads'
 import './agent-profile-editor.css'
 
 // A skill as the checklist names it, and the skills of each repository as its groups.
@@ -151,7 +152,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     })
   }, [importedModelCheck, readOnlyUnsupported, catalog, replaceBaseline])
   const form = useRef<HTMLFormElement>(null)
-  const connections = useRef<HTMLDivElement>(null)
+  const usage = useRef<HTMLDivElement>(null)
   const saving = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -221,7 +222,6 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const blocker = channelsEnabled ? channelBlocker(fields, opens) : null
   const platformUnsupported = blocker !== null
   const problem = error ?? (blocker ? channelBlockerText(blocker, channelOpen) : readOnlyUnsupported ? t('AgentTemplates.readOnlyUnsupported') : null)
-  const channelSummary = !channelsEnabled ? t('ProfileEditor.notEnabled') : ownedChannels.length === 0 ? t('ProfileEditor.notConnected') : t('ProfileEditor.connectionCount', { count: ownedChannels.length })
   // Who has a memory is core's to say, a conversation at a time (docs/ARCHITECTURE.md, 智能体记忆);
   // this only leaves out a page that would stay empty. A saved agent's conversations have one
   // except those a chat platform opens locked down, and an agent that only answers there locked
@@ -235,11 +235,14 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const memorySummary = !memory ? t('ProfileEditor.memoryHint') : !memory.enabled ? t('ProfileEditor.memoryOff')
     : waiting > 0 ? t('ProfileEditor.memoryCountWaiting', { count: memory.memories.length - waiting, waiting }) : t('ProfileEditor.memoryCount', { count: memory.memories.length })
   // What it has on its hands is read from what is saved, so an agent being made has none to show.
-  const working = useAgentWorkSupported() ? profile : null
-  // Read while the page is open: whether there is any decides if its section shows.
+  const workSupported = useAgentWorkSupported()
+  const working = workSupported ? profile : null
+  // Read while the page is open: its work, its routines' runs and its threads on chat platforms.
   const work = useAgentWork(working?.id ?? null, true)
   const { underWay, waiting: waitingOnUser } = work ? workCounts(work) : { underWay: 0, waiting: 0 }
   const workSummary = [underWay > 0 && t('ProfileEditor.workUnderWay', { count: underWay }), waitingOnUser > 0 && t('ProfileEditor.workWaiting', { count: waitingOnUser })].filter(Boolean).join(' · ')
+  const threads = work?.threads ?? []
+  const threadsWaiting = threads.filter((thread) => thread.awaiting).length
   // What the user lets it do, wherever it runs. An agent that only reads has no mode to be held to.
   const develops = fields.capability === 'develop'
   // One that only reads has a mode of its own on a core that holds it to reading by its instructions.
@@ -247,7 +250,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const mode = agentMode(fields)
   const direct = savesMemoryDirectly(fields)
   // What this core has come to read beyond the mode and the memory: offered once there is an entry that reads it.
-  const offers = { unattendedDelegation: useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false) }
+  const routineProfiles = useCore((state) => state.rpc?.features.includes('routine-profiles') ?? false)
+  const offers = { unattendedDelegation: routineProfiles }
   const delegating = delegatesUnattended(fields)
   // How it works, for a developing agent of the user's own: doing the work too, or coordinating only.
   const workModes = coordinatorSupported && develops && !toChannels
@@ -267,45 +271,40 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const permissionBase = mode ? (mode === 'bypass' && !ownBypass ? t('ChatPlan.allowEverything') : modeLabel(fields.agent, mode)) : direct ? t('AgentPermissions.memoryDirect') : null
   // "Default" would hide that it is open on a chat platform, where no mode means everything allowed.
   const permissionSummary = everything ? t('ChatPlan.allowEverything') : opened ? [permissionBase, t('AgentPermissions.summaryChannelsOpen')].filter(Boolean).join(' · ') : permissionBase ?? t('AgentPermissions.summaryDefault')
-  // Its standing abilities, each a section once on, showing what it is doing; what turns one on or
-  // changes it stays in config, whether or not it is on.
   const routines = useCore((state) => profile ? state.routines.filter((routine) => routine.target.kind === 'profile' && routine.target.profileId === profile.id).length : 0)
   const permissionsShown = permissionsSupported && (!toChannels || channelOpen)
+  // The same sections for an agent being made and a saved one, whatever it has on; what each has
+  // going on decides only where the page opens.
   const shown = agentPageSections({
-    home: homes && !toChannels && home !== null, work: work !== null && hasWork(work), routines: routines > 0,
-    channels: channelsSupported && (channelsEnabled || ownedChannels.length > 0), memory: memoryOn, permissions: permissionsShown
+    home: homes, work: workSupported, routines: routineProfiles, channels: channelsSupported, memory: memoryOn, permissions: permissionsShown
   })
+  const activity = {
+    home: !toChannels && home !== null, work: work !== null && hasWork(work), routines: routines > 0,
+    channels: channelsEnabled && (ownedChannels.length > 0 || threads.length > 0)
+  }
+  const homeDetail = toChannels ? t('ProfileEditor.platformOnly') : !profile ? t('ProfileEditor.afterSaving') : home ? conversationState(home).label : t('ProfileEditor.homeNone')
+  const workDetail = !working ? t('ProfileEditor.afterSaving') : workSummary || t('ProfileEditor.workIdle')
+  const routinesDetail = toChannels ? t('ProfileEditor.platformOnly') : !profile ? t('ProfileEditor.afterSaving') : routines > 0 ? t('ProfileEditor.routineCount', { count: routines }) : t('ProfileEditor.none')
+  const channelsDetail = !channelsEnabled ? t('ProfileEditor.notEnabled') : !profile ? t('ProfileEditor.afterSaving')
+    : [ownedChannels.length > 0 ? t('ProfileEditor.connectionCount', { count: ownedChannels.length }) : t('ProfileEditor.none'), threadsWaiting > 0 && t('ProfileEditor.workWaiting', { count: threadsWaiting })].filter(Boolean).join(' · ')
   const nav: Record<ProfileEditorSection, { title: string; detail: string; icon: typeof PersonIcon }> = {
-    home: { title: t('AgentHome.title'), detail: t('ProfileEditor.homeNav'), icon: ChatIcon },
-    work: { title: t('ProfileEditor.work'), detail: workSummary || t('ProfileEditor.workHint'), icon: BoardIcon },
-    routines: { title: t('ProfileEditor.routines'), detail: t('ProfileEditor.routineCount', { count: routines }), icon: ClockIcon },
-    channels: { title: t('ProfileEditor.channels'), detail: channelSummary, icon: GroupChatIcon },
+    config: { title: t('ProfileEditor.config'), detail: t('ProfileEditor.configHint'), icon: SlidersIcon },
+    home: { title: t('AgentHome.title'), detail: homeDetail, icon: ChatIcon },
+    work: { title: t('ProfileEditor.work'), detail: workDetail, icon: BoardIcon },
+    routines: { title: t('ProfileEditor.routines'), detail: routinesDetail, icon: ClockIcon },
+    channels: { title: t('ProfileEditor.channels'), detail: channelsDetail, icon: GroupChatIcon },
     memory: { title: t('ProfileEditor.memory'), detail: memorySummary, icon: BookmarkIcon },
-    permissions: { title: t('AgentPermissions.title'), detail: permissionSummary, icon: LockIcon },
-    config: { title: t('ProfileEditor.config'), detail: t('ProfileEditor.configHint'), icon: SlidersIcon }
+    permissions: { title: t('AgentPermissions.title'), detail: permissionSummary, icon: LockIcon }
   }
   const sections = shown.map((id) => ({ id, ...nav[id] }))
-  // A section this agent does not have, or no longer has, shows the first of what it has on.
-  const section = agentPageSection(shown, picked)
-  const homeShown = shown.includes('home')
-  const channelsShown = shown.includes('channels')
-  const routinesShown = shown.includes('routines')
-  // Always in config, saved or not: the projects are the form's, opening and starting it anew
-  // need the agent saved.
-  const homeBlock = homes && !toChannels && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><ChatIcon /></span><div><h3>{t('AgentHome.title')}</h3><p>{t('AgentHome.hint')}</p></div></header>
-    <div className="squad-field">{t('AgentHome.projects')}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>
-    <p className="squad-block-hint muted">{t('AgentHome.projectsHint')}</p>
-    {!profile ? <div className="agent-home-actions">
-      <p className="muted" role="status">{t('ProfileEditor.afterSaving')}</p>
-      <button type="button" className="button" disabled>{t('AgentHome.open')}</button>
-    </div> : profile.archivedAt === null && <div className="agent-home-actions">
-      <p className="muted">{t('AgentHome.followsHint')}</p>
-      {home && <button type="button" className="button" onClick={() => void resetAgentHome(profile.id)}>{t('AgentHome.reset')}</button>}
-      <button type="button" className="button" onClick={() => void openAgentHome(profile.id)}>{t('AgentHome.open')}</button>
-    </div>}
-  </section>
-  const patrolBlock = patrols && !toChannels && <AgentPatrol profile={profile} />
-  const manageConnections = () => { setSection('config'); requestAnimationFrame(() => connections.current?.scrollIntoView({ block: 'start' })) }
+  const section = agentPageSection(shown, picked, activity)
+  // Opened on what it has going on once that is known, then held there: work arriving while the
+  // user fills in its configuration does not take the page away.
+  const settled = !working || work !== null
+  useEffect(() => { if (picked === null && settled) setSection(section) }, [picked, settled, section])
+  // Where an ability that needs it used elsewhere points: the setting that turns it on.
+  const showUsage = () => { setSection('config'); requestAnimationFrame(() => usage.current?.scrollIntoView({ block: 'start' })) }
+  const usagePointer = (text: string) => <p className="profile-editor-note">{text}<button type="button" className="link-button" onClick={showUsage}>{t('ProfileEditor.toUsage')}</button></p>
   const discard = async () => {
     if (!draft.dirty || !await askConfirm({ message: t('ProfileEditor.discardQuestion'), confirm: t('ProfileEditor.discard'), danger: true })) return
     draft.reset()
@@ -333,7 +332,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         <strong>{imported.sourceName ? t('AgentMarkdown.fromFile', { name: imported.sourceName }) : t('AgentMarkdown.fromMarkdown')}</strong>
         {imported.warnings.length > 0 && <ul>{imported.warnings.map((warning, index) => <li key={index}>{markdownWarningText(warning)}</li>)}</ul>}
       </div>}
-      <div className="profile-editor-section-heading"><h3>{t('ProfileEditor.usage')}</h3><p>{t('ProfileEditor.usageHint')}</p></div>
+      <div ref={usage} className="profile-editor-section-heading"><h3>{t('ProfileEditor.usage')}</h3><p>{t('ProfileEditor.usageHint')}</p></div>
       {channelsSupported && <div className="profile-editor-audience" role="group" aria-label={t('AgentProfiles.audience')}>
         {([['user', PersonIcon, 'AgentProfiles.audienceUser', 'AgentProfiles.audienceUserHint', null], ['channels', GroupChatIcon, 'AgentProfiles.audienceChannels', 'AgentProfiles.audienceChannelsHint', 'AgentProfiles.audienceChannelsDetail']] as const).map(([value, Icon, title, hint, detail]) =>
           <button key={value} type="button" role="checkbox" aria-checked={value === 'user' ? !toChannels : channelsEnabled} className="profile-editor-entry" disabled={(audience === value) || (onPlatform && value === 'channels' && channelsEnabled)}
@@ -367,8 +366,6 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         : permissionsSupported ? 'AgentPermissions.developHint' : !modeSupported || !fields.delegationMode ? 'AgentTemplates.developHint' : fields.delegationMode === 'bypass' ? 'AgentTemplates.developBypassHint' : 'AgentTemplates.developModeHint')}</p>}
       {workModes && <p className="squad-block-hint muted">{coordinatorHint}</p>}
       </section>
-      {homeBlock}
-      {patrolBlock}
       {lockedDown && <p className="profile-editor-note">{t('ProfileEditor.channelToolsNotice')}</p>}
       {(!lockedDown || targetGroups.some((group) => group.missing.length > 0)) && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><PlugIcon /></span><div><h3>{t('AgentProfiles.sectionTools')}</h3><p>{t('AgentTemplates.toolsHint')}</p></div></header>
       <div className="profile-editor-resources">
@@ -396,6 +393,24 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       </div>
       </section>}
     </div>
+    {homes && <div hidden={section !== 'home'}>
+      <section className="profile-editor-section">
+        <div className="profile-editor-section-heading"><h3>{t('AgentHome.title')}</h3><p>{t('AgentHome.hint')}</p></div>
+        {toChannels ? usagePointer(t('AgentHome.forChannels')) : <>
+          {profile && <AgentHomeStatus profile={profile} />}
+          {!profile ? <div className="agent-home-actions">
+            <p className="muted" role="status">{t('ProfileEditor.afterSaving')}</p>
+            <button type="button" className="button" disabled>{t('AgentHome.open')}</button>
+          </div> : profile.archivedAt === null && <div className="agent-home-actions">
+            <p className="muted" role="status">{home ? t('AgentHome.followsHint') : t('AgentHome.none')}</p>
+            {home && <button type="button" className="button" onClick={() => void resetAgentHome(profile.id)}>{t('AgentHome.reset')}</button>}
+            <button type="button" className="button" onClick={() => void openAgentHome(profile.id)}>{t('AgentHome.open')}</button>
+          </div>}
+          <div className="squad-field">{t('AgentHome.projects')}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>
+          <p className="squad-block-hint muted">{t('AgentHome.projectsHint')}</p>
+        </>}
+      </section>
+    </div>}
     {permissionsShown && <div hidden={section !== 'permissions'}>
       <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><LockIcon /></span><div><h3>{t('AgentPermissions.title')}</h3><p>{t('AgentPermissions.hint')}</p></div></header>
         <div className="agent-permissions-preset">
@@ -423,23 +438,33 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     </div>}
     </fieldset>
   </form>
-  {channelsSupported && <div ref={connections} hidden={section !== 'config'} className="profile-editor-connections">
-    {!channelsEnabled ? <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><GroupChatIcon /></span><div><h3>{t('AgentChannels.title')}</h3><p>{t('ProfileEditor.platformOffHint')}</p></div></header></section>
-      : <>
-        {profile && (draft.dirty || !allowsChannels(profile)) && <p className="profile-editor-note">{t('ProfileEditor.saveBeforeConnect')}</p>}
-        <fieldset className="profile-editor-connection" disabled={draft.dirty || busy} aria-label={t('ProfileEditor.channels')}><AgentChannels profileId={profile && allowsChannels(profile) ? profile.id : null} agent={profile?.agent ?? fields.agent} hasProvider={Boolean(profile ? profile.modelProvider : fields.modelProvider)}
-          capability={profile?.capability ?? fields.capability} blocker={channelBlocker(profile ?? fields, opens)} how={openChannelRunText(profile ?? fields)} /></fieldset>
+  {workSupported && <div hidden={section !== 'work'}>{working ? <AgentWork profile={working} work={work} />
+    : <section className="profile-editor-section"><div className="profile-editor-section-heading"><h3>{t('ProfileEditor.work')}</h3><p>{t('ProfileEditor.workHint')}</p></div><p className="profile-editor-note">{t('ProfileEditor.afterSaving')}</p></section>}</div>}
+  {routineProfiles && <div hidden={section !== 'routines'}>
+    <section className="agent-work">
+      <div className="profile-editor-section-heading"><h3>{t('ProfileEditor.routines')}</h3><p>{t('AgentRoutines.hint')}</p></div>
+      {toChannels ? usagePointer(t('ProfileEditor.routinesForChannels')) : <>
+        {patrols && <AgentPatrol profile={profile} />}
+        {profile ? <AgentRoutines profile={profile} work={work} /> : !patrols && <p className="profile-editor-note">{t('ProfileEditor.afterSaving')}</p>}
       </>}
+    </section>
+  </div>}
+  {channelsSupported && <div hidden={section !== 'channels'} className="profile-editor-connections">
+    {!channelsEnabled ? <section className="profile-editor-section">
+      <div className="profile-editor-section-heading"><h3>{t('ProfileEditor.channels')}</h3><p>{t('AgentChannels.hint')}</p></div>
+      {usagePointer(t('ProfileEditor.platformOffHint'))}
+    </section> : <>
+      {profile && (draft.dirty || !allowsChannels(profile)) && <p className="profile-editor-note">{t('ProfileEditor.saveBeforeConnect')}</p>}
+      <fieldset className="profile-editor-connection" disabled={draft.dirty || busy} aria-label={t('ProfileEditor.channels')}><AgentChannels profileId={profile && allowsChannels(profile) ? profile.id : null} agent={profile?.agent ?? fields.agent} hasProvider={Boolean(profile ? profile.modelProvider : fields.modelProvider)}
+        capability={profile?.capability ?? fields.capability} blocker={channelBlocker(profile ?? fields, opens)} how={openChannelRunText(profile ?? fields)} /></fieldset>
+      <AgentChannelThreads work={work} />
+    </>}
   </div>}
   {memoryOn && <div hidden={section !== 'memory'}>{remembering ? <AgentMemories profile={remembering} /> : <section className="profile-editor-section"><div className="profile-editor-section-heading"><h3>{t('ProfileEditor.memory')}</h3><p>{t('AgentMemories.hint')}</p></div><p className="profile-editor-note">{t('ProfileEditor.memoryAfterSaving')}</p></section>}</div>}
-  {working && <div hidden={section !== 'work'}><AgentWork profile={working} work={work} /></div>}
-  {homeShown && profile && <div hidden={section !== 'home'}><AgentHomeStatus profile={profile} /></div>}
-  {channelsShown && profile && <div hidden={section !== 'channels'}><AgentChannelStatus profile={profile} work={work} onManage={manageConnections} /></div>}
-  {routinesShown && profile && <div hidden={section !== 'routines'}><AgentRoutines profile={profile} work={work} /></div>}
       </div>
     </div>
     <footer className="profile-editor-save">
-      <div role="status">{problem ? <p className="modal-error" role="alert">{problem}<SupportActions error={problem} /></p> : <><strong>{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</strong><p>{draft.dirty ? t(copyFrom || imported ? 'ProfileEditor.unsavedNewDiscarded' : draft.persisted ? 'ProfileEditor.draftRetained' : 'ProfileEditor.draftMemory') : t(section === 'memory' && profile ? 'ProfileEditor.memorySaveHint' : section === 'home' || section === 'work' || section === 'channels' ? 'ProfileEditor.workSaveHint' : section === 'routines' ? 'ProfileEditor.routinesSaveHint' : 'ProfileEditor.saveHint')}</p></>}</div>
+      <div role="status">{problem ? <p className="modal-error" role="alert">{problem}<SupportActions error={problem} /></p> : <><strong>{draft.dirty ? t('ProfileEditor.unsaved') : saved ? t('ProfileEditor.saved') : t(profile ? 'ProfileEditor.savedConfiguration' : 'ProfileEditor.newDraft')}</strong><p>{draft.dirty ? t(copyFrom || imported ? 'ProfileEditor.unsavedNewDiscarded' : draft.persisted ? 'ProfileEditor.draftRetained' : 'ProfileEditor.draftMemory') : t(section === 'memory' && profile ? 'ProfileEditor.memorySaveHint' : section === 'work' ? 'ProfileEditor.workSaveHint' : section === 'home' ? 'ProfileEditor.homeSaveHint' : section === 'routines' ? 'ProfileEditor.routinesSaveHint' : section === 'channels' ? 'ProfileEditor.channelsSaveHint' : 'ProfileEditor.saveHint')}</p></>}</div>
       <button type="button" className="button ghost" disabled={busy || (!fields.name.trim() && !(fields.instructions ?? '').trim())} onClick={() => downloadAgentProfileMarkdown(fields)}><DownloadIcon />{t('AgentMarkdown.exportShort')}</button>
       {copyFrom && <button type="button" className="button ghost" disabled={busy} onClick={onCancelCopy}>{t('ChatCommandSettings.cancel')}</button>}
       {!copyFrom && draft.dirty && <button type="button" className="button ghost" disabled={busy} onClick={() => void discard()}>{t('ProfileEditor.discard')}</button>}

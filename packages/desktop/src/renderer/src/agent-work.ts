@@ -51,9 +51,10 @@ export function openThreadsKey(conversations: Record<string, Conversation>): str
     .map((conversation) => [conversation.id, conversation.chat?.turn ?? '', conversation.chat?.request ? 1 : 0, conversation.archivedAt ?? ''].join(':')).sort().join(',')
 }
 
-// Whether its work section has anything to list: its routines' runs are listed with its routines.
+// Whether its work section has anything to list: its routines' runs are listed with its routines,
+// its threads on chat platforms with its connections.
 export function hasWork(work: AgentWork): boolean {
-  return work.tasks.length + work.calls.length + (work.threads?.length ?? 0) + (work.handedOut?.length ?? 0) > 0
+  return work.tasks.length + work.calls.length + (work.handedOut?.length ?? 0) > 0
 }
 
 // What the section says of itself: how much is under way (running, or queued to start) and how
@@ -65,7 +66,6 @@ export function workCounts(work: AgentWork): { underWay: number; waiting: number
   const count = (waits: boolean) => { if (waits) waiting += 1; else underWay += 1 }
   for (const task of work.tasks) if (task.status === 'pending' || task.status === 'running' || task.status === 'review') count(task.status === 'review' || task.awaitingInput)
   for (const call of work.calls) count(call.state === 'awaiting')
-  for (const thread of work.threads ?? []) if (thread.awaiting || thread.working) count(thread.awaiting)
   for (const item of work.handedOut ?? []) count(item.waits === 'owner' || item.waits === 'review')
   return { underWay, waiting }
 }

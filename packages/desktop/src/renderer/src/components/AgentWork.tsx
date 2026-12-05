@@ -11,9 +11,10 @@ import { ChannelPlatformIcon } from './icons'
 import './agent-work.css'
 
 // What a saved agent has on its hands, in its own page: the tasks given to it and those its chat
-// platform connections collected, the delegations to it still under way, the threads it holds
-// open on chat platforms, and what its conversations handed out and has not ended. Its routines' runs are on its routines' section. Each row opens what it
-// names; nothing is changed from here.
+// platform connections collected, the delegations to it still under way, and what its
+// conversations handed out and has not ended. Its routines' runs are in its routines' section, its
+// threads on chat platforms in its platforms' one. Each row opens what it names; nothing is
+// changed from here.
 
 // Finished tasks pile up; the latest few say enough until more are asked for.
 const DONE_SHOWN = 5
@@ -94,7 +95,6 @@ export function AgentWork({ profile, work }: { profile: AgentProfile; work: Work
   const [allDone, setAllDone] = useState(false)
   const open = work?.tasks.filter((task) => task.status !== 'done') ?? []
   const done = work?.tasks.filter((task) => task.status === 'done') ?? []
-  const threads = work?.threads ?? []
   const handedOut = work?.handedOut ?? []
   return <section className="agent-work" aria-labelledby={headingId}>
     <div className="profile-editor-section-heading">
@@ -102,9 +102,8 @@ export function AgentWork({ profile, work }: { profile: AgentProfile; work: Work
       <p>{t('AgentWork.hint', { name: profile.name })}</p>
     </div>
     {!work ? <p className="agent-work-empty muted">{t('DashboardPanel.loading')}</p>
-      : work.tasks.length + work.calls.length + threads.length + handedOut.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>
+      : work.tasks.length + work.calls.length + handedOut.length === 0 ? <p className="agent-work-empty">{t('AgentWork.empty')}</p> : <>
         {open.length > 0 && <Group title={t('AgentWork.tasks')} count={open.length}>{open.map((task) => <TaskRow key={task.id} task={task} now={now} />)}</Group>}
-        {threads.length > 0 && <Group title={t('AgentWork.threads')} count={threads.length}>{threads.map((thread) => <ThreadRow key={thread.conversationId} thread={thread} now={now} />)}</Group>}
         {work.calls.length > 0 && <Group title={t('AgentWork.calls')} count={work.calls.length}>{work.calls.map((call) => <CallRow key={call.id} call={call} now={now} />)}</Group>}
         {handedOut.length > 0 && <Group title={t('AgentWork.handedOut')} count={handedOut.length}>{handedOut.map((item) => <HandedOutRow key={`${item.kind}:${item.id}`} item={item} now={now} />)}</Group>}
         {done.length > 0 && <Group title={t('AgentWork.done')} count={done.length}>
