@@ -534,10 +534,11 @@ export class ConversationService {
   // Nothing would be lost if the agent went: no turn, request, queued message or background work.
   agentIdle(id: string): boolean { return this.chats.idle(id) }
 
-  // Readied for a message that has not come yet: idle, but not to be let go as idle (#44).
+  // Readied for a message that has not come yet, or one on its way to it: idle, but not to be let
+  // go as idle (#44).
   awaitingMessage(id: string): boolean {
     const sessionId = this.store.get(id)?.sessionId
-    return Boolean(sessionId && this.readied.has(sessionId))
+    return Boolean(sessionId && (this.readied.has(sessionId) || this.gitSending.has(id) || this.serialActions.has(id)))
   }
 
   // Count sessions, not turns: an agent awaiting approval still owns a process and a slot. A
@@ -2846,10 +2847,26 @@ export class ConversationService {
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.preparingOf(conversation)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
     const writing = this.squadGuard?.(conversation, byUser) ?? null
+    const restarting = byUser ? this.restartAfterLetGo(id) : null
+    if (restarting) await restarting
     if (adapterOf(conversation.agent).turns?.serialized) {
       return this.serially(id, () => this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references))
     }
     return this.sendNow(id, text, imageIds, { queue, steer, writing, beforeSend, deliveryAttempt }, ref, references)
+  }
+
+  // An idle agent being let go as the user sends (an edited home restarting, a slot made for
+  // another start) takes the message once it has gone and started again, rather than refusing it.
+  // Null where nothing is going, so nothing waits and no stop can begin before the send is counted.
+  private restartAfterLetGo(id: string): Promise<unknown> | null {
+    const sessionId = this.store.get(id)?.sessionId
+    const stopping = sessionId ? this.agentStops.get(sessionId) : undefined
+    if (!stopping || this.store.get(id)?.taskId) return null
+    return stopping.catch(() => {}).then(() => {
+      // One that would not go is sent to as it is, and refused as before.
+      if (this.store.get(id)?.sessionId || this.launching.has(id)) return
+      return this.continue(id, undefined, undefined, false, true)
+    })
   }
 
   // The user's message into the turn a conversation another one manages is running (a delegation's

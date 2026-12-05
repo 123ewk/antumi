@@ -771,6 +771,35 @@ describe('reusable agent roles and delegated work', () => {
       await waitFor(() => chats.get(home.id).sessionId === null)
     })
 
+    it('has the user\'s message sent while an edited home restarts wait for it and go to the agent as saved now', async () => {
+      const worker = profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship it.' })
+      const home = await profiles.openHome(worker.id)
+      await chats.continue(home.id)
+      await chats.send(home.id, 'first', [])
+      const old = chats.get(home.id).sessionId!
+      complete(old)
+      await waitFor(() => chats.agentIdle(home.id))
+      const request = daemon.request
+      let release = () => {}
+      const killing = new Promise<void>((resolve) => { release = resolve })
+      let killed = false
+      vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+        if (method === 'kill') { killed = true; await killing }
+        return request(method, params)
+      })
+      profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Review before shipping.' }, worker.id)
+      await waitFor(() => killed)
+      // Sent as the save stops the old process: it waits for the restart rather than failing.
+      const sending = chats.send(home.id, 'right after saving', [], false, false, undefined, undefined, true)
+      release()
+      await sending
+      const next = chats.get(home.id).sessionId!
+      expect(next).not.toBe(old)
+      expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('Review before shipping.')
+      expect(sent(next).map(withoutMessageNotes)).toEqual(['right after saving'])
+      expect(sent(old)).toEqual(['first'])
+    })
+
     it('goes on in a new Codex thread from a handoff once the agent\'s name or instructions change, as a resumed thread keeps its first ones', async () => {
       const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
       const frames = (sessionId: string) => daemon.written(sessionId).map((frame) => JSON.stringify(frame))
