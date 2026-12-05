@@ -3,7 +3,7 @@ import { CallerQuestion } from './caller-question'
 import { Task } from './task'
 import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcSchemas } from './rpc'
-import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TaskCall, taskCallOpen, taskCallsToReview, taskCallsWaitingOnUser, taskCallStep, taskFollowUpMessage, taskOutcomeText, type TaskCallFacts } from './task-call'
+import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, MAX_TASK_CALL_SEND_BACKS, sendBackOf, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TaskCall, taskCallOpen, taskCallsToReview, taskCallsWaitingOnUser, taskCallStep, taskFollowUpMessage, taskOutcomeText, withSendBack, type TaskCallFacts } from './task-call'
 
 const ID = '22222222-2222-4222-8222-222222222222'
 const call = (over: Partial<TaskCall> = {}): TaskCall => TaskCall.parse({
@@ -107,6 +107,20 @@ describe('a task a conversation handed out', () => {
     expect(taskCallsToReview([call({ state: 'review' })], { 'task-1': task('running') })).toEqual([])
     expect(taskCallsToReview([call({ state: 'review' })], {})).toEqual([])
     expect(taskCallsToReview([call()], { 'task-1': task('review') })).toEqual([])
+  })
+
+  it('keeps what the user said sending it back, for the go it starts, the oldest giving way', () => {
+    const sentBack = withSendBack(call({ state: 'review' }), ' 再加一个 sub ', 5)
+    expect(sentBack).toEqual([{ text: '再加一个 sub', at: 5, attempt: 1 }])
+    expect(sendBackOf(call({ attempt: 1, sentBack }))?.text).toBe('再加一个 sub')
+    expect(sendBackOf(call({ attempt: 2, sentBack }))).toBeNull()
+    expect(sendBackOf(call())).toBeNull()
+    let many = call()
+    for (let n = 0; n <= MAX_TASK_CALL_SEND_BACKS; n++) many = call({ attempt: n + 1, sentBack: withSendBack({ ...many, attempt: n }, `第 ${n} 次`, n) })
+    expect(many.sentBack).toHaveLength(MAX_TASK_CALL_SEND_BACKS)
+    expect(sendBackOf(many)?.text).toBe(`第 ${MAX_TASK_CALL_SEND_BACKS} 次`)
+    // An older call reads without it.
+    expect(call().sentBack).toBeUndefined()
   })
 
   it('is a feature of its own, on phones only to see and to send back (agent-mobile)', () => {

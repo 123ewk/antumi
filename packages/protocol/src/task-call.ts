@@ -18,6 +18,13 @@ export type TaskCallState = z.infer<typeof TaskCallState>
 export const TaskCallOutcome = z.object({ path: z.string(), branch: z.string(), base: z.string().nullable(), outcome: AgentCallWorktreeOutcome })
 export type TaskCallOutcome = z.infer<typeof TaskCallOutcome>
 
+// What the user said sending the task back after it came back, on the acceptance card or in the
+// task's own chat: its caller never saw it, so it is told (handedOutItems, the result handed back).
+// attempt: the go it sent the task on.
+export const TaskCallSendBack = z.object({ text: z.string(), at: z.number(), attempt: z.number().int().nonnegative() })
+export type TaskCallSendBack = z.infer<typeof TaskCallSendBack>
+export const MAX_TASK_CALL_SEND_BACKS = 20
+
 export const TaskCall = z.object({
   id: z.string().uuid(), parentId: z.string().uuid(), taskId: z.string(), ref: z.string(),
   title: z.string(), brief: z.string(),
@@ -38,6 +45,7 @@ export const TaskCall = z.object({
   result: z.string().nullable().default(null), error: z.string().nullable().default(null),
   outcomes: z.array(TaskCallOutcome).default([]),
   questions: z.array(CallerQuestion).max(MAX_CALLER_QUESTIONS).optional(),
+  sentBack: z.array(TaskCallSendBack).max(MAX_TASK_CALL_SEND_BACKS).optional(),
   version: z.number().int().nonnegative().default(0), deliveredVersion: z.number().int().nonnegative().default(0),
   createdAt: z.number(), updatedAt: z.number()
 })
@@ -60,6 +68,16 @@ export function taskCallsToReview<C extends Pick<TaskCall, 'state' | 'taskId' | 
     const task = tasks[call.taskId]
     return call.state === 'review' && task?.status === 'review' ? [{ call, task, acceptable: checkMove(task, 'done') === null }] : []
   }).sort((a, b) => a.call.updatedAt - b.call.updatedAt)
+}
+
+// The user's send-back that put the task on the go it is on, if one did.
+export function sendBackOf(call: Pick<TaskCall, 'attempt' | 'sentBack'>): TaskCallSendBack | null {
+  return call.sentBack?.findLast((each) => each.attempt === call.attempt) ?? null
+}
+
+// The call's send-backs with the user's latest, which starts its next go; the oldest give way.
+export function withSendBack(call: Pick<TaskCall, 'attempt' | 'sentBack'>, text: string, at: number): TaskCallSendBack[] {
+  return [...(call.sentBack ?? []), { text: text.trim(), at, attempt: call.attempt + 1 }].slice(-MAX_TASK_CALL_SEND_BACKS)
 }
 
 export const TASK_CALL_TOOLS = {

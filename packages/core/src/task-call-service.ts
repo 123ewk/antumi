@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import {
   CallerQuestion, MAX_TASK_CALL_CHECKS, TaskCall, agentDescriptor, agentMode, answerRef, answerToSend, callerAnswerMessage, callerReadOnly, checkAnswerQuestion,
-  checkAskCaller, checkTaskDispatch, checkTaskMessage, checkTaskProfile, handOutProjects, latestQuestion, openQuestion, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
+  checkAskCaller, checkTaskDispatch, checkTaskMessage, checkTaskProfile, handOutProjects, latestQuestion, openQuestion, sendBackOf, taskCallOpen, taskCallStep, taskFollowUpMessage, taskOutcomeText,
+  withSendBack, withoutMessageNotes,
   type AgentProfile, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, type ChatPermissionMode, type Conversation, type Task,
   type TaskCallFacts, type TaskCallOutcome, type TaskDispatchBlocker, type TaskMessageBlocker, type TaskProfileBlocker
 } from '@antumi/protocol'
@@ -201,7 +202,9 @@ export class TaskCallService {
       const conversation = this.chats.get(task.conversationId)
       const ref = `task-call:${call.id}#${call.steps + 1}`
       await this.chats.send(conversation.id, taskFollowUpMessage(text, by), [], this.working(conversation), false, ref)
-      return this.patch(call.id, { step: ref, steps: call.steps + 1, state: 'running', error: null, ...(reopened ? { attempt: call.attempt + 1, checkFailures: 0 } : {}) })
+      // The user sending it back is news to the caller, which is told what they said.
+      return this.patch(call.id, { step: ref, steps: call.steps + 1, state: 'running', error: null,
+        ...(reopened ? { attempt: call.attempt + 1, checkFailures: 0 } : {}), ...(reopened && by === 'user' ? { sentBack: withSendBack(call, text, Date.now()) } : {}) })
     })
   }
 
@@ -257,7 +260,8 @@ export class TaskCallService {
       name: 'task', parents: () => [...new Set(this.store.list().filter((call) => taskCallOpen(call) || call.version > call.deliveredVersion).map((call) => call.parentId))],
       pending: (id) => this.store.list(id).filter((call) => call.version > call.deliveredVersion).map((call) => ({
         source: 'task', key: call.id, version: call.version,
-        body: { kind: 'task', callId: call.id, name: call.name, title: call.title, state: call.state, result: call.result?.slice(0, 20000) ?? null, error: call.error, taskId: call.taskId }
+        body: { kind: 'task', callId: call.id, name: call.name, title: call.title, state: call.state, result: call.result?.slice(0, 20000) ?? null, error: call.error, taskId: call.taskId,
+          ...userSentBack(call) }
       })),
       acknowledge: (entries) => { for (const entry of entries) { const call = this.store.get(entry.key); if (entry.version > call.deliveredVersion) this.patch(call.id, { deliveredVersion: entry.version }) } },
       active: (id) => this.store.list(id).some((call) => ['queued', 'starting', 'running'].includes(call.state)),
@@ -338,6 +342,8 @@ export class TaskCallService {
       case 'start': return this.begin(call, task)
       case 'requeue': this.patch(call.id, { state: 'queued' }); return
       case 'state':
+        // Under review, only the user's message in the task's chat sets it going again: sent back there.
+        if (step.state === 'running' && call.state === 'review') { this.patch(call.id, this.sentBackInChat(call, task)); return }
         this.patch(call.id, step.state === 'cancelled' ? { state: 'cancelled', version: call.version + 1 } : { state: step.state })
         return
       case 'failed':
@@ -421,6 +427,17 @@ export class TaskCallService {
     this.patch(call.id, { state: 'review', result, error: null, outcomes, version: call.version + 1, checkFailures: 0 })
   }
 
+  // Another go, with what the user wrote in the task's chat after it was handed back: their own
+  // message (a ref of Antumi's, such as a step or an answer, has a kind before a colon).
+  private sentBackInChat(call: TaskCall, task: Task | null): Partial<TaskCall> {
+    const items = task?.conversationId ? this.chats.chatPage(task.conversationId).items : []
+    const handed = items.findIndex((item) => item.kind === 'turn' && `${item.stageId}/${item.id}` === call.handledTurn)
+    const from = handed >= 0 ? handed : items.findIndex((item) => item.id === `u:${call.step}`)
+    const said = items.slice(from + 1).findLast((item) => item.kind === 'user' && !item.id.slice(2).includes(':'))
+    const text = said?.kind === 'user' ? withoutMessageNotes(said.text).trim().slice(0, 4000) : ''
+    return { state: 'running', attempt: call.attempt + 1, checkFailures: 0, ...(text ? { sentBack: withSendBack(call, text, Date.now()) } : {}) }
+  }
+
   // The task's conversation with its agent up, taken up again where it stopped.
   private async ready(task: Task | null): Promise<Conversation | null> {
     if (!task?.conversationId) return null
@@ -456,6 +473,12 @@ export class TaskCallService {
   private serially<T>(action: () => Promise<T>): Promise<T> {
     const next = this.chain.catch(() => {}).then(action); this.chain = next; return next
   }
+}
+
+// What the user said sending back the go a result is of, for the caller that never saw it.
+function userSentBack(call: TaskCall): { userSentBack?: string } {
+  const sentBack = call.state === 'review' ? sendBackOf(call) : null
+  return sentBack ? { userSentBack: sentBack.text } : {}
 }
 
 function markDelivered(call: TaskCall, questionId: string): CallerQuestion[] {

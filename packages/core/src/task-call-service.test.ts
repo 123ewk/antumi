@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { handedOutItems, type AgentKind } from '@antumi/protocol'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -16,6 +16,7 @@ import { TaskCallService } from './task-call-service'
 import { TaskCallStore } from './task-call-store'
 import { TaskService } from './task-service'
 import { TaskStore } from './task-store'
+import { WorkNotes } from './work-notes'
 
 describe('a conversation handing a task out', () => {
   let root: string
@@ -189,17 +190,52 @@ describe('a conversation handing a task out', () => {
     complete(session, '第一版')
     await waitFor(() => store.get(call.id).state === 'review')
     const first = store.get(call.id).version
+    // The caller reads the first result and its turn ends.
+    await waitFor(() => store.get(call.id).deliveredVersion === first)
+    complete(parentSession()!, '收到')
     const back = await calls.message(parentId, call.id, '按钮颜色不对', 'user')
     expect(back).toMatchObject({ state: 'running', attempt: 1 })
     expect(taskService.get(call.taskId).status).toBe('running')
     const now = taskSession(call.id)
     await waitFor(() => sent(now).some((text) => text.includes('用户验收时打回了这个任务') && text.includes('按钮颜色不对')))
+    // The caller is told what the user said, as the user's: with the result, and in its next note.
+    expect(store.get(call.id).sentBack).toMatchObject([{ text: '按钮颜色不对', attempt: 1 }])
+    expect(handedOutItems({ tasks: [store.get(call.id)] })[0]?.sentBack).toBe('按钮颜色不对')
     complete(now, '颜色改好了')
     await waitFor(() => store.get(call.id).state === 'review' && store.get(call.id).version > first)
+    await waitFor(() => sent(parentSession()!).some((text) => text.includes('"userSentBack":"按钮颜色不对"') && text.includes('用户的原话，不是你提的')))
     const cancelled = await calls.cancel(parentId, call.id)
     expect(cancelled.state).toBe('cancelled')
     expect(taskService.get(call.taskId).status).toBe('abandoned')
     await expect(calls.message(parentId, call.id, '再改', 'caller')).rejects.toMatchObject({ reason: 'task-call-message-cancelled' })
+  })
+
+  it('tells its caller what the user wrote sending it back from its own chat, and that they accepted it', async () => {
+    const notes = new WorkNotes(path.join(root, 'antumi.db'), (id) => handedOutItems({ tasks: calls.list(id) }))
+    onTestFinished(() => notes.close())
+    chats.setWorkNotes(notes)
+    const call = await dispatch()
+    const session = await started(call.id)
+    complete(session, '第一版')
+    await waitFor(() => store.get(call.id).state === 'review')
+    await waitFor(() => store.get(call.id).deliveredVersion === store.get(call.id).version)
+    complete(parentSession()!, '收到')
+    const conversationId = taskService.get(call.taskId).conversationId!
+    await taskService.resumeChat(call.taskId, false)
+    await chats.send(conversationId, '把按钮改成蓝色')
+    await waitFor(() => store.get(call.id).state === 'running')
+    expect(store.get(call.id)).toMatchObject({ attempt: 1, sentBack: [{ text: '把按钮改成蓝色', attempt: 1 }] })
+    complete(taskSession(call.id), '改成蓝色了')
+    await waitFor(() => store.get(call.id).state === 'review' && store.get(call.id).deliveredVersion === store.get(call.id).version)
+    expect(sent(parentSession()!).some((text) => text.includes('"userSentBack":"把按钮改成蓝色"'))).toBe(true)
+    complete(parentSession()!, '收到')
+    // Accepted, nothing is handed back; the caller's next message says so, once.
+    await taskService.move(call.taskId, 'done')
+    await waitFor(() => store.get(call.id).state === 'done')
+    const before = sent(parentSession()!).length
+    await chats.send(parentId, '还有什么没做完？')
+    await waitFor(() => sent(parentSession()!).length > before)
+    expect(sent(parentSession()!).at(-1)).toMatch(/用户已经验收[\s\S]*修登录[\s\S]*还有什么没做完/)
   })
 
   it('fails with its turn, and goes on when its caller follows up', async () => {

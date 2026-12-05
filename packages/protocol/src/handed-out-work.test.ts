@@ -37,6 +37,14 @@ describe('what a conversation handed out', () => {
     expect(items[0]?.title).toBe('审一下登录改动')
   })
 
+  it('carries what the user said sending a task back, on the go it sent it on, until it ends', () => {
+    const sentBack = [{ text: '再加一个 sub(a, b)', at: 2, attempt: 1 }]
+    const [running, review, older, done] = handedOutItems({ tasks: [
+      taskCall('running', { attempt: 1, sentBack }), taskCall('review', { attempt: 1, sentBack }), taskCall('running', { attempt: 2, sentBack }), taskCall('done', { attempt: 1, sentBack })
+    ] })
+    expect([running?.sentBack, review?.sentBack, older?.sentBack, done?.sentBack]).toEqual(['再加一个 sub(a, b)', '再加一个 sub(a, b)', undefined, undefined])
+  })
+
   it('reads a team that waits or is paused as waiting on the user', () => {
     const [awaiting, paused, review] = handedOutItems({ teams: [teamCall('awaiting'), teamCall('paused'), teamCall('review')] })
     expect([awaiting?.waits, paused?.waits, review?.waits]).toEqual(['owner', 'owner', 'review'])
@@ -66,6 +74,25 @@ describe('the note a caller\'s message carries', () => {
     expect(text).toContain('antumi_agent_reply')
     // Its signature does not depend on the order things are listed in.
     expect(workNote([item({ id: 'o', waits: 'owner' }), item({ id: 'g' })], null)?.signature).toBe(workNote([item({ id: 'g' }), item({ id: 'o', waits: 'owner' })], null)?.signature)
+  })
+
+  it('tells the caller what the user said sending a task back, as the user\'s and not its own', () => {
+    const text = workNote([item({ waits: 'running', sentBack: '再加一个 sub(a, b) 减法函数' })], '[["task","a","review"]]')?.text ?? ''
+    expect(text).toContain('用户验收时打回了它（不是你提的）')
+    expect(text).toContain('再加一个 sub(a, b) 减法函数')
+  })
+
+  it('tells the caller once that the user accepted a task it was told of', () => {
+    const accepted = [item({ id: 'a', state: 'done', waits: 'ended' }), item({ id: 'b', title: '在跑的' })]
+    const note = workNote(accepted, '[["task","a","review"],["task","b","running"]]')
+    expect(note?.text).toContain('用户已经验收')
+    expect(note?.text).toContain('修登录')
+    expect(note?.text).toContain('在跑的')
+    expect(workNote(accepted, note?.signature ?? null)).toBeNull()
+    // One it was never told of, or one that failed, is not told as accepted.
+    expect(workNote([item({ id: 'c', state: 'done', waits: 'ended' }), item({ id: 'b' })], '[]')?.text).not.toContain('验收')
+    expect(workNote([item({ id: 'a', state: 'failed', waits: 'ended' })], '[["task","a","running"]]')?.text).not.toContain('验收')
+    expect(workNote([item({ id: 'a', state: 'done', waits: 'ended' })], '[["task","a","review"]]')?.text).toMatch(/用户已经验收[\s\S]*都已经结束/)
   })
 
   it('says so once everything has ended', () => {
