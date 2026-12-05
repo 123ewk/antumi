@@ -46,7 +46,7 @@ describe('images in a member’s input', () => {
   const image = { id: `${'a'.repeat(64)}.png`, width: 80, height: 60 }
 
   beforeEach(() => {
-    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['chat-images'], close() {}, closed: Promise.resolve() }
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['chat-images', 'managed-steer-images'], close() {}, closed: Promise.resolve() }
     useCore.setState({ rpc })
     saveComposerDraft(draftKey, EMPTY_DRAFT)
   })
@@ -65,6 +65,14 @@ describe('images in a member’s input', () => {
     expect(html).not.toContain('type="file"')
     expect(html).toContain('aria-label="删除图片"')
     expect(html).toContain('class="button ghost chat-steer-button" disabled="">打断并纠偏</button>')
+  })
+  it('keeps text steer available on a core without managed image confirmation', () => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['chat-images', 'managed-steer'], close() {}, closed: Promise.resolve() }
+    useCore.setState({ rpc })
+    saveComposerDraft(draftKey, { ...EMPTY_DRAFT, text: '继续' })
+    const html = renderToStaticMarkup(createElement(ManagedComposer, { conversation: member, way: 'steer' }))
+    expect(html).not.toContain('type="file"')
+    expect(html).toContain('class="button ghost chat-steer-button">立刻插入</button>')
   })
 })
 
