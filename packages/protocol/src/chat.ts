@@ -3,7 +3,7 @@ import { AgentProxySettings } from './agent-proxy'
 import { z } from 'zod'
 import { ChatReference } from './chat-reference'
 import { AttachmentId } from './attachments'
-import { AgentKind } from './agent'
+import { AgentKind, isAgentKind } from './agent'
 import { ModelProviderId } from './model-provider-id'
 import { KnowledgeBase } from './knowledge'
 import { ProjectColors } from './project-color'
@@ -37,6 +37,15 @@ export const TitleNaming = z.enum(['off', 'first', 'latest'])
 export type TitleNaming = z.infer<typeof TitleNaming>
 
 // How chats run on this machine, whichever window asks; core keeps them.
+// How many processes of one agent may run at once where the user set no limit for it.
+export const DEFAULT_AGENT_CONCURRENCY = 6
+// Per-agent limits, only those the user set: a kind left out runs at DEFAULT_AGENT_CONCURRENCY. Any
+// key is taken and kinds this build does not know are dropped, so a core with agents added later
+// never makes a client's settings unreadable (a strict record failed the whole parse).
+export const AgentConcurrency = z.record(z.string(), z.unknown())
+  .transform((limits) => Object.fromEntries(Object.entries(limits).filter(([kind]) => isAgentKind(kind))))
+  .pipe(z.partialRecord(AgentKind, z.number().int().min(1).max(50)))
+
 // promptSuggestions: after each turn the agent predicts the user's next message (Claude Code only).
 // unattendedMode: see UnattendedMode; always bypass from a core that no longer keeps runs careful,
 // and left out by older cores.
@@ -59,9 +68,9 @@ export const ChatSettings = z.object({
   // Older cores omit it.
   agentBackends: z.partialRecord(AgentKind, z.string().trim().min(1).max(40)).optional(),
   // Applies to live agent processes, including one awaiting the user's approval. Older cores
-  // omit both limits; each new agent gets the default until configured.
+  // omit both limits, and send every agent's limit; this one only those the user changed.
   maxConcurrentAgents: z.number().int().min(1).max(50).optional(),
-  agentConcurrency: z.partialRecord(AgentKind, z.number().int().min(1).max(50)).optional(),
+  agentConcurrency: AgentConcurrency.optional(),
   // Whether core records the raw traffic with chat agents (see WireEntry); older cores omit it.
   wireLog: z.boolean().optional(),
   // Whether an agent that can may drive the user's own browser, signed in as they are (Claude Code

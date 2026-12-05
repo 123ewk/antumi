@@ -1,8 +1,8 @@
-import { AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, validateAgentProxySettings } from '@antumi/protocol'
+import { AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
-import { AGENT_KINDS, ChatPermissionMode, ChatSettings, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
+import { ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
@@ -11,8 +11,8 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 // history in Antumi; no knowledge base until the user picks one; nothing archived on its own, while
 // worktrees that provably hold nothing go a week after their conversation was put away; the
 // resets services announce for everyone shown with the usage; every agent on until the desktop says
-// otherwise; worktrees under Antumi's home. Each field falls back on its own, so one bad value resets nothing else.
-export const DEFAULT_AGENT_CONCURRENCY = 6
+// otherwise; worktrees under Antumi's home; every agent at the default limit, so none listed (see
+// changedLimits). Each field falls back on its own, so one bad value resets nothing else.
 const DEFAULTS = {
   agentProxy: DEFAULT_AGENT_PROXY_SETTINGS,
   promptSuggestions: true,
@@ -23,7 +23,7 @@ const DEFAULTS = {
   defaultPermissionMode: null,
   agentBackends: {},
   maxConcurrentAgents: 20,
-  agentConcurrency: Object.fromEntries(AGENT_KINDS.map((kind) => [kind, DEFAULT_AGENT_CONCURRENCY])),
+  agentConcurrency: {},
   wireLog: false,
   userBrowser: true,
   readHistory: true,
@@ -67,6 +67,14 @@ const Saved = z.object({
   projectColors: ProjectColors.transform(normalizeProjectColors).catch(DEFAULTS.projectColors)
 }).catch(DEFAULTS)
 
+// Only the limits the user set apart from the default are kept and sent: a kind listed that an older
+// client does not know made it unable to read the settings at all.
+function changedLimits(limits: NonNullable<ChatSettings['agentConcurrency']>): NonNullable<ChatSettings['agentConcurrency']> {
+  const changed: NonNullable<ChatSettings['agentConcurrency']> = {}
+  for (const [kind, limit] of Object.entries(limits)) if (isAgentKind(kind) && limit !== undefined && limit !== DEFAULT_AGENT_CONCURRENCY) changed[kind] = limit
+  return changed
+}
+
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
 export class ChatSettingsStore {
   private settings: Required<ChatSettings> = DEFAULTS
@@ -89,7 +97,7 @@ export class ChatSettingsStore {
     }
     const earlier = Earlier.parse(saved ?? {})
     this.settings = Saved.parse(saved ?? {})
-    this.settings.agentConcurrency = { ...DEFAULTS.agentConcurrency, ...this.settings.agentConcurrency }
+    this.settings.agentConcurrency = changedLimits(this.settings.agentConcurrency)
     // A run nobody watches is allowed everything, whatever the file says. A home that kept such
     // runs careful, by choice or by the default from before a new install allowed everything (one
     // with no file yet too), is owed word of it once: unattendedWidened, until a client clears it.
@@ -132,7 +140,7 @@ export class ChatSettingsStore {
       defaultPermissionMode: patch.defaultPermissionMode === undefined ? this.settings.defaultPermissionMode : patch.defaultPermissionMode,
       agentBackends: { ...this.settings.agentBackends, ...patch.agentBackends },
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
-      agentConcurrency: { ...this.settings.agentConcurrency, ...patch.agentConcurrency },
+      agentConcurrency: changedLimits({ ...this.settings.agentConcurrency, ...patch.agentConcurrency }),
       wireLog: patch.wireLog ?? this.settings.wireLog,
       userBrowser: patch.userBrowser ?? this.settings.userBrowser,
       readHistory: patch.readHistory ?? this.settings.readHistory,

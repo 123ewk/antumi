@@ -2,11 +2,12 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import { AGENT_KINDS, AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, ChatSettings, knowledgeBaseKind } from '@antumi/protocol'
 import { ChatSettingsStore } from './chat-settings'
 import { Rejection } from './rejection'
 
-const defaultConcurrency = Object.fromEntries(AGENT_KINDS.map((kind) => [kind, 6]))
+const defaultConcurrency = {}
 
 describe('ChatSettingsStore', () => {
   let root: string
@@ -88,11 +89,30 @@ describe('ChatSettingsStore', () => {
     expect((await new ChatSettingsStore(file, () => {}).load()).projectColors).toEqual({})
   })
 
+  it('sends settings a client released before later agents can read', async () => {
+    // agentConcurrency as 0.22.5-beta.1 parses it: a strict record of the agents it knew.
+    const released = z.object({ agentConcurrency: z.partialRecord(z.enum(['claude', 'codex', 'cursor', 'opencode', 'pi', 'dsh', 'antigravity', 'zcode', 'kimi', 'gemini', 'codebuddy', 'codearts', 'trae', 'omp', 'hermes', 'workbuddy', 'mcode']), z.number().int().min(1).max(50)).optional() })
+    // A file the earlier core wrote, with every agent's limit, the new ones among them.
+    writeFileSync(file, JSON.stringify({ version: 1, agentConcurrency: Object.fromEntries(AGENT_KINDS.map((kind) => [kind, 6])) }))
+    const store = new ChatSettingsStore(file, () => {})
+    expect((await store.load()).agentConcurrency).toEqual({})
+    expect(released.safeParse(store.current()).success).toBe(true)
+    await store.update({ agentConcurrency: { claude: 2 } })
+    expect(released.safeParse(store.current()).success).toBe(true)
+    expect(released.parse(store.current()).agentConcurrency).toEqual({ claude: 2 })
+  })
+
   it('keeps per-agent limits when another agent changes, and rejects invalid limits', async () => {
     const store = new ChatSettingsStore(file, () => {})
     await store.load()
     await store.update({ agentConcurrency: { claude: 2 } })
-    expect(store.current().agentConcurrency).toEqual({ ...defaultConcurrency, claude: 2 })
+    expect(store.current().agentConcurrency).toEqual({ claude: 2 })
+    // Only what differs from the default is kept: the rest read as the default.
+    await store.update({ agentConcurrency: { codex: 3 } })
+    expect(store.current().agentConcurrency).toEqual({ claude: 2, codex: 3 })
+    await store.update({ agentConcurrency: { claude: 6 } })
+    expect(store.current().agentConcurrency).toEqual({ codex: 3 })
+    expect((await new ChatSettingsStore(file, () => {}).load()).agentConcurrency).toEqual({ codex: 3 })
     await store.update({ maxConcurrentAgents: 3 })
     expect(store.current().maxConcurrentAgents).toBe(3)
     expect(() => ChatSettings.parse({ promptSuggestions: true, maxConcurrentAgents: 0 })).toThrow()
