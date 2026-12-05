@@ -2,7 +2,7 @@ import { AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, validateAgentProxySet
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
-import { AGENT_KINDS, ChatSettings, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, TitleNaming, UnattendedMode, freshBackends } from '@antumi/protocol'
+import { AGENT_KINDS, ChatPermissionMode, ChatSettings, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
@@ -20,6 +20,7 @@ const DEFAULTS = {
   titleModels: {},
   unattendedMode: 'bypass',
   unattendedWidened: false,
+  defaultPermissionMode: null,
   agentBackends: {},
   maxConcurrentAgents: 20,
   agentConcurrency: Object.fromEntries(AGENT_KINDS.map((kind) => [kind, DEFAULT_AGENT_CONCURRENCY])),
@@ -33,7 +34,8 @@ const DEFAULTS = {
   worktreeRoot: null,
   resetAnnouncements: true,
   disabledAgents: [],
-  pullRequestAutoAccept: false
+  pullRequestAutoAccept: false,
+  projectColors: {}
 } satisfies Required<ChatSettings>
 // What a new install starts with. Written at once, so it is what that install keeps; one from
 // before keeps what it had, even with no file yet.
@@ -47,6 +49,7 @@ const Saved = z.object({
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
   unattendedWidened: z.boolean().catch(DEFAULTS.unattendedWidened),
+  defaultPermissionMode: ChatPermissionMode.nullable().catch(DEFAULTS.defaultPermissionMode),
   agentBackends: ChatSettings.shape.agentBackends.unwrap().catch(DEFAULTS.agentBackends),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
@@ -60,7 +63,8 @@ const Saved = z.object({
   worktreeRoot: z.string().refine((root) => path.isAbsolute(root)).nullable().catch(DEFAULTS.worktreeRoot),
   resetAnnouncements: z.boolean().catch(DEFAULTS.resetAnnouncements),
   disabledAgents: ChatSettings.shape.disabledAgents.unwrap().catch(DEFAULTS.disabledAgents),
-  pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept)
+  pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
+  projectColors: ProjectColors.transform(normalizeProjectColors).catch(DEFAULTS.projectColors)
 }).catch(DEFAULTS)
 
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
@@ -125,6 +129,7 @@ export class ChatSettingsStore {
       // A client from before may still ask for the careful mode; it is answered with this one.
       unattendedMode: 'bypass',
       unattendedWidened: patch.unattendedWidened === false ? false : this.settings.unattendedWidened,
+      defaultPermissionMode: patch.defaultPermissionMode === undefined ? this.settings.defaultPermissionMode : patch.defaultPermissionMode,
       agentBackends: { ...this.settings.agentBackends, ...patch.agentBackends },
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
       agentConcurrency: { ...this.settings.agentConcurrency, ...patch.agentConcurrency },
@@ -138,7 +143,8 @@ export class ChatSettingsStore {
       worktreeRoot,
       resetAnnouncements: patch.resetAnnouncements ?? this.settings.resetAnnouncements,
       disabledAgents: patch.disabledAgents ?? this.settings.disabledAgents,
-      pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept
+      pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
+      projectColors: patch.projectColors === undefined ? this.settings.projectColors : normalizeProjectColors(patch.projectColors)
     }
     await writePrivateJson(this.file, { version: 1, ...next })
     this.settings = next

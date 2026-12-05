@@ -27,6 +27,7 @@ import { startInboxSeen } from './inbox-news'
 import { startNotifications } from './notifications'
 import { startDisabledAgentsMirror } from './installed-agents'
 import { startUnattendedWidenedNotice } from './unattended-widened'
+import { startProjectColorsMirror } from './project-colors'
 import { followPreferences } from './preferences'
 import { startUnsavedEditRetries } from './unsaved-edits'
 import { startUiLanguage } from './language'
@@ -85,6 +86,7 @@ if (playground) {
   startInboxSeen()
   startDisabledAgentsMirror()
   startUnattendedWidenedNotice()
+  startProjectColorsMirror()
   startPanelWindowHost()
   startCloseBehavior()
 }

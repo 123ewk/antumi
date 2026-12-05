@@ -61,7 +61,7 @@ import type { ComputerAwakeService } from './computer-awake-service'
 import type { ChatSettingsStore } from './chat-settings'
 import type { EnvironmentService } from './environment-check'
 import type { ScheduleService } from './schedule-service'
-import type { RoutineService } from './routine-service'
+import { routineSummary, type RoutineService } from './routine-service'
 import type { SquadService } from './squad-service'
 import type { TodoStore } from './todo-store'
 import type { DiscussionService } from './discussion-service'
@@ -176,7 +176,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (feature !== 'pets' || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'squad-permission-mode'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages'].includes(feature) || Boolean(plugins)) && (!['skills-library', 'skills-search', 'skills-activation'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (feature !== 'pull-requests' || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const channelService = (): ChannelService => {
     if (!channels) throw new Rejection('channels-unavailable')
     return channels
@@ -818,6 +818,11 @@ export function createRpcHandlers(
     'mobile.revoke': ({ deviceId }) => mobileService().revoke(deviceId),
     'mobile.pushKey': (_params, connection) => mobileService().pushKey(connection),
     'mobile.setPush': ({ subscription }, connection) => { mobileService().setPush(connection, subscription); return OK },
+    'mobile.setOfflineAlerts': (preferences, connection) => mobileService().setOfflineAlerts(connection, preferences),
+    'mobile.chatDefaults': () => {
+      const current = chatSettings.current()
+      return { defaultPermissionMode: current.defaultPermissionMode, projectColors: current.projectColors }
+    },
     'files.resolve': ({ conversationId, roots, path }) => files.resolve(fileScope(conversationId, roots), path),
     'files.read': ({ conversationId, roots, path }) => files.read(fileScope(conversationId, roots), path),
     'visualizations.read': ({ conversationId, stageId, path }) => {
@@ -1139,7 +1144,7 @@ export function createRpcHandlers(
     'conversations.commitPush': async ({ id, project, message }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'commit', message, push: true }); return { commit: result.commit ?? '', branch: result.branch ?? '', upstream: result.upstream ?? '' } },
     'conversations.commit': async ({ id, project, message }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'commit', message, push: false }); return { commit: result.commit ?? '', branch: result.branch ?? '' } },
     'conversations.push': async ({ id, project }) => { const result = await git.execute({ kind: 'conversation', id, project }, { kind: 'push' }); return { branch: result.branch ?? '', upstream: result.upstream ?? '' } },
-    'conversations.search': ({ query, includeTasks }) => conversations.search(query, includeTasks),
+    'conversations.search': ({ query, includeTasks, includeDelegates }) => conversations.search(query, includeTasks, includeDelegates),
     'conversations.changes': ({ id }) => conversations.changes(id),
     'conversations.diff': ({ id, project, file }) => conversations.diff(id, project, file),
     // The agent's side: its MCP server is launched for one conversation and names it here. The
@@ -1280,16 +1285,21 @@ export function createRpcHandlers(
       return OK
     },
     'chatCommands.pin': ({ id, pinned }) => chatCommands.pin(id, pinned),
-    'sessions.attach': async ({ sessionId, fromOffset }, connection) => {
+    'sessions.attach': async ({ sessionId, fromOffset, maxChars }, connection) => {
       // A panel-owned pipe prints a login helper's messages; an agent pipe carries private protocol
       // frames. Check before subscribing, while preserving older clients' direct PTY attachments.
-      if (!terminals.owns(sessionId) && (await sessions.request('attach', { sessionId })).io === 'pipe') {
+      if (!terminals.owns(sessionId) && (await sessions.request('attach', { sessionId, maxChars: 0 })).io === 'pipe') {
         throw new Rejection('chat-session', 'this session runs in chat mode')
       }
       connection.attached.add(sessionId)
       try {
-        const { buffer, bufferStart, endOffset, exited } = await sessions.request('attach', { sessionId })
-        const start = Math.max(bufferStart, Math.min(fromOffset ?? bufferStart, endOffset))
+        const { buffer, bufferStart, endOffset, exited } = await sessions.request('attach', {
+          sessionId,
+          ...(fromOffset !== undefined ? { fromOffset } : {}),
+          ...(maxChars !== undefined ? { maxChars } : {})
+        })
+        let start = Math.max(bufferStart, Math.min(fromOffset ?? bufferStart, endOffset))
+        if (maxChars !== undefined) start = Math.max(start, endOffset - maxChars)
         return { buffer: buffer.slice(start - bufferStart), bufferStart: start, endOffset, exited }
       } catch (error) {
         connection.attached.delete(sessionId)
@@ -1372,6 +1382,7 @@ export function createRpcHandlers(
     'schedules.cancel': ({ id }) => schedules.cancel(id),
     'schedules.runNow': ({ id }) => schedules.runNow(id),
     'schedules.clear': () => { schedules.clear(); return OK },
+    'mobile.routines': () => routines.list().map(routineSummary),
     'routines.list': () => routines.list(),
     'routines.create': (fields) => routines.create(fields),
     'routines.update': ({ id, ...patch }) => routines.update(id, patch),
@@ -1379,6 +1390,7 @@ export function createRpcHandlers(
     'routines.runNow': ({ id }) => routines.runNow(id),
     'routines.runs': ({ routineId, before, limit }) => routines.runs(routineId, before ?? null, limit),
     'routines.markSeen': ({ runId }) => { routines.markSeen(runId); return OK },
+    'routines.markConversationSeen': ({ id }) => { routines.markConversationSeen(id); return OK },
     'routines.markAllSeen': ({ routineId }) => { routines.markAllSeen(routineId); return OK },
     'discussions.list': () => discussions.list(),
     'discussions.get': ({ id }) => discussions.get(id),

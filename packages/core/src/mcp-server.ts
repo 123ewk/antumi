@@ -6,6 +6,7 @@ import { bookmarkToolsOverCore } from './mcp-bookmark-tools'
 import { imageToolsOverCore } from './mcp-image-tools'
 import { videoToolsOverCore } from './mcp-video-tools'
 import { squadToolsOverCore, type SquadTools } from './mcp-squad-tools'
+import { stepProgressTools } from './mcp-step-progress-tools'
 import { todoToolsOverCore } from './mcp-todo-tools'
 import { conversationMemory, memoryToolsOverCore } from './mcp-memory-tools'
 import { sourceToolsOverCore } from './mcp-source-tools'
@@ -111,6 +112,8 @@ export type McpTools = {
   askCaller?: ReturnType<typeof askCallerToolOverCore>
   squad?: SquadTools
   management?: Awaited<ReturnType<typeof managementToolsOverCore>>
+  // The agent's own in-place step checklist, for agents whose headless wire omits a native one.
+  stepProgress?: ReturnType<typeof stepProgressTools>
   // The conversation's to-dos, there when the server was started for one.
   todo?: ReturnType<typeof todoToolsOverCore>
   // The memory of the saved agent the conversation runs as, there when it runs with one.
@@ -150,7 +153,7 @@ const describe = (error: unknown) => (error instanceof Error ? error.message : S
 // arguments are the model's to fix, so they come back as a tool error it can read.
 type ToolEntry = { spec: object & { name: string }; run(args: Record<string, unknown>): Promise<McpResult> }
 
-function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, work, tasks, askCaller, teams, management, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
+function toolTable({ preview, previewDirectory, browser, bookmarks, images, videos, terminal, history, squad, agents, work, tasks, askCaller, teams, management, stepProgress, todo, memory, pullRequests, source, planOnly }: McpTools): ToolEntry[] {
   const entries: ToolEntry[] = [
     {
       spec: previewDirectory ? {
@@ -235,6 +238,7 @@ function toolTable({ preview, previewDirectory, browser, bookmarks, images, vide
   if (askCaller) entries.push(...askCaller)
   if (teams) entries.push(...teams)
   if (management) entries.push(...management.filter((entry) => !planOnly || entry.spec.annotations.readOnlyHint))
+  if (stepProgress) entries.push(...stepProgress)
   // Antumi's list, not the checkout: a planning agent writes to it too.
   if (todo) entries.push(...todo)
   // Likewise what its agent keeps for next time: a read-only member writes to it too.
@@ -365,6 +369,12 @@ export function filmsWithWorkbuddy(scope: { agent: string; features: readonly st
   return scope !== null && makes(scope.agent, 'video') && scope.features.includes('workbuddy-video')
 }
 
+export function needsStepChecklist(scope: { agent: string; discussion?: boolean } | null): boolean {
+  if (!scope || scope.discussion) return false
+  const agent = AgentKind.safeParse(scope.agent)
+  return agent.success && Boolean(agentDescriptor(agent.data).mcpStepChecklist)
+}
+
 export async function serveMcp(home: string | undefined, conversationId?: string, planOnly = false, initialized?: () => Promise<void>, history = false, todos = true, listed?: () => Promise<void>): Promise<void> {
   const withCore = async <T>(work: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
     const endpoint = await readCoreEndpoint(home)
@@ -389,7 +399,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
     // A task from a chat platform has no issue, but its summary goes back to the thread it came from.
     const chat = view?.supported !== true && view?.reportable === true
     const writeback = (view?.supported === true && (view.comments || rpc.features.includes('source-auto-fix'))) || chat || (!!conversation.autoInvestigationId && rpc.features.includes('source-auto-fix'))
-    return { ...conversationToolLimits(conversation), agent: conversation.agent, run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && !conversation.taskId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), asks: rpc.features.includes('agent-call-questions') && (Boolean(conversation.agentCallId) || (Boolean(conversation.taskId) && rpc.features.includes('task-calls') && await rpc.call('taskCalls.ofConversation', { id: conversationId }).then((call) => call !== null, () => false))), memory: await conversationMemory(rpc, conversationId) }
+    return { ...conversationToolLimits(conversation), discussion: Boolean(conversation.discussionId), agent: conversation.agent, run, features: rpc.features, writeback, audience: chat ? 'chat' as const : 'issue' as const, hubTasks: !!conversation.autoInvestigationId && !conversation.taskId && rpc.features.includes('source-hub-tasks'), delegate: rpc.features.includes('agent-profiles') && canDelegate(conversation, Boolean(run)), asks: rpc.features.includes('agent-call-questions') && (Boolean(conversation.agentCallId) || (Boolean(conversation.taskId) && rpc.features.includes('task-calls') && await rpc.call('taskCalls.ofConversation', { id: conversationId }).then((call) => call !== null, () => false))), memory: await conversationMemory(rpc, conversationId) }
   }) : null
   const attachments = new AttachmentStore(antumiPaths(home).attachments)
   const previewDirectory = conversationId && scope?.features.includes('scoped-agent-previews')
@@ -416,6 +426,7 @@ export async function serveMcp(home: string | undefined, conversationId?: string
       ...(drawsWithWorkbuddy(scope) ? { images: imageToolsOverCore(withCore, conversationId, attachments) } : {}),
       ...(filmsWithWorkbuddy(scope) ? { videos: videoToolsOverCore(withCore, conversationId) } : {}),
       terminal: terminalToolsOverCore(withCore, conversationId),
+      ...(needsStepChecklist(scope) ? { stepProgress: stepProgressTools() } : {}),
       ...(todos && scope?.todos !== false ? { todo: todoToolsOverCore(withCore, conversationId) } : {}),
       ...(scope?.memory ? { memory: memoryToolsOverCore(withCore, conversationId) } : {}),
       ...(scope?.features.includes('pull-requests') ? { pullRequests: pullRequestToolsOverCore(withCore, conversationId) } : {}),

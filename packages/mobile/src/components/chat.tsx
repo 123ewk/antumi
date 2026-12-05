@@ -10,9 +10,10 @@ import {
   type AgentKind, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
 } from '@antumi/protocol'
 import { readableNotice, turnText, usageLimitText, workedFor } from '../chat-text'
+import { parseDiffLines } from '../diff-lines'
 import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
-import { canOperate, imageUri, respond, retryTurn, viewsOnly } from '../session'
+import { canOperate, computerOf, discardImageUri, imageUri, respond, retryTurn, useSession, viewsOnly } from '../session'
 import { runSummary, toolLabel } from '../tool-labels'
 import { mono, radius, space, type, useTheme } from '../theme'
 import { AgentMark } from './agent-mark'
@@ -34,21 +35,42 @@ export type Tool = Extract<ChatItem, { kind: 'tool' }>
 
 export function ChatImageView({ image, size }: { image: ChatImage; size?: number }) {
   const theme = useTheme()
-  const [uri, setUri] = useState<string | null>(null)
+  const status = useSession((state) => state.status)
+  const computer = useSession((state) => state.current)
+  const pairedAt = useSession((state) => computerOf(state)?.pairedAt)
+  const key = computer + '/' + pairedAt + '/' + image.id
+  const [result, setResult] = useState<{ key: string; status: typeof status; uri: string | null } | null>(null)
+  const [retry, setRetry] = useState(0)
+  const [viewing, setViewing] = useState<string | null>(null)
   useEffect(() => {
     let live = true
-    void imageUri(image.id).then((loaded) => { if (live) setUri(loaded) })
+    void imageUri(image.id).then((uri) => { if (live) setResult({ key, status, uri }) })
     return () => { live = false }
-  }, [image.id])
-  const [viewing, setViewing] = useState(false)
+  }, [key, image.id, status, retry])
+  const uri = result?.key === key ? result.uri : null
+  const failed = !uri && result?.key === key && result.status === status && status !== 'connecting'
+  const open = () => {
+    if (uri) setViewing(key)
+    else if (failed) {
+      setResult(null)
+      setRetry((count) => count + 1)
+    }
+  }
   const width = size ?? Math.min(220, image.width)
   const height = size ?? (width * image.height) / image.width
   return (
     <>
-      <Pressable accessibilityRole="imagebutton" accessibilityLabel={t('viewImage')} disabled={!uri} onPress={() => setViewing(true)} style={[styles.image, { width, height, backgroundColor: theme.raised }]}>
-        {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" /> : <ActivityIndicator color={theme.text3} />}
+      <Pressable accessibilityRole="imagebutton" accessibilityLabel={t(failed ? 'retryImage' : 'viewImage')} disabled={!uri && !failed} onPress={open} style={[styles.image, { width, height, backgroundColor: theme.raised }]}>
+        {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => {
+          discardImageUri(image.id, uri)
+          setResult({ key, status, uri: null })
+          setViewing(null)
+        }} /> : failed ? <>
+          <RotateCcw size={18} color={theme.textMuted} />
+          {width >= 120 ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('retry')}</Text> : null}
+        </> : <ActivityIndicator color={theme.text3} />}
       </Pressable>
-      {viewing && uri ? <ImageViewer uri={uri} width={image.width} height={image.height} onClose={() => setViewing(false)} /> : null}
+      {viewing === key && uri ? <ImageViewer uri={uri} width={image.width} height={image.height} onClose={() => setViewing(null)} /> : null}
     </>
   )
 }
@@ -145,7 +167,7 @@ const DIFF_LINES = 300
 function DiffView({ diff }: { diff: ChatDiff }) {
   const theme = useTheme()
   const relative = useRelative()
-  const lines = diff.patch.split('\n').filter((line) => !/^(diff --git|index |--- |\+\+\+ )/.test(line))
+  const lines = parseDiffLines(diff.patch)
   const shown = lines.slice(0, DIFF_LINES)
   const change = diff.change === 'add' ? `${t('newFile')} ` : diff.change === 'delete' ? `${t('deletedFile')} ` : ''
   return (
@@ -154,14 +176,14 @@ function DiffView({ diff }: { diff: ChatDiff }) {
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         <View>
           {shown.map((line, index) => {
-            const added = line.startsWith('+')
-            const removed = line.startsWith('-')
-            const hunk = line.startsWith('@@')
+            const added = line.kind === 'added'
+            const removed = line.kind === 'removed'
+            const hunk = line.kind === 'hunk'
             return (
               <Text key={index} style={[styles.outputText, {
                 color: added ? theme.success : removed ? theme.danger : hunk ? theme.text3 : theme.textMuted,
                 backgroundColor: added ? theme.successSoft : removed ? theme.dangerSoft : 'transparent'
-              }]}>{line || ' '}</Text>
+              }]}>{line.text || ' '}</Text>
             )
           })}
         </View>
@@ -593,7 +615,7 @@ export function WorkingLine({ doing }: { doing: string | null }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  image: { borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  image: { borderRadius: radius.md, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', gap: space.xs },
   userRow: { alignItems: 'flex-end', gap: space.xs },
   userImages: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, justifyContent: 'flex-end' },
   bubble: { maxWidth: '86%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: 20, borderBottomRightRadius: 6 },

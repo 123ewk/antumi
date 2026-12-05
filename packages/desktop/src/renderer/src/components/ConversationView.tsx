@@ -150,7 +150,6 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         <BranchStatus target={{ kind: 'conversation', id }} updatedAt={conversation.updatedAt} />
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
-        {conversation.parentConversationId && <button type="button" className="link-button" onClick={() => selectConversation(conversation.parentConversationId ?? null)}>{t('AgentProfiles.parent')}</button>}
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
         {conversation.channel && <span className="muted conversation-origin"><ChannelOrigin conversation={conversation} full /></span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}
@@ -164,6 +163,9 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         )}
       </div>
       <div className="toolbar">
+        {conversation.parentConversationId && (
+          <button type="button" className="button ghost" onClick={() => selectConversation(conversation.parentConversationId ?? null)}>{t('AgentProfiles.parent')}</button>
+        )}
         {reuseSupported && canReuseConversation(conversation) && <button type="button" className="tool-button" aria-label={t('ConversationActions.newWithSameConfiguration')} data-tooltip={t('ConversationView.startABlankConversationWithTheCurrentConfiguration')} disabled={busy} onClick={() => void action(() => newConversationFrom(conversation))}><CopyIcon /></button>}
         {hasPanel && (
           <button

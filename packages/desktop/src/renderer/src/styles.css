@@ -1598,6 +1598,7 @@ button.task-tag:hover {
 }
 
 .toolbar {
+  flex-shrink: 0;
   margin-left: auto;
   display: flex;
   align-items: center;
@@ -1787,7 +1788,7 @@ button.task-tag:hover {
   height: 16px;
 }
 
-.menu-item-icon { display: grid; flex-shrink: 0; color: var(--text-muted); }
+.menu-item-icon { display: grid; place-items: center; width: 16px; height: 16px; flex-shrink: 0; color: var(--text-muted); }
 .menu-item-icon .open-with-icon { width: 16px; height: 16px; }
 /* The file panel's open button: the app last used, and beside it the menu of others. */
 .open-with { display: inline-flex; flex-shrink: 0; }
@@ -3844,11 +3845,21 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border-radius: var(--radius-sm);
 }
 
+.terminal-slot {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
 .terminal {
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
+  /* Keeps xterm's measuring reflows inside the terminal. Not size containment: it leaves the WebGL
+     renderer's canvas blank. */
+  contain: content;
 }
 
 /* What a mouse selection offers, floating by where it ended. */
@@ -7053,6 +7064,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
   background: var(--fill);
 }
 .chat-markdown pre code { padding: 0; border: 0; background: none; }
+.chat-markdown .katex:has(> math[display='block']) {
+  display: block;
+  padding-block: var(--reading-paragraph-spacing, 0.4em);
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.chat-markdown details > summary { cursor: pointer; }
 /* A reply's structure in type alone: headings a step or two over the text, markers and quotes a
    shade under it, rules and tables in hairlines. Colour is left to links, code and alerts. */
 .chat-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1em 0 0.4em; color: var(--text); font-weight: 600; line-height: 1.35; }
@@ -8909,11 +8927,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker-item .chat-picker-icon { height: 1lh; margin: 0; }
 .chat-picker-item .chat-picker-icon .agent-mark, .chat-picker-item .chat-picker-icon .agent-avatar { width: 16px; height: 16px; }
 .chat-picker svg { flex-shrink: 0; width: 14px; height: 14px; opacity: 0.7; }
-.chat-picker[data-tone='plan'] { color: var(--status-running); }
-.chat-picker[data-tone='bypass'] { color: var(--danger); }
-.chat-picker[data-tone='warning'] { color: var(--warning); }
-/* An agent picked to hand the chat to: the next send goes to it. */
-.chat-picker[data-tone='handoff'] { color: var(--accent); font-weight: 600; }
 /* Beside the task's buttons: a button's height, edge and type. */
 .chat-picker:is([data-size='large'], [data-size='field']) { max-width: 280px; height: 32px; padding: 0 8px 0 12px; gap: 6px; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 13px; }
 .chat-picker:is([data-size='large'], [data-size='field']):hover:not(:disabled),
@@ -8921,6 +8934,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* A labelled field: the form's width, the value at the start and the arrow at the end, as an input. */
 .chat-picker[data-size='field'] { width: 100%; max-width: none; justify-content: space-between; }
 .chat-picker[data-size='field'] .chat-picker-value { flex: 1; text-align: left; }
+.chat-picker[data-tone='plan'] { color: var(--status-running); }
+.chat-picker[data-tone='bypass'] { color: var(--danger); }
+.chat-picker[data-tone='warning'] { color: var(--warning); }
+/* An agent picked to hand the chat to: the next send goes to it. */
+.chat-picker[data-tone='handoff'] { color: var(--accent); font-weight: 600; }
 
 .chat-picker-heading {
   padding: 4px 8px 2px;
@@ -8930,15 +8948,25 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 .chat-picker-suffix { color: var(--text-muted); }
 .chat-picker[data-tone] .chat-picker-suffix { color: inherit; opacity: 0.8; }
-/* The model's efforts, one row of chips pinned under the model list. The negative margins reach
-   past the menu's padding so the list scrolls behind the whole footer. */
+/* Keep the model list in its own scroller so the effort footer stays still and the scrollbar ends above it. */
+.menu:has(> .chat-picker-scroll) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.chat-picker-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px;
+}
+/* The model's efforts, one row of chips below the scrollable model list. */
 .chat-picker-efforts {
-  position: sticky;
-  bottom: -4px;
-  margin: 4px -4px -4px;
+  flex-shrink: 0;
   padding: 4px 4px 2px;
   border-top: 1px solid var(--border);
-  background: var(--surface);
 }
 .chat-picker-chips { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 8px 6px; }
 .chat-picker-chip {
@@ -9254,6 +9282,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-issue { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 4px 4px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 13px; }
 .chat-draft-issue-title { min-width: 0; overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .chat-draft-projects { flex-wrap: wrap; font-size: 12px; }
+.chat-draft-permission-note { margin: 6px 4px 0; color: var(--text-muted); font-size: 12px; line-height: 1.45; }
+.chat-draft-permission-note[data-tone='fallback'] { color: var(--warning); }
+.chat-draft-permission-note[data-tone='bypass'] { color: var(--danger); }
 /* Opens into the page: below it is only the input and the window's edge. */
 .chat-draft-projects .menu { top: auto; bottom: calc(100% + 4px); }
 .chat-draft-worktree { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); cursor: pointer; }
@@ -10449,7 +10480,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .routine-run[data-unread] { color: var(--text); }
 .routine-run[data-skipped] { opacity: 0.7; }
 .routine-run-when { min-width: 72px; font-variant-numeric: tabular-nums; }
-.routine-run-open { font-size: 12px; }
+.routine-run-open { font-size: 12px; flex-shrink: 0; }
+.routine-run-result { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .routine-run-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The routine editor: a dialog over the page, its schedule set from presets. */
@@ -12073,6 +12105,23 @@ button.squad-member-main { cursor: pointer; }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.sidebar, .statusbar, .title-bar, .settings-nav, .settings-content, .side-panel, .detail, .detail-empty, .task-board, .chat-view:not(.request-popup, .appearance-preview-chat)) {
   backdrop-filter: blur(var(--backdrop-glass-blur, 12px));
 }
+/* Keeps the frosted-glass blur on a static childless layer so terminal paints and cursor blinks do not re-blur it. */
+:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .side-panel.terminal-panel {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+  backdrop-filter: none;
+}
+:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .side-panel.terminal-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--surface);
+  backdrop-filter: blur(var(--backdrop-glass-blur, 12px));
+}
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.sidebar .task-list-header, .conversation-split, .settings, .side-panel .terminal-frame, .terminal-body .terminal-frame) { background: transparent; }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .xterm .xterm-viewport { background-color: transparent !important; }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .conversation-view[data-pane-active='false'] { backdrop-filter: blur(var(--backdrop-glass-blur, 12px)); }
@@ -12080,7 +12129,7 @@ button.squad-member-main { cursor: pointer; }
 
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.chat-input-card, .chat-intervention, .button:not(.primary, .ghost), .stepper, .chat-picker:is([data-size='large'], [data-size='field']), .settings .settings-card, .settings .settings-search .input, .task-card, .overview-panel, .dashboard-panel, .dashboard-kpi, .squad-card, .todo-group, .task-row[aria-current='true']) { background: var(--surface-elevated); }
 :root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) .settings .settings-card .settings-card { background: transparent; }
-:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.conversation-header, .file-diff-header, .session-import-list-actions, .session-import-actions, .git-history-columns, .source-updates-footer, .chat-plan .chat-approve-footer, .chat-view .chat-request[data-document] .chat-approve-footer, .chat-picker-efforts, .chat-command-keys, .task-board-column-title) {
+:root[data-backdrop][data-backdrop-scope='full']:not([data-window='request-popup'], [data-window='desktop-pet']) :is(.conversation-header, .file-diff-header, .session-import-list-actions, .session-import-actions, .git-history-columns, .source-updates-footer, .chat-plan .chat-approve-footer, .chat-view .chat-request[data-document] .chat-approve-footer, .chat-command-keys, .task-board-column-title) {
   background: var(--surface-sticky);
   backdrop-filter: blur(max(var(--backdrop-glass-blur, 12px), 12px));
 }

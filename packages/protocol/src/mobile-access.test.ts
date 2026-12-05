@@ -16,11 +16,25 @@ describe('the phone allowlist', () => {
     expect(MOBILE_NOTIFICATIONS.has('wechatRemote.changed')).toBe(false)
   })
 
+  it('lets phones read routine summaries and history with view access', () => {
+    expect(mobileMayCall('mobile.routines', 'view')).toBe(true)
+    expect(mobileMayCall('routines.runs', 'view')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('mobile.routinesChanged')).toBe(true)
+    for (const method of ['routines.list', 'routines.create', 'routines.update', 'routines.runNow', 'routines.delete', 'routines.markConversationSeen'] as const) {
+      expect(mobileMayCall(method, 'operate'), method).toBe(false)
+    }
+  })
+
   it('lets a viewing phone read and nothing more, and keeps settings and terminals off every phone', () => {
     expect(mobileMayCall('conversations.list', 'view')).toBe(true)
     expect(mobileMayCall('agentCalls.list', 'view')).toBe(true)
     expect(mobileMayCall('agentCalls.list', 'operate')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('agentCalls.changed')).toBe(true)
+    expect(mobileMayCall('mobile.chatDefaults', 'view')).toBe(true)
+    expect(mobileMayCall('mobile.chatDefaults', 'operate')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('mobile.chatDefaultsChanged')).toBe(true)
+    expect(mobileMayCall('system.chatSettings', 'operate')).toBe(false)
+    expect(mobileMayCall('system.setChatSettings', 'operate')).toBe(false)
     for (const method of ['agentCalls.cancel', 'agentCalls.resume', 'agentCalls.redirect', 'agentCalls.steer'] as const) {
       expect(mobileMayCall(method, 'view')).toBe(false)
       expect(mobileMayCall(method, 'operate')).toBe(false)

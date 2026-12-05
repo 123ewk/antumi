@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { AgentKind, AgentProfile, ChatContextUse, Conversation, ConversationChannel, ConversationMessage, ConversationStage, ProviderRoute, TaskSource } from '@antumi/protocol'
+import { isSqliteBusy } from './sqlite-busy'
 
 const lastEnded = (column: string) => `(SELECT ${column} FROM conversation_stages
   WHERE conversation_id = conversations.id AND ended_at IS NOT NULL ORDER BY started_at DESC, rowid DESC LIMIT 1)`
@@ -87,13 +88,18 @@ function message(row: Record<string, unknown>): ConversationMessage {
 
 export class ConversationStore {
   private readonly db: DatabaseSync
+  private readonly pendingChatOffsets = new Map<string, number>()
+  private chatOffsetRetry: NodeJS.Timeout | null = null
 
   constructor(file: string, private readonly now: () => number = Date.now) {
     this.db = new DatabaseSync(file)
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON')
   }
 
-  close(): void { this.db.close() }
+  close(): void {
+    if (this.chatOffsetRetry) clearTimeout(this.chatOffsetRetry)
+    this.db.close()
+  }
 
   list(): Conversation[] {
     return this.db.prepare(`${SELECT} ORDER BY updated_at DESC`).all().map(conversation)
@@ -377,11 +383,42 @@ export class ConversationStore {
 
   // How far a chat stage's output has been read, counted like the daemon's offsets.
   chatOffset(id: string): number {
-    return Number(this.db.prepare('SELECT chat_offset FROM conversation_stages WHERE id = ?').get(id)?.chat_offset ?? 0)
+    const saved = Number(this.db.prepare('SELECT chat_offset FROM conversation_stages WHERE id = ?').get(id)?.chat_offset ?? 0)
+    return Math.max(saved, this.pendingChatOffsets.get(id) ?? 0)
   }
 
   setChatOffset(id: string, offset: number): void {
+    const end = Math.max(offset, this.pendingChatOffsets.get(id) ?? 0)
+    try {
+      this.writeChatOffset(id, end)
+      this.pendingChatOffsets.delete(id)
+    } catch (error) {
+      if (!isSqliteBusy(error)) throw error
+      this.pendingChatOffsets.set(id, end)
+      if (!this.chatOffsetRetry) this.retryChatOffsets()
+    }
+  }
+
+  private writeChatOffset(id: string, offset: number): void {
     this.db.prepare('UPDATE conversation_stages SET chat_offset = MAX(chat_offset, ?) WHERE id = ?').run(offset, id)
+  }
+
+  private retryChatOffsets(): void {
+    this.chatOffsetRetry = setTimeout(() => {
+      this.chatOffsetRetry = null
+      for (const [id, offset] of this.pendingChatOffsets) {
+        try {
+          this.writeChatOffset(id, offset)
+        } catch (error) {
+          if (isSqliteBusy(error)) {
+            this.retryChatOffsets()
+            break
+          }
+          console.error('[antumi-core] saving chat output progress failed:', error)
+        }
+        this.pendingChatOffsets.delete(id)
+      }
+    }, 1000).unref()
   }
 
   setStageContext(id: string, context: ChatContextUse | null): boolean {
@@ -442,12 +479,12 @@ export class ConversationStore {
   // The latest matching message per conversation: SQLite takes the bare text column from the
   // row holding MAX(sequence). lower() folds only ASCII, which CJK text does not need.
   // Free conversations only, as list() is (open platform conversations among them), and tasks'
-  // chats when asked for. json_extract reads JSON true as 1.
-  searchMessages(query: string, includeTasks = false): Array<{ conversationId: string; text: string; stageId: string; eventKey: string }> {
+  // chats and delegated members when asked for. json_extract reads JSON true as 1.
+  searchMessages(query: string, includeTasks: boolean, includeDelegates: boolean): Array<{ conversationId: string; text: string; stageId: string; eventKey: string }> {
     return this.db.prepare(`SELECT conversation_id AS conversationId, text, stage_id AS stageId, event_key AS eventKey, MAX(sequence) AS sequence
       FROM conversation_messages WHERE instr(lower(text), lower(?)) > 0
-      AND conversation_id IN (SELECT id FROM conversations WHERE (task_id IS NULL OR ?) AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND parent_conversation_id IS NULL AND (channel IS NULL OR json_extract(channel, '$.open') = 1)) GROUP BY conversation_id`)
-      .all(query, includeTasks ? 1 : 0).map((row) => ({ conversationId: String(row.conversationId), text: String(row.text), stageId: String(row.stageId), eventKey: String(row.eventKey) }))
+      AND conversation_id IN (SELECT id FROM conversations WHERE (task_id IS NULL OR ?) AND discussion_id IS NULL AND squad_run_id IS NULL AND helper_of IS NULL AND (parent_conversation_id IS NULL OR ?) AND (channel IS NULL OR json_extract(channel, '$.open') = 1)) GROUP BY conversation_id`)
+      .all(query, includeTasks ? 1 : 0, includeDelegates ? 1 : 0).map((row) => ({ conversationId: String(row.conversationId), text: String(row.text), stageId: String(row.stageId), eventKey: String(row.eventKey) }))
   }
 
   hasProviderMessages(conversationId: string, providerSessionId: string): boolean {

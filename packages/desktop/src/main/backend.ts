@@ -5,6 +5,7 @@ import { app } from 'electron'
 import {
   antumiPaths,
   backendToStart,
+  coreGone,
   daemonToStart,
   runningCore,
   stopBackendForInstall as stopBackendForInstallAt,
@@ -77,6 +78,15 @@ export function ensureBackend(): Promise<void> {
     }
     console.error(`[antumi] core did not come up; see ${join(antumiPaths().home, 'logs', 'core.log')}`)
   })
+}
+
+// A core that went away while the app runs (killed outright, it leaves core.json behind) is
+// otherwise started again only at the next launch, and until then every window retries its port.
+// Brought back as at launch, once it is shown to be gone.
+export async function restoreCore(): Promise<void> {
+  if (!app.isPackaged || !(await coreGone())) return
+  console.error('[antumi] core is gone; starting it again')
+  await ensureBackend()
 }
 
 // A daemon an update left running still runs from the old bundle, which a macOS update renamed

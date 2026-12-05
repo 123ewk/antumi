@@ -19,6 +19,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'attachments.stat': 'view',
   'attachments.read': 'view',
   'tasks.list': 'view',
+  'mobile.routines': 'view',
+  'routines.runs': 'view',
   'usage.list': 'view',
   'projects.recent': 'view',
   'system.environment': 'view',
@@ -33,6 +35,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // A phone that only views is told of conversations too.
   'mobile.pushKey': 'view',
   'mobile.setPush': 'view',
+  'mobile.setOfflineAlerts': 'view',
+  'mobile.chatDefaults': 'view',
   'conversations.respond': 'operate',
   // An agent's home conversation, only where it has one: opening one anew stays on the computer.
   'agentProfiles.openHome': 'operate',
@@ -85,6 +89,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
 }
 
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([
+  'mobile.chatDefaultsChanged',
   'modelProviders.changed',
   'conversations.changed',
   'conversations.workFailed',
@@ -93,6 +98,7 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'conversations.chatDelta',
   'tasks.changed',
   'tasks.reviewReady',
+  'mobile.routinesChanged',
   'tasks.deleted',
   'usage.changed',
   'quota.alert',

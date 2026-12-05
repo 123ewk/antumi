@@ -27,3 +27,32 @@ export function unattendedPermission(agent: AgentKind, mode: UnattendedMode, off
   const wanted = mode === 'bypass' ? ['bypass' as const, ...careful] : careful
   return wanted.find((each) => offered.includes(each)) ?? null
 }
+
+// Resolves the global default permission mode against what the agent currently offers.
+// When globalDefault is unset, keeps the agent's own default; when set but not offered,
+// falls back to the agent's own default and reports fallback: true.
+export function resolveDefaultPermissionMode(
+  agent: AgentKind,
+  globalDefault: ChatPermissionMode | null | undefined,
+  offered: readonly ChatPermissionMode[]
+): { mode: ChatPermissionMode; fallback: boolean } {
+  const base = defaultStartMode(agent, offered)
+  if (!globalDefault) return { mode: base, fallback: false }
+  if (offered.includes(globalDefault)) return { mode: globalDefault, fallback: false }
+  return { mode: base, fallback: true }
+}
+
+// Whether offering this mode depends on the agent's model catalog (for example Claude's auto mode),
+// so a UI avoids showing a fallback notice before the catalog finishes loading.
+export function needsCatalogForMode(
+  agent: AgentKind,
+  mode: ChatPermissionMode | null | undefined,
+  backend?: string | null,
+  onProvider = false
+): boolean {
+  if (mode !== 'auto') return false
+  const { startModes, backendModes, providerModes, capabilities } = agentDescriptor(agent)
+  if (onProvider && providerModes) return false
+  if (backend && backendModes?.[backend]) return false
+  return Boolean(capabilities.autoMode) && !startModes.includes('auto')
+}

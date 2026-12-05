@@ -5,7 +5,7 @@ import { mergeComposerImages } from '../browser-context'
 import { getLocale, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, channelPlatform, isLocked, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
+import { hasReadOnlyFence, chatReferencesIn, chatReferencesFor, hasLeadingChatReference, commandOf, type ChatReference, agentDescriptor, canReuseConversation, channelPlatform, isLocked, type ChatImage, type ChatItem, type ChatQueued, type Conversation, type SavedChatCommand } from '@antumi/protocol'
 import { perform, useChatImagesSupported, useChatOptionsSupported, useCore, useFileMentionsSupported, usePastedTextSupported, useScheduleImagesSupported, useSchedulesSupported } from '../core-store'
 import { useComposerFiles } from '../composer-files'
 import { agentEntries, antumiEntries, commandQuery, expandPrompt, isAgentCommand, takesArguments } from '../chat-commands'
@@ -41,6 +41,8 @@ import { useInitialMessages } from '../initial-messages'
 import { usePermissionSwitching } from '../permission-switching'
 import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { sendChatDelivery } from '../chat-delivery-send'
+import { useVoiceInput } from '../voice/use-voice-input'
+import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 
 export function sendsMessage(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('send-message', event.nativeEvent)
@@ -52,6 +54,18 @@ export function sendsToNewConversation(event: KeyboardEvent<HTMLElement>): boole
 
 export function steersMessage(event: KeyboardEvent<HTMLElement>): boolean {
   return !event.repeat && isShortcut('steer-message', event.nativeEvent)
+}
+
+// What Mod+Enter does in the composer: interrupt-and-send or steer while working, and plain send
+// when idle or editing a previous message.
+export function steerShortcutMode({ working, editing, canInterruptSend }: {
+  working: boolean
+  editing: boolean
+  canInterruptSend: boolean
+}): 'send' | 'steer' | 'interrupt-send' {
+  if (canInterruptSend) return 'interrupt-send'
+  if (working && !editing) return 'steer'
+  return 'send'
 }
 
 function takesSuggestion(event: KeyboardEvent<HTMLElement>): boolean {
@@ -293,7 +307,7 @@ function SendCardRows({ rows, note }: { rows: readonly SendRow[]; note: string |
   )
 }
 
-type ComposerProps = { conversation: Conversation; state: StateItem | null; onSendNow: () => void; compact?: boolean; repairPermission?: RepairPermission }
+type ComposerProps = { conversation: Conversation; state: StateItem | null; onSendNow: () => void; compact?: boolean; dockHidden?: boolean; repairPermission?: RepairPermission }
 type ComposerInput = ReturnType<typeof useMentionedText> & {
   attached: ReturnType<typeof useComposerImages>
   quotes: readonly ChatQuote[]
@@ -371,7 +385,7 @@ function HistoryComposer({ editing, ...props }: ComposerProps & { editing: Messa
 }
 
 // Enter sends when idle and queues while the agent works. The historical editor confirms a rewind.
-function ComposerBody({ conversation, state, onSendNow, repairPermission, compact = false, input, editing, hidden = false }: ComposerProps & {
+function ComposerBody({ conversation, state, onSendNow, repairPermission, compact = false, input, editing, hidden = false, dockHidden = false }: ComposerProps & {
   input: ComposerInput; editing?: MessageEdit; hidden?: boolean
 }) {
   const shortcuts = usePreferences((state) => state.panelShortcuts)
@@ -428,12 +442,19 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   // Keep the editor writable while a process starts or restarts (e.g. bypass switch); only sending waits.
   const inputReadOnly = initialBlocksInput || preparing !== null
   const mentionMenu = useChatMentionMenu({ conversationId: conversation.id, value, setText, setValue, roots: conversation.projectPaths, cwd: conversation.workspacePath, agent: conversation.agent })
+  const voice = useVoiceInput({
+    input: mentionMenu.inputProps.input,
+    setText,
+    disabled: hidden || inputReadOnly,
+    hidden: hidden || dockHidden,
+    resetKey: id
+  })
   const files = useComposerFiles({
     conversationId: id, cwd: conversation.workspacePath, input: mentionMenu.inputProps.input, setValue, addImages: attached.add,
     images: imagesSupported, mentions: mentionsSupported, pastes: pastedTextSupported, readOnly: inputReadOnly
   })
   const initialHint = initialBlocksInput && initialMessage ? initialMessage.phase === 'failed' ? t('ChatComposer.retryTheFirstMessageAboveFirst') : initialMessage.phase === 'sending' ? t('ChatComposer.sendingFirstMessage') : t('ChatComposer.starting', { value1: agentLabel(conversation.agent) }) : null
-  const canTake = !hidden && (idle || queueable || stopped) && !busy && !editing?.submitting && !delivering && !starting && !switchingPermission && !surface.sendBlocker && (delegationChat || !memberEditing) && attached.uploading === 0 && files.pasting === 0
+  const canTake = !hidden && !voice.active && (idle || queueable || stopped) && !busy && !editing?.submitting && !delivering && !starting && !switchingPermission && !surface.sendBlocker && (delegationChat || !memberEditing) && attached.uploading === 0 && files.pasting === 0
   const canSend = canTake && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   // What the agent guesses comes next, as Claude Code shows it: grey in the empty input, Tab or →
   // takes it, typing anything else puts it away for good.
@@ -451,7 +472,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const canInterruptSend = !editing && !handingOff && queueable && interruptSendable && canSend
   // Not held by this conversation's turn: the new one runs beside it.
   const reusable = useReuseConversationSupported() && canReuseConversation(conversation) && !compact && !editing && !hidden
-  const canSendNew = reusable && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
+  const canSendNew = reusable && !voice.active && !handingOff && !busy && !starting && !switchingPermission && attached.uploading === 0 && files.pasting === 0 && (text.trim() !== '' || attached.images.length > 0 || quotes.length > 0)
   const chatCommands = useCore((s) => s.chatCommands)
   const builtInCommands = isLocked(conversation) ? undefined : agentDescriptor(conversation.agent).builtInChatCommands
   // An open platform conversation is the owner's to speak in too, but what they say there stays here.
@@ -612,7 +633,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   }
   // The note and images go together in the new agent's first message.
   const handOff = async () => {
-    if (busy || starting || switchingPermission || submitting.current || handoff.blocker || attached.uploading > 0 || files.pasting > 0) return
+    if (busy || voice.active || starting || switchingPermission || submitting.current || handoff.blocker || attached.uploading > 0 || files.pasting > 0) return
     const quoting = quotes.length > 0
     submitting.current = true
     setBusy(true)
@@ -720,11 +741,11 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         }}
         onPasteCapture={(event) => {
           commandMenu.onPaste(event.clipboardData.getData('text/plain'))
-          if (imagesSupported) attached.handlers.onPaste(event)
           files.onPasteCapture(event)
+          if (!event.defaultPrevented && imagesSupported && !inputReadOnly) attached.handlers.onPaste(event)
         }}
         onKeyDownCapture={(event) => {
-          if (recordingShortcut() || event.defaultPrevented || commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return
+          if (recordingShortcut() || event.defaultPrevented || voice.onKeyDown(event) || commandMenu.onKeyDown(event) || mentionMenu.onKeyDown(event)) return
           if (handingOff && (steersMessage(event) || sendsMessage(event))) {
             event.preventDefault()
             void handOff()
@@ -736,10 +757,14 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
             void sendNew()
           } else if (steersMessage(event)) {
             event.preventDefault()
-            void (canInterruptSend ? send(false, written, true) : send(true))
+            const mode = steerShortcutMode({ working, editing: Boolean(editing), canInterruptSend })
+            void (mode === 'interrupt-send' ? send(false, written, true) : mode === 'steer' ? send(true) : send())
           } else if (sendsMessage(event)) {
             event.preventDefault()
             void send()
+          } else if (editing && !event.repeat && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && event.key === 'Escape') {
+            event.preventDefault()
+            cancelEdit()
           } else if (interruptible && !event.repeat && isShortcut('interrupt-turn', event.nativeEvent)) {
             event.preventDefault()
             interrupt()
@@ -752,6 +777,8 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {recovery.phase === 'offered' && <button type="button" className="link-button"
           onClick={() => void forceInterruptedTurn(conversation)}>{t('ChatComposer.forceStop')}</button>}
       </div>}
+      {!hidden && <VoicePreviewBar voice={voice} />}
+      {!hidden && <VoiceErrorNotice voice={voice} />}
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
       {!hidden && <div className="chat-options">
         {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
@@ -770,7 +797,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         )}
         {/* A routine's chat is out of the list and its follow-ups light nothing: a run scheduled
             here would finish unseen. Running again belongs to the routine's own schedule. */}
-        {!editing && !handingOff && schedulesSupported && agentDescriptor(conversation.agent).capabilities.unattended && !conversation.routineId && !conversation.helperOf && (
+        {!editing && !handingOff && schedulesSupported && agentDescriptor(conversation.agent).capabilities.unattended && !hasReadOnlyFence(conversation) && !conversation.routineId && !conversation.helperOf && (
           <ScheduleSendButton
             conversationId={id}
             text={written}
@@ -795,6 +822,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {canInterruptSend && (
           <button type="button" className="button ghost chat-steer-button" data-tooltip-side="top-end" data-tooltip={t('ChatComposer.interruptAndSendTooltip', { value1: agentLabel(conversation.agent), keys: steerKey ? `（${steerKey}）` : '' })} onClick={() => void send(false, written, true)}>{t('ChatComposer.interruptAndSend')}</button>
         )}
+        <VoiceInputButton voice={voice} />
         {handingOff && !opening ? (
           <button
             type="button"
@@ -803,7 +831,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
             data-tooltip-side="top-end"
             aria-disabled={handoff.blocker !== null}
             data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { value1: handoff.stopsRunning ? t('ChatComposer.stop', { value1: agentLabel(handoff.from) }) : '', value2: agentLabel(handingOff), keys: sendKey ? ` · ${sendKey}` : '' })}
-            disabled={busy || starting || switchingPermission || attached.uploading > 0 || files.pasting > 0}
+            disabled={busy || voice.active || starting || switchingPermission || attached.uploading > 0 || files.pasting > 0}
             onClick={() => void handOff()}
           >{t('ChatComposer.handOff')}</button>
         ) : (

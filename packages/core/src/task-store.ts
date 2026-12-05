@@ -583,6 +583,10 @@ export const MIGRATIONS = [
   `ALTER TABLE conversations ADD COLUMN project_group_path TEXT;`,
   // A read-only member no mode fences (Conversation.readOnlyByInstruction).
   `ALTER TABLE conversations ADD COLUMN read_only_by_instruction INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE routines ADD COLUMN conversation_mode TEXT NOT NULL DEFAULT 'new';
+   ALTER TABLE routines ADD COLUMN conversation_id TEXT;
+   ALTER TABLE scheduled_runs ADD COLUMN result TEXT;
+   CREATE INDEX scheduled_runs_routine_chat ON scheduled_runs(conversation_id) WHERE routine_id IS NOT NULL;`,
   // The saved agent a task is given to (Task.profileId).
   `ALTER TABLE tasks ADD COLUMN profile_id TEXT;`,
   // Each turn a returned result brought to a conversation open on a chat platform, by its user

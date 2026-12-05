@@ -24,6 +24,7 @@ function History({ routine, now }: { routine: Routine; now: number }) {
   const rpc = useCore((s) => s.rpc)
   const [runs, setRuns] = useState<ScheduledRun[] | null>(null)
   const [more, setMore] = useState(false)
+  const conversations = useCore((s) => s.conversations)
   const key = `${routine.updatedAt}:${routine.lastRun?.id}:${routine.lastRun?.status}:${routine.lastRun?.finishedAt}:${routine.unread}`
   useEffect(() => {
     let current = true
@@ -33,7 +34,7 @@ function History({ routine, now }: { routine: Routine; now: number }) {
       setMore(page.length === PAGE)
     })
     return () => { current = false }
-  }, [routine.id, key])
+  }, [rpc, routine.id, key])
 
   const older = async () => {
     const last = runs?.at(-1)
@@ -57,12 +58,13 @@ function History({ routine, now }: { routine: Routine; now: number }) {
             <li key={run.id} className="routine-run" data-skipped={skipped || undefined} data-unread={unread || undefined}>
               <span className="routine-run-dot" aria-label={unread ? t('OverviewView.unread') : undefined} />
               <span className="routine-run-when">{scheduleTime(run.dueAt ?? run.createdAt, now)}</span>
-              {run.conversationId ? (
+              {run.conversationId && conversations[run.conversationId] ? (
                 <button type="button" className="schedule-title routine-run-open" onClick={() => selectConversation(run.conversationId)}>{runOutcomeText(run, now)}</button>
               ) : (
                 <span className="routine-run-text">{runOutcomeText(run, now)}</span>
               )}
-              {unread && !run.conversationId && <button type="button" className="link-button" onClick={() => markSeen(run)}>{t('RoutinesSection.read')}</button>}
+              {unread && (!run.conversationId || !conversations[run.conversationId]) && <button type="button" className="link-button" onClick={() => markSeen(run)}>{t('RoutinesSection.read')}</button>}
+              {run.result && run.conversationId !== run.id && <span className="routine-run-result" title={run.result}>{run.result}</span>}
             </li>
           )
         })}
@@ -76,6 +78,7 @@ function History({ routine, now }: { routine: Routine; now: number }) {
 // rest waits in its menu, so a page of rules is not a column of red links.
 function Row({ routine, now, onEdit }: { routine: Routine; now: number; onEdit: () => void }) {
   const profiles = useCore((s) => s.agentProfiles)
+  const conversation = useCore((s) => routine.conversationId ? s.conversations[routine.conversationId] : undefined)
   const [open, setOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [action, setAction] = useState<'run' | 'toggle' | null>(null)
@@ -120,6 +123,7 @@ function Row({ routine, now, onEdit }: { routine: Routine; now: number; onEdit: 
             </>
           ) : (
             <>
+              {conversation && <button type="button" className="button ghost" onClick={() => selectConversation(conversation.id)}>{t('RoutinesSection.openConversation')}</button>}
               {routine.unread > 0 && <button type="button" className="link-button" onClick={() => markRoutineAllSeen(routine.id)}>{t('RoutinesSection.markAllAsRead')}</button>}
               {!manual && <label className="switch routine-enabled">
                 <input type="checkbox" role="switch" aria-label={t('RoutinesSection.automaticFor', { title: routine.title })} checked={routine.enabled} disabled={action !== null} onChange={(event) => { const enabled = event.currentTarget.checked; void act('toggle', () => updateRoutine(routine.id, { enabled })) }} />
@@ -206,7 +210,7 @@ export function RoutinesSection() {
     <>
       <AgentsPageHeader
         title={t('RoutinesEntry.scheduled')}
-        description={tr('RoutinesView.repeatingTasksEachRunOpensANewConversation', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}
+        description={tr('RoutinesView.scheduledPermissions', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}
         actions={<button type="button" className="button primary" onClick={create}><PlusIcon />{t('RoutinesView.newRoutine')}</button>}
       />
       {awake && awake.mode !== 'on' && scheduled && (

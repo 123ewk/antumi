@@ -5,7 +5,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRpcClient, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
-import { ChatComposer } from './ChatComposer'
+import { ChatComposer, steerShortcutMode } from './ChatComposer'
+import { ChatPlanCard } from './ChatPlan'
 import { ChatSurfaceContext, conversationSurface } from './chat-surface'
 
 vi.hoisted(() => {
@@ -44,6 +45,32 @@ function render(value: Conversation, inspector: 'task' | 'conversation' = 'conve
 }
 
 describe('commands on stopped and running chat surfaces', () => {
+  it('hides scheduling for a forced read-only workspace while keeping instruction-only members', () => {
+    const rpc = useCore.getState().rpc
+    if (!rpc) throw new Error('missing test connection')
+    useCore.setState({ rpc: { ...rpc, features: ['schedules'] } })
+    expect(render(conversation)).toContain('chat-schedule-button')
+    expect(render({ ...conversation, workspaceReadOnly: true })).not.toContain('chat-schedule-button')
+    expect(render({ ...conversation, workspaceReadOnly: true, readOnlyByInstruction: true })).toContain('chat-schedule-button')
+  })
+
+  it('hides scheduled plan approval for a forced read-only workspace', () => {
+    const rpc = useCore.getState().rpc
+    if (!rpc) throw new Error('missing test connection')
+    useCore.setState({ rpc: { ...rpc, features: ['schedules'] } })
+    const item: Extract<ChatItem, { kind: 'approval' }> = {
+      id: 'plan', stageId: 'first', requestId: 'plan', kind: 'approval', revision: 1, at: 0,
+      tool: 'ExitPlanMode', toolItemId: null, title: 'Plan', detail: '# Plan', decisions: ['allow', 'deny'], resolution: null
+    }
+    const plan = (value: Conversation) => {
+      useCore.setState({ conversations: { [value.id]: value } })
+      return renderToStaticMarkup(createElement(ChatSurfaceContext.Provider, { value: conversationSurface(value) },
+        createElement(ChatPlanCard, { conversationId: value.id, item, modes: [] })))
+    }
+    expect(plan(conversation)).toContain('chat-plan-schedule')
+    expect(plan({ ...conversation, workspaceReadOnly: true })).not.toContain('chat-plan-schedule')
+    expect(plan({ ...conversation, workspaceReadOnly: true, readOnlyByInstruction: true })).toContain('chat-plan-schedule')
+  })
   it('keeps a stopped task’s cached commands without starting discovery', () => {
     const html = render({ ...conversation, taskId: 'task' }, 'task')
     expect(html).toContain('/cached-review')
@@ -99,5 +126,14 @@ describe('commands on stopped and running chat surfaces', () => {
     expect(middleHtml).not.toContain('/prefix-only')
     expect(middleHtml).not.toContain('/compact')
     expect(middleHtml).toContain('/cached-review')
+  })
+})
+
+describe('Mod+Enter shortcut mode', () => {
+  it('sends directly when idle or editing a previous message, and steers or interrupts while working', () => {
+    expect(steerShortcutMode({ working: false, editing: false, canInterruptSend: false })).toBe('send')
+    expect(steerShortcutMode({ working: true, editing: true, canInterruptSend: false })).toBe('send')
+    expect(steerShortcutMode({ working: true, editing: false, canInterruptSend: false })).toBe('steer')
+    expect(steerShortcutMode({ working: true, editing: false, canInterruptSend: true })).toBe('interrupt-send')
   })
 })

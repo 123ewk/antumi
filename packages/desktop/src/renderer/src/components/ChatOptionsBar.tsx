@@ -18,6 +18,32 @@ export function modeLabel(agent: AgentKind, mode: string): string {
   return agentModeText(agent, mode, getLocale())?.label ?? mode
 }
 
+export function modeDescription(agent: AgentKind, mode: string): string | null {
+  return agentModeText(agent, mode, getLocale())?.description ?? null
+}
+
+export function globalPermissionModeLabel(mode: ChatPermissionMode): string {
+  switch (mode) {
+    case 'ask': return t('SettingsPage.defaultPermissionAsk')
+    case 'acceptEdits': return t('SettingsPage.defaultPermissionAcceptEdits')
+    case 'auto': return t('SettingsPage.defaultPermissionAuto')
+    case 'plan': return t('SettingsPage.defaultPermissionPlan')
+    case 'readOnly': return t('SettingsPage.defaultPermissionReadOnly')
+    case 'bypass': return t('SettingsPage.defaultPermissionBypass')
+  }
+}
+
+export function globalPermissionModeDescription(mode: ChatPermissionMode): string {
+  switch (mode) {
+    case 'ask': return t('SettingsPage.defaultPermissionAskDescription')
+    case 'acceptEdits': return t('SettingsPage.defaultPermissionAcceptEditsDescription')
+    case 'auto': return t('SettingsPage.defaultPermissionAutoDescription')
+    case 'plan': return t('SettingsPage.defaultPermissionPlanDescription')
+    case 'readOnly': return t('SettingsPage.defaultPermissionReadOnlyDescription')
+    case 'bypass': return t('SettingsPage.defaultPermissionBypassDescription')
+  }
+}
+
 // The modes as the picker lists them; one the agent offers but cannot be picked now stays greyed.
 export function modeOptions(agent: AgentKind, modes: readonly string[], offered: readonly string[] = modes): PickerOption[] {
   return modes.map((mode) => ({
@@ -134,7 +160,8 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
     onChange: (mode: string) => set('permissionMode', mode)
   }
   const permissionLabel = t(repairPermission ? 'SourceTaskDraft.executionPermission' : 'ChatHandoff.permissionMode')
-  const permissionHint = repairPermission ? t('SourceTaskDraft.executionPermissionHint') : managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : switchingPermission ? t('ChatOptionsBar.switchingPermission') : later ?? undefined
+  const permissionDescription = permission.value ? modeDescription(agent, permission.value) : null
+  const permissionHint = repairPermission ? t('SourceTaskDraft.executionPermissionHint') : managed ? t(conversation.profile ? 'AgentProfiles.fixedConfig' : 'ChatOptionsBar.useThisSquadSConfiguration') : switchingPermission ? t('ChatOptionsBar.switchingPermission') : later ?? permissionDescription ?? undefined
   return (
     <>
       {(repairPermission || modes.length > 0) && (

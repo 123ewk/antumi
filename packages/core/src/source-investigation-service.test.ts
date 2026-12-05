@@ -227,6 +227,7 @@ describe('automatic source investigations', () => {
     ['开始修复吧！', 'as-proposed'],
     ['就按这个方案修', 'as-proposed'],
     ['开始执行', 'as-proposed'],
+    ['开始执行，这次不用建任务', null],
     ['就按这个方案执行', 'as-proposed'],
     ['Start work', 'as-proposed'],
     ['开始执行，只改 API，Web 作为参考', 'with-scope'],
@@ -347,6 +348,28 @@ describe('automatic source investigations', () => {
     service.takeover(id)
     await expect(service.createTask(id, corrected)).rejects.toThrow()
     expect(createTask).toHaveBeenCalledTimes(2)
+  })
+
+  it.each(['issue type', 'legacy GitHub URL'])('rejects PR task proposals and hides earlier drafts based on the %s', async (metadata) => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    reserveTask(id)
+    await begin(id)
+    service.takeover(id)
+    const proposal: SourceTaskProposal = { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }
+    await expect(service.proposeTask(id, proposal)).resolves.toEqual({ kind: 'draft' })
+    expect(service.taskDraft(id)).not.toBeNull()
+
+    const run = service.pending(id)!
+    if (metadata === 'issue type') service.canonical(id, run.key, 'pull-request')
+    else service.store.saveRun({ ...run, url: 'https://github.com/demo/repo/pull/187' })
+    expect(service.taskDraft(id)).toBeNull()
+    idle.add(id)
+    expect(service.beforeUserReply(id, '开始修复', 'repair-reply')).toBeUndefined()
+    await expect(service.proposeTask(id, proposal)).rejects.toMatchObject({ reason: 'source-pull-request' })
+    await expect(service.createTask(id, proposal)).rejects.toMatchObject({ reason: 'source-pull-request' })
+    expect(createTask).not.toHaveBeenCalled()
   })
 
   it('keeps the latest draft across restart and consumes it only when its task is created', async () => {

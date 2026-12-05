@@ -59,6 +59,8 @@ import {
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
 import { forgetPluginPageFiles } from './plugin-page-files'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
+import { forgetDiffCommentDrafts } from './diff-comment-drafts'
+import { EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
 import { forgetDiscussionPosts, receiveDiscussionPosts } from './discussions'
 import { fileScopeKey, forgetFileTabs, type FileScope } from './file-tabs'
 import { usePreferences } from './preferences'
@@ -71,6 +73,7 @@ import { focusBrowserConversation, focusBrowserTab, receiveBrowserTabs } from '.
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import { resolveCoreEndpoint } from './core-endpoint'
+import { connectionFailure } from './connection-failure'
 import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
@@ -109,6 +112,8 @@ export type LoginState = {
 
 export type CoreState = {
   connection: ConnectionState
+  // Why the last attempt to reach core failed; null once connected.
+  connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
   workFailure: WorkFailureNotice | null
@@ -282,6 +287,7 @@ export type CoreState = {
 
 export const useCore = create<CoreState>()(() => ({
   connection: 'connecting',
+  connectionError: null,
   rpc: null,
   quotaAlert: null,
   workFailure: null,
@@ -892,16 +898,20 @@ export function focusPaneInput(index: 0 | 1): void {
   requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-split-pane="${index + 1}"] .chat-dock-composer .chat-input`)?.focus())
 }
 
-// Opening a routine's conversation is looking at its run, whose id the conversation shares; core
-// keeps that, so every window and the dock count agree. A run sent into an agent's home
-// conversation has an id of its own: the latest of each routine that went there names the rest
-// to core. Harmless on any other conversation.
+// Opening a routine's conversation looks at its run history, including repeated runs in one chat;
+// core keeps that, so every window and the dock count agree. Runs sent into an agent's home
+// conversation are looked at there too. Harmless on any other conversation.
 export function markRoutineRunSeen(conversationId: string): void {
   const { conversations, routines, rpc } = useCore.getState()
   if (!rpc?.features.includes('routines')) return
-  const runs = conversations[conversationId]?.routineId ? [conversationId]
-    : routines.flatMap(({ lastRun }) => (lastRun && lastRun.conversationId === conversationId && !lastRun.seenAt && lastRun.finishedAt != null ? [lastRun.id] : []))
-  for (const runId of runs) void rpc.call('routines.markSeen', { runId }).catch(() => {})
+  const own = Boolean(conversations[conversationId]?.routineId)
+  const homed = routines.flatMap(({ lastRun }) => (lastRun && lastRun.conversationId === conversationId && !lastRun.seenAt && lastRun.finishedAt != null ? [lastRun.id] : []))
+  if (!own && homed.length === 0) return
+  if (rpc.features.includes('routine-conversation-mode')) {
+    void rpc.call('routines.markConversationSeen', { id: conversationId }).catch(() => {})
+  } else {
+    for (const runId of own ? [conversationId] : homed) void rpc.call('routines.markSeen', { runId }).catch(() => {})
+  }
 }
 
 // Conversations currently open in front of the user inside the main window (including split panes
@@ -1890,8 +1900,8 @@ const RETRY_MS = 1000
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 // One loop for the app's lifetime; survives core restarts (new port and token). The card of
-// waiting requests needs only tasks and chats: it asks for nothing else, and starts nothing (the
-// browser host) that the main window already does.
+// waiting requests needs tasks, chats and active squad runs: it asks for nothing else, and starts
+// nothing (the browser host) that the main window already does.
 export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): void {
   const full = scope === 'app'
   const withPetContext = scope === 'app' || scope === 'pet'
@@ -1899,18 +1909,21 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
     for (;;) {
       const endpoint = await resolveCoreEndpoint()
       if (!endpoint) {
-        useCore.setState({ connection: 'waiting-for-core', rpc: null })
+        useCore.setState({ connection: 'waiting-for-core', connectionError: null, rpc: null })
         await sleep(RETRY_MS)
         continue
       }
+      let opened: RpcConnection | null = null
       try {
         useCore.setState({ connection: 'connecting' })
         const rpc = await connectRpc(coreUrl(endpoint))
+        opened = rpc
         let initialized = false
         const taskChanges = new Map<string, Task | null>()
         const conversationChanges = new Map<string, Conversation | null>()
         let changedSchedules: ScheduledRun[] | null = null
         let changedRoutines: Routine[] | null = null
+        let changedChatSettings: ChatSettings | null = null
         const runChanges = new Map<string, SquadRun | null>()
         const squadChanges = new Map<string, Squad | null>()
         const profileChanges = new Map<string, AgentProfile | null>()
@@ -1929,7 +1942,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           if (!initialized) squadChanges.set(squad.id, squad)
           useCore.setState((state) => ({ squads: { ...state.squads, [squad.id]: squad } }))
         })
-        if (withPetContext) rpc.on('squads.runChanged', ({ run }) => {
+        rpc.on('squads.runChanged', ({ run }) => {
           if (!initialized) runChanges.set(run.id, run)
           useCore.setState((state) => ({ squadRuns: { ...state.squadRuns, [run.id]: run } }))
         })
@@ -1958,6 +1971,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           }
         })
         rpc.on('conversations.deleted', ({ id }) => {
+          if (full) forgetDiffCommentDrafts(id)
           forgetFileTabs(fileScopeKey({ conversationId: id, roots: [] }))
           // A column whose conversation went leaves the other on its own, in front where it was.
           const panes = savedPanes()
@@ -1976,7 +1990,10 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('browser.changed', ({ status }) => useCore.setState({ browser: status }))
         if (full) rpc.on('browser.showTab', ({ tabId }) => showBrowserTab(tabId))
         if (full) rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
-        if (full) rpc.on('system.chatSettingsChanged', ({ settings }) => useCore.setState({ chatSettings: settings }))
+        if (full) rpc.on('system.chatSettingsChanged', ({ settings }) => {
+          changedChatSettings = settings
+          if (initialized) useCore.setState({ chatSettings: settings })
+        })
         if (full) rpc.on('system.agentCliChanged', ({ status }) => useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, [status]) })))
         if (full) rpc.on('system.environmentChanged', ({ environment }) => useCore.setState({ environment }))
         if (full) rpc.on('browser.tabsChanged', ({ conversationId, tabs }) => receiveBrowserTabs(conversationId, tabs))
@@ -2031,6 +2048,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('discussions.deleted', ({ id }) => {
           if (!initialized) discussionChanges.set(id, null)
           forgetDiscussionPosts(id)
+          saveDiscussionComposerDraft(id, EMPTY_DISCUSSION_DRAFT)
           useCore.setState((s) => {
             const { [id]: _removed, ...discussions } = s.discussions
             return { discussions, selectedDiscussionId: s.selectedDiscussionId === id ? null : s.selectedDiscussionId }
@@ -2073,10 +2091,10 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full && rpc.features.includes('keep-awake')) void rpc.call('system.awakeStatus', {}).then((awake) => useCore.setState({ awake })).catch(() => {})
         // What is left to do everywhere, for the overview; todos.changed keeps it current.
         if (full && rpc.features.includes('todo-overview')) void rpc.call('todos.open', {}).then((open) => open.forEach(({ conversationId, groups }) => receiveTodos(conversationId, groups))).catch(() => {})
-        if (full && rpc.features.includes('prompt-suggestions')) void rpc.call('system.chatSettings', {}).then((chatSettings) => useCore.setState({ chatSettings })).catch(() => {})
+        const chatSettings = full && rpc.features.includes('prompt-suggestions') ? await rpc.call('system.chatSettings', {}).catch(() => null) : null
         const schedules = full && rpc.features.includes('schedules') ? await rpc.call('schedules.list', {}).catch(() => []) : []
         const routines = full && rpc.features.includes('routines') ? await rpc.call('routines.list', {}).catch(() => []) : []
-        const activeSquadRuns = withPetContext && rpc.features.includes('squads') ? await rpc.call('squads.activeRuns', {}) : []
+        const activeSquadRuns = rpc.features.includes('squads') ? await rpc.call('squads.activeRuns', {}) : []
         const agentProfiles = withPetContext && rpc.features.includes('agent-profiles') ? await rpc.call('agentProfiles.list', {}) : []
         const squads = full && rpc.features.includes('squads') ? await rpc.call('squads.list', {}) : []
         const discussions = full && rpc.features.includes('discussions') ? await rpc.call('discussions.list', {}).catch(() => []) : []
@@ -2090,10 +2108,12 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         useCore.setState((s) => ({
           rpc,
           connection: 'connected',
+          connectionError: null,
           tasks: replaySummaryChanges(tasks, taskChanges),
           conversations: replaySummaryChanges(Object.values(conversations ?? s.conversations), conversationChanges),
           schedules: changedSchedules ?? schedules,
           routines: changedRoutines ?? routines,
+          ...(full ? { chatSettings: changedChatSettings ?? chatSettings } : {}),
           agentProfiles: replaySummaryChanges(agentProfiles, profileChanges),
           squads: replaySummaryChanges(squads, squadChanges),
           squadRuns: replaySummaryChanges(activeSquadRuns, runChanges),
@@ -2120,11 +2140,16 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         taskChanges.clear()
         conversationChanges.clear()
         await rpc.closed
-      } catch {
-        // Fall through to retry; the badge already shows we're not connected.
+      } catch (error) {
+        // A connection that failed while loading stays open otherwise, one more for every retry.
+        opened?.close()
+        const failure = connectionFailure(error)
+        // Said once per reason, not every second.
+        if (failure !== useCore.getState().connectionError) console.warn('[antumi] cannot use core', error)
+        useCore.setState({ connectionError: failure })
       }
       // A sign-in belongs to the connection that started it; core has dropped it.
-      useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null })
+      useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, chatSettings: null })
       await sleep(RETRY_MS)
     }
   })()

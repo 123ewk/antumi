@@ -5,7 +5,7 @@ import type { AttachmentStore } from './attachment-store'
 import { NO_FILES_TO_REWIND, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
-import { clip } from './chat-items'
+import { clip, turnReply } from './chat-items'
 import type { AntumiAsk, AntumiResolution } from './antumi-requests'
 import { adapterOf } from './agents'
 import type { SessionHost } from './daemon-client'
@@ -47,7 +47,8 @@ export type ChatSink = {
   usage(stage: ChatStage, report: UsageReport): void
   // A watched prompt with no event for a while asks the owner to tear the process down in stages.
   turnStalled?(conversationId: string, sessionId: string): void
-  prompt?(stage: ChatStage, ref: string): void
+  // The owner may undo prompt-scoped state if the write fails.
+  prompt?(stage: ChatStage, ref: string): void | (() => void)
   sessionLost?(stage: ChatStage, sessionId: string): void
 }
 
@@ -311,19 +312,13 @@ export class ChatHost {
   lastTurn(conversationId: string): Conversation['lastTurn'] {
     return this.liveOf(conversationId)?.lastTurn ?? null
   }
-  // The last thing the agent said in a turn of its running stage, as the chat shows it: its answer,
-  // not what it said on the way. Read from the chat rather than the stored message, which some
-  // agents keep as the whole turn's text. Empty when it said nothing.
   turnReply(conversationId: string, turn: { stageId: string; id: string }): string {
     const live = this.liveOf(conversationId)
-    if (live?.stageId !== turn.stageId) return ''
-    const items = live.driver.items.list()
-    for (let index = items.findIndex((item) => item.id === turn.id) - 1; index >= 0; index--) {
-      const item = items[index]!
-      if (item.kind === 'assistant' && item.text.trim()) return item.text.trim()
-      if (item.kind === 'turn' || (item.kind === 'user' && !item.steer)) break
-    }
-    return ''
+    return live?.stageId === turn.stageId ? turnReply(live.driver.items.list(), turn) : ''
+  }
+
+  activeTurnRef(conversationId: string): string | null {
+    return this.liveOf(conversationId)?.driver.activeTurnRef?.() ?? null
   }
 
   interruptTurnKey(conversationId: string): string | null {
@@ -924,7 +919,7 @@ export class ChatHost {
     this.daemon.assertConnected?.()
     const queue = this.queued(live)
     const queued = ref ? queue.find((entry) => entry.ref === ref) : undefined
-    if (ref && !inTurn(live.driver)) this.sink.prompt?.(live, ref)
+    const rollback = ref && !inTurn(live.driver) ? this.sink.prompt?.(live, ref) : undefined
     this.record(live, { dir: 'out', at: this.now(), frame: message.logged, deliveryAttempt, literalSlashPrompt, ...(ref ? { ref } : {}), ...(images.length ? { images: [...images] } : {}), ...(references?.length ? { references } : {}), ...(strict ? { strict } : {}) })
     if (strict && ref) {
       live.steers.set(ref, this.now())
@@ -959,6 +954,7 @@ export class ChatHost {
         if (missing) this.loseSession(live)
         return
       }
+      rollback?.()
       if (missing && ref) this.record(live, { dir: 'undelivered', at: this.now(), ref })
       if (queued) this.holdQueued(live, queued, queue)
       this.record(live, {

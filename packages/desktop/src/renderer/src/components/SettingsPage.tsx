@@ -55,8 +55,10 @@ import {
   RobotIcon,
   PulseIcon,
   ProxyIcon,
-  TerminalIcon, PhoneIcon, LaptopIcon, TuningIcon } from './icons'
+  TerminalIcon, PhoneIcon, LaptopIcon, TuningIcon, MicIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
+import { VoiceSettings } from './VoiceSettings'
+import { DefaultPermissionModeSettings } from './DefaultPermissionModeSettings'
 import { KnowledgeBaseSettings } from './KnowledgeBaseSettings'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
 import { McpSettingsSection } from './McpSettingsSection'
@@ -333,7 +335,7 @@ function useRunSettingsShown(): boolean {
 
 function usePermissionSettingsShown(): boolean {
   const chatSettings = useCore((s) => s.chatSettings)
-  return Boolean(chatSettings?.unattendedMode) || chatSettings?.userBrowser !== undefined || chatSettings?.readHistory !== undefined
+  return chatSettings?.defaultPermissionMode !== undefined || Boolean(chatSettings?.unattendedMode) || chatSettings?.userBrowser !== undefined || chatSettings?.readHistory !== undefined
 }
 
 function RunSettings() {
@@ -414,6 +416,7 @@ function PermissionSettings() {
     .map((agent) => t('SettingsPage.carefulModeOf', { value1: agentLabel(agent), value2: modeLabel(agent, agentDescriptor(agent).unattendedModes?.[0] ?? 'acceptEdits') }))
   return (
     <>
+      <DefaultPermissionModeSettings />
       {chatSettings?.unattendedMode && allowed && (
         <SettingsRow
           label={t('SettingsPage.scheduledRunPermissions')}
@@ -667,6 +670,7 @@ function GitRow() {
 
 function AboutSettings() {
   const connection = useCore((s) => s.connection)
+  const failure = useCore((s) => s.connectionError)
   // What runs, not what the renderer was built from: a beta build sets its own version.
   const [version, setVersion] = useState(packageJson.version)
   useEffect(() => {
@@ -679,6 +683,8 @@ function AboutSettings() {
       <SettingsRow label={t('SettingsPage.protocolVersion')} control={() => <span className="mono">{PROTOCOL_VERSION}</span>} />
       <SettingsRow
         label="Antumi core"
+        // Selectable here, unlike the status bar's tooltip, so it can go into a bug report.
+        description={connection === 'connecting' && failure ? t('StatusBar.lastConnectionFailure', { value1: failure }) : undefined}
         control={() => (
           <span className="connection" data-state={connection}>
             <span className="connection-dot" aria-hidden="true" />
@@ -888,7 +894,7 @@ const RUN_PERMISSIONS_SECTION: Section = localized(() => ({
   keywords: [
     t('ChatCodeRun.run'), t('SettingsPage.runDescription'), t('SettingsPage.maximumConcurrentAgents'), t('SettingsPage.perAgentLimits'), t('SettingsPage.keepComputerAwake'),
     '并发', 'concurrency', 'awake', t('ChatPlan.execute'), t('GitInspector.task'), t('SettingsPage.planning'), ...AGENT_KINDS,
-    t('SettingsPage.permissions'), t('SettingsPage.permissionsDescription'), 'permission', t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'),
+    t('SettingsPage.permissions'), t('SettingsPage.permissionsDescription'), 'permission', t('SettingsPage.defaultPermissionMode'), t('SettingsPage.defaultPermissionKeepExisting'), t('SettingsPage.scheduledRunPermissions'), t('SettingsPage.unattended'),
     t('OverviewView.schedules'), t('SettingsPage.access'), 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.letAgentsReadYourAntumiRecords'), t('SettingsPage.records'), t('SettingsPage.history')
   ],
   Icon: PulseIcon,
@@ -927,6 +933,21 @@ const CHAT_COMMANDS_SECTION: Section = localized(() => ({
   keywords: [t('chatTools.command'), t('SettingsPage.slash'), '/', t('ChatCommandSettings.prompt'), t('RoutinesSection.templates'), t('ChatCommandSettings.pin'), 'prompt', t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.shortcut')],
   Icon: TerminalIcon,
   Body: ChatCommandSettings,
+  grouped: true
+}))
+
+// Built-in desktop voice input: microphone capture, VAD auto-segmentation and local/API STT.
+const VOICE_SECTION: Section = localized(() => ({
+  id: 'voice',
+  group: t('SettingsPage.workspace'),
+  title: t('Voice.title'),
+  description: t('Voice.description'),
+  keywords: [
+    t('Voice.title'), 'voice', 'stt', 'speech', 'microphone', 'mic', 'vad', 'sensevoice', 'sherpa', 'whisper',
+    'siliconflow', 'groq', '语音', '麦克风', '断句', '标点', '热词', '语音转文字', '离线模型'
+  ],
+  Icon: MicIcon,
+  Body: VoiceSettings,
   grouped: true
 }))
 
@@ -1130,7 +1151,7 @@ export function SettingsPage() {
         if (section.id === 'keyboard-shortcuts') return [section, generalSection(loginItem, closeBehavior, storage)]
         if (section.id === 'agents') return [
           section, ...(accounts ? [ACCOUNTS_SECTION] : []), ...(modelProviders ? [MODEL_PROVIDERS_SECTION] : []), ...(agentProxy ? [AGENT_PROXY_SECTION] : []), ...(run || permissions ? [RUN_PERMISSIONS_SECTION] : []),
-          ...(backendLocation ? [BACKEND_LOCATION_SECTION] : []), CONVERSATION_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : [])
+          ...(backendLocation ? [BACKEND_LOCATION_SECTION] : []), CONVERSATION_SECTION, VOICE_SECTION, ...(chatCommands ? [CHAT_COMMANDS_SECTION] : []), ...(sessionImport ? [SESSION_IMPORT_SECTION] : [])
         ]
         return [section]
       })

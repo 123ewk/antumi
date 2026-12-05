@@ -13,6 +13,7 @@ import {
   routineRunVerdict,
   routineProfileRun,
   Routine,
+  RoutineConversationMode,
   RoutineSchedule,
   RoutineTarget,
   type AgentKind,
@@ -21,15 +22,17 @@ import {
   type ChatItem,
   type Conversation,
   type RoutineFields,
+  type RoutineSummary,
   type ScheduledRun
 } from '@antumi/protocol'
 import { adapterOf, checkUnattended } from './agents'
+import { turnReply } from './chat-items'
 import type { ConversationService } from './conversation-service'
 import { Rejection } from './rejection'
 import type { ScheduleService } from './schedule-service'
 
 const SELECT = `SELECT id, title, enabled, schedule, target, next_run_at AS nextRunAt, last_fired_at AS lastFiredAt,
-  paused_reason AS pausedReason, patrol, created_at AS createdAt, updated_at AS updatedAt FROM routines`
+  conversation_mode AS conversationMode, conversation_id AS conversationId, paused_reason AS pausedReason, patrol, created_at AS createdAt, updated_at AS updatedAt FROM routines`
 // How far back a routine's history is read for failures in a row: far more than pausing takes.
 const FAILURE_HISTORY = 50
 
@@ -49,8 +52,8 @@ const PROFILE_BLOCKED = {
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,
     'insertRoutineRun' | 'recordSkippedRun' | 'hasBlockingRun' | 'unfinishedRoutineRuns' | 'runsFor' | 'lastRunFor' | 'unreadCount'
-    | 'markFinished' | 'markSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunsIn' | 'reopenAwaiting'>
-  conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll'>
+    | 'markFinished' | 'markSeen' | 'markConversationSeen' | 'markAllSeen' | 'cancelRoutineRuns' | 'deleteRoutineRuns' | 'runNow' | 'openFor' | 'find' | 'routineRunForTurn' | 'routineRunsIn' | 'reopenAwaiting'>
+  conversations: Pick<ConversationService, 'get' | 'chatPage' | 'clearRoutine' | 'listAll' | 'agentIdle' | 'turnReply' | 'activeTurnRef'>
   usage: { list(): AgentUsage[] }
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
   // home: whether an agent has a home conversation a run can be sent into.
@@ -66,13 +69,36 @@ function patrols(patrol: boolean | undefined, target: RoutineTarget): boolean {
   return patrol === true && target.kind === 'profile'
 }
 
+// Whether a reused conversation was launched as the target still reads: the same agent, model and
+// projects, or the same saved agent sent the same way. Otherwise a new history starts.
+function sameLaunch(before: RoutineTarget, after: RoutineTarget): boolean {
+  const samePaths = before.projectPaths.length === after.projectPaths.length && before.projectPaths.every((path, index) => path === after.projectPaths[index])
+  if (before.kind === 'profile' || after.kind === 'profile') {
+    return before.kind === 'profile' && after.kind === 'profile' && before.profileId === after.profileId && before.into === after.into
+      && Boolean(before.readOnly) === Boolean(after.readOnly) && samePaths
+  }
+  return before.agent === after.agent && before.model === after.model && before.effort === after.effort
+    && (before.modelProvider ?? null) === (after.modelProvider ?? null) && samePaths
+}
+
+// The phone receives a summary of the latest run and fetches the actual results by page.
+export function routineSummary({ id, title, enabled, schedule, nextRunAt, conversationMode, conversationId, lastRun }: Routine): RoutineSummary {
+  const summary = { id, title, enabled, schedule, nextRunAt, conversationMode, conversationId }
+  if (!lastRun) return { ...summary, lastRun: null }
+  const { result: _result, ...run } = lastRun
+  return { ...summary, lastRun: run }
+}
+
+const RESULT_CHARS = 4000
+
 // Rules that start a run on a schedule. Each time one comes due, a run is made for the latest
 // occurrence (a computer that slept through several makes up for one) unless a run of it is
 // still at work, which is noted instead; the ScheduleService starts the run when quota allows.
-// The run's conversation carries the run's id, and its turn, ending, settles the run: by the
-// turn item named after the run's message (or the resume that carried it on after a usage
-// limit), or by the agent asking something. Where no turn item comes (the agent was lost with
-// the daemon, the resume failed), the run is settled from the conversation's log on the next pass.
+// Each run has its own message ref, even when it shares a conversation with the others (the
+// routine's reused one, or an agent's home), and its turn, ending, settles the run: by the turn
+// item named after the run's message (or the resume that carried it on after a usage limit), or by
+// the agent asking something. Where no turn item comes (the agent was lost with the daemon, the
+// resume failed), the run is settled from the conversation's log on the next pass.
 // A routine may run a saved agent in place of a bare one. Its run goes as the user holds the agent:
 // one held to a mode that asks waits for them where it asks, and while it waits the next occurrence
 // is let pass, as it is while a run is at work.
@@ -116,11 +142,13 @@ export class RoutineService {
   create(fields: RoutineFields): Routine {
     const { title, schedule, target } = this.check(fields)
     const enabled = fields.enabled ?? true
+    const conversationMode = fields.conversationMode ?? 'new'
     const id = randomUUID()
     const at = this.now()
-    this.db.prepare(`INSERT INTO routines (id, title, enabled, schedule, target, next_run_at, last_fired_at, patrol, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
-      .run(id, title, Number(enabled), JSON.stringify(schedule), JSON.stringify(target), enabled ? nextOccurrence(schedule, at) : null, Number(patrols(fields.patrol, target)), at, at)
+    this.db.prepare(`INSERT INTO routines (id, title, enabled, schedule, target, conversation_mode, conversation_id, next_run_at, last_fired_at, patrol, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`)
+      .run(id, title, Number(enabled), JSON.stringify(schedule), JSON.stringify(target), conversationMode,
+        conversationMode === 'reuse' ? randomUUID() : null, enabled ? nextOccurrence(schedule, at) : null, Number(patrols(fields.patrol, target)), at, at)
     this.announce()
     return this.found(id)
   }
@@ -129,9 +157,17 @@ export class RoutineService {
   // resuming by hand clears why core paused it, and resuming starts the count of failures over.
   update(id: string, patch: Partial<RoutineFields>): Routine {
     const current = this.found(id)
+    const conversationMode = patch.conversationMode ?? current.conversationMode ?? 'new'
     const { title, schedule, target } = this.check({ title: current.title, schedule: current.schedule, target: current.target, ...patch })
     const enabled = patch.enabled ?? current.enabled
-    const values: Record<string, SQLInputValue> = { title, schedule: JSON.stringify(schedule), target: JSON.stringify(target), enabled: Number(enabled) }
+    const before = current.target
+    // A tracked conversation was launched with these settings; edits to the prompt or time
+    // can keep its context. A different workspace or agent configuration starts a new history.
+    const conversationId = conversationMode === 'reuse' ? (sameLaunch(before, target) && current.conversationId) || randomUUID() : null
+    const values: Record<string, SQLInputValue> = {
+      title, schedule: JSON.stringify(schedule), target: JSON.stringify(target), enabled: Number(enabled),
+      conversation_mode: conversationMode, conversation_id: conversationId
+    }
     if (patch.schedule !== undefined || patch.enabled !== undefined) values.next_run_at = enabled ? nextOccurrence(schedule, this.now()) : null
     if (enabled !== current.enabled) values.paused_reason = null
     if (enabled && !current.enabled) values.resumed_at = this.now()
@@ -140,6 +176,13 @@ export class RoutineService {
     if (current.enabled && !enabled) this.deps.schedules.cancelRoutineRuns(id, 'routine-paused')
     this.announce()
     return this.found(id)
+  }
+
+  conversationDeleted(id: string): void {
+    const routine = this.db.prepare('SELECT id FROM routines WHERE conversation_id = ?').get(id)
+    if (!routine) return
+    this.write(String(routine.id), { conversation_id: randomUUID() })
+    this.announce()
   }
 
   // Its runs and their history go with it; the conversations they opened stay, as the user's own.
@@ -158,7 +201,7 @@ export class RoutineService {
     const routine = this.found(id)
     this.checkProfile(routine)
     const waits = this.waits(routine)
-    if (this.deps.schedules.hasBlockingRun(id)) throw new Rejection('previous-running', 'the last run of this routine has not ended')
+    if (this.previousRunning(routine)) throw new Rejection('previous-running', 'the last run of this routine has not ended')
     if (waits && this.deps.schedules.hasBlockingRun(id, true)) throw new Rejection('previous-awaiting', 'the last run of this routine still waits for the user')
     const run = this.deps.schedules.insertRoutineRun(routine, this.now(), this.agentFor(routine))
     if (!run) throw new Rejection('schedule-busy', 'a run for this moment already exists')
@@ -173,6 +216,10 @@ export class RoutineService {
 
   markSeen(runId: string): void {
     this.deps.schedules.markSeen(runId)
+  }
+
+  markConversationSeen(id: string): void {
+    if (this.deps.schedules.markConversationSeen(id)) this.announce()
   }
 
   markAllSeen(id: string): void {
@@ -215,7 +262,7 @@ export class RoutineService {
         this.write(routine.id, { enabled: 0, next_run_at: null, last_fired_at: now, paused_reason: blocker })
         continue
       }
-      if (this.deps.schedules.hasBlockingRun(routine.id)) this.deps.schedules.recordSkippedRun(described, dueAt, 'previous-running', agent)
+      if (this.previousRunning(described)) this.deps.schedules.recordSkippedRun(described, dueAt, 'previous-running', agent)
       else if (this.waits(described) && this.deps.schedules.hasBlockingRun(routine.id, true)) this.deps.schedules.recordSkippedRun(described, dueAt, 'previous-awaiting', agent)
       else this.deps.schedules.insertRoutineRun(described, dueAt, agent)
       this.write(routine.id, { next_run_at: nextOccurrence(routine.schedule, now), last_fired_at: now })
@@ -223,35 +270,27 @@ export class RoutineService {
     if (due.length > 0) this.announce()
   }
 
-  // A turn that ended in a routine's conversation under a scheduled message's name (the run's
-  // own, or a resume's) settles the run, unless it ended on the usage limit, which a resume
-  // will carry on from.
-  // An agent's home conversation is no run's own and carries other turns besides: there a turn
-  // settles the run it was the turn of (turnOf), among those sent into it and not settled yet.
+  // A turn that ended under a scheduled message's name (the run's own, or a resume's) settles the
+  // run it was the turn of, unless it ended on the usage limit, which a resume will carry on from.
+  // The conversation may be the run's, the routine's reused one or an agent's home, which carries
+  // other turns besides.
   observe(conversationId: string, items: readonly ChatItem[]): void {
-    const own = this.deps.schedules.find(conversationId)
-    const runs = own?.routineId ? [own] : this.deps.schedules.routineRunsIn(conversationId)
-    if (runs.length === 0) return
     for (const item of items) {
-      if (item.kind !== 'turn') continue
-      const run = runs.find((each) => this.turnOf(each, item))
-      if (!run) continue
+      if (item.kind !== 'turn' || !item.id.startsWith('turn:schedule:')) continue
       const limited = items.some((each) => each.kind === 'usageLimit' && each.id === item.id.replace(/^turn:/, 'limit:'))
       if (limited) continue
+      const run = this.deps.schedules.routineRunForTurn(conversationId, item.id)
+      if (!run || (run.finishedAt != null && run.outcome !== 'awaiting')) continue
       // A member it delegated to waits on the user: so does the run, until the member goes on.
       if (this.memberWaits(conversationId)) this.deps.schedules.markFinished(run.id, 'awaiting', item.at)
-      else this.deps.schedules.markFinished(run.id, item.state, item.at, item.state === 'completed' ? null : item.error)
+      else this.finishTurn(run.id, item, this.deps.conversations.turnReply(conversationId, item))
     }
   }
 
-  // Whether a turn that ended in the run's conversation was the run's: any under a scheduled
-  // message's name in a conversation of its own. In an agent's home, the one the run's message
-  // began, or one a resume carried on after the usage limit, since the run was made.
-  private turnOf(run: ScheduledRun, item: Pick<ChatItem, 'id' | 'at'>): boolean {
-    if (!item.id.startsWith('turn:schedule:')) return false
-    if ((run.conversationId ?? run.id) === run.id) return true
-    const ref = item.id.slice('turn:schedule:'.length)
-    return ref === run.id || (item.at >= run.createdAt && this.deps.schedules.find(ref)?.target.kind === 'resume')
+  // Whether the turn is the run's: named after its message, or a resume that carried it on. A
+  // conversation several runs share (the routine's reused one, an agent's home) carries other turns.
+  private turnOf(conversationId: string, run: ScheduledRun, item: Pick<ChatItem, 'id'>): boolean {
+    return item.id.startsWith('turn:schedule:') && this.deps.schedules.routineRunForTurn(conversationId, item.id)?.id === run.id
   }
 
   // An agent asking is as far as an unattended run gets: the user should look. In an agent's home
@@ -262,8 +301,9 @@ export class RoutineService {
     const handedOutBy = this.deps.handedOut?.by(conversation)
     if (handedOutBy) this.memberChanged(handedOutBy)
     if (conversation.chat?.turn !== 'awaiting') return
-    const run = conversation.routineId ? conversation.id : this.deps.schedules.routineRunsIn(conversation.id)[0]?.id
-    if (run) this.deps.schedules.markFinished(run, 'awaiting', this.now())
+    const ref = conversation.routineId ? this.deps.conversations.activeTurnRef(conversation.id) : null
+    const run = conversation.routineId ? (ref ? this.deps.schedules.routineRunForTurn(conversation.id, 'turn:' + ref) : null) : this.deps.schedules.routineRunsIn(conversation.id)[0] ?? null
+    if (run) this.deps.schedules.markFinished(run.id, 'awaiting', this.now())
   }
 
   // A delegated member of a routine's run waits on the user, or no longer does. Its run reads as
@@ -273,7 +313,7 @@ export class RoutineService {
   private memberChanged(callerId: string): void {
     const caller = this.conversation(callerId)
     if (!caller) return
-    const run = caller.routineId ? this.deps.schedules.find(caller.id) : this.deps.schedules.routineRunsIn(caller.id)[0] ?? null
+    const run = this.runIn(caller)
     if (!run?.routineId || (run.status !== 'starting' && run.status !== 'started')) return
     if (this.memberWaits(caller.id)) {
       if (run.outcome === 'awaiting') return
@@ -282,8 +322,19 @@ export class RoutineService {
       return
     }
     if (run.outcome !== 'awaiting' || caller.chat?.turn === 'awaiting') return
-    const ended = this.deps.conversations.chatPage(caller.id).items.findLast((item) => item.kind === 'turn' && this.turnOf(run, item))
-    if (ended?.kind === 'turn') this.deps.schedules.markFinished(run.id, ended.state, ended.at, ended.state === 'completed' ? null : ended.error)
+    const items = this.deps.conversations.chatPage(caller.id).items
+    const ended = items.findLast((item) => item.kind === 'turn' && this.turnOf(caller.id, run, item))
+    if (ended?.kind === 'turn') this.finishTurn(run.id, ended, turnReply(items, ended))
+  }
+
+  // The run a conversation works for now: in a routine's own conversation (its run's, or the one
+  // it reuses) its latest run there, in an agent's home the earliest of those not settled yet.
+  private runIn(conversation: Conversation): ScheduledRun | null {
+    const { routineId } = conversation
+    if (!routineId) return this.deps.schedules.routineRunsIn(conversation.id)[0] ?? null
+    const own = this.deps.schedules.find(conversation.id)
+    if (own?.routineId) return own
+    return this.deps.schedules.runsFor(routineId, null, 10).find((run) => run.conversationId === conversation.id) ?? null
   }
 
   private memberWaits(callerId: string): boolean {
@@ -310,22 +361,24 @@ export class RoutineService {
     this.deps.schedules.cancelRoutineRuns(id, 'routine-paused')
   }
 
-  // Started runs that have not settled, whose agent is gone with no resume coming: settled from
-  // the log where a scheduled turn ended, else as lost.
+  // Recover turns saved to the log before the run was settled. Mark them lost only if their
+  // agent is gone and no resume is coming.
   private reconcile(): void {
     for (const run of this.deps.schedules.unfinishedRoutineRuns()) {
-      // Its own conversation, under its id, or the home conversation it was sent into.
+      // Its own conversation, under its id, the routine's reused one, or the home it was sent into.
       const conversationId = run.conversationId ?? run.id
       const conversation = this.conversation(conversationId)
       if (!conversation) {
         this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'conversation-not-found')
         continue
       }
-      if (conversation.chat || this.memberWaits(conversationId)) continue
-      if (this.deps.schedules.openFor(conversationId).some((each) => each.target.kind === 'resume')) continue
-      const ended = this.deps.conversations.chatPage(conversationId).items.findLast((item) => item.kind === 'turn' && this.turnOf(run, item))
-      if (ended?.kind === 'turn') this.deps.schedules.markFinished(run.id, ended.state, ended.at, ended.state === 'completed' ? null : ended.error)
-      else this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'agent-lost')
+      if ((conversation.chat && conversation.chat.turn !== 'idle') || this.memberWaits(conversationId)) continue
+      if (this.deps.schedules.openFor(conversation.id).some(({ target }) =>
+        target.kind === 'resume' || (target.kind === 'conversation' && target.resumes))) continue
+      const items = this.deps.conversations.chatPage(conversation.id).items
+      const ended = items.findLast((item) => item.kind === 'turn' && this.turnOf(conversation.id, run, item))
+      if (ended?.kind === 'turn') this.finishTurn(run.id, ended, turnReply(items, ended))
+      else if (!conversation.sessionId) this.deps.schedules.markFinished(run.id, 'interrupted', this.now(), 'agent-lost')
     }
   }
 
@@ -341,8 +394,19 @@ export class RoutineService {
     return running.length
   }
 
+  private finishTurn(id: string, turn: Extract<ChatItem, { kind: 'turn' }>, reply: string): void {
+    this.deps.schedules.markFinished(id, turn.state, turn.at, turn.state === 'completed' ? null : turn.error, reply.slice(0, RESULT_CHARS) || null)
+  }
+
+  private previousRunning(routine: Routine): boolean {
+    if (this.deps.schedules.hasBlockingRun(routine.id)) return true
+    const conversation = routine.conversationId ? this.conversation(routine.conversationId) : null
+    return Boolean(conversation && (conversation.starting || conversation.chat?.request || (conversation.sessionId && !this.deps.conversations.agentIdle(conversation.id))))
+  }
+
   private agentFor(routine: Routine): AgentKind {
-    return this.pickAgent(routine)
+    const conversation = routine.conversationId ? this.conversation(routine.conversationId) : null
+    return conversation?.agent ?? this.pickAgent(routine)
   }
 
   private profile(id: string): AgentProfile | null {
@@ -422,6 +486,8 @@ export class RoutineService {
       }
       return [{
         id: String(raw.id), title: String(raw.title), enabled: Boolean(raw.enabled), schedule: schedule.data, target: target.data,
+        conversationMode: RoutineConversationMode.parse(raw.conversationMode),
+        conversationId: raw.conversationId === null ? null : String(raw.conversationId),
         nextRunAt: raw.nextRunAt === null ? null : Number(raw.nextRunAt), lastFiredAt: raw.lastFiredAt === null ? null : Number(raw.lastFiredAt),
         pausedReason: raw.pausedReason === null || raw.pausedReason === undefined ? null : String(raw.pausedReason),
         ...(raw.patrol ? { patrol: true } : {}),
