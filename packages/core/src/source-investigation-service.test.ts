@@ -6,7 +6,7 @@ import { AgentProfile, AutoInvestigationConfig, Conversation, NO_WRITEBACK_OPTIO
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { SourceInvestigationStore, type InvestigationRun } from './source-investigation-store'
-import { SourceInvestigationService, investigationPermission, repairReply, type InvestigationSnapshot } from './source-investigation-service'
+import { SourceInvestigationService, investigationAnswering, investigationPermission, repairReply, type InvestigationSnapshot } from './source-investigation-service'
 import { RECONCILE_INTERVAL_MS, SourceRunChecks } from './source-run-reconcile'
 import { SourceRunEvents } from './source-run-events'
 import { SourceQuestionLoop } from './source-question-loop'
@@ -484,6 +484,18 @@ describe('automatic source investigations', () => {
     expect(investigationPermission('claude', undefined)).toBe('plan')
   })
 
+  it.each([
+    ['answers everything for a run allowed everything', 'claude', 'bypass', 'bypass', { mode: 'bypass', permission: 'bypass' }],
+    ['waits for the user in a mode picked that asks', 'claude', 'ask', 'ask', { permission: 'ask' }],
+    ['waits for the user in the discussion mode when it was picked', 'claude', 'plan', 'plan', { permission: 'plan' }],
+    ['only reads, answered for the user, in the discussion mode of none picked', 'claude', undefined, 'plan', { mode: 'acceptEdits', permission: 'plan', reads: 'only' }],
+    ['only reads where the agent discusses in a mode that asks', 'kiro', undefined, 'ask', { mode: 'acceptEdits', permission: 'ask', reads: 'only' }],
+    ['only reads in the read-only mode', 'codex', undefined, 'readOnly', { mode: 'acceptEdits', permission: 'readOnly', reads: 'only' }],
+    ['waits for the user once moved to a mode that writes', 'claude', undefined, 'acceptEdits', { permission: 'acceptEdits' }]
+  ] as const)('%s', (_, agent, picked, permission, expected) => {
+    expect(investigationAnswering(agent, picked, permission)).toEqual(expected)
+  })
+
   it('does not baseline a failed sync and ignores imported, dismissed and manually investigated discoveries', async () => {
     snapshots.set('demo/default', { ...snapshot(), healthy: false })
     await service.save('demo', 'default', enabled)
@@ -579,12 +591,29 @@ describe('automatic source investigations', () => {
     expect(store.run(id)?.status).toBe('waiting-user')
   })
 
+  it('takes a mode picked for the source literally, and never leaves an analysis left to read waiting', async () => {
+    await service.save('demo', 'default', { ...enabled, agent: 'claude', permissionMode: 'ask' })
+    await discover('D-1', 'D-2')
+    expect(service.unattended(launched[0]!.id)).toEqual({ permission: 'ask' })
+    service.takeover(launched[0]!.id)
+    await service.save('demo', 'default', { ...enabled, agent: 'claude' })
+    await discover('D-1', 'D-2', 'D-3')
+    await service.tick()
+    const id = launched[1]!.id
+    expect(service.unattended(id)).toEqual({ mode: 'acceptEdits', permission: 'plan', reads: 'only' })
+    // The user moving the conversation to a mode that writes is no longer the analysis left to read.
+    edit(id, { chatOptions: { permissionMode: 'acceptEdits', model: null, effort: null } })
+    expect(service.unattended(id)).toEqual({ permission: 'acceptEdits' })
+  })
+
   it('uses the configured approval mode and preserves legacy read-only sessions', async () => {
     const autoFix = { enabled: true }
     await service.save('demo', 'default', { ...enabled, autoFix })
     await discover('D-1', 'D-2')
     const id = launched[0]!.id
-    expect(service.unattended(id)).toEqual({ permission: 'readOnly' })
+    // No mode picked: an analysis that only reads, answered for the user.
+    const reads = { mode: 'acceptEdits', permission: 'readOnly', reads: 'only' }
+    expect(service.unattended(id)).toEqual(reads)
     edit(id, { workspaceReadOnly: true })
     expect(service.unattended(id)).toMatchObject({ mode: 'acceptEdits', reads: 'only' })
     edit(id, { workspaceReadOnly: false })
@@ -592,7 +621,7 @@ describe('automatic source investigations', () => {
     edit(id, { chat: { turn: 'awaiting' } })
     await service.tick()
     expect(store.run(id)?.status).toBe('waiting-user')
-    expect(service.unattended(id)).toEqual({ permission: 'readOnly' })
+    expect(service.unattended(id)).toEqual(reads)
     service.takeover(id)
     expect(service.unattended(id)).toBeNull()
     await service.save('demo', 'default', { ...enabled, permissionMode: 'bypass', autoFix: { ...autoFix, enabled: false } })

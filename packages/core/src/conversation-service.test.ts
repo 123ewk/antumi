@@ -7,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConversationService, type ConversationEvent } from './conversation-service'
 import { ConversationStore } from './conversation-store'
+import { investigationAnswering } from './source-investigation-service'
+import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
 import { AgentCall } from '@antumi/protocol'
 import { AgentProfileService } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
@@ -2719,6 +2721,30 @@ describe('ConversationService', () => {
     ask('ask-3', 'gh issue view 26')
     await settle()
     expect(approval('ask-3')).toMatchObject({ resolution: null })
+  })
+
+  it('never leaves an automatic analysis with no mode picked waiting: refuses its plan, lets Antumi\'s own tools through', async () => {
+    const id = randomUUID()
+    const source = { provider: 'demo', instance: 'default', name: 'Demo', key: 'D-1', url: 'https://demo.test/D-1' }
+    service.setAutomaticInvestigation({ owns: (candidate) => candidate === id, takeover: () => {}, unattended: (candidate) => candidate === id ? investigationAnswering('claude', undefined, 'plan') : null })
+    await service.openInvestigation('claude', [], false, { permissionMode: 'plan', readOnly: false }, { source, title: 'Crash', automaticId: id })
+    const { sessionId } = await service.beginInvestigation(id, { title: 'Crash', brief: '# Issue', readable: [] }, 'Find the cause', undefined, [], `auto-investigate:${id}`)
+    const ask = (requestId: string, tool: string, input: Record<string, unknown>) => {
+      daemon.emit(sessionId!, { type: 'assistant', message: { id: `m-${requestId}`, model: 'claude-sonnet-5', content: [{ type: 'tool_use', id: `toolu_${requestId}`, name: tool, input }] } })
+      daemon.emit(sessionId!, { type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${requestId}` } })
+    }
+    const approval = (requestId: string) => service.chatPage(id).items.find((item) => item.kind === 'approval' && item.requestId === requestId)
+    ask('plan', 'ExitPlanMode', { plan: '# Fix the crash' })
+    ask('task', 'mcp__antumi__source_task_create', { title: 'Fix the crash' })
+    ask('memory', 'mcp__antumi__memory_save', { text: 'The API crashes on empty input' })
+    ask('edit', 'Edit', { file_path: '/project/a.ts', old_string: 'a', new_string: 'b' })
+    await settle()
+    expect(approval('plan')).toMatchObject({ resolution: 'denied' })
+    expect(approval('task')).toMatchObject({ resolution: 'allowed' })
+    expect(approval('memory')).toMatchObject({ resolution: 'allowed' })
+    expect(approval('edit')).toMatchObject({ resolution: 'denied' })
+    expect(daemon.written(sessionId!).some((frame) => JSON.stringify(frame).includes(READ_ONLY_PLAN_DENIAL))).toBe(true)
+    expect(service.get(id).chatOptions?.permissionMode).toBe('plan')
   })
 
   it('uses a reconciled empty Agent process for an automatic opening that never left core', async () => {

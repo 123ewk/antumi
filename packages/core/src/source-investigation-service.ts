@@ -86,6 +86,15 @@ export const investigationRef = (id: string) => `auto-investigate:${id}`
 // The mode an automatic investigation runs in: the one picked, else where the agent only reads.
 export const investigationPermission = (agent: AgentKind, mode: ChatPermissionMode | undefined): ChatPermissionMode =>
   mode ?? agentDescriptor(agent).discussionMode
+// How core answers for the user while an investigation runs in this mode. A mode picked is taken
+// literally: allowing everything is answered for, any other waits for the user. None picked leaves
+// the agent where it only reads, and an analysis that only reads never waits on anyone: what reads
+// goes through (Antumi's own tools among it), the rest, a plan too, is refused.
+export function investigationAnswering(agent: AgentKind, picked: ChatPermissionMode | undefined, permission: ChatPermissionMode): { mode?: UnattendedMode; permission: ChatPermissionMode; reads?: 'only' } {
+  if (permission === 'bypass') return { mode: 'bypass', permission }
+  const { discussionMode, readOnlyMode } = agentDescriptor(agent)
+  return !picked && (permission === discussionMode || permission === readOnlyMode) ? { mode: 'acceptEdits', permission, reads: 'only' } : { permission }
+}
 
 // A durable discovery ledger and one foreground investigation slot, separate from unattended runs.
 export class SourceInvestigationService {
@@ -343,7 +352,7 @@ export class SourceInvestigationService {
       return answersUnattended(profile) ? { mode: 'bypass', permission } : { permission, waits: true }
     }
     const permission = selected ?? investigationPermission(config.agent, config.permissionMode)
-    return permission === 'bypass' ? { mode: 'bypass', permission } : { permission }
+    return investigationAnswering(config.agent, config.permissionMode, permission)
   }
   managed(id: string): boolean {
     const run = this.store.run(id)
