@@ -44,6 +44,18 @@ describe('the work list tool', () => {
     expect(sent.some((frame) => frame.method === 'squadCalls.list')).toBe(false)
   })
 
+  it('lists what the agent\'s other conversations handed out, as its page does, and this one\'s only once', async () => {
+    const handed = (n: number, parentId: string, parentTitle: string) => ({ kind: 'task', id: `h${n}`, name: 'Codex', title: `派出的 ${n}`, state: 'review', waits: 'review',
+      parentId, parentTitle, taskId: `t${n}`, conversationId: null, updatedAt: n })
+    const other = '0000000a-0000-4000-8000-000000000000'
+    const { withCore } = fakeCore(['agent-profiles', 'agent-work', 'agent-work-tools'], {
+      'conversations.get': conversation({ profile }), 'agentCalls.list': [],
+      'agentProfiles.work': { tasks: [], calls: [], runs: [], handedOut: [handed(1, id, '主会话'), handed(2, other, '直接会话')] }
+    })
+    const result = JSON.parse((await workToolsOverCore(withCore, id)[0]!.run({})).content[0]!.text)
+    expect(result.agentWork.handedOutElsewhere).toEqual([{ kind: 'task', id: 'h2', name: 'Codex', title: '派出的 2', waits: 'review', from: '直接会话' }])
+  })
+
   it('leaves the agent\'s work out for a conversation running as none', async () => {
     const { withCore } = fakeCore(['agent-profiles', 'agent-work', 'squad-calls'], { 'conversations.get': conversation({}), 'agentCalls.list': [], 'squadCalls.list': [] })
     const result = JSON.parse((await workToolsOverCore(withCore, id)[0]!.run({})).content[0]!.text)

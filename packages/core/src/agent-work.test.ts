@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AgentCall, AgentProfile, Conversation, Routine, ScheduledRun, Task } from '@antumi/protocol'
+import { AgentCall, AgentProfile, Conversation, Routine, ScheduledRun, Task, TaskCall } from '@antumi/protocol'
 import { agentWork } from './agent-work'
 
 const id = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -93,6 +93,35 @@ describe('agentWork', () => {
       ]
     })
     expect(work.threads?.map((thread) => thread.conversationId)).toEqual([id(706), id(701)])
+  })
+
+  it('lists what its own conversations handed out and has not ended, as its work list reads it', () => {
+    const own = { channel: null, profile }
+    const home = conversation(1, { ...own, title: '主会话' })
+    const handedTask = (n: number, state: TaskCall['state'], parentId: string) => TaskCall.parse({
+      id: id(800 + n), parentId, taskId: `task-${n}`, ref: `r${n}`, title: `派出的 ${n}`, brief: 'b', profileId: null, name: 'Codex', agent: 'codex',
+      plan: false, planning: false, permissionMode: 'acceptEdits', allowBypass: false, state, conversationId: id(900 + n), createdAt: n, updatedAt: n
+    })
+    const delegated = { ...call(1, 'running'), parentId: home.id }
+    const handedOut: Record<string, { calls?: AgentCall[]; tasks?: TaskCall[] }> = {
+      [home.id]: { calls: [delegated], tasks: [handedTask(1, 'review', home.id), handedTask(2, 'done', home.id)] },
+      [id(702)]: { tasks: [handedTask(3, 'awaiting', id(702))] },
+      [id(703)]: { tasks: [handedTask(4, 'running', id(703))] },
+      [id(704)]: { tasks: [handedTask(5, 'running', id(704))] }
+    }
+    const work = agentWork(profile.id, {
+      tasks: [], channels: [], calls: [], title: () => '', routines: [], runs: () => [],
+      conversations: [home, conversation(2, { ...own, title: '直接会话' }), conversation(3, { ...own, archivedAt: 9 }), conversation(4, { channel: null })],
+      handedOut: (conversationId) => handedOut[conversationId] ?? {}
+    })
+    expect(work.handedOut?.map((item) => [item.kind, item.waits, item.parentTitle, item.taskId, item.conversationId])).toEqual([
+      ['task', 'owner', '直接会话', 'task-3', id(903)],
+      ['agent', 'running', '主会话', null, id(301)],
+      ['task', 'review', '主会话', 'task-1', id(901)]
+    ])
+    expect(work.handedOut?.[0]).toMatchObject({ title: '派出的 3', name: 'Codex', state: 'awaiting', parentId: id(702) })
+    // With nothing to read it from, an older reader's shape.
+    expect(agentWork(profile.id, { tasks: [], channels: [], calls: [], title: () => '', routines: [], runs: () => [], conversations: [home] }).handedOut).toBeUndefined()
   })
 
   it('keeps at most 50 threads', () => {

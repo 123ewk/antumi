@@ -644,8 +644,11 @@ export function createRpcHandlers(
         tasks: service.list(), channels: connections, calls: profileService().openCallsTo(id),
         title: (conversationId) => { try { return conversations.get(conversationId).title } catch { return '' } },
         routines: routines.list(), runs: (routineId, limit) => routines.runs(routineId, null, limit),
-        // Its open threads are among the listed ones; with no connection it has none to look for.
-        conversations: connections.length ? conversations.list() : []
+        // Its open threads and its own conversations are among the listed ones.
+        conversations: conversations.list(),
+        handedOut: (conversationId) => ({
+          calls: profileService().calls(conversationId), teams: squadCalls?.list(conversationId) ?? [], tasks: taskCalls?.list(conversationId) ?? []
+        })
       })
     },
     'agentProfiles.available': ({ id }) => profileService().available(id),

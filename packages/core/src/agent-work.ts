@@ -1,14 +1,16 @@
-import { conversationAsking, conversationWaiting, conversationWorking, type AgentCall, type AgentWork, type Channel, type Conversation, type Routine, type ScheduledRun, type Task } from '@antumi/protocol'
+import { conversationAsking, conversationWaiting, conversationWorking, handedOutItems, type AgentCall, type AgentWork, type Channel, type Conversation, type Routine, type ScheduledRun, type SquadCall, type Task, type TaskCall } from '@antumi/protocol'
 
 const MAX_TASKS = 100
 const RUNS_PER_ROUTINE = 5
 const MAX_RUNS = 20
 const MAX_THREADS = 50
+const MAX_HANDED_OUT = 50
 const INSTRUCTION_CHARS = 200
 
 // What there is to read a saved agent's work from. channels: its chat platform connections.
 // calls: the delegations to it that have not ended. title: a conversation's, empty once it is gone.
-// conversations: those its open threads are among, with their chat state; any others are passed by.
+// conversations: those its open threads and its own conversations are among, with their chat
+// state; any others are passed by. handedOut: what a conversation handed out.
 export type AgentWorkSources = {
   tasks: readonly Task[]
   channels: readonly Pick<Channel, 'id'>[]
@@ -17,6 +19,7 @@ export type AgentWorkSources = {
   routines: readonly Routine[]
   runs(routineId: string, limit: number): readonly ScheduledRun[]
   conversations: readonly Conversation[]
+  handedOut?: (conversationId: string) => { calls?: readonly AgentCall[]; teams?: readonly SquadCall[]; tasks?: readonly TaskCall[] }
 }
 
 // What a saved agent has on its hands, newest first (AgentWork): nothing is kept for this, so it
@@ -47,5 +50,18 @@ export function agentWork(profileId: string, from: AgentWorkSources): AgentWork 
       awaiting, working: !awaiting && conversationWorking(conversation), updatedAt: conversation.updatedAt
     }]
   }).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_THREADS)
-  return { tasks, calls, runs, threads }
+  const handedOut = from.handedOut ? from.conversations.flatMap((conversation) => {
+    if (conversation.profile?.id !== profileId || conversation.archivedAt != null) return []
+    const { calls: delegated = [], teams = [], tasks: given = [] } = from.handedOut!(conversation.id)
+    const where = new Map<string, { taskId: string | null; conversationId: string | null }>([
+      ...delegated.map((call) => [`agent:${call.id}`, { taskId: null, conversationId: call.conversationId }] as const),
+      ...teams.map((call) => [`team:${call.id}`, { taskId: call.taskId, conversationId: null }] as const),
+      ...given.map((call) => [`task:${call.id}`, { taskId: call.taskId, conversationId: call.conversationId }] as const)
+    ])
+    return handedOutItems({ calls: delegated, teams, tasks: given }).flatMap(({ kind, id, name, title, state, waits, updatedAt }) => waits === 'ended' ? [] : [{
+      kind, id, name, title, state, waits, updatedAt, parentId: conversation.id, parentTitle: conversation.title,
+      ...(where.get(`${kind}:${id}`) ?? { taskId: null, conversationId: null })
+    }])
+  }).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_HANDED_OUT) : undefined
+  return { tasks, calls, runs, threads, ...(handedOut ? { handedOut } : {}) }
 }

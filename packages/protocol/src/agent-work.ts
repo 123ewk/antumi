@@ -12,6 +12,9 @@ import { TaskStatus } from './task'
 // - threads: the open conversations its connections hold for their askers (feature channel-open),
 //   not archived. awaiting: an approval or question waits on the user; working: a turn runs.
 //   Older cores leave it out.
+// - handedOut: what its conversations not archived handed out (delegations, teams, tasks) and has
+//   not ended, by whom it waits on (handedOutItems), as its antumi_work_list reads it. taskId: the
+//   board task of a task or a team; conversationId: a delegation's member. Older cores leave it out.
 export const AgentWork = z.object({
   tasks: z.array(z.object({
     id: z.string(), title: z.string(), status: TaskStatus, awaitingInput: z.boolean(), via: z.enum(['assigned', 'channel']), updatedAt: z.number()
@@ -27,6 +30,11 @@ export const AgentWork = z.object({
   threads: z.array(z.object({
     conversationId: z.string().uuid(), title: z.string(), platform: ChannelPlatform, place: z.string(), asker: z.string(),
     awaiting: z.boolean(), working: z.boolean(), updatedAt: z.number()
+  })).optional(),
+  handedOut: z.array(z.object({
+    kind: z.enum(['agent', 'team', 'task']), id: z.string(), name: z.string(), title: z.string(), state: z.string(),
+    waits: z.enum(['owner', 'caller', 'running', 'review']), parentId: z.string().uuid(), parentTitle: z.string(),
+    taskId: z.string().nullable(), conversationId: z.string().nullable(), updatedAt: z.number()
   })).optional()
 })
 export type AgentWork = z.infer<typeof AgentWork>

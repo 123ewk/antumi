@@ -22,6 +22,14 @@ export function useAgentWork(profileId: string | null, shown: boolean): AgentWor
   // Its open threads on chat platforms are conversations: asked again as one of them comes, goes,
   // or starts or stops working or waiting.
   const threads = useCore((s) => (shown ? openThreadsKey(s.conversations) : ''))
+  // What its conversations handed out moves on without a task changing: a question, a member's turn.
+  const [handedOut, setHandedOut] = useState(0)
+  useEffect(() => {
+    if (!rpc || !supported || !profileId || !shown) return
+    const bump = () => setHandedOut((count) => count + 1)
+    const off = [rpc.on('agentCalls.changed', bump), rpc.on('squadCalls.changed', bump), rpc.on('taskCalls.changed', bump)]
+    return () => { for (const each of off) each() }
+  }, [rpc, supported, profileId, shown])
   const [work, setWork] = useState<{ profileId: string; work: AgentWork } | null>(null)
   useEffect(() => {
     if (!rpc || !supported || !profileId) return
@@ -33,7 +41,7 @@ export function useAgentWork(profileId: string | null, shown: boolean): AgentWor
       current = false
       clearTimeout(timer)
     }
-  }, [rpc, supported, profileId, shown, tasks, threads])
+  }, [rpc, supported, profileId, shown, tasks, threads, handedOut])
   return work && work.profileId === profileId ? work.work : null
 }
 
@@ -45,13 +53,20 @@ export function openThreadsKey(conversations: Record<string, Conversation>): str
 
 // Whether its work section has anything to list: its routines' runs are listed with its routines.
 export function hasWork(work: AgentWork): boolean {
-  return work.tasks.length + work.calls.length + (work.threads?.length ?? 0) > 0
+  return work.tasks.length + work.calls.length + (work.threads?.length ?? 0) + (work.handedOut?.length ?? 0) > 0
 }
 
-// How many of them wait on the user or are under way: what the section says of itself.
+// How many of them wait on the user or are under way: what the section says of itself. All it
+// handed out is listed only until it ends.
 export function openWork(work: AgentWork): number {
   return work.tasks.filter((task) => task.status === 'pending' || task.status === 'running' || task.status === 'review').length + work.calls.length
-    + (work.threads ?? []).filter((thread) => thread.awaiting || thread.working).length
+    + (work.threads ?? []).filter((thread) => thread.awaiting || thread.working).length + (work.handedOut?.length ?? 0)
+}
+
+// Where something it handed out stands, in a word: on the user (to approve, answer or accept), on
+// its own answer, or at work.
+export function workHandedOutText(waits: NonNullable<AgentWork['handedOut']>[number]['waits']): string {
+  return waits === 'owner' ? t('AgentWork.awaiting') : waits === 'review' ? t('HandedOutTasks.review') : waits === 'caller' ? t('AgentWork.handedOutAsking') : t('AgentWork.running')
 }
 
 // Where a delegation to it stands, in a word.

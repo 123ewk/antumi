@@ -4,6 +4,8 @@ import { hasWork, openThreadsKey, openWork, workCallText, workRunText } from './
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`
 
+const handed = (waits: string) => ({ kind: 'task', id: id(3), name: 'Codex', title: '修登录', state: waits, waits, parentId: id(4), parentTitle: '主会话', taskId: 'task-1', conversationId: null, updatedAt: 1 })
+
 describe('openWork', () => {
   it('counts the tasks not yet done and the delegations still under way', () => {
     const task = (n: number, status: string) => ({ id: id(n), title: 't', status, awaitingInput: false, via: 'assigned', updatedAt: n })
@@ -21,6 +23,10 @@ describe('openWork', () => {
     const work = AgentWork.parse({ tasks: [], calls: [], runs: [], threads: [thread(1, true, false), thread(2, false, true), thread(3, false, false)] })
     expect(openWork(work)).toBe(2)
   })
+
+  it('counts all its conversations handed out and has not ended', () => {
+    expect(openWork(AgentWork.parse({ tasks: [], calls: [], runs: [], handedOut: [handed('review'), handed('running'), handed('owner')] }))).toBe(3)
+  })
 })
 
 describe('hasWork', () => {
@@ -30,7 +36,8 @@ describe('hasWork', () => {
     ['only routine runs, listed with its routines', { runs: [run] }, false],
     ['a finished task', { tasks: [{ id: id(1), title: 't', status: 'done', awaitingInput: false, via: 'assigned', updatedAt: 1 }] }, true],
     ['a delegation', { calls: [{ id: id(5), parentId: id(6), parentTitle: '主会话', conversationId: id(9), instruction: '查一下', state: 'running', updatedAt: 1 }] }, true],
-    ['a thread', { threads: [{ conversationId: id(2), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting: false, working: false, updatedAt: 1 }] }, true]
+    ['a thread', { threads: [{ conversationId: id(2), title: 't', platform: 'slack', place: 'C1', asker: 'U1', awaiting: false, working: false, updatedAt: 1 }] }, true],
+    ['only what its conversations handed out', { handedOut: [handed('review')] }, true]
   ])('%s', (_name, fields, expected) => {
     expect(hasWork(AgentWork.parse({ tasks: [], calls: [], runs: [], ...fields }))).toBe(expected)
   })
