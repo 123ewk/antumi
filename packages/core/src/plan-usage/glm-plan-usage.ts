@@ -43,11 +43,15 @@ function usedOf(limit: z.infer<typeof Limit>): number | null {
   return limit.percentage === undefined ? null : Math.min(100, Math.max(0, limit.percentage))
 }
 
+// The codes the platform documents for a key that fails authentication: wrong (1000), missing (1001)
+// or expired (1003). The quota endpoint sends them in the body of an HTTP 200, so the body is the
+// only sign. Two-factor sign-in (1005) and arrears (1113) are not the key's fault.
+const KEY_REFUSED: ReadonlySet<number> = new Set([1000, 1001, 1003])
+
 export function parseGlmQuota(raw: unknown): { windows: UsageWindow[]; plan: string | null } {
   const quota = Quota.safeParse(raw).data
   if (!quota?.data || quota.success === false || (quota.code !== undefined && quota.code !== 0 && quota.code !== 200)) {
-    // 1000–1004: the key is missing, wrong or expired.
-    const refused = quota?.code !== undefined && quota.code >= 1000 && quota.code <= 1004
+    const refused = quota?.code !== undefined && KEY_REFUSED.has(quota.code)
     throw new UsageFetchError(refused ? 'auth-expired' : 'request-failed', quota?.msg ?? 'Z.ai 的额度响应无法识别')
   }
   const windows = quota.data.limits.flatMap((raw): UsageWindow[] => {

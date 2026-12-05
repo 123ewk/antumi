@@ -29,9 +29,15 @@ describe('GLM Coding Plan quota', () => {
     expect(() => parseGlmQuota({ code: 1001, msg: 'invalid key', success: false })).toThrow('invalid key')
   })
 
-  it('reads a refused key as auth-expired', () => {
-    expect(() => parseGlmQuota({ code: 1001, msg: 'invalid key', success: false })).toThrow(expect.objectContaining({ code: 'auth-expired' }))
-    expect(() => parseGlmQuota({ code: 500, msg: 'busy', success: false })).toThrow(expect.objectContaining({ code: 'request-failed' }))
+  it('reads a refused key as auth-expired, and nothing else', () => {
+    for (const code of [1000, 1001, 1003]) expect(() => parseGlmQuota({ code, msg: 'refused', success: false })).toThrow(expect.objectContaining({ code: 'auth-expired' }))
+    for (const code of [500, 1002, 1004, 1005, 1113]) expect(() => parseGlmQuota({ code, msg: 'other', success: false })).toThrow(expect.objectContaining({ code: 'request-failed' }))
+  })
+
+  // What both hosts answered a made-up key on 2026-12-06: HTTP 200, the refusal only in the body.
+  it('reads the endpoint\'s own answer to a wrong key as auth-expired', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ code: 1000, msg: '身份验证失败。', success: false })))
+    await expect(readGlmPlanUsage(provider('zhipu-glm-coding'), 'wrong')).rejects.toMatchObject({ code: 'auth-expired', message: '身份验证失败。' })
   })
 
   it('asks the host of the provider\'s plan with its key as is', async () => {
