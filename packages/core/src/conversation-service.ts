@@ -571,8 +571,12 @@ export class ConversationService {
     return making
   }
 
-  // Whether this agent has a slot, once idle agents have gone to make one.
-  private async roomFor(agent: AgentKind, conversationId?: string | null): Promise<boolean> {
+  // Whether this agent has a slot now, with nothing let go for it.
+  hasRoom(agent: AgentKind, conversationId?: string | null): boolean { return this.room(agent, conversationId).free }
+
+  // Whether this agent has a slot, once idle agents have gone to make one: for a start that would
+  // rather wait for that than be refused, as the user's own are.
+  async roomFor(agent: AgentKind, conversationId?: string | null): Promise<boolean> {
     return this.room(agent, conversationId).free || await this.makeRoom(agent, conversationId)
   }
 

@@ -368,11 +368,33 @@ describe('TaskService', () => {
     const repo = initRepo('capacity-project')
     const task = readyTask('Wait for capacity', [repo])
     conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => {})
-    await conversations.create('claude', [])
+    // At work, so it is not let go to make room.
+    daemon.reply = () => {}
+    const busy = await conversations.create('claude', [])
+    await conversations.send(busy.id, 'still going')
 
     await expect(service.start(task.id)).rejects.toMatchObject({ reason: 'agent-capacity' })
     expect(service.get(task.id).status).toBe('pending')
     expect(existsSync(path.join(dir, 'worktrees', task.id))).toBe(false)
+  })
+
+  it('takes the user\'s message to a task let go at full capacity once an idle agent has gone for it', async () => {
+    const repo = initRepo('capacity-resume-project')
+    const task = await service.start(readyTask('Resume at capacity', [repo]).id)
+    const conversationId = task.conversationId!
+    await settle()
+    await conversations.stop(conversationId)
+    expect(conversations.get(conversationId).sessionId).toBeNull()
+    conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => {})
+    const idle = await conversations.create('claude', [])
+    await conversations.send(idle.id, 'done already')
+    await settle()
+
+    await message(task.id, 'one more thing')
+    expect(conversations.get(idle.id).sessionId).toBeNull()
+    expect(conversations.get(conversationId).sessionId).not.toBeNull()
+    await settle()
+    expect(conversations.messages(conversationId).some((each) => each.role === 'user' && each.text.includes('one more thing'))).toBe(true)
   })
 
   it('creates a task with repos, agent, dependencies and details in one call', () => {
