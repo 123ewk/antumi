@@ -372,7 +372,7 @@ export class TaskCallService {
         await this.chats.setOption(conversation.id, 'permissionMode', call.permissionMode)
         const ref = `task-call:${call.id}#${call.steps + 1}`
         await this.chats.send(conversation.id, PLAN_RUN, [], false, false, ref)
-        this.patch(call.id, { planning: false, step: ref, steps: call.steps + 1, handledTurn: step.turn, state: 'running' })
+        this.patch(call.id, { planning: false, step: ref, steps: call.steps + 1, handledTurn: step.turn, state: 'running', ...(step.again ? { planRetried: true } : {}) })
         return
       }
       case 'submit': {

@@ -3,7 +3,7 @@ import { CallerQuestion } from './caller-question'
 import { Task } from './task'
 import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcSchemas } from './rpc'
-import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, MAX_TASK_CALL_SEND_BACKS, sendBackOf, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TaskCall, taskCallOpen, taskCallsToReview, taskCallsWaitingOnUser, taskCallStep, taskFollowUpMessage, taskOutcomeText, withSendBack, type TaskCallFacts } from './task-call'
+import { answerRef, checkTaskDispatch, checkTaskMessage, MAX_OPEN_HANDED_OUT, MAX_TASK_CALL_SEND_BACKS, sendBackOf, TASK_CALL_GONE, TASK_CALL_NOT_SENT, TASK_CALL_RESET, TASK_CALL_STILL_PLANNING, TaskCall, taskCallOpen, taskCallsToReview, taskCallsWaitingOnUser, taskCallStep, taskFollowUpMessage, taskOutcomeText, withSendBack, type TaskCallFacts } from './task-call'
 
 const ID = '22222222-2222-4222-8222-222222222222'
 const call = (over: Partial<TaskCall> = {}): TaskCall => TaskCall.parse({
@@ -70,6 +70,9 @@ describe('a task a conversation handed out', () => {
     ['a turn interrupted says so', call(), facts({ chat: chat({ ended: ended('interrupted') }) }), { kind: 'failed', error: '这一轮被中断了', turn: 'turn:1' }],
     ['planning ended without a plan to approve, it goes on to carry it out', call({ planning: true }), facts({ chat: chat({ planMode: true, ended: ended() }) }), { kind: 'run-plan', turn: 'turn:1' }],
     ['a turn done hands it in', call(), facts({ chat: chat({ ended: ended() }) }), { kind: 'submit', turn: 'turn:1' }],
+    ['carried out yet still planning, it is switched out once more', call({ plan: true }), facts({ chat: chat({ planMode: true, ended: ended() }) }), { kind: 'run-plan', turn: 'turn:1', again: true }],
+    ['still planning after that, it fails rather than hand in nothing', call({ plan: true, planRetried: true }), facts({ chat: chat({ planMode: true, ended: ended('completed', 'turn:2') }) }), { kind: 'failed', error: TASK_CALL_STILL_PLANNING, turn: 'turn:2' }],
+    ['carried out and out of plan mode, it is handed in', call({ plan: true }), facts({ chat: chat({ ended: ended() }) }), { kind: 'submit', turn: 'turn:1' }],
     ['the user going on after it failed hands it in too', call({ state: 'failed', handledTurn: 'turn:1' }), facts({ chat: chat({ ended: ended('completed', 'turn:2') }) }), { kind: 'submit', turn: 'turn:2' }],
     ['given up, nothing more', call({ state: 'cancelled' }), facts({ task: { status: 'running', conversationId: 'c1' } }), { kind: 'none' }]
   ])('steps: %s', (_case, work, input, step) => {

@@ -31,8 +31,9 @@ export const TaskCall = z.object({
   // Who it is given to: a saved agent, or an agent as it is (profileId null).
   profileId: z.string().uuid().nullable(), name: z.string(), agent: AgentKind,
   model: z.string().nullable().default(null), effort: z.string().nullable().default(null), modelProvider: ModelProviderId.nullable().default(null),
-  // plan: asked to plan first; planning: its plan is not carried out yet.
-  plan: z.boolean(), planning: z.boolean(),
+  // plan: asked to plan first; planning: its plan is not carried out yet. planRetried: the turn
+  // meant to carry it out came back still in plan mode, and it was switched out once more.
+  plan: z.boolean(), planning: z.boolean(), planRetried: z.boolean().default(false),
   permissionMode: ChatPermissionMode, allowBypass: z.boolean(),
   conversationId: z.string().uuid().nullable().default(null),
   state: TaskCallState,
@@ -138,7 +139,7 @@ export type TaskCallStep =
   | { kind: 'requeue' }
   | { kind: 'state'; state: 'running' | 'awaiting' | 'done' | 'cancelled' }
   | { kind: 'send-answer' }
-  | { kind: 'run-plan'; turn: string }
+  | { kind: 'run-plan'; turn: string; again?: true }
   | { kind: 'submit'; turn: string }
   | { kind: 'hand-back' }
   | { kind: 'failed'; error: string; turn?: string }
@@ -146,7 +147,7 @@ export type TaskCallStep =
 // The call's next step from where its task and the task's conversation stand. A turn's end goes to
 // review once, by its id: whoever ended it (the caller's step, an answer, the user in the task's
 // chat), so the task handed in by hand comes back too.
-export function taskCallStep(call: Pick<TaskCall, 'id' | 'state' | 'attempt' | 'questions' | 'step' | 'handledTurn' | 'planning' | 'conversationId'>, facts: TaskCallFacts): TaskCallStep {
+export function taskCallStep(call: Pick<TaskCall, 'id' | 'state' | 'attempt' | 'questions' | 'step' | 'handledTurn' | 'plan' | 'planning' | 'planRetried' | 'conversationId'>, facts: TaskCallFacts): TaskCallStep {
   const { task, chat } = facts
   if (call.state === 'cancelled' || call.state === 'done') return { kind: 'none' }
   if (!task) return { kind: 'failed', error: TASK_CALL_GONE }
@@ -170,12 +171,17 @@ export function taskCallStep(call: Pick<TaskCall, 'id' | 'state' | 'attempt' | '
   const ended = chat.ended
   if (!ended || ended.id === call.handledTurn) return { kind: 'none' }
   if (ended.state !== 'completed') return { kind: 'failed', error: ended.error ?? TURN_ENDED[ended.state] ?? ended.state, turn: ended.id }
-  return call.planning && chat.planMode ? { kind: 'run-plan', turn: ended.id } : { kind: 'submit', turn: ended.id }
+  if (call.planning && chat.planMode) return { kind: 'run-plan', turn: ended.id }
+  // Carried out, yet its agent still plans (Codex kept in its own plan mode): a turn that could
+  // change nothing is not handed in. Switched out once more, then failed with why.
+  if (call.plan && chat.planMode) return call.planRetried ? { kind: 'failed', error: TASK_CALL_STILL_PLANNING, turn: ended.id } : { kind: 'run-plan', turn: ended.id, again: true }
+  return { kind: 'submit', turn: ended.id }
 }
 const reflect = (call: Pick<TaskCall, 'state'>, state: 'running' | 'awaiting'): TaskCallStep => call.state === state ? { kind: 'none' } : { kind: 'state', state }
 const TURN_ENDED: Record<string, string> = { interrupted: '这一轮被中断了', failed: '这一轮出错结束了', cancelled: '这一轮被停止了' }
 export const TASK_CALL_GONE = '任务已被删除'
 export const TASK_CALL_RESET = '任务回到了未开始（被重做或改动），交给用户处理'
+export const TASK_CALL_STILL_PLANNING = '切换到执行后，智能体仍停在规划模式，什么也没改；没有交去验收。请在任务的会话里切换模式，再让它按计划执行'
 export const TASK_CALL_NOT_SENT = '任务的指令没有送达（Antumi 中途重启了），请用 antumi_task_message 让它接着做'
 
 // The message an answer to the call's nth question goes to the task's conversation as.

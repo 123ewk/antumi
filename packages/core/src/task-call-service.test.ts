@@ -153,6 +153,28 @@ describe('a conversation handing a task out', () => {
     await waitFor(() => store.get(call.id).state === 'review')
   })
 
+  it('switches a plan\'s run out of plan mode once more, then fails it, rather than hand in a turn that still plans', async () => {
+    const call = await dispatch({ plan: true })
+    const session = await started(call.id)
+    const conversationId = taskService.get(call.taskId).conversationId!
+    const stillPlanning = (text: string) => {
+      daemon.emit(session, { type: 'system', subtype: 'status', permissionMode: 'plan' })
+      complete(session, text)
+    }
+    complete(session, '计划：改 login.ts')
+    await waitFor(() => sent(session).filter((text) => text === '按这个计划开始执行。').length === 1)
+    await waitFor(() => chats.get(conversationId).chatOptions?.permissionMode === 'acceptEdits')
+    stillPlanning('还在规划模式，不能改文件')
+    await waitFor(() => sent(session).filter((text) => text === '按这个计划开始执行。').length === 2)
+    expect(store.get(call.id)).toMatchObject({ planRetried: true, state: 'running' })
+    expect(taskService.get(call.taskId).status).toBe('running')
+    await waitFor(() => chats.get(conversationId).chatOptions?.permissionMode === 'acceptEdits')
+    stillPlanning('仍然在规划模式')
+    await waitFor(() => store.get(call.id).state === 'failed')
+    expect(store.get(call.id).error).toContain('仍停在规划模式')
+    expect(taskService.get(call.taskId).status).toBe('running')
+  })
+
   it('asks its caller, waits for the answer without reading as waiting on the user, and goes on with it', async () => {
     const call = await dispatch()
     const session = await started(call.id)
