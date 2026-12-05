@@ -73,6 +73,7 @@ import type { BrowserStatus } from '@antumi/protocol'
 import { focusBrowserConversation, focusBrowserTab, receiveBrowserTabs } from './browser-state'
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
+import type { TodoLocateTarget } from './todo-chat-locate'
 import { resolveCoreEndpoint } from './core-endpoint'
 import { connectionFailure } from './connection-failure'
 import { agentLabel, reasonText } from './labels'
@@ -192,6 +193,8 @@ export type CoreState = {
   inspectorFile: InspectorFile | null
   // A turn's edit a chat should bring into view; seq tells a repeat of the same one apart.
   chatReveal: (ChatEdit & { seq: number }) | null
+  // A to-do item or group the inspector asked the chat to locate.
+  chatTodoReveal: (TodoLocateTarget & { seq: number }) | null
   // The hosted browser as core last reported it; null until core says, or on a core without one.
   browser: BrowserStatus | null
   awake: ComputerAwakeStatus | null
@@ -345,6 +348,7 @@ export const useCore = create<CoreState>()(() => ({
   gitRevision: 0,
   inspectorFile: null,
   chatReveal: null,
+  chatTodoReveal: null,
   browser: null,
   awake: null,
   chatSettings: null,
@@ -427,7 +431,7 @@ function nonChatPage(s: CoreState): string | null {
 useCore.subscribe((next, previous) => {
   const page = nonChatPage(next)
   if (page !== null && page !== nonChatPage(previous)) {
-    useCore.setState({ ...utilityPanels(next, [], false), inspectorOpen: false, conversationInspectorOpen: false })
+    useCore.setState({ ...utilityPanels(next, [], false), inspectorOpen: false, conversationInspectorOpen: false, chatTodoReveal: null })
     return
   }
   const patch = exclusivePanels(next, previous)
@@ -454,6 +458,7 @@ export function selectTask(id: string | null, view?: TaskView): void {
       ...(chat && task?.conversationId ? { unseen: withoutUnseen(s.unseen, task.conversationId) } : {}),
       taskMemberConversationId: null,
       inspectorFile: s.section === 'tasks' && s.selectedId === id ? s.inspectorFile : null,
+      chatTodoReveal: s.section === 'tasks' && s.selectedId === id ? s.chatTodoReveal : null,
       section: 'tasks',
       inboxOpen: false,
       worktreesOpen: false,
@@ -485,6 +490,19 @@ export function showInspectorFile(kind: InspectorFile['kind'], id: string, proje
 
 export function revealChatEdit(edit: ChatEdit): void {
   useCore.setState((s) => ({ chatReveal: { ...edit, seq: (s.chatReveal?.seq ?? 0) + 1 } }))
+}
+
+export function revealChatTodo(target: TodoLocateTarget): void {
+  useCore.setState((s) => ({
+    chatTodoReveal: { ...target, seq: (s.chatTodoReveal?.seq ?? 0) + 1 },
+    // In a task's squad member view, return to the leader chat that owns the inspector's to-dos.
+    ...(s.section === 'tasks' && s.selectedId && s.tasks[s.selectedId]?.conversationId === target.conversationId && s.taskMemberConversationId
+      ? { taskMemberConversationId: null } : {})
+  }))
+}
+
+export function clearChatTodoReveal(seq: number): void {
+  useCore.setState((s) => (s.chatTodoReveal?.seq === seq ? { chatTodoReveal: null } : {}))
 }
 
 export function clearInspectorFile(): void {
@@ -839,7 +857,7 @@ export function selectConversation(id: string | null): void {
   setSplitPanes(panesAfterSelect(savedPanes(), current, id))
   useCore.setState((s) => {
     const { [id ?? '']: _seen, ...unseen } = s.unseen
-    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: false, unseen }
+    return { selectedConversationId: id, section: 'conversations', inspectorFile: s.section === 'conversations' && s.selectedConversationId === id ? s.inspectorFile : null, chatTodoReveal: s.section === 'conversations' && s.selectedConversationId === id ? s.chatTodoReveal : null, settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false, conversationDraft: false, unseen }
   })
   if (id) markRoutineRunSeen(id)
 }
