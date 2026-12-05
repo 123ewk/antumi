@@ -9,7 +9,7 @@ import { MAX_SOURCE_REPORT, MAX_WRITEBACK_COMMENT, SOURCE_REPORT_LIMIT, SourceOu
 import { SourceWritebackConfig, WritebackLane, WritebackOptions, WritebackPerson } from './source-writeback-rules'
 import { BrowserDownload, BrowserDownloadAction, BrowserUploadOptions } from './browser'
 import { ChatReference } from './chat-reference'
-import { AgentProfile, AgentProfileFields, AgentCall, AgentCallResumeCheck, AgentCallScope, AgentCallWorkspace, DelegationTarget, DirectAgentCall } from './agent-profile'
+import { AgentProfile, AgentProfileFields, DelegationMode, AgentCall, AgentCallResumeCheck, AgentCallScope, AgentCallWorkspace, DelegationTarget, DirectAgentCall } from './agent-profile'
 import { CallerAnswerText, CallerQuestion, CallerQuestionAnswerer, CallerQuestionOptions, CallerQuestionText } from './caller-question'
 import { AgentMemory, ConversationMemory, MemoryId, MemoryInput, MemoryScope, MemoryWrite } from './agent-memory'
 import { gitParams, GitProject, GitTarget, GitBranch, GitStatus, GitHistory, GitDetail, GitComparison, GitAction, GitResult, GitOutgoing } from './git'
@@ -310,7 +310,8 @@ export const rpcMethods = {
   'plugins.pageFiles': { params: z.object({ id: PluginId, page: PluginPageId }), result: PluginPageFiles },
   'plugins.pageCall': { params: z.object({ id: PluginId, page: PluginPageId, method: PluginPageMethod, params: z.unknown() }), result: z.object({ result: z.unknown() }) },
   'agentProfiles.list': { params: z.object({}), result: z.array(AgentProfile) },
-  'agentProfiles.save': { params: AgentProfileFields.extend({ id: z.string().uuid().optional() }), result: AgentProfile },
+  // delegationMode left out keeps the saved mode (a writer from before the field); null clears it.
+  'agentProfiles.save': { params: AgentProfileFields.extend({ id: z.string().uuid().optional(), delegationMode: DelegationMode.nullable().optional() }), result: AgentProfile },
   'agentProfiles.archive': { params: z.object({ id: z.string().uuid(), archived: z.boolean() }), result: AgentProfile },
   // Its home conversation (feature agent-home): opened once, pinned, started only by its first
   // message, and the same one from then on. resetHome puts the one it has away and opens another.

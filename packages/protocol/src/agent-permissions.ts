@@ -65,13 +65,16 @@ export function savesMemoryDirectly(profile: Permitted): boolean {
 
 // What a save keeps of an agent's permissions. A writer that knows them names them all, and null
 // takes them away; one that does not (permissions left out) keeps the agent's, and changes the mode
-// alone, through delegationMode, the one field it knows. Either way the two modes come out the
-// same, so a client or core from before reads in delegationMode what the agent is held to. One that
-// only reads has no mode.
+// alone, through delegationMode, the one field it knows. A writer that knows neither (both left
+// out, as one from before the field leaves them) keeps the mode too; delegationMode null clears it.
+// Either way the two modes come out the same, so a client or core from before reads in
+// delegationMode what the agent is held to. One that only reads has no mode.
 export function savedPermissions(existing: Permitted | null, incoming: Permitted): { delegationMode: DelegationMode | null; permissions: AgentPermissions | null } {
   const known = incoming.permissions !== undefined
   const { mode: named, ...rest } = (known ? incoming.permissions : existing?.permissions) ?? {}
-  const mode = incoming.capability === 'develop' ? (known ? named : undefined) ?? incoming.delegationMode ?? null : null
+  const kept = existing ? existing.permissions?.mode ?? existing.delegationMode ?? null : null
+  const asked = incoming.delegationMode === undefined && !known ? kept : incoming.delegationMode ?? null
+  const mode = incoming.capability === 'develop' ? (known ? named : undefined) ?? asked : null
   const permissions: AgentPermissions = { ...rest, ...(mode ? { mode } : {}) }
   return { delegationMode: mode, permissions: Object.keys(permissions).length ? permissions : null }
 }

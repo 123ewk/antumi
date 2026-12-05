@@ -81,6 +81,17 @@ describe('agent permissions', () => {
       expect(savedPermissions(null, { capability: 'develop' })).toEqual({ delegationMode: null, permissions: null })
     })
 
+    it('keeps the mode too for a writer that names neither it nor the permissions, and drops it only on null', () => {
+      const had = { capability: 'develop', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING } as const
+      expect(savedPermissions(had, { capability: 'develop' })).toEqual({ delegationMode: 'bypass', permissions: ALLOW_EVERYTHING })
+      // An agent saved before permissions has its mode in delegationMode alone.
+      expect(savedPermissions({ capability: 'develop', delegationMode: 'ask', permissions: null }, { capability: 'develop' })).toEqual({ delegationMode: 'ask', permissions: { mode: 'ask' } })
+      // Permissions named without a mode are all of them: none is left over from before.
+      expect(savedPermissions(had, { capability: 'develop', permissions: { memory: 'direct' } })).toEqual({ delegationMode: null, permissions: { memory: 'direct' } })
+      expect(savedPermissions(had, { capability: 'develop', delegationMode: null })).toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+      expect(savedPermissions(had, { capability: 'readOnly' })).toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })
+    })
+
     it('leaves an agent that only reads no mode', () => {
       expect(savedPermissions(null, { capability: 'readOnly', delegationMode: 'bypass', permissions: ALLOW_EVERYTHING }))
         .toEqual({ delegationMode: null, permissions: { channels: 'open', unattendedDelegation: true, memory: 'direct' } })

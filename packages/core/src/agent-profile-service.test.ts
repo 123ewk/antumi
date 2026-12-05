@@ -6,7 +6,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import { agentUpdateMessage, delegationWritingMessage, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
+import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, delegatedMode, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { TaskStore } from './task-store'
@@ -478,6 +478,16 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.save({ ...known, delegationMode: null }, id)).toMatchObject({ delegationMode: null, permissions: { channels: 'open' } })
     // One that knows them takes them all away with null.
     expect(profiles.save({ ...known, delegationMode: null, permissions: null }, id)).toMatchObject({ delegationMode: null, permissions: null })
+  })
+  it('keeps the mode of an agent saved over RPC by a writer that leaves delegationMode out', () => {
+    const allowed = profiles.save({ name: 'Allowed', agent: 'claude', capability: 'develop', permissions: { mode: 'bypass', memory: 'direct' } })
+    // What an old client or a raw call sends: the schema must not fill in a null the writer never wrote.
+    const save = (raw: object) => { const { id, ...fields } = rpcSchemas['agentProfiles.save'].params.parse({ id: allowed.id, name: 'Allowed', agent: 'claude', capability: 'develop', ...raw }); return profiles.save(fields, id) }
+    expect(save({ description: 'Edited' })).toMatchObject({ description: 'Edited', delegationMode: 'bypass', permissions: { mode: 'bypass', memory: 'direct' } })
+    expect(save({ delegationMode: 'ask' })).toMatchObject({ delegationMode: 'ask', permissions: { mode: 'ask', memory: 'direct' } })
+    expect(save({})).toMatchObject({ delegationMode: 'ask', permissions: { mode: 'ask', memory: 'direct' } })
+    expect(save({ delegationMode: null })).toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
+    expect(save({})).toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
   })
   it('keeps an agent that only coordinates so for a writer that does not know it, and drops it once it only reads', () => {
     const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
