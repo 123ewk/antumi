@@ -217,6 +217,12 @@ describe('Antumi management MCP', () => {
     expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, description: 'Coordinates' })).isError).toBe(false)
     expect(profiles.list().find((each) => each.id === profile.id)?.coordinator).toBe(true)
     profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, coordinator: false }, profile.id)
+    // Nor its face: the user rerolls it, and an edit keeps it.
+    expect((await use(MANAGEMENT_TOOLS.profileCreate, { name: 'Face', agent: 'claude', avatar: { mascot: 'frog', color: 'mint' } })).isError).toBe(true)
+    expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, avatar: { mascot: 'frog', color: 'mint' } })).isError).toBe(true)
+    profiles.save({ ...profiles.list().find((each) => each.id === profile.id)!, avatar: { mascot: 'ghost', color: 'lilac' } }, profile.id)
+    expect((await use(MANAGEMENT_TOOLS.profileUpdate, { id: profile.id, description: 'Haunts' })).isError).toBe(false)
+    expect(profiles.list().find((each) => each.id === profile.id)?.avatar).toEqual({ mascot: 'ghost', color: 'lilac' })
 
     expect((await use(MANAGEMENT_TOOLS.squadCreate, { ...team, description: 'Ships work' })).isError).toBe(false)
     const squad = squads.list()[0]!

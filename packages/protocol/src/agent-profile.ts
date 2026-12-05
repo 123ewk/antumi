@@ -28,6 +28,10 @@ export const AgentPermissions = z.object({
 })
 export type AgentPermissions = z.infer<typeof AgentPermissions>
 
+// Ids stored as they are, so a client that does not know one draws the face it would have anyway.
+export const AgentProfileAvatar = z.object({ mascot: z.string().min(1).max(40), color: z.string().min(1).max(40) })
+export type AgentProfileAvatar = z.infer<typeof AgentProfileAvatar>
+
 export const AgentProfileFields = z.object({
   name: z.string().trim().min(1).max(60),
   description: z.string().trim().max(2000).default(''),
@@ -56,7 +60,11 @@ export const AgentProfileFields = z.object({
   // A developing agent that only coordinates (feature agent-coordinator): its conversations read
   // the projects and hand code work out as tasks (agent-coordinator.ts). Only the user sets it; a
   // writer that does not know the field keeps what the agent has.
-  coordinator: z.boolean().optional()
+  coordinator: z.boolean().optional(),
+  // The face the user rerolled for it (feature agent-avatar), by mascot and colour id; left out,
+  // its face comes from its id. Only the desktop sets it, Antumi's MCP tools don't; a writer that
+  // does not know the field keeps what the agent has.
+  avatar: AgentProfileAvatar.optional()
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 

@@ -516,6 +516,17 @@ describe('reusable agent roles and delegated work', () => {
     expect(save({ delegationMode: null })).toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
     expect(save({})).toMatchObject({ delegationMode: null, permissions: { memory: 'direct' } })
   })
+  it('keeps an agent\'s face for a writer that leaves it out, and takes the one it is given', () => {
+    expect(profiles.save({ name: 'Plain', agent: 'claude' }).avatar).toBeUndefined()
+    const face = profiles.save({ name: 'Face', agent: 'claude', avatar: { mascot: 'frog', color: 'mint' } })
+    expect(face.avatar).toEqual({ mascot: 'frog', color: 'mint' })
+    const { avatar: _unknown, id, archivedAt: _archived, createdAt: _created, updatedAt: _updated, ...known } = face
+    expect(profiles.save({ ...known, description: 'Edited by a client from before' }, id).avatar).toEqual({ mascot: 'frog', color: 'mint' })
+    const save = (raw: object) => { const { id: saved, ...fields } = rpcSchemas['agentProfiles.save'].params.parse({ id, name: 'Face', agent: 'claude', ...raw }); return profiles.save(fields, saved) }
+    expect(save({ description: 'Over RPC' }).avatar).toEqual({ mascot: 'frog', color: 'mint' })
+    expect(save({ avatar: { mascot: 'ghost', color: 'lilac' } }).avatar).toEqual({ mascot: 'ghost', color: 'lilac' })
+    expect(profiles.saved(id)?.avatar).toEqual({ mascot: 'ghost', color: 'lilac' })
+  })
   it('keeps an agent that only coordinates so for a writer that does not know it, and drops it once it only reads', () => {
     const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
     const { coordinator: _unknown, id, archivedAt: _archived, createdAt: _created, updatedAt: _updated, ...known } = lead
@@ -765,6 +776,10 @@ describe('reusable agent roles and delegated work', () => {
       expect(sent(next)).toEqual([agentUpdateMessage({ name: 'Worker', instructions: 'Review before shipping.' }, 'second'), 'third'])
       expect(chats.chatPage(home.id).items.flatMap((item) => item.kind === 'user' ? [withoutMessageNotes(item.text)] : [])).toEqual(['first', 'second', 'third'])
       profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Review before shipping.' }, worker.id)
+      await profiles.reconcile()
+      expect(chats.get(home.id).sessionId).toBe(next)
+      // Nor does a new face, which its agent never sees.
+      profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Review before shipping.', avatar: { mascot: 'frog', color: 'mint' } }, worker.id)
       await profiles.reconcile()
       expect(chats.get(home.id).sessionId).toBe(next)
       profiles.save({ name: 'Worker', agent: 'claude', capability: 'develop', instructions: 'Ship on Fridays.' }, worker.id)

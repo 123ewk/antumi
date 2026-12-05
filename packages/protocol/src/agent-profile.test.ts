@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { rpcSchemas } from './rpc'
+import { CORE_FEATURES, rpcSchemas } from './rpc'
 
 describe('agentProfiles.save params', () => {
   const params = rpcSchemas['agentProfiles.save'].params
@@ -10,6 +10,17 @@ describe('agentProfiles.save params', () => {
     expect(params.parse({ ...base, delegationMode: null }).delegationMode).toBeNull()
     expect(params.parse({ ...base, delegationMode: 'ask' }).delegationMode).toBe('ask')
     expect(() => params.parse({ ...base, delegationMode: 'plan' })).toThrow()
+  })
+
+  it('leaves an avatar out unless given, and keeps ids it does not know for the client that drew them', () => {
+    expect('avatar' in params.parse(base)).toBe(false)
+    expect(params.parse({ ...base, avatar: { mascot: 'frog', color: 'mint' } }).avatar).toEqual({ mascot: 'frog', color: 'mint' })
+    expect(params.parse({ ...base, avatar: { mascot: 'from-a-later-client', color: 'teal' } }).avatar).toEqual({ mascot: 'from-a-later-client', color: 'teal' })
+    expect(() => params.parse({ ...base, avatar: { mascot: '', color: 'mint' } })).toThrow()
+    expect(() => params.parse({ ...base, avatar: { mascot: 'frog' } })).toThrow()
+    expect(() => params.parse({ ...base, avatar: null })).toThrow()
+    // Named, so a client on a core that would drop the field offers no reroll.
+    expect(CORE_FEATURES).toContain('agent-avatar')
   })
 })
 
