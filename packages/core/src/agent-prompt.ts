@@ -296,13 +296,17 @@ const COORDINATOR_PREFIX = '你只协调，不自己改项目里的代码。'
 // Said once to a home whose agent no longer only coordinates.
 export const NOT_COORDINATING = '你不再只协调：之前「只协调」的说明作废，代码活可以自己做。'
 
+// What a conversation of an agent that only reads is told, its own (home, direct, a routine's run):
+// no mode holds it to reading, so it holds itself, whatever the mode allows.
+export const READ_ONLY_NOTE = '你只读，不改文件：只阅读、分析和审查，可以运行不改动项目的命令（查看、检索、类型检查这类），不要修改、新建或删除文件，也不要提交、切换分支或运行会写入项目的命令，即使当前权限允许。需要改动时说明改什么、为什么，交给用户。'
+
 // What a message sent over ACP, which has no system prompt, carries ahead of the user's words: Antumi's start note (its paragraphs:
 // the role, the calls to agents and teams, the memory, the knowledge base, the to-dos) and the plan-mode note, each followed by a
 // blank line. A reader of the agent's own record (an imported session) takes them off, so the user's message is the user's. Only
 // whole paragraphs that are one of these notes come off, and only from the start: what the user wrote is never touched, even when it
 // quotes one of them.
 export function withoutStartNote(text: string): string {
-  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph.startsWith(COORDINATOR_PREFIX) || paragraph === STEP_PROGRESS_NOTE || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
+  const isNote = (paragraph: string) => isCallsNote(paragraph) || paragraph.startsWith(COORDINATOR_PREFIX) || paragraph === READ_ONLY_NOTE || paragraph === STEP_PROGRESS_NOTE || paragraph === USER_TODO_NOTE || paragraph === PLAN_NOTE || isMemoryNoteParagraph(paragraph) || KNOWLEDGE_BASE_NOTE.test(paragraph) || ROLE_NOTE.test(paragraph)
   let rest = text
   for (;;) {
     const end = rest.indexOf('\n\n')
@@ -342,6 +346,8 @@ export function knowledgeBaseNote(base: KnowledgeBase): string {
 // What a scheduled run is told first: it starts with nobody there to answer.
 // For a run of an agent the user holds to a mode that asks: what it asks waits for them.
 export const UNATTENDED_WAITS_NOTE = '这是我预约的运行，我现在不一定在：需要我确认的操作照常提出，我回来后处理，不要为了绕开确认换一种做法；做完后运行相关的检查和测试，总结做了什么、还有什么没做。'
+// For a run asked to only look (a routine's 这次只读, a patrol): said after the note above, which it narrows.
+export const LOOK_ONLY_NOTE = '这次只看不改：只阅读、检查和汇报，可以运行不改动项目的命令，不要修改、新建或删除文件，也不要提交或运行会写入项目的命令；需要改的写进总结，由我决定。'
 export const UNATTENDED_NOTE = '这是我预约的无人值守运行，现在没有人能回答你：不要停下来等我确认，直接做下去；做完后运行相关的检查和测试，总结做了什么、还有什么没做。遇到必须由我决定的问题，写清楚问题和你的建议后停下。'
 
 // The opening request follows the selected mode; a saved plan comes along to be checked against

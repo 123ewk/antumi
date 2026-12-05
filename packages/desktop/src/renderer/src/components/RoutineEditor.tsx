@@ -4,7 +4,7 @@ import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { agentDescriptor, agentMode, checkRoutineProfile, HOURLY_EVERY, nextOccurrence, routineProfileRun, RoutineAgent, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
+import { agentDescriptor, agentMode, checkRoutineProfile, HOURLY_EVERY, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
 import { dismissError, useChatOptionsSupported, useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
@@ -302,8 +302,8 @@ export function RoutineEditor({ routine, template = null, onClose }: { routine: 
           </div>
         </div>
 
-        {run?.kind === 'reads' ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>
-          : run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>
+        {profile && routineReads(profile, { readOnly: reads }) && <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>}
+        {run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>
           : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}</p>}
 
         {error && <p className="modal-error" role="alert">{error}<SupportActions error={error} /></p>}

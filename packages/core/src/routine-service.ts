@@ -18,6 +18,7 @@ import {
   RoutineTarget,
   type AgentKind,
   type AgentProfile,
+  type RoutineProfileBlocker,
   type AgentUsage,
   type ChatItem,
   type Conversation,
@@ -39,15 +40,14 @@ const FAILURE_HISTORY = 50
 type Row = Omit<Routine, 'unread' | 'lastRun'>
 
 // Why a routine cannot run the agent it names, as the user is told.
-const PROFILE_BLOCKED = {
+const PROFILE_BLOCKED: Record<RoutineProfileBlocker, string> = {
   'profile-not-found': '这个智能体已经不存在',
   'profile-archived': '这个智能体已归档',
   'profile-for-channels': '这个智能体只在聊天平台上回答，不能由例程运行',
   'agent-unattended-unsupported': '这个智能体用的外部智能体不支持无人值守运行',
-  'agent-read-only-unsupported': '这个智能体用的外部智能体不支持只读运行',
   'routine-home-unsupported': '还不能把定时任务发到智能体的主会话',
   'routine-home-read-only': '发到主会话的运行不能单独设成只读：主会话和智能体一样能改'
-} as const
+}
 
 export type RoutineDeps = {
   schedules: Pick<ScheduleService,

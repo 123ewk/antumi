@@ -3,10 +3,9 @@ import { agentMode, answersUnattended, type Permitted } from './agent-permission
 import { forChannels, type AgentProfile } from './agent-profile'
 import type { ChatPermissionMode, UnattendedMode } from './chat'
 import type { RoutineProfileTarget } from './routine'
-import { agentSupportsReadOnly } from './squad'
 
 export type RoutineProfileBlocker = 'profile-not-found' | 'profile-archived' | 'profile-for-channels'
-  | 'agent-unattended-unsupported' | 'agent-read-only-unsupported' | 'routine-home-unsupported' | 'routine-home-read-only'
+  | 'agent-unattended-unsupported' | 'routine-home-unsupported' | 'routine-home-read-only'
 
 // Whether a routine can run this agent: asked when the routine is saved and again at each start,
 // since the agent may have gone, or changed, in between. profile: the saved one, as it is now.
@@ -19,7 +18,6 @@ export function checkRoutineProfile(
   if (profile.archivedAt !== null) return 'profile-archived'
   if (forChannels(profile)) return 'profile-for-channels'
   if (!agentDescriptor(profile.agent).capabilities.unattended) return 'agent-unattended-unsupported'
-  if (routineReads(profile, target) && !agentSupportsReadOnly(profile.agent)) return 'agent-read-only-unsupported'
   if (target.into !== 'home') return null
   if (!home) return 'routine-home-unsupported'
   // The home conversation is the agent's own, as open as the agent is: one turn of it cannot be
@@ -27,22 +25,20 @@ export function checkRoutineProfile(
   return target.readOnly && profile.capability === 'develop' ? 'routine-home-read-only' : null
 }
 
-// Whether the run only reads: the agent does nowhere else, or the routine holds this run to it.
+// Whether the run is told to only look, by a line in its message: the agent only reads anywhere, or
+// the routine asks it of this run. No mode holds it there (see routineProfileRun).
 export function routineReads(profile: Permitted, target: Pick<RoutineProfileTarget, 'readOnly'>): boolean {
   return profile.capability !== 'develop' || target.readOnly === true
 }
 
-// How a run of the agent goes with nobody watching:
-// - reads: it only reads. What only reads is let through and the rest refused, as in any run that
-//   only reads; nothing waits for the user.
+// How a run of the agent goes with nobody watching, reading or not, as reading is said, not fenced:
 // - allowed: it may do anything, as a run of a bare agent may, and what it asks is answered for the
 //   user. The agent is held to no mode, or to the one that allows everything.
 // - waits: the user holds it to a mode that asks, which is as far as they let it go watched or
 //   not: it runs in that mode, and what it asks waits for them.
-export type RoutineProfileRun = { kind: 'reads' } | { kind: 'allowed'; mode: Extract<UnattendedMode, 'bypass'> } | { kind: 'waits'; mode: ChatPermissionMode }
+export type RoutineProfileRun = { kind: 'allowed'; mode: Extract<UnattendedMode, 'bypass'> } | { kind: 'waits'; mode: ChatPermissionMode }
 
-export function routineProfileRun(profile: Permitted, target: Pick<RoutineProfileTarget, 'readOnly'>): RoutineProfileRun {
-  if (routineReads(profile, target)) return { kind: 'reads' }
+export function routineProfileRun(profile: Permitted, _target: Pick<RoutineProfileTarget, 'readOnly'>): RoutineProfileRun {
   const mode = agentMode(profile)
   return mode && !answersUnattended(profile) ? { kind: 'waits', mode } : { kind: 'allowed', mode: 'bypass' }
 }

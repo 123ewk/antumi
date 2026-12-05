@@ -471,6 +471,5 @@ export function channelBlockerText(blocker: ChannelProfileBlocker, openSupported
   switch (blocker) {
     case 'agent-no-lockdown': return t('ProfileEditor.platformNoLockdown')
     case 'agent-unattended-unsupported': return t('ProfileEditor.platformUnattendedUnsupported')
-    case 'agent-read-only-unsupported': return t('ProfileEditor.platformReadOnlyUnsupported')
   }
 }

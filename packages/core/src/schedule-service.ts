@@ -8,6 +8,7 @@ import {
   limitOf,
   quotaVerdict,
   routineProfileRun,
+  routineReads,
   routineRunTitle,
   usageLevel,
   ScheduledRun,
@@ -743,10 +744,11 @@ export class ScheduleService {
     const how = routineProfileRun(profile, target)
     const model = profile.model ?? undefined
     const modelProvider = profile.modelProvider ?? undefined
-    const permission = how.kind === 'reads' ? agentDescriptor(profile.agent).readOnlyMode
-      : how.kind === 'waits' ? await this.deps.profiles?.heldMode(profile) ?? how.mode
-      : await this.deps.conversations.unattendedStartMode(profile.agent, how.mode, model, modelProvider)
+    const permission = how.kind === 'waits' ? await this.deps.profiles?.heldMode(profile) ?? how.mode
+      : await this.deps.conversations.unattendedStartMode(profile.agent, 'bypass', model, modelProvider)
     const bypass = how.kind === 'allowed' ? true : undefined
+    // One that only reads, or a run asked to only look, is told so in its message: no mode holds it.
+    const lookOnly = routineReads(profile, target)
     // Into the agent's home conversation, which is there already or opened now and goes on after
     // the run, the message waiting its turn behind whatever the agent is at; or into the routine's
     // own conversation where it reuses one; or into one of the run's own, under the run's id, so a
@@ -761,14 +763,14 @@ export class ScheduleService {
       if (reuse && existing && existing.routineId !== routine.id) throw new Rejection('conversation-not-found')
       if (!existing) {
         await this.deps.conversations.create(profile.agent, target.projectPaths, bypass,
-          { permissionMode: permission, model, effort: profile.effort ?? undefined, modelProvider, profile, deferStart: reuse, ...(how.kind === 'reads' ? { readOnly: true } : {}) },
+          { permissionMode: permission, model, effort: profile.effort ?? undefined, modelProvider, profile, deferStart: reuse },
           { id: routine.id, title: reuse ? routine.title : routineRunTitle(routine.title, this.now()) }, conversationId)
       }
     }
     if (run.conversationId !== conversationId) this.settle(run, { conversation_id: conversationId })
     const ready = () => this.deps.conversations.continue(conversationId, bypass)
     await this.deps.conversations.runScheduled(conversationId, target.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), undefined, reuse,
-      how.kind === 'reads' ? { permission, reads: 'only' } : how.kind === 'waits' ? { permission, waits: true } : undefined)
+      how.kind === 'waits' ? { permission, waits: true } : undefined, lookOnly)
     return conversationId
   }
 

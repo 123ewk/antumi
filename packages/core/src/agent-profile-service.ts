@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerFenced, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, coordinating, checkCoordinatorCall, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -115,7 +115,6 @@ export class AgentProfileService {
       if (target === id) throw new Rejection('profile-self-call', '不能调用自己')
       this.get(target)
     }
-    if (!forChannels(fields) && fields.capability !== 'develop' && !agentSupportsReadOnly(fields.agent)) throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(fields.agent).label} 不支持只读模式，请选择其他外部智能体或切换为开发测试`)
     const channels = allowsChannels(fields)
     const existing = id ? this.store.find(id) : null
     const coordinator = savedCoordinator(existing, fields)
@@ -191,10 +190,12 @@ export class AgentProfileService {
     const current = profile.homeConversationId ? this.found(profile.homeConversationId) : null
     if (current && homeFollows(current, profile)) return current
     if (!make) throw new Rejection('agent-home-missing', '这个智能体还没有主会话，请在电脑上打开')
-    const readOnly = profile.capability !== 'develop'
-    const held = readOnly ? null : await this.heldMode(profile)
+    // One that only reads is told so, not fenced: it starts in its agent's read-only mode where it
+    // has one, as a conversation the user opens does, and the user may switch it.
+    const reading = profile.capability !== 'develop' && agentSupportsReadOnly(profile.agent) ? agentDescriptor(profile.agent).readOnlyMode : undefined
+    const held = await this.heldMode(profile)
     const opened = await this.chats.create(profile.agent, profile.projectPaths ?? [], true, {
-      permissionMode: readOnly ? agentDescriptor(profile.agent).readOnlyMode : held ?? undefined,
+      permissionMode: held ?? reading,
       model: profile.model ?? undefined, effort: profile.effort ?? undefined, modelProvider: profile.modelProvider ?? undefined, profile, deferStart: true, title: profile.name
     })
     this.events.profile(this.store.setHome(id, opened.id))
@@ -332,19 +333,22 @@ export class AgentProfileService {
   delegates(id: string): boolean { return this.available(id).length > 0 || this.agents(id).length > 0 }
   // Everyone it can delegate to, profiles first, each with what it has left.
   targets(id: string): DelegationTarget[] {
-    return this.describeTargets(this.available(id), this.agents(id))
+    return this.describeTargets(this.available(id), this.agents(id), this.closed ? false : callerFenced(this.chats.get(id)))
   }
   draftTargets(profileId?: string): DelegationTarget[] {
     if (this.closed) return []
     const profile = profileId ? this.get(profileId) : null
-    return this.describeTargets(this.availableTo(profile), profile ? [] : this.sources.ready())
+    return this.describeTargets(this.availableTo(profile), profile ? [] : this.sources.ready(), false)
   }
-  private describeTargets(profiles: readonly AgentProfile[], agents: readonly ReadyAgent[]): DelegationTarget[] {
+  // readOnly on each: whether it can work read-only for this caller. Any can, told to; under a
+  // caller fenced in a read-only mode, only one whose agent has a read-only mode to fence it in.
+  private describeTargets(profiles: readonly AgentProfile[], agents: readonly ReadyAgent[], fenced: boolean): DelegationTarget[] {
+    const reads = (agent: AgentKind) => !fenced || agentSupportsReadOnly(agent)
     return [
       ...profiles.map((profile) => ({ profileId: profile.id, name: profile.name, description: profile.description, agent: profile.agent,
-        capability: profile.capability, readOnly: agentSupportsReadOnly(profile.agent), quota: this.quota(profile.agent, profile.model, profile.modelProvider) })),
+        capability: profile.capability, readOnly: reads(profile.agent), quota: this.quota(profile.agent, profile.model, profile.modelProvider) })),
       ...agents.map(({ agent, modelProvider }) => ({ profileId: null, name: agentDescriptor(agent).label, description: '', agent,
-        capability: null, readOnly: agentSupportsReadOnly(agent), quota: this.quota(agent, null, modelProvider), modelProvider }))
+        capability: null, readOnly: reads(agent), quota: this.quota(agent, null, modelProvider), modelProvider }))
     ]
   }
   private quota(agent: AgentKind, model: string | null, modelProvider: string | null): DelegationQuota {
@@ -396,31 +400,31 @@ export class AgentProfileService {
       if (this.store.calls(id).filter(agentCallOpen).length + this.openElsewhere(id) >= MAX_OPEN_HANDED_OUT) throw new Rejection('agent-call-limit', '请先等待已有委派完成')
       requirePickedMode(picked, parent, this.chats.allowsBypass(id))
       const readOnlyCaller = callerReadOnly(parent)
+      // Fenced in its agent's read-only mode only under a caller that itself reads in one, plans or
+      // is fenced; any other read-only member is told to read, in the mode the order gives it.
+      const fencedCaller = callerFenced(parent)
       const readOnly = profile.capability === 'readOnly' || readOnlyCaller
       if (scope && readOnly) throw new Rejection('invalid-params', '只读委派不修改文件，不需要 scope')
       // A caller that only coordinates has no project to share with a member that edits.
       if (coordinating(parent) && checkCoordinatorCall({ readOnly, workspace })) {
         throw new Rejection('agent-call-coordinator', '你只协调：要改代码的活不能委派到你的目录或 worktree 里，请用 antumi_task_dispatch 派成任务；只读的分析和审查可以委派')
       }
-      if (readOnly && !agentSupportsReadOnly(profile.agent)) {
-        const label = agentDescriptor(profile.agent).label
-        throw new Rejection('agent-read-only-unsupported', readOnlyCaller
-          ? `${label} 不支持只读模式，当前会话只能委派支持只读的智能体`
-          : `${label} 不支持只读模式，请修改「${profile.name}」的外部智能体或将其切换为开发测试`)
+      if (fencedCaller && !agentSupportsReadOnly(profile.agent)) {
+        throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(profile.agent).label} 不支持只读模式，当前会话只能委派支持只读的智能体`)
       }
       const adapter = adapterOf(profile.agent)
       const onProvider = Boolean(profile.modelProvider)
       const backend = adapter.resolveBackend ? await adapter.resolveBackend(onProvider) : undefined
-      // Read-only for a caller that may write is a role, held by the member's instructions: it
-      // works in the mode the caller named, or else the caller's, so it asks no more than the caller
-      // would. Under a caller that only reads, its agent's read-only mode fences it.
-      const permissionMode = readOnlyCaller ? agentDescriptor(profile.agent).readOnlyMode
+      // Read-only is a role, held by the member's instructions: it works in the mode the caller
+      // named, or else the caller's, so it asks no more than the caller would. Under a caller fenced
+      // in a read-only mode, its agent's read-only mode fences it.
+      const permissionMode = fencedCaller ? agentDescriptor(profile.agent).readOnlyMode
         : handedOutMode({ user: readOnly ? null : agentMode(profile), picked, caller: parent.chatOptions?.permissionMode, allowsBypass: this.chats.allowsBypass(id), offered: adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes })
       await this.chats.validateStartOptions(profile.agent, { permissionMode, model: profile.model, effort: profile.effort }, profile.modelProvider ?? undefined)
       if (workspace === 'worktree') await this.checkWorktreeSource(parent, readOnly)
       const at = Date.now()
       const call = AgentCall.parse({ id: randomUUID(), parentId: id, conversationId: randomUUID(), profile, instruction, workspace, worktree: null,
-        permissionMode, readOnly, ...(readOnly && !readOnlyCaller ? { readOnlyByInstruction: true } : {}), ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
+        permissionMode, readOnly, ...(readOnly && !fencedCaller ? { readOnlyByInstruction: true } : {}), ref: ref ?? null, scope: scoped, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at })
       this.announce(this.store.saveCall(call))
       this.tick()
       return call
@@ -455,7 +459,6 @@ export class AgentProfileService {
     if (!ready) return null
     const { label } = agentDescriptor(target.agent)
     const capability = target.capability ?? 'readOnly'
-    if (capability === 'readOnly' && !agentSupportsReadOnly(target.agent)) throw new Rejection('invalid-params', `${label} 不能只读工作，需要修改文件时请指定 capability: develop`)
     const at = Date.now()
     return AgentProfile.parse({ id: randomUUID(), name: label, agent: target.agent, model: target.model ?? null, effort: target.effort ?? null,
       modelProvider: target.modelProvider !== undefined ? target.modelProvider : ready.modelProvider, capability, archivedAt: null, createdAt: at, updatedAt: at })

@@ -30,7 +30,7 @@ export function patrolRoutine(routines: readonly Routine[], profileId: string): 
     .sort((a, b) => a.createdAt - b.createdAt)[0] ?? null
 }
 
-// What turning patrol on makes: every weekday at 10:00, read-only, a conversation of its own each run,
+// What turning patrol on makes: every weekday at 10:00, told to only look, a conversation of its own each run,
 // in the agent's resident projects. Everything about it is the user's to change in the routine editor.
 export function patrolFields(profile: Pick<AgentProfile, 'id' | 'name' | 'capability' | 'projectPaths'>): RoutineFields {
   const target: RoutineProfileTarget = {
@@ -40,8 +40,7 @@ export function patrolFields(profile: Pick<AgentProfile, 'id' | 'name' | 'capabi
   return { title: t('AgentPatrol.routineTitle', { name: profile.name }), schedule: { kind: 'weekdays', time: '10:00' }, target, patrol: true }
 }
 
-// Why the switch cannot turn patrol on: its routine as it stands, or the preset, which only reads.
-// An agent whose external agent cannot be held to reading is told so, never run writable instead.
+// Why the switch cannot turn patrol on: its routine as it stands, or the preset, which only looks.
 export function patrolBlocker(profile: Pick<AgentProfile, 'agent' | 'capability' | 'archivedAt' | 'audience'>, routine: Pick<Routine, 'target'> | null, home: boolean): RoutineProfileBlocker | null {
   const target = routine?.target.kind === 'profile' ? routine.target : { into: 'new' as const, readOnly: true }
   return checkRoutineProfile(profile, target, home)
@@ -49,7 +48,6 @@ export function patrolBlocker(profile: Pick<AgentProfile, 'agent' | 'capability'
 
 export function patrolBlockerText(blocker: RoutineProfileBlocker, agent: string): string {
   switch (blocker) {
-    case 'agent-read-only-unsupported': return t('AgentPatrol.readOnlyUnsupported', { agent })
     case 'agent-unattended-unsupported': return t('AgentPatrol.unattendedUnsupported', { agent })
     case 'profile-for-channels': return t('AgentPatrol.forChannels')
     case 'profile-archived': return t('AgentPatrol.archived')

@@ -9,13 +9,13 @@ describe('checkChannelProfile', () => {
     ['pi', 'readOnly', false, null],
     ['cursor', 'readOnly', false, 'agent-no-lockdown'],
     ['opencode', 'develop', false, 'agent-no-lockdown'],
-    // An open one: any kind that works with nobody watching, held to reading where it only reads.
+    // An open one: any kind that works with nobody watching, one that only reads told so.
     ['opencode', 'develop', true, null],
     ['hermes', 'develop', true, null],
     ['claude', 'readOnly', true, null],
     ['cursor', 'develop', true, 'agent-unattended-unsupported'],
     ['mcode', 'develop', true, 'agent-unattended-unsupported'],
-    ['hermes', 'readOnly', true, 'agent-read-only-unsupported']
+    ['hermes', 'readOnly', true, null]
   ] as const)('%s, %s, open %s: %s', (agent, capability, open, blocker) => {
     expect(checkChannelProfile({ agent, capability }, open)).toBe(blocker)
   })
@@ -31,7 +31,7 @@ describe('checkChannelConnections', () => {
     ['claude', 'develop', [false, true], null],
     ['opencode', 'develop', [true, true], null],
     ['opencode', 'develop', [true, false], 'agent-no-lockdown'],
-    ['hermes', 'readOnly', [true], 'agent-read-only-unsupported']
+    ['hermes', 'readOnly', [true], null]
   ] as const)('%s, %s, %o: %s', (agent, capability, opens, blocker) => {
     expect(checkChannelConnections({ agent, capability }, opens)).toBe(blocker)
   })

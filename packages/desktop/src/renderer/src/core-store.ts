@@ -1616,6 +1616,14 @@ export function useAgentPermissionsSupported(): boolean {
 }
 
 // A core that lets a saved agent only coordinate (AgentProfileFields.coordinator).
+// A core that holds an agent that only reads to reading by its instructions, not by a mode.
+export function readsByInstruction(features: readonly string[] | undefined): boolean {
+  return features?.includes('read-only-by-instruction') ?? false
+}
+export function useReadsByInstruction(): boolean {
+  return useCore((s) => readsByInstruction(s.rpc?.features))
+}
+
 export function useAgentCoordinatorSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('agent-coordinator') ?? false)
 }

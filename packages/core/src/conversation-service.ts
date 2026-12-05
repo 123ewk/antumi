@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -30,7 +30,7 @@ import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
-import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, NOT_COORDINATING, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
@@ -788,7 +788,6 @@ export class ConversationService {
     if (!conversation.profile) return null
     const current = this.profileFor ? this.profileFor(conversation.profile.id) : conversation.profile
     if (!current || current.archivedAt !== null || forChannels(current) || current.agent !== conversation.agent) return null
-    if (current.capability === 'readOnly' && !agentSupportsReadOnly(conversation.agent)) return null
     return current
   }
 
@@ -812,7 +811,7 @@ export class ConversationService {
       modelProvider,
       ...(profile ? { profileId: profile.id } : {}),
       ...(account ? { account } : {}),
-      permissionMode: profile?.capability === 'readOnly' ? agentDescriptor(conversation.agent).readOnlyMode : live ? state.permissionMode : next?.permissionMode ?? state?.permissionMode ?? null,
+      permissionMode: live ? state.permissionMode : next?.permissionMode ?? state?.permissionMode ?? null,
       model: providerChanged ? profile?.model ?? null : live ? state.model : next?.model ?? state?.model ?? null,
       effort: providerChanged ? profile?.effort ?? null : live ? state.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort ?? null)
     }
@@ -869,7 +868,10 @@ export class ConversationService {
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
     if (!start.deferStart && !(await this.roomFor(agent))) throw new Rejection('agent-capacity')
     if (start.modelProvider) this.requireProvider(start.modelProvider, agent)
-    if (!locked && (start.readOnly || start.profile?.capability === 'readOnly' || squad?.readOnly) && !agentSupportsReadOnly(agent)) {
+    // Read-only is held by its instructions (an agent that only reads, a member told to read)
+    // unless asked to be fenced in its agent's read-only mode: a member of a caller that only reads.
+    const fenced = Boolean(start.readOnly && !start.readOnlyByInstruction)
+    if (!locked && (fenced || squad?.readOnly) && !agentSupportsReadOnly(agent)) {
       throw new Rejection('agent-read-only-unsupported', `${agentDescriptor(agent).label} 不支持只读模式，请选择支持只读的外部智能体`)
     }
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)
@@ -918,7 +920,7 @@ export class ConversationService {
     if (deferredWorkspace) this.store.setWorkspacePreparation(id, { projects: resolved.projects, worktree, ...(branch ? { branch } : {}) })
     if (start.modelProvider) this.store.setModelProvider(id, start.modelProvider)
     if (start.profile) this.store.setProfile(id, start.profile, start.parentId ?? null, start.callId ?? null)
-    if (start.readOnly || start.profile?.capability === 'readOnly' || locked) this.store.setWorkspaceReadOnly(id, true, Boolean(start.readOnlyByInstruction) && !locked)
+    if (start.readOnly || start.profile?.capability === 'readOnly' || locked) this.store.setWorkspaceReadOnly(id, true, !fenced && !locked)
     if (start.channel) this.store.setChannel(id, start.channel)
     // Named once, by who opened it: no agent is asked to title it.
     if (start.title) this.store.update(id, { title: start.title, titleLocked: true })
@@ -2329,6 +2331,8 @@ export class ConversationService {
     if (conversation.channel && !isLocked(conversation)) {
       notes.push(openChannelNote(conversation.channel, this.channelTools?.instructions?.(conversation.id), this.channelTools?.tools(conversation.id).includes('task_create'), delegates))
     }
+    // One of an agent that only reads, as its own: told so, as no mode holds it to reading.
+    if (conversation.readOnlyByInstruction && conversation.profile?.capability === 'readOnly' && ownEntry(conversation)) notes.push(READ_ONLY_NOTE)
     const coordination = this.coordination(conversation, agent)
     if (coordination) notes.push(coordination)
     if (delegates) {
@@ -2440,7 +2444,7 @@ export class ConversationService {
   async setOption(id: string, option: ChatOption, value: string): Promise<void> {
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     const conversation = this.get(id)
-    if (conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly) throw new Rejection(conversation.profile ? 'profile-managed' : 'squad-managed', conversation.profile ? '本次运行沿用智能体配置' : '本次运行沿用团队配置')
+    if (conversation.squadRunId || conversation.parentConversationId || readOnlyManaged(conversation)) throw new Rejection(conversation.profile ? 'profile-managed' : 'squad-managed', conversation.profile ? '本次运行沿用智能体配置' : '本次运行沿用团队配置')
     if (isHelper(conversation) && option === 'permissionMode' && !helperAllowsMode(value)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
     const { agent } = conversation
     if (isHelper(conversation) && this.chats.activity(id) === null && this.store.stages(id).length === 0) {
@@ -2937,8 +2941,9 @@ export class ConversationService {
   // held: a run of an agent that does not go as the mode says: it only reads (what only reads is
   // let through, the rest refused), or it waits for the user in the mode they hold it to, where
   // nothing is answered for them and a plan waiting stays theirs to approve.
+  // lookOnly: the run is told to only look (LOOK_ONLY_NOTE), whatever its mode lets it do.
   async runScheduled(id: string, text: string, images: readonly string[], mode: UnattendedMode, ready: () => Promise<unknown>, ref: string, references?: ChatReference[], idleOnly = false,
-    held?: { permission: ChatPermissionMode; reads?: 'only'; waits?: true }): Promise<void> {
+    held?: { permission: ChatPermissionMode; reads?: 'only'; waits?: true }, lookOnly = false): Promise<void> {
     const conversation = this.get(id)
     if (isHelper(conversation)) throw new Rejection('chat-option-invalid', '小助手不能无人值守执行')
     // A run that only reads keeps the fence: it goes in the agent's read-only mode.
@@ -2952,7 +2957,7 @@ export class ConversationService {
     }
     if (idleOnly) requireIdle()
     const run: UnattendedRun = held ? heldRun({ ...held, permission }) : { mode, permission }
-    const note = held?.waits ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE
+    const note = `${held?.waits ? UNATTENDED_WAITS_NOTE : UNATTENDED_NOTE}${lookOnly ? LOOK_ONLY_NOTE : ''}`
     const plan = idleOnly || held?.waits ? null : this.waitingPlan(conversation)
     if (plan) {
       const rollback = this.installUnattended(id, run)

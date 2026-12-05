@@ -1125,12 +1125,11 @@ export class ChannelService {
   }
 
   // How an open conversation of the agent goes, nobody watching, as a routine's run of it does
-  // (routineProfileRun): only reading, everything allowed, or waiting for the user in the mode they
-  // hold it to; and the mode it runs in.
+  // (routineProfileRun): everything allowed, or waiting for the user in the mode they hold it to; and
+  // the mode it runs in. One that only reads is told so in its instructions, not fenced.
   private async openRun(profile: AgentProfile): Promise<{ how: RoutineProfileRun; permission: ChatPermissionMode }> {
     const how = routineProfileRun(profile, {})
-    const permission = how.kind === 'reads' ? agentDescriptor(profile.agent).readOnlyMode
-      : how.kind === 'waits' ? await this.options.heldMode?.(profile) ?? how.mode
+    const permission = how.kind === 'waits' ? await this.options.heldMode?.(profile) ?? how.mode
       : await this.options.conversations.unattendedStartMode(profile.agent, how.mode, profile.model, profile.modelProvider ?? undefined)
     return { how, permission }
   }
@@ -1144,7 +1143,7 @@ export class ChannelService {
     if (isLocked(conversation) || !conversation.profile) return
     const { how, permission } = await this.openRun(conversation.profile)
     if (how.kind === 'allowed') conversations.markUnattended(conversationId, how.mode, permission)
-    else conversations.markHeld(conversationId, how.kind === 'reads' ? { permission, reads: 'only' } : { permission, waits: true })
+    else conversations.markHeld(conversationId, { permission, waits: true })
   }
 
   // The turn that answers the question has ended, if it has: its reply is posted, or its failure said.

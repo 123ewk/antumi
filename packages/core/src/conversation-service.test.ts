@@ -409,7 +409,7 @@ describe('ConversationService', () => {
       service.setProfiles(saved)
       expect(service.configuration(source.id)).toEqual({
         agent, projectPaths: [root], modelProvider: null, profileId: profile.id,
-        permissionMode: capability === 'readOnly' ? agentDescriptor(agent).readOnlyMode : 'acceptEdits', model: 'selected-model', effort: 'high'
+        permissionMode: 'acceptEdits', model: 'selected-model', effort: 'high'
       })
       expect(saved).toHaveBeenCalledWith(profile.id)
     })
@@ -419,7 +419,7 @@ describe('ConversationService', () => {
       expect(service.configuration(sourceFor(profile).id).profileId).toBe(profile.id)
     })
 
-    it('creates the reused read-only identity with its account and workspace restriction', async () => {
+    it('creates the reused read-only identity with its account, read-only by its instructions in the mode it had', async () => {
       const profile = profileFor('claude', 'readOnly')
       accounts()
       service.setProfiles(() => profile)
@@ -428,8 +428,8 @@ describe('ConversationService', () => {
         profile, permissionMode: configuration.permissionMode ?? undefined, model: configuration.model ?? undefined,
         effort: configuration.effort ?? undefined, account: configuration.account ?? undefined, deferStart: true, deferWorkspace: true
       })
-      expect(store.get(created.id)).toMatchObject({ profile, workspaceReadOnly: true })
-      expect(service.get(created.id).chatOptions).toMatchObject({ account: 'work', permissionMode: agentDescriptor('claude').readOnlyMode, model: 'selected-model', effort: 'high' })
+      expect(store.get(created.id)).toMatchObject({ profile, workspaceReadOnly: true, readOnlyByInstruction: true })
+      expect(service.get(created.id).chatOptions).toMatchObject({ account: 'work', permissionMode: 'acceptEdits', model: 'selected-model', effort: 'high' })
       expect(daemon.spawns).toEqual([])
     })
 
@@ -447,8 +447,8 @@ describe('ConversationService', () => {
           const created = await chatRpc(limits, profiles)['conversations.create']({
             agent: 'claude', projectPaths: [root], profileId: profile.id, account: 'work', permissionMode: 'bypass', model, effort, deferStart: true, deferWorkspace: true
           }, connection)
-          expect(store.get(created.id)).toMatchObject({ profile, workspaceReadOnly: true })
-          expect(created.chatOptions).toMatchObject({ account: 'work', permissionMode: agentDescriptor('claude').readOnlyMode, model: expectedModel, effort: expectedEffort })
+          expect(store.get(created.id)).toMatchObject({ profile, workspaceReadOnly: true, readOnlyByInstruction: true })
+          expect(created.chatOptions).toMatchObject({ account: 'work', permissionMode: 'bypass', model: expectedModel, effort: expectedEffort })
         })
       } finally { await profiles.close() }
     })
@@ -488,13 +488,13 @@ describe('ConversationService', () => {
       })
     })
 
-    it('drops a legacy read-only profile on an agent without read-only support', () => {
+    it('keeps a read-only profile on an agent without a read-only mode, as reading is said rather than fenced', () => {
       const profile = AgentProfile.parse({ ...profileFor('claude', 'readOnly'), agent: 'gemini' })
       service.setProfiles(() => profile)
-      expect(service.configuration(sourceFor(profile).id)).not.toHaveProperty('profileId')
+      expect(service.configuration(sourceFor(profile).id)).toMatchObject({ profileId: profile.id })
     })
 
-    it('enforces a live read-only profile even if the stage reports another mode', async () => {
+    it('reuses the mode a read-only profile\'s conversation runs in', async () => {
       const source = await service.create('claude', [], true, { permissionMode: 'acceptEdits' })
       await settle()
       await service.setOption(source.id, 'permissionMode', 'acceptEdits')
@@ -503,7 +503,7 @@ describe('ConversationService', () => {
       const profile = profileFor('claude', 'develop')
       store.setProfile(source.id, profile)
       service.setProfiles(() => ({ ...profile, capability: 'readOnly' }))
-      expect(service.configuration(source.id)).toMatchObject({ profileId: profile.id, permissionMode: agentDescriptor('claude').readOnlyMode })
+      expect(service.configuration(source.id)).toMatchObject({ profileId: profile.id, permissionMode: 'acceptEdits' })
     })
 
     it('keeps only a selected account that still exists for the conversation agent', () => {
@@ -4537,12 +4537,13 @@ describe('ConversationService', () => {
     })
   })
 
-  it('rejects read-only conversations on agents without read-only support before persisting or spawning', async () => {
-    const legacy = AgentProfile.parse({ id: randomUUID(), name: 'Legacy reader', agent: 'gemini', capability: 'readOnly', archivedAt: null, createdAt: 0, updatedAt: 0 })
-    await expect(service.create('gemini', [], false, { profile: legacy })).rejects.toMatchObject({ reason: 'agent-read-only-unsupported' })
+  it('fences no conversation of a read-only agent, refusing only a fence on an agent with no read-only mode', async () => {
     await expect(service.create('kimi', [], false, { readOnly: true })).rejects.toMatchObject({ reason: 'agent-read-only-unsupported' })
     expect(service.list()).toEqual([])
     expect(daemon.spawns).toEqual([])
+    const reader = AgentProfile.parse({ id: randomUUID(), name: 'Reader', agent: 'gemini', capability: 'readOnly', archivedAt: null, createdAt: 0, updatedAt: 0 })
+    const created = await service.create('gemini', [], false, { profile: reader, permissionMode: 'ask', deferStart: true, deferWorkspace: true })
+    expect(service.get(created.id)).toMatchObject({ workspaceReadOnly: true, readOnlyByInstruction: true, chatOptions: { permissionMode: 'ask' } })
   })
 
   it('starts whoever runs as an agent without the CLI\'s own memory, and leaves it to the user\'s own conversations', async () => {

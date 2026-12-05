@@ -64,12 +64,12 @@ export function withNothingAllowed<T extends Permitted>(fields: T): T {
 //   agent held to no mode runs this way too.
 // - waits: in the mode it is held to (the next one down its agent has, as heldMode), what it asks
 //   waiting for the user in Antumi.
-// - reads: it only reads.
+// - reads: one that only reads, everything allowed as well, told to read and change nothing.
 export type OpenChannelRun = { kind: 'allowed'; modeSet: boolean } | { kind: 'waits'; mode: string } | { kind: 'reads' }
 
 export function openChannelRun(fields: Permitted & { agent: AgentKind }): OpenChannelRun {
+  if (fields.capability !== 'develop') return { kind: 'reads' }
   const run = routineProfileRun(fields, {})
-  if (run.kind === 'reads') return { kind: 'reads' }
   if (run.kind === 'allowed') return { kind: 'allowed', modeSet: agentMode(fields) !== null }
   return { kind: 'waits', mode: heldMode(fields, Object.keys(agentDescriptor(fields.agent).modes)) ?? run.mode }
 }

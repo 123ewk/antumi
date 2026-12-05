@@ -16,9 +16,11 @@ describe('checkRoutineProfile', () => {
     expect(checkRoutineProfile({ ...developer, agent: 'cursor' }, run)).toBe('agent-unattended-unsupported')
   })
 
-  it('refuses a run that only reads on an agent that cannot be held to reading', () => {
+  it('runs one that only looks on any agent, as looking is said rather than fenced', () => {
     expect(checkRoutineProfile({ ...developer, agent: 'hermes' }, run)).toBeNull()
-    expect(checkRoutineProfile({ ...developer, agent: 'hermes' }, { ...run, readOnly: true })).toBe('agent-read-only-unsupported')
+    // Only looking is a line in the run's message, which any agent can take.
+    expect(checkRoutineProfile({ ...developer, agent: 'hermes' }, { ...run, readOnly: true })).toBeNull()
+    expect(checkRoutineProfile({ ...developer, agent: 'gemini', capability: 'readOnly' }, run)).toBeNull()
     expect(checkRoutineProfile(developer, { ...run, readOnly: true })).toBeNull()
   })
 
@@ -35,12 +37,13 @@ describe('checkRoutineProfile', () => {
 })
 
 describe('routineProfileRun', () => {
-  it('only reads for an agent that only reads, or a run held to it', () => {
+  it('tells an agent that only reads, or a run asked to, to only look, in the mode it would run in anyway', () => {
     expect(routineReads({ capability: 'readOnly' }, {})).toBe(true)
     expect(routineReads({ capability: 'develop' }, { readOnly: true })).toBe(true)
     expect(routineReads({ capability: 'develop' }, {})).toBe(false)
-    expect(routineProfileRun({ capability: 'readOnly', permissions: ALLOW_EVERYTHING }, {})).toEqual({ kind: 'reads' })
-    expect(routineProfileRun({ capability: 'develop', permissions: ALLOW_EVERYTHING }, { readOnly: true })).toEqual({ kind: 'reads' })
+    expect(routineProfileRun({ capability: 'readOnly', permissions: ALLOW_EVERYTHING }, {})).toEqual({ kind: 'allowed', mode: 'bypass' })
+    expect(routineProfileRun({ capability: 'develop', permissions: ALLOW_EVERYTHING }, { readOnly: true })).toEqual({ kind: 'allowed', mode: 'bypass' })
+    expect(routineProfileRun({ capability: 'develop', permissions: { mode: 'ask' } }, { readOnly: true })).toEqual({ kind: 'waits', mode: 'ask' })
   })
 
   it('allows everything for an agent held to no mode, or to that one, as a run of a bare agent is', () => {

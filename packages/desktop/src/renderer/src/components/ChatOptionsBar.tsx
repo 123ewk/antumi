@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { getLocale, localized, t } from '../i18n'
-import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
+import { agentDescriptor, agentModeText, helperAllowsMode, isHelper, readOnlyManaged, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
 import { perform, setConversationAccount, useCore } from '../core-store'
 import { useAgentCatalog } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
@@ -116,7 +116,8 @@ export function switchesProvider(conversation: Pick<Conversation, 'agent' | 'squ
 // stage left them. Imported histories get their choices from the agent until first resumed.
 export function ChatOptionsBar({ conversation, state, compact = false, repairPermission }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission }) {
   const { id, agent, chatOptions: next } = conversation
-  const managed = Boolean(conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly)
+  // One of an agent that only reads, told so rather than fenced, is the user's to switch.
+  const managed = Boolean(conversation.squadRunId || conversation.parentConversationId) || (conversation.readOnlyByInstruction ? readOnlyManaged(conversation) : Boolean(conversation.workspaceReadOnly))
   const running = conversation.sessionId !== null
   const switchingPermission = usePermissionSwitching(id) !== null
   const providerSwitchable = useCore((s) => switchesProvider(conversation, s.rpc?.features ?? []))

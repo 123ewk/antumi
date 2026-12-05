@@ -124,11 +124,11 @@ describe('reusable agent roles and delegated work', () => {
     const helper = profiles.save({ name: 'OpenCode helper', agent: 'opencode', capability: 'develop', audience: 'channels' })
     expect(helper).toMatchObject({ agent: 'opencode', permissions: null })
     expect(() => profiles.save({ name: 'Cursor helper', agent: 'cursor', capability: 'develop', audience: 'channels' })).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
-    // An open connection needs it to work with nobody watching, and to hold to reading where it only reads.
+    // An open connection needs it to work with nobody watching; one that only reads is told so, on any kind.
     profiles.setChannelGuard((id) => (id === helper.id ? [true] : []))
     expect(profiles.save({ ...helper, instructions: 'Do what is asked.' }, helper.id).instructions).toBe('Do what is asked.')
     expect(() => profiles.save({ ...helper, agent: 'cursor' }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-unattended-unsupported' }))
-    expect(() => profiles.save({ ...helper, agent: 'hermes', capability: 'readOnly' }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-read-only-unsupported' }))
+    expect(profiles.save({ ...helper, agent: 'hermes', capability: 'readOnly' }, helper.id)).toMatchObject({ agent: 'hermes', capability: 'readOnly' })
     // A locked one, an agent kind that can be locked down, whatever the agent's own old setting says.
     profiles.setChannelGuard((id) => (id === helper.id ? [true, false] : []))
     expect(() => profiles.save({ ...helper, permissions: { channels: 'open' } }, helper.id)).toThrow(expect.objectContaining({ reason: 'agent-no-lockdown' }))
@@ -161,11 +161,9 @@ describe('reusable agent roles and delegated work', () => {
     await profiles.cancelForParent(parentId)
   })
 
-  it.each(['gemini', 'kimi'] as const)('rejects unsupported read-only role saves for %s', (agent) => {
-    const error = expect.objectContaining({ reason: 'agent-read-only-unsupported' })
-    expect(() => profiles.save({ name: 'Reader', agent })).toThrow(error)
-    expect(() => profiles.save({ ...reviewer, agent }, reviewer.id)).toThrow(error)
-    expect(profiles.list()).toEqual([reviewer])
+  it.each(['gemini', 'kimi'] as const)('saves a read-only agent on %s, which has no read-only mode, as reading is said rather than fenced', (agent) => {
+    expect(profiles.save({ name: 'Reader', agent })).toMatchObject({ agent, capability: 'readOnly' })
+    expect(profiles.save({ ...reviewer, agent }, reviewer.id)).toMatchObject({ agent, capability: 'readOnly' })
   })
 
   it('allows saving and dispatching a read-only Antigravity role in ask mode', async () => {
@@ -177,17 +175,18 @@ describe('reusable agent roles and delegated work', () => {
     await profiles.cancelForParent(parentId)
   })
 
-  it('rejects read-only delegation to an unsupported developer or legacy read-only role before queuing', async () => {
+  it('delegates to a read-only agent with no read-only mode by its instructions, refusing it only under a fenced caller', async () => {
     const developer = profiles.save({ name: 'Developer', agent: 'gemini', capability: 'develop' })
-    const legacy = store.save({ name: 'Legacy', agent: 'gemini', capability: 'readOnly' })
-    await expect(profiles.dispatch(parentId, legacy.id, 'Inspect')).rejects.toMatchObject({
-      reason: 'agent-read-only-unsupported', message: expect.stringContaining('请修改「Legacy」的外部智能体或将其切换为开发测试')
-    })
+    const reader = profiles.save({ name: 'Reader', agent: 'gemini', capability: 'readOnly' })
+    expect(profiles.targets(parentId).find((target) => target.profileId === reader.id)).toMatchObject({ readOnly: true })
+    expect(await profiles.dispatch(parentId, reader.id, 'Inspect')).toMatchObject({ readOnly: true, readOnlyByInstruction: true, permissionMode: 'ask' })
+    await profiles.cancelForParent(parentId)
     conversations.setWorkspaceReadOnly(parentId, true)
+    expect(profiles.targets(parentId).find((target) => target.profileId === reader.id)).toMatchObject({ readOnly: false })
     await expect(profiles.dispatch(parentId, developer.id, 'Inspect')).rejects.toMatchObject({
       reason: 'agent-read-only-unsupported', message: expect.stringContaining('当前会话只能委派支持只读的智能体')
     })
-    expect(profiles.calls(parentId)).toEqual([])
+    expect(profiles.calls(parentId).filter((call) => call.profile.id === developer.id)).toEqual([])
   })
 
   it('saves and dispatches an Antigravity developer with a non-default model and its effort', async () => {
@@ -332,10 +331,10 @@ describe('reusable agent roles and delegated work', () => {
     expect(profiles.targets(parentId).filter((target) => target.profileId === null)).toEqual([])
     await expect(profiles.dispatch(parentId, { agent: 'claude' }, 'Not allowed')).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
   })
-  it('asks for develop from an agent that cannot work read-only', async () => {
+  it('calls an agent with no read-only mode to read by its instructions', async () => {
     ready = [{ agent: 'gemini', modelProvider: null }]
-    expect(profiles.targets(parentId).at(-1)).toMatchObject({ profileId: null, name: 'Gemini CLI', readOnly: false })
-    await expect(profiles.dispatch(parentId, { agent: 'gemini' }, 'Read only')).rejects.toMatchObject({ reason: 'invalid-params' })
+    expect(profiles.targets(parentId).at(-1)).toMatchObject({ profileId: null, name: 'Gemini CLI', readOnly: true })
+    expect(await profiles.dispatch(parentId, { agent: 'gemini' }, 'Read only')).toMatchObject({ readOnly: true, readOnlyByInstruction: true })
   })
   it('offers the agents that can start, on the provider that serves them where not signed in', () => {
     const tool = (name: 'claude' | 'codex' | 'cursor', fields: object) => ({ tool: name, status: 'ok' as const, version: '1.0.0', path: `/bin/${name}`, signedIn: false, ...fields })
@@ -686,6 +685,22 @@ describe('reusable agent roles and delegated work', () => {
       const reading = await profiles.openHome(reviewer.id)
       expect(reading).toMatchObject({ workspaceReadOnly: true, projectPaths: [], profile: { id: reviewer.id } })
       expect((await profiles.openHome(reviewer.id)).id).toBe(reading.id)
+    })
+
+    it('holds an agent that only reads to reading by its instructions, in a mode the user may switch, and hands its members its mode', async () => {
+      const home = await profiles.openHome(reviewer.id)
+      expect(home).toMatchObject({ workspaceReadOnly: true, readOnlyByInstruction: true, chatOptions: { permissionMode: 'ask' } })
+      await chats.continue(home.id)
+      const spawn = daemon.spawns.at(-1)!.args
+      expect(spawn).not.toContain('--disallowedTools')
+      expect(JSON.stringify(spawn)).toContain('你只读，不改文件')
+      await chats.setOption(home.id, 'permissionMode', 'acceptEdits')
+      expect(chats.get(home.id).chatOptions?.permissionMode).toBe('acceptEdits')
+      // Its members read too, told so, in its mode rather than fenced.
+      const developer = profiles.save({ name: 'Developer', agent: 'claude', capability: 'develop' })
+      profiles.save({ ...reviewer, callableProfiles: [developer.id] }, reviewer.id)
+      conversations.setProfile(home.id, profiles.get(reviewer.id))
+      expect(await profiles.dispatch(home.id, developer.id, 'Look into it')).toMatchObject({ readOnly: true, readOnlyByInstruction: true, permissionMode: 'acceptEdits' })
     })
 
     it('goes on as the agent is saved now: its instructions and the mode it is held to take effect at the next start', async () => {

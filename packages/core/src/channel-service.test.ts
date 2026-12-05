@@ -423,13 +423,13 @@ describe('ChannelService', () => {
       expect(daemon.spawns[1]!.args).toEqual(expect.arrayContaining(['--permission-mode', 'default']))
     })
 
-    it('only reads where its agent only reads, refusing for the asker what would change anything', async () => {
+    it('tells an agent that only reads to read, running it as any other open one, nothing fenced', async () => {
       profiles = [{ ...developer, capability: 'readOnly' }]
       asksFirst()
       await ask()
       const reading = await asked()
-      expect(reading).toMatchObject({ projectPaths: [repo], workspaceReadOnly: true })
-      await vi.waitFor(() => expect(approval(reading.id)).toMatchObject({ resolution: 'denied' }))
+      expect(reading).toMatchObject({ projectPaths: [repo], workspaceReadOnly: true, readOnlyByInstruction: true })
+      await vi.waitFor(() => expect(approval(reading.id)).toMatchObject({ resolution: expect.stringMatching(/^allow/) }))
     })
 
     it('goes on in a thread as the agent was when the thread began, and in a new conversation once the owner archives it', async () => {

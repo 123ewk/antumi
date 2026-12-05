@@ -116,8 +116,9 @@ export const Conversation = z.object({
   delegation: z.object({ open: z.number().int().nonnegative(), awaiting: z.number().int().nonnegative(), writing: z.boolean() }).optional(),
   helperOf: z.string().uuid().nullable().optional(),
   workspaceReadOnly: z.boolean().optional(),
-  // Read-only by its instructions alone: a member of a caller that may write runs in the caller's
-  // mode with nothing fenced, so it asks no more than the caller would. Older cores leave it out.
+  // Read-only by its instructions alone, in whatever mode it runs, with nothing fenced: a member of a
+  // caller that may write, in the caller's mode, so it asks no more than the caller would; a
+  // conversation of an agent that only reads, in the mode the user picks. Older cores leave it out.
   readOnlyByInstruction: z.boolean().optional(),
   // The issue it was opened to look into, from the inbox. Older cores leave it out.
   source: TaskSource.nullable().optional(),
@@ -138,6 +139,13 @@ export type Conversation= z.infer<typeof Conversation>
 
 export function hasReadOnlyFence(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction'>): boolean {
   return Boolean(conversation.workspaceReadOnly) && !conversation.readOnlyByInstruction
+}
+
+// Whether its read-only role keeps its mode from being switched in it: fenced, or a team's leader (a
+// task's conversation read-only by its brief), which follows its run. One of an agent that only
+// reads, told so, is the user's to switch like any other.
+export function readOnlyManaged(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId'>): boolean {
+  return hasReadOnlyFence(conversation) || Boolean(conversation.workspaceReadOnly && conversation.taskId)
 }
 
 // A fresh conversation's settings, without any session, history or task ownership.

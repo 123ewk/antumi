@@ -57,10 +57,10 @@ describe('patrolFields', () => {
 })
 
 describe('patrolBlocker', () => {
-  it('turns on only where the agent can run unattended and be held to reading', () => {
+  it('turns on where the agent can run unattended, looking only being said rather than fenced', () => {
     expect(patrolBlocker(agent, null, false)).toBeNull()
-    expect(patrolBlocker({ ...agent, agent: 'hermes' }, null, false)).toBe('agent-read-only-unsupported')
-    expect(patrolBlockerText('agent-read-only-unsupported', 'Hermes')).toContain('Hermes 没有只读模式')
+    expect(patrolBlocker({ ...agent, agent: 'hermes' }, null, false)).toBeNull()
+    expect(patrolBlockerText('agent-unattended-unsupported', 'Cursor')).toContain('Cursor')
     expect(patrolBlocker({ ...agent, agent: 'cursor' }, null, false)).toBe('agent-unattended-unsupported')
     expect(patrolBlocker({ ...agent, archivedAt: 5 }, null, false)).toBe('profile-archived')
     expect(patrolBlocker({ ...agent, audience: 'channels' }, null, false)).toBe('profile-for-channels')

@@ -80,7 +80,7 @@ describe('agent permission fields', () => {
     ['open, on one that runs with nobody watching', 'opencode', [true], null],
     ['open and locked, on one that can be both', 'claude', [true, false], null],
     ['open, on one that cannot run with nobody watching', 'cursor', [true], 'agent-unattended-unsupported'],
-    ['open and only reading, on one that cannot only read', 'hermes', [true], 'agent-read-only-unsupported'],
+    ['open and only reading, on one with no read-only mode', 'hermes', [true], null],
     ['as a core that cannot open one', 'opencode', null, 'agent-no-lockdown']
   ] as const)('says what keeps an agent %s from chat platforms', (_name, agent, opens, blocker) => {
     expect(channelBlocker({ agent, capability: agent === 'hermes' ? 'readOnly' : 'develop' }, opens)).toBe(blocker)
@@ -90,7 +90,8 @@ describe('agent permission fields', () => {
     ['held to no mode runs everything allowed', 'claude', 'develop', null, { kind: 'allowed', modeSet: false }],
     ['allowed everything runs so', 'claude', 'develop', { mode: 'bypass' as const }, { kind: 'allowed', modeSet: true }],
     ['held to a mode that asks waits in it', 'claude', 'develop', { mode: 'acceptEdits' as const }, { kind: 'waits', mode: 'acceptEdits' }],
-    ['held to a mode its agent lacks waits in the next one down', 'codex', 'develop', { mode: 'auto' as const }, { kind: 'waits', mode: 'acceptEdits' }]
+    ['held to a mode its agent lacks waits in the next one down', 'codex', 'develop', { mode: 'auto' as const }, { kind: 'waits', mode: 'acceptEdits' }],
+    ['that only reads runs allowed everything, told to read', 'hermes', 'readOnly', null, { kind: 'reads' }]
   ] as const)('says an agent %s on a connection the user opened', (_name, agent, capability, permissions, run) => {
     expect(openChannelRun({ agent, capability, permissions })).toEqual(run)
   })

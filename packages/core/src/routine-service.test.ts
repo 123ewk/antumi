@@ -3,8 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProfile, agentMode, heldMode, nextOccurrence, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
-import { UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
-import { READ_ONLY_DENIAL, UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
+import { LOOK_ONLY_NOTE, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
+import { UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -848,19 +848,19 @@ describe('RoutineService', () => {
       expect(runs(routine.id)[0]).toMatchObject({ status: 'started', dueAt: dueAt + 2 * DAY })
     })
 
-    it('holds a run to reading for an agent that only reads, or where the routine says so: what only reads goes through and the rest is refused', async () => {
+    it('tells a run of an agent that only reads, or one the routine asks to, to only look, in the mode it would run in anyway', async () => {
       daemon.reply = (id) => daemon.emit(id, ask)
       for (const [profile, readOnly] of [[agent({ name: '只读', capability: 'readOnly' }), undefined], [agent({ name: '这次只读', permissions: { mode: 'bypass' } }), true]] as const) {
         const { routine, dueAt } = dailyFor(profile, readOnly)
         clock = dueAt
         await tick()
         const [run] = runs(routine.id)
-        expect(conversations.get(run!.id), profile.name).toMatchObject({ workspaceReadOnly: true, profile: { id: profile.id } })
-        expect(conversations.allowsBypass(run!.id)).toBe(false)
-        expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval'), profile.name).toMatchObject({ resolution: 'denied' })
-        expect(JSON.stringify(daemon.written(conversations.get(run!.id).sessionId!))).toContain(READ_ONLY_DENIAL)
-        // Its turn over, the agent is free for the next run.
-        daemon.emit(conversations.get(run!.id).sessionId!, { type: 'result', subtype: 'success', is_error: false, result: '只读看完了', duration_ms: 20 })
+        expect(conversations.get(run!.id), profile.name).toMatchObject({ profile: { id: profile.id }, chatOptions: { permissionMode: 'bypass' } })
+        expect(conversations.get(run!.id).readOnlyByInstruction ?? false, profile.name).toBe(profile.capability === 'readOnly')
+        expect(conversations.allowsBypass(run!.id)).toBe(true)
+        expect(userTexts(run!.id), profile.name).toEqual([`${UNATTENDED_NOTE}${LOOK_ONLY_NOTE}\n\n看一圈`])
+        expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval'), profile.name).toMatchObject({ resolution: 'allowed' })
+        daemon.emit(conversations.get(run!.id).sessionId!, { type: 'result', subtype: 'success', is_error: false, result: '看完了', duration_ms: 20 })
         await settle()
       }
     })
