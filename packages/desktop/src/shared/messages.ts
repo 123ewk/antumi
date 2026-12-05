@@ -461,7 +461,6 @@ export const MESSAGES = {
   "PluginPage.retry": {"zh": "重试", "en": "Retry"},
   "PluginPage.heldInBackground": {"zh": "页面在后台时暂停了这次请求，请重试", "en": "This request was paused while the page was in the background; try again"},
   "ProjectIconStyle.label": {"zh": "项目图标", "en": "Project icons"},
-  "ProjectIconStyle.description": {"zh": "侧栏和项目列表里标记项目的方式。", "en": "How projects are marked in the sidebar and project lists."},
   "ProjectIconStyle.auto": {"zh": "自带图标", "en": "Own icon"},
   "ProjectIconStyle.letters": {"zh": "字母", "en": "Letters"},
   "ProjectIconStyle.folder": {"zh": "文件夹", "en": "Folder"},

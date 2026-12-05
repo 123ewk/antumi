@@ -565,7 +565,6 @@ function ProjectIconStyleRow() {
   const style = usePreferences((state) => state.projectIconStyle)
   return <SettingsRow
     label={t('ProjectIconStyle.label')}
-    description={t('ProjectIconStyle.description')}
     control={(labelId) => <Segmented labelId={labelId} value={style} onChange={(next) => setPreference('projectIconStyle', next)} options={[
       { value: 'auto', label: t('ProjectIconStyle.auto') },
       { value: 'letters', label: t('ProjectIconStyle.letters') },
