@@ -5,7 +5,7 @@ import Animated, { useAnimatedStyle } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import * as ImagePicker from 'expo-image-picker'
 import { ArrowUp, ChevronDown, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
-import { MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, conversationWorking, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, TodosCard, ToolGroup, TurnEnd, TurnHead, UsageLimitLine, UserMessage,
   WorkingLine, type Tool
@@ -21,6 +21,7 @@ import { agentName, effortName, modeName, where } from '../labels'
 import { pop, push, useNavigation } from '../navigation'
 import { canHandOff, canOperate, cancelQueued, computerOf, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadImage, useSession, viewsOnly, watch } from '../session'
 import { withDeliveries } from '../chat-deliveries'
+import { composerBusy, turnRunning } from '../conversation-actions'
 import { openRequest } from '../open-request'
 import { showingConversation } from '../push'
 import { radius, space, type, useTheme } from '../theme'
@@ -192,8 +193,8 @@ function Composer({ conversation, state, canInsert, onOptions }: { conversation:
   const saved = useSavedCommands(conversation.projectPaths)
   const setText = (next: string) => setDraftText(conversation.id, next)
   const [uploading, setUploading] = useState(false)
-  // Only background work left running: the turn is over and a message starts the next one.
-  const running = conversationWorking(conversation) && !conversation.chat?.betweenTurns
+  // Only the turn counts: an open delegation, or background work between two turns, leaves a message to start the next one.
+  const running = composerBusy(conversation)
   const empty = !text.trim() && images.length === 0
   const canSend = !empty && !uploading
   const picking = useRef(false)
@@ -322,7 +323,7 @@ export function ChatScreen({ id }: { id: string }) {
   const request = useMemo(() => openRequest(items), [items])
   const state = useMemo(() => latestState(items), [items])
   // A question asked in passing leaves the agent at work.
-  const working = conversation ? conversationWorking(conversation) && (!request || (request.kind === 'question' && request.async === true)) : false
+  const working = conversation ? turnRunning(conversation) && (!request || (request.kind === 'question' && request.async === true)) : false
   const rows = useMemo(() => rowsOf(items, working, request).reverse(), [items, working, request])
   // A delegated member's chat hands nothing out of its own.
   const handedOut = useHandedOut(id, Boolean(conversation && !conversation.parentConversationId))
