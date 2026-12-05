@@ -8,7 +8,7 @@ export type AgentModeText = { label: string; description: string }
 // the agent's rules here rather than re-encoding them, and a new agent is one more descriptor.
 export type AgentDescriptor = {
   label: string
-  translations?: { en: Partial<Pick<AgentDescriptor, 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites'>> }
+  translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
   // Where native credentials come from; separate from Antumi-managed model providers.
@@ -87,6 +87,8 @@ export type AgentDescriptor = {
   accountCredits?: { checkinEditions: readonly string[] }
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
+  // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.
+  mcpStepChecklist?: true
   // Has plugin marketplaces of its own, browsed and installed from in Settings → Accounts.
   accountPlugins?: true
   // Its file tools reach only the primary project: it gets at the others, a task's reference

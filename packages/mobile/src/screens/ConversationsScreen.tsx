@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { Archive, ArrowDownWideNarrow, ChevronDown, Clock, Trash2, ListTodo, MessageSquare, Plus, Search, Settings, X } from 'lucide-react-native'
-import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, conversationProject, isHelper, type Conversation } from '@antumi/protocol'
+import { conversationAsking, conversationCrashed, conversationWaiting, conversationWorking, conversationProject, projectColor, type Conversation } from '@antumi/protocol'
 import { canArchiveConversation, canManageConversation } from '../conversation-actions'
+import { isListedMobileConversation } from '../listed-conversations'
 import { ConversationSwipe } from '../components/conversation-swipe'
 import { ProjectConversations } from '../components/conversation-projects'
 import { conversationsByProject } from '../conversation-projects'
@@ -65,6 +66,7 @@ function WaitingCard({ conversation, snippet, onActions }: { conversation: Conve
 export function ConversationsScreen() {
   const theme = useTheme()
   const conversations = useSession((s) => s.conversations)
+  const projectColors = useSession((s) => s.projectColors)
   const computer = useSession(computerOf)
   const routines = useSession((s) => s.routines)
   const status = useSession((s) => s.status)
@@ -119,8 +121,7 @@ export function ConversationsScreen() {
   }
   const [recentShown, setRecentShown] = useState(RECENT)
   // A delegated member is reached from its caller's chat, but listed while it waits on the user.
-  const visible = useMemo(() => Object.values(conversations).filter((conversation) => !isHelper(conversation) && conversation.archivedAt == null
-    && (!conversation.parentConversationId || conversationWaiting(conversation) || conversationAsking(conversation))), [conversations])
+  const visible = useMemo(() => Object.values(conversations).filter(isListedMobileConversation), [conversations])
   const routineIds = useMemo(() => new Set(routines?.map((routine) => routine.id)), [routines])
   const matching = useMemo(() => {
     if (!needle) return visible.filter((conversation) => !groupedUnderRoutine(conversation, routineIds))
@@ -207,6 +208,7 @@ export function ConversationsScreen() {
       </ListGroup> : null}
       {list.view === 'project' ? <View>
         {projects.map((group) => <ProjectConversations key={group.key} group={group} sort={list.sort}
+          color={group.path ? projectColor(group.path, projectColors) : undefined}
           duplicateName={Boolean(group.path) && projects.some((other) => other.key !== group.key && other.path && other.name === group.name)}
           folded={!searching && list.folded.includes(group.key)} searching={searching} snippets={snippets}
           onFold={() => void setConversationList({ folded: list.folded.includes(group.key) ? list.folded.filter((key) => key !== group.key) : [...list.folded, group.key] })}

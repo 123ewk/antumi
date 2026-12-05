@@ -93,7 +93,7 @@ describe('RoutineService', () => {
     return { agent, status: 'signed-out', plan: null, error: null, updatedAt: clock, resetCredits: null, windows: [] }
   }
 
-  function roomy(agent: 'claude' | 'codex', usedPercent: number): AgentUsage {
+  function roomy(agent: AgentKind, usedPercent: number): AgentUsage {
     return { agent, status: 'ok', plan: null, error: null, updatedAt: clock, resetCredits: null,
       windows: [{ kind: 'session', model: null, usedPercent, windowMinutes: 300, resetsAt: clock + HOUR }] }
   }
@@ -148,6 +148,13 @@ describe('RoutineService', () => {
     store.close()
     tasks.close()
     rmSync(root, { recursive: true, force: true })
+  })
+
+  it('queues a due routine for the selected Antigravity agent', async () => {
+    const { routine, dueAt } = dailySoon({ agent: 'antigravity' })
+    clock = dueAt
+    await routines.pass()
+    expect(runs(routine.id)).toMatchObject([{ agent: 'antigravity', dueAt }])
   })
 
   it('opens a conversation when the routine comes due, named for it, and settles the run when the turn ends', async () => {
@@ -571,12 +578,15 @@ describe('RoutineService', () => {
     expect(routines.pickAgent(auto)).toBe('claude')
     usage = [roomy('claude', 90), roomy('codex', 50)]
     expect(routines.pickAgent(auto)).toBe('codex')
-    usage = [exhausted('claude', clock + 2 * HOUR), exhausted('codex', clock + HOUR), signedOut('zcode'), signedOut('gemini')]
+    usage = [exhausted('codex', clock + HOUR), roomy('antigravity', 20)]
+    expect(routines.pickAgent(auto)).toBe('antigravity')
+    const unavailable = [signedOut('zcode'), signedOut('gemini'), signedOut('antigravity')]
+    usage = [exhausted('claude', clock + 2 * HOUR), exhausted('codex', clock + HOUR), ...unavailable]
     expect(routines.pickAgent(auto)).toBe('codex')
-    usage = [exhausted('claude', clock + HOUR), signedOut('zcode'), signedOut('gemini')]
+    usage = [exhausted('claude', clock + HOUR), ...unavailable]
     expect(routines.pickAgent(auto)).toBe('codex')
     // One signed out cannot run it, ahead of one used up or not.
-    usage = [signedOut('claude'), exhausted('codex', clock + HOUR), signedOut('zcode'), signedOut('gemini')]
+    usage = [signedOut('claude'), exhausted('codex', clock + HOUR), ...unavailable]
     expect(routines.pickAgent(auto)).toBe('codex')
   })
 

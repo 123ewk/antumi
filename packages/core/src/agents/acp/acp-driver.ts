@@ -13,7 +13,7 @@ import { withoutCost } from '../../model-metering'
 import semver from 'semver'
 import { ACP_LITERAL_PROMPT, commandStartMode, type AcpDialect, type AcpSteer, type AcpTodos } from './acp-dialect'
 import { PLAN_RUN, PLAN_SAVED, planContinue } from '../../plan-replies'
-import { AcpConfig, AcpConfigs, valuesOf, type AcpOptionValue } from './acp-schema'
+import { AcpConfig, AcpConfigs, AcpOptionValue, valuesOf } from './acp-schema'
 
 // ACP lists a server's env as name and value pairs.
 const acpEnv = (env: Record<string, string> = {}) => Object.entries(env).map(([name, value]) => ({ name, value }))
@@ -108,11 +108,12 @@ const AUTH_REQUIRED = -32000
 
 // The files a request would write, as ACP names them: its diffs, its locations, its input's path.
 // Only an edit, a delete or a move writes; a command's own effects cannot be told from it.
-function writtenPaths(tool: z.infer<typeof Permission>['toolCall']): string[] {
+function writtenPaths(tool: z.infer<typeof Permission>['toolCall'], normalize?: (filePath: string) => string): string[] {
   const diffs = z.array(z.looseObject({ type: z.string(), path: z.string().optional() })).safeParse(tool.content).data?.flatMap((entry) => (entry.type === 'diff' && entry.path ? [entry.path] : [])) ?? []
   if (!['edit', 'delete', 'move'].includes(String(tool.kind)) && diffs.length === 0) return []
-  const input = z.looseObject({ path: z.string().optional(), filePath: z.string().optional(), file_path: z.string().optional(), TargetFile: z.string().optional(), targetFile: z.string().optional(), target_file: z.string().optional() }).safeParse(tool.rawInput).data
-  return [...diffs, ...(tool.locations ?? []).map((location) => location.path), ...[input?.path, input?.filePath, input?.file_path, input?.TargetFile, input?.targetFile, input?.target_file].filter((each) => each !== undefined)]
+  const input = z.looseObject({ Path: z.string().optional(), path: z.string().optional(), AbsolutePath: z.string().optional(), absolute_path: z.string().optional(), filePath: z.string().optional(), file_path: z.string().optional(), TargetFile: z.string().optional(), targetFile: z.string().optional(), target_file: z.string().optional() }).safeParse(tool.rawInput).data
+  const paths = [...diffs, ...(tool.locations ?? []).map((location) => location.path), ...[input?.Path, input?.path, input?.AbsolutePath, input?.absolute_path, input?.filePath, input?.file_path, input?.TargetFile, input?.targetFile, input?.target_file].filter((each) => each !== undefined)]
+  return normalize ? paths.map(normalize) : paths
 }
 // A notification has no id to clear it by once sent, so it goes under this key.
 const READ_ONLY_CANCEL = 'read-only-cancel'
@@ -173,6 +174,7 @@ export class AcpDriver implements ChatDriver {
   private readonly owed = new Map<string, unknown>()
   private readonly initial = new Map<string, unknown>()
   private initialChoices: Array<{ option: ChatOption; value: string }> = []
+  private deferredChoices: Array<{ option: ChatOption; value: string }> = []
   private readonly kept = new Map<string, unknown>()
   // Kept whole for plan reviews; the displayed unified diff may have been clipped.
   private readonly fileContents = new Map<string, string>()
@@ -276,7 +278,7 @@ export class AcpDriver implements ChatDriver {
     return this.allowProcessBypass() && this.options.preferred?.permissionMode === 'bypass'
   }
   private toolName(update: Pick<z.infer<typeof Update>, 'kind' | 'rawInput' | 'name' | 'title' | 'toolCallId'>, old: string | undefined): string {
-    return this.dialect.toolName?.(update.rawInput, update.name, update.title, update.toolCallId) ?? (update.kind === 'execute' ? 'commandExecution' : update.kind === 'edit' ? 'fileChange' : old ?? update.kind ?? 'tool')
+    return this.dialect.toolName?.(update.rawInput, update.name, update.title, update.toolCallId, { previous: old, kind: update.kind }) ?? (update.kind === 'execute' ? 'commandExecution' : update.kind === 'edit' ? 'fileChange' : old ?? update.kind ?? 'tool')
   }
   // The agent's own requests Antumi answers by asking the user.
   private asked(method: string | undefined): boolean {
@@ -349,12 +351,14 @@ export class AcpDriver implements ChatDriver {
       const userMcp = this.options.userMcp ?? []
       const own = this.catalogOnly || !this.dialect.ownMcpServers ? [] : this.dialect.ownMcpServers(this.options.cwd).filter((server) => server.name !== RESERVED_MCP_SERVER_NAME && !userMcp.some((picked) => picked.name === server.name))
       const openId = this.loadFallback ? this.id('session-load') : this.id('session')
-      return [...frames, rpc(openId, forking ? 'session/fork' : this.options.resume ? this.resumeMethod : 'session/new', {
+      const method = forking ? 'session/fork' : this.options.resume ? this.resumeMethod : 'session/new'
+      return [...frames, rpc(openId, method, {
         cwd: this.options.cwd,
         ...(this.options.resume ? { sessionId: this.options.resume } : {}),
         // Only where the agent says it takes them; one that does not is given them otherwise, as
         // Cursor is on its command line, and reads them by their paths either way.
-        ...(!this.catalogOnly && this.roots().length && this.directories ? { additionalDirectories: this.roots() } : {}),
+        ...(!this.catalogOnly && this.roots().length && (this.directories || this.dialect.additionalDirectories) ? { additionalDirectories: this.roots() } : {}),
+        ...(RESTORING.has(method) && this.dialect.loadMeta ? { _meta: this.dialect.loadMeta } : {}),
         mcpServers: this.catalogOnly ? [] : [
           ...(mcp && !this.dialect.ownMcpOnCommand ? [{ name: RESERVED_MCP_SERVER_NAME, command: mcp.command, args: mcp.args, env: acpEnv(mcp.env) }] : []),
           ...[...userMcp, ...own].map((server) => server.type === 'stdio'
@@ -384,7 +388,8 @@ export class AcpDriver implements ChatDriver {
     return method === 'session/update' || (method !== undefined && id !== undefined) || (id !== undefined && (String(id).startsWith(this.id('prompt-')) || String(id).startsWith(this.id('steer-')))) ? 'turn' : null
   }
 
-  ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && !this.startError && !this.exited }
+  ready(): boolean { return this.session !== null && this.setup && this.modelsRead && this.initial.size === 0 && this.deferredChoices.length === 0 && !this.startError && !this.exited }
+  catalogComplete(): boolean { return this.catalogOnly && this.ready() && this.probeModels.length === 0 }
   failure(): string | null { return this.startError ?? (this.exited && !this.session ? `${this.name} 进程已退出` : null) }
   sessionLost(): boolean { return this.lost }
   activeTurnRef(): string | null { return this.turn?.ref ?? null }
@@ -697,6 +702,7 @@ export class AcpDriver implements ChatDriver {
       else if (frame.method === this.dialect.models?.method) this.modelsSent = true
       else if (OPENING.has(frame.method)) this.sessionSent = true
       else if (frame.method === 'session/cancel') { this.stopping = true; this.execution = null; this.owed.delete(READ_ONLY_CANCEL) }
+      else if (['session/set_config_option', 'session/set_model'].includes(frame.method) && frame.id !== undefined && !String(frame.id).startsWith(this.id('initial-'))) this.clearDeferredInitial()
       else if (frame.method === 'session/prompt' && frame.id !== undefined) {
         const prompt = Prompt.safeParse(frame.params)
         if (!prompt.success) return
@@ -707,6 +713,7 @@ export class AcpDriver implements ChatDriver {
           this.modeChanges.set(keyOf(frame.id), { mode, plan: String(frame.id).startsWith(planRun) ? decodeURIComponent(String(frame.id).slice(planRun.length)) : null })
           return
         }
+        this.clearDeferredInitial()
         // A reply plan's answer goes with the plan note on it, which the chat leaves out.
         const note = this.dialect.replyPlan ? `${this.dialect.replyPlan.note}\n\n` : null
         const text = note && sentText.startsWith(note) ? sentText.slice(note.length) : sentText
@@ -809,7 +816,7 @@ export class AcpDriver implements ChatDriver {
   }
 
   private receive(frame: Frame, at: number): void {
-    if (this.todos && frame.method === this.todos.method) {
+    if (this.todos?.method && frame.method === this.todos.method) {
       const scope = z.looseObject({ sessionId: z.string().optional() }).safeParse(frame.params).data?.sessionId
       if (this.turn && (!scope || scope === this.session)) {
         const todos = this.todos.update(frame.params)
@@ -909,9 +916,9 @@ export class AcpDriver implements ChatDriver {
           this.sessionSent = false
           return
         }
-        // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
-        this.startError = frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? `${this.name} 未登录，请先在终端里登录后重试` : `${request.method}: ${errorText}`
         this.lost = RESTORING.has(request.method) && (/not found|not resumable|unknown sessionid/i.test(errorText) || Boolean(this.dialect.isSessionLostError?.(errorText)))
+        // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
+        this.startError = !this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method) ? `${this.name} 未登录，请先在终端里登录后重试` : `${request.method}: ${errorText}`
       }
       else this.items.notice('error', frame.error.message, at)
       return
@@ -957,10 +964,11 @@ export class AcpDriver implements ChatDriver {
       }
       // The extension holding the modes was started in its mode (commandStartMode): none to set.
       if (this.dialect.modeCommand) this.held = commandStartMode(this.dialect, this.options)
-      this.catalog(opened.data)
+      this.catalog(opened.data, false, at)
       this.setup = true
       const preferred = { ...this.options.preferred, ...(this.options.planOnly ? { permissionMode: 'plan' } : this.options.readOnly ? { permissionMode: this.readOnlyPermissionMode() } : {}) }
       this.initialChoices = (this.dialect.modeCommand ? ['model', 'effort'] as const : ['permissionMode', 'model', 'effort'] as const).flatMap((option) => preferred[option] ? [{ option, value: preferred[option] }] : [])
+      this.deferredChoices = []
       // A log from before the catalog came second has it already.
       if (this.modelsRead) this.nextInitial(at)
     } else if (request.method === 'session/prompt') {
@@ -989,7 +997,7 @@ export class AcpDriver implements ChatDriver {
       }
     } else {
       const parsed = Configs.safeParse(frame.result)
-      if (parsed.data?.configOptions) this.catalog(parsed.data, this.modelChange(request))
+      if (parsed.data?.configOptions) this.catalog(parsed.data, this.modelChange(request), at)
       else this.acknowledgeConfig(request)
       const planMode = this.id('plan-mode-')
       if (String(frame.id).startsWith(planMode)) {
@@ -1011,13 +1019,35 @@ export class AcpDriver implements ChatDriver {
     this.initial.set(keyOf(requestId), rpc(requestId, 'session/set_config_option', { sessionId: this.session, configId: modelConfig.id, value: next }))
   }
 
+  // Clear deferred choices and any unsent initial requests derived from them (e.g., when replaying
+  // an older log where a prompt or manual config change was already sent before model setup).
+  // Only asyncLoadModels dialects defer them; the rest keep their initial choices as before.
+  private clearDeferredInitial(): void {
+    if (!this.dialect.asyncLoadModels) return
+    this.deferredChoices = []
+    this.initialChoices = this.initialChoices.filter((choice) => choice.option !== 'model' && choice.option !== 'effort')
+    for (const option of ['model', 'effort'] as const) {
+      const id = keyOf(this.id(`initial-${option}`))
+      if (!this.requests.has(id)) this.initial.delete(id)
+    }
+  }
+
   private nextInitial(at: number): void {
+    if (this.deferredChoices.length && this.config.some((entry) => entry.category === 'model')) {
+      this.initialChoices.push(...this.deferredChoices.splice(0))
+    }
     while (this.initialChoices.length) {
       const choice = this.initialChoices.shift()
       if (!choice) return
       const { option, value } = choice
       // Process-level bypass is already enabled by a CLI flag, not session/set_config_option.
       if (option === 'permissionMode' && value === 'bypass' && this.inProcessBypass()) continue
+      // Dialects with asyncLoadModels publish their model catalog in a follow-up config_option_update
+      // right after session/load; wait for it instead of dropping saved model/effort choices.
+      if (this.dialect.asyncLoadModels && this.options.resume && (option === 'model' || option === 'effort') && !this.options.providerModels && !this.config.some((entry) => entry.category === 'model')) {
+        this.deferredChoices.push(choice, ...this.initialChoices.splice(0))
+        break
+      }
       // A resumed session keeps what it last ran with; setting it again costs a round trip.
       if ((option !== 'permissionMode' || this.hasMode(value)) && this.current(option) === (option === 'permissionMode' ? this.nativeMode(value) : value)) continue
       try {
@@ -1048,26 +1078,43 @@ export class AcpDriver implements ChatDriver {
     })
   }
 
-  // The model option of the session config with the cost and window its dialect reads from each model's _meta in the
-  // models list beside it (a session config lists only a model's name and words).
+  // The model option of the session config with the cost and window its dialect reads from each
+  // model's own _meta and/or the models list beside it, merging per field so extra _meta keys on
+  // a config option never shadow metadata carried in the models list.
   private withModelMeta(config: AcpConfig[], listed: z.infer<typeof Opened>['models']): AcpConfig[] {
     const read = this.dialect.modelMeta
-    if (!read || !listed) return config
+    if (!read) return config
+    const Grouped = z.looseObject({ group: z.string(), options: z.array(AcpOptionValue) })
+    const apply = (entry: AcpOptionValue): AcpOptionValue => {
+      const fromEntry = entry._meta !== undefined ? read(entry._meta) : null
+      const listedMeta = listed?.availableModels.find((model) => model.modelId === entry.value)?._meta
+      const fromListed = listedMeta !== undefined ? read(listedMeta) : null
+      const contextWindow = entry.contextWindow ?? fromEntry?.contextWindow ?? fromListed?.contextWindow
+      const costRate = entry.costRate ?? fromEntry?.costRate ?? fromListed?.costRate
+      return {
+        ...entry,
+        ...(contextWindow != null ? { contextWindow } : {}),
+        ...(costRate != null ? { costRate } : {})
+      }
+    }
     return config.map((option) => option.category !== 'model' ? option : {
       ...option,
       options: option.options.map((entry) => {
-        if ('group' in entry) return entry
-        const own = read(listed.availableModels.find((model) => model.modelId === entry.value)?._meta)
-        return { ...entry, ...(entry.contextWindow == null && own.contextWindow != null ? { contextWindow: own.contextWindow } : {}), ...(entry.costRate == null && own.costRate != null ? { costRate: own.costRate } : {}) }
+        const single = AcpOptionValue.safeParse(entry)
+        if (single.success) return apply(single.data)
+        const grouped = Grouped.safeParse(entry)
+        return grouped.success ? { ...grouped.data, options: grouped.data.options.map(apply) } : entry
       })
     })
   }
 
   // A model switch answers with the whole config. A level the new model lacks is left out, and the
   // previous model's level must not stay selected. A one-option update is not that answer.
-  private catalog(opened: z.infer<typeof Opened>, dropThought = false): void {
+  private catalog(opened: z.infer<typeof Opened>, dropThought = false, at = 0): void {
     const permissionId = this.dialect.permissionConfigId
-    const options = (opened.configOptions ?? []).filter((entry) => !(this.dialect.sessionModes && entry.category === 'mode'))
+    // When a dialect designates permissionConfigId as tool approval, strip competing category='mode'
+    // workflow selectors (matching opened.modes below) so mode lookups always target permissionId.
+    const options = (opened.configOptions ?? []).filter((entry) => !(this.dialect.sessionModes && entry.category === 'mode') && !(permissionId && entry.category === 'mode' && entry.id !== permissionId))
     const config = this.withModelMeta(permissionId ? options.map((entry) => entry.id === permissionId ? { ...entry, category: 'mode' } : entry) : options, opened.models)
     if ((dropThought || (!this.dialect.models && config.some((entry) => entry.category === 'model'))) && !config.some((entry) => entry.category === 'thought_level')) {
       this.config = this.config.filter((entry) => entry.category !== 'thought_level')
@@ -1095,6 +1142,9 @@ export class AcpDriver implements ChatDriver {
       else if (dropThought || config.some((entry) => entry.category === 'model')) this.thoughts.delete(model.currentValue)
     }
     this.publishConfig()
+    if (this.setup && this.deferredChoices.length && !this.turn && !this.changing() && this.config.some((entry) => entry.category === 'model')) {
+      this.nextInitial(at)
+    }
   }
 
   // An ack that only echoes the request still has to show the level just chosen.
@@ -1180,7 +1230,7 @@ export class AcpDriver implements ChatDriver {
       return
     }
 
-    if (update.sessionUpdate === 'config_option_update' && update.configOptions) { this.catalog({ configOptions: update.configOptions }); return }
+    if (update.sessionUpdate === 'config_option_update' && update.configOptions) { this.catalog({ configOptions: update.configOptions }, false, at); return }
     if (update.sessionUpdate === 'current_mode_update' && update.currentModeId && !this.dialect.permissionConfigId) {
       this.config = this.config.map((entry) => entry.category === 'mode' ? { ...entry, currentValue: update.currentModeId ?? entry.currentValue } : entry)
       this.publishConfig(); return
@@ -1194,6 +1244,8 @@ export class AcpDriver implements ChatDriver {
     if (update.sessionUpdate === 'session_info_update') {
       const compaction = Compaction.safeParse(update).data?._meta['opencode/compaction']
       if (compaction && this.setup) this.compacted(compaction, at)
+      const context = this.dialect.contextUsage?.(update)
+      if (context) this.state.setContext(context)
       return
     }
     // session/load can replay the entire provider history before its response.
@@ -1257,7 +1309,8 @@ export class AcpDriver implements ChatDriver {
     const id = `tool:${update.toolCallId}`
     const previous = this.items.get(id)
     const old = previous?.kind === 'tool' ? previous : null
-    const content = z.array(z.looseObject({ type: z.string(), content: z.unknown().optional(), path: z.string().optional(), oldText: z.string().nullish(), newText: z.string().optional() })).safeParse(update.content).data ?? []
+    const locations = update.locations?.map((location) => ({ ...location, path: this.dialect.normalizePath?.(location.path) ?? location.path }))
+    const content = (z.array(z.looseObject({ type: z.string(), content: z.unknown().optional(), path: z.string().optional(), oldText: z.string().nullish(), newText: z.string().optional() })).safeParse(update.content).data ?? []).map((entry) => entry.type === 'diff' && entry.path && this.dialect.normalizePath ? { ...entry, path: this.dialect.normalizePath(entry.path) } : entry)
     const blocks = content.flatMap((entry) => entry.type === 'content' ? [entry.content] : [])
     const images = this.options.keepImage ? keepImageBlocks(blocks, this.options.keepImage) : []
     if (images.length && frame) {
@@ -1268,8 +1321,11 @@ export class AcpDriver implements ChatDriver {
     }
     const output = takeImageMarkers(blocks.map((block) => Content.safeParse(block).data?.text ?? '').filter(Boolean).join('\n'))
     const raw = z.looseObject({ command: z.string().optional(), path: z.string().optional() }).safeParse(update.rawInput).data
-    const input = this.dialect.toolInput ? this.dialect.toolInput(update.rawInput, update) : update.rawInput
-    const writes = writtenPaths({ ...update, rawInput: input })
+    const input = this.dialect.toolInput ? this.dialect.toolInput(update.rawInput, { ...update, locations }) : update.rawInput
+    const writes = [...new Set([
+      ...writtenPaths({ kind: update.kind, content: update.content, locations: update.locations, rawInput: update.rawInput }, this.dialect.normalizePath),
+      ...(input !== update.rawInput ? writtenPaths({ kind: update.kind, rawInput: input }) : [])
+    ])]
     if (writes.length) this.toolWrites.set(update.toolCallId, writes)
     // The diff may come with the call and its completion bare after it, as CodeBuddy's does.
     const proposed = content.flatMap((entry) => entry.type === 'diff' && entry.path && entry.newText !== undefined ? [{ path: entry.path, text: entry.newText }] : [])
@@ -1279,6 +1335,8 @@ export class AcpDriver implements ChatDriver {
       this.proposedContents.delete(update.toolCallId)
     }
     const name = this.toolName(update, old?.name)
+    const title = this.dialect.toolTitle?.(update.rawInput, { name, rawName: update.name, kind: update.kind, title: update.title, previousTitle: old?.title, locations })
+    const description = update.rawInput === undefined ? old?.description : this.dialect.toolDescription?.(update.rawInput, { name, rawName: update.name, kind: update.kind, title: update.title })?.trim() || old?.description || undefined
     // A subagent's later updates send its brief back as { prompt: null } and close with its time,
     // not its report, which the agent keeps to the parent agent. Its first may come before the brief
     // is streamed, as {} (CodeBuddy's).
@@ -1286,10 +1344,11 @@ export class AcpDriver implements ChatDriver {
     const task = subagent ? z.looseObject({ description: z.string().optional() }).safeParse(update.rawInput).data : undefined
     const timing = subagent ? z.looseObject({ durationMs: z.number() }).safeParse(update.rawOutput).data : undefined
     const status = update.status === 'completed' ? 'done' : update.status === 'failed' ? 'failed' : old?.status ?? 'running'
-    const reported = update.rawOutput !== undefined ? this.dialect.toolOutput?.(update.rawOutput) : undefined
+    const reported = update.rawOutput !== undefined ? this.dialect.toolOutput?.(update.rawOutput, { name }) : undefined
     const exitCode = reported ? reported.exitCode : z.looseObject({ exitCode: z.number().int().nullish() }).safeParse(update.rawOutput).data?.exitCode ?? null
     this.items.put({
-      id, kind: 'tool', name, title: raw?.command ?? raw?.path ?? task?.description ?? update.title ?? old?.title ?? name,
+      id, kind: 'tool', name, title: title ?? raw?.command ?? raw?.path ?? task?.description ?? update.title ?? old?.title ?? name,
+      ...(description ? { description } : {}),
       input: input === undefined || (subagent && old?.input && old.input !== '{}') ? old?.input ?? null : shownInput(name, input), status,
       // A result the dialect reads replaces whatever the call showed before, as the approval's words.
       output: reported ? (reported.text ? clip(reported.text) : null) : output.text ? clip(output.text) : update.rawOutput !== undefined && !subagent ? clip(typeof update.rawOutput === 'string' ? update.rawOutput : JSON.stringify(update.rawOutput)) : old?.output ?? null,
@@ -1351,6 +1410,7 @@ export class AcpDriver implements ChatDriver {
       if (request.success) {
         const itemId = `a:${id}`
         const tool = request.data.toolCall
+        const locations = tool.locations?.map((location) => ({ ...location, path: this.dialect.normalizePath?.(location.path) ?? location.path }))
         const prompt = this.dialect.permissionPrompt?.(frame.params)
         if (prompt?.kind === 'question') {
           this.pending.set(id, { rawId: frame.id, itemId, kind: 'permissionQuestion', options: request.data.options })
@@ -1364,6 +1424,7 @@ export class AcpDriver implements ChatDriver {
         const toolItem = tool.toolCallId ? this.items.get(`tool:${tool.toolCallId}`) : null
         const child = tool.toolCallId ? this.subagentCalls.get(tool.toolCallId) : undefined
         const name = prompt?.kind === 'plan' ? 'ExitPlanMode' : toolItem?.kind === 'tool' ? toolItem.name : child?.name ?? this.toolName(tool, undefined)
+        const toolTitle = this.dialect.toolTitle?.(tool.rawInput, { name, rawName: tool.name, kind: tool.kind, title: tool.title, previousTitle: toolItem?.kind === 'tool' ? toolItem.title : undefined, locations }) || undefined
         // An edit of a reference project is refused here, whoever would have answered it.
         // Kimi's permission frame may omit the path its preceding tool_call already named.
         const announcedWrites = [...(tool.toolCallId ? this.toolWrites.get(tool.toolCallId) ?? [] : []), ...(toolItem?.kind === 'tool' && toolItem.name === 'fileChange' ? toolItem.diffs.map((diff) => diff.path) : [])]
@@ -1372,8 +1433,12 @@ export class AcpDriver implements ChatDriver {
           try { input = JSON.parse(toolItem.input) } catch { /* A non-JSON input carries no file fields. */ }
           announcedWrites.push(...writtenPaths({ kind: 'edit', rawInput: input }))
         }
-        const writePaths = [...writtenPaths(tool), ...announcedWrites]
+        const writePaths = [...writtenPaths(tool, this.dialect.normalizePath), ...announcedWrites]
         const hasDiff = z.array(z.looseObject({ type: z.string() })).safeParse(tool.content).data?.some((entry) => entry.type === 'diff') ?? false
+        // The input as the call's card shows it, where the dialect unwraps it (TRAE's request carries
+        // its thread and turn ids around the command).
+        const shown = tool.rawInput === undefined ? undefined : this.dialect.toolInput ? this.dialect.toolInput(tool.rawInput, { ...tool, name: tool.name, locations }) : tool.rawInput
+        const words = z.looseObject({ command: z.string(), description: z.string().optional() }).safeParse(shown).data
         const isFileWrite = ['edit', 'delete', 'move'].includes(String(tool.kind)) || ['fileChange', 'delete', 'move'].includes(name) || hasDiff || writePaths.length > 0
         const reject = request.data.options.find((option) => option.kind === 'reject_once')
         if (!this.options.planOnly && this.options.readOnly && isFileWrite) {
@@ -1381,13 +1446,25 @@ export class AcpDriver implements ChatDriver {
           const refusal = reject ?? request.data.options.find((option) => option.kind === 'reject_always')
           this.owed.set(id, result(frame.id, { outcome: refusal ? { outcome: 'selected', optionId: refusal.optionId } : { outcome: 'cancelled' } }))
           const target = writePaths[0]
-          this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title: tool.title ?? target ?? `${this.name} 文件修改`, detail: target ? `只读模式，Antumi 已拒绝修改 ${target}` : '只读模式，Antumi 已拒绝修改文件', toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
+          this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title: toolTitle ?? tool.title ?? target ?? `${this.name} 文件修改`, detail: target ? `只读模式，Antumi 已拒绝修改 ${target}` : '只读模式，Antumi 已拒绝修改文件', toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
           return
+        }
+        if (!this.options.planOnly && this.options.readOnly && this.dialect.readOnlyRefusal) {
+          const itemCommand = toolItem?.kind === 'tool' && toolItem.name === 'commandExecution' && toolItem.input
+            ? (toolItem.input.startsWith('{') ? (() => { try { return z.looseObject({ command: z.string() }).safeParse(JSON.parse(toolItem.input)).data?.command ?? null } catch { return null } })() : toolItem.input)
+            : null
+          const refused = this.dialect.readOnlyRefusal(frame.params, { name, kind: tool.kind, command: words?.command ?? itemCommand })
+          if (refused) {
+            const refusal = reject ?? request.data.options.find((option) => option.kind === 'reject_always')
+            this.owed.set(id, result(frame.id, { outcome: refusal ? { outcome: 'selected', optionId: refusal.optionId } : { outcome: 'cancelled' } }))
+            this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title: refused.title ?? toolTitle ?? tool.title ?? `${this.name} 工具调用`, detail: refused.detail, toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
+            return
+          }
         }
         const fenced = referencePathIn(this.options.references ?? [], writePaths, this.options.cwd)
         if (fenced) {
           this.owed.set(id, result(frame.id, { outcome: reject ? { outcome: 'selected', optionId: reject.optionId } : { outcome: 'cancelled' } }))
-          this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title: tool.title ?? fenced, detail: `参考项目只读，Antumi 已拒绝修改 ${fenced}`, toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
+          this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title: toolTitle ?? tool.title ?? fenced, detail: `参考项目只读，Antumi 已拒绝修改 ${fenced}`, toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], resolution: 'denied' }, at)
           return
         }
         this.pending.set(id, { rawId: frame.id, itemId, kind: 'permission', options: request.data.options, ...(prompt?.kind === 'plan' ? { planRunMode: prompt.runMode } : {}) })
@@ -1396,15 +1473,11 @@ export class AcpDriver implements ChatDriver {
         const said = z.array(z.looseObject({ content: z.unknown().optional() })).safeParse(tool.content).data?.map((entry) => Content.safeParse(entry.content).data?.text ?? '').find(Boolean)
         const reason = said && !/^```[^\n]*\n[\s\S]*```$/.test(said.trim()) ? said : undefined
         const promptText = prompt && 'path' in prompt ? this.fileContents.get(prompt.path) ?? `计划文件：${prompt.path}` : prompt?.text
-        // The input as the call's card shows it, where the dialect unwraps it (TRAE's request carries
-        // its thread and turn ids around the command).
-        const shown = tool.rawInput === undefined ? undefined : this.dialect.toolInput ? this.dialect.toolInput(tool.rawInput, { ...tool, locations: tool.locations }) : tool.rawInput
         // A command quoted in backticks (as Cursor does); the bare command is what the request line names.
         // Without a title of its own (CodeBuddy's), the call it announced names it.
-        const title = tool.title?.match(/^`([\s\S]+)`$/)?.[1] ?? tool.title ?? (toolItem?.kind === 'tool' ? toolItem.title : null) ?? child?.title ?? `${this.name} 工具调用`
+        const title = toolTitle ?? tool.title?.match(/^`([\s\S]+)`$/)?.[1] ?? tool.title ?? (toolItem?.kind === 'tool' ? toolItem.title : null) ?? child?.title ?? `${this.name} 工具调用`
         // Where the title is already the command (TRAE's), its description alone says the rest; a
         // title naming only the tool (CodeArts' "bash") keeps the command in the detail.
-        const words = z.looseObject({ command: z.string(), description: z.string().optional() }).safeParse(shown).data
         const detail = promptText ?? (announced ? (shown === undefined ? reason ?? null : words && words.command.trim() === title.trim() ? words.description ?? null : typeof shown === 'string' ? shown : clip(JSON.stringify(shown))) : said ? `子 Agent 的请求：${said}` : child && shown !== undefined ? `子 Agent 的请求：${clip(JSON.stringify(shown))}` : '子 Agent 的请求')
         this.items.put({ id: itemId, kind: 'approval', requestId: id, tool: name, title, detail, toolItemId: tool.toolCallId ? `tool:${tool.toolCallId}` : null, decisions: ['allow', 'deny'], choices: request.data.options.map((option) => ({ id: option.optionId, label: option.name, decision: option.kind === 'allow_once' ? 'allow' : option.kind === 'allow_always' ? 'allowForSession' : 'deny', grants: option.kind.endsWith('_always') ? [{ kind: 'other', values: [option.name], scope: 'agent', behavior: option.kind === 'reject_always' ? 'deny' : 'allow' }] : [] })), ...(prompt?.kind === 'plan' ? { runModes: [prompt.runMode] } : {}), resolution: null }, at)
         return
@@ -1434,12 +1507,13 @@ export class AcpDriver implements ChatDriver {
           return
         }
         const titled = this.dialect.formFieldTitles === true
+        const described = this.dialect.formFieldDescriptions === true
         const questions = fields.map(({ field, schema, choices, many, freeTextField }) => ({
           id: field,
           header: titled ? '' : schema.title ?? '',
           question: choices.length === 0 && fields.length === 1 ? message : titled
             ? schema.title ?? schema.description ?? message
-            : fields.length > 1 ? schema.description ?? schema.title ?? message : message,
+            : described || fields.length > 1 ? schema.description ?? schema.title ?? message : message,
           options: choices.map((choice) => ({ id: choice.const, label: choice.title ?? choice.const, description: null })),
           multiSelect: many,
           freeTextField
