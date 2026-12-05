@@ -20,13 +20,13 @@ function askFor(path: string): void {
 
 // The project's icon, unless another project shows the very same one: a template's stock icon
 // copied into several projects tells them apart less than their letters do.
-export function useProjectIcon(path: string): string | null {
+export function useProjectIcon(path: string, wanted = true): string | null {
   const key = projectColorKey(path)
   const connected = useCore((state) => state.rpc !== null)
-  useEffect(() => { if (connected) askFor(path) }, [connected, path])
+  useEffect(() => { if (connected && wanted) askFor(path) }, [connected, wanted, path])
   return useProjectIcons(({ icons }) => {
     const icon = icons[key]
-    if (!icon) return null
+    if (!icon || !wanted) return null
     return Object.entries(icons).some(([other, value]) => other !== key && value === icon) ? null : icon
   })
 }

@@ -19,6 +19,8 @@ export const DEFAULT_FILE_TREE_WIDTH = 220
 export const CONVERSATION_GROUPS = ['none', 'project', 'agent', 'status'] as const
 export const CONVERSATION_SORTS = ['recent', 'created', 'title'] as const
 export const CONVERSATION_DENSITIES = ['comfortable', 'compact'] as const
+// auto: the project's own icon, else its letters; folder: the folder in its colour, as before letters.
+export const PROJECT_ICON_STYLES = ['auto', 'letters', 'folder'] as const
 export const CONVERSATION_KINDS = ['all', 'conversations', 'discussions', 'tasks'] as const
 export const TASK_SORTS = ['recent', 'created', 'title'] as const
 
@@ -41,6 +43,7 @@ const Preferences = z.object({
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
   // The letters and colour each project was given when it first showed up, by projectColorKey.
   projectMarks: z.record(z.string(), ProjectMark).catch({}),
+  projectIconStyle: z.enum(PROJECT_ICON_STYLES).catch('auto'),
   // Names the user gave projects, by projectColorKey, in place of their folder's.
   projectNames: z.record(z.string(), z.string().max(MAX_PROJECT_NAME)).catch({}),
   markdownTheme: MarkdownThemeSelection.catch('default'),

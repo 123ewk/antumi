@@ -552,12 +552,26 @@ function ProjectSettings() {
   }
   return (
     <>
+      <ProjectIconStyleRow />
       <p className="settings-note">{t('SettingsPage.projectConfigurationIsStoredInAntumiProjectJson')}</p>
       <ul className="settings-project-list">
         {projects.map((projectPath) => <ProjectRow key={projectPath} projectPath={projectPath} onForget={() => void forget(projectPath)} />)}
       </ul>
     </>
   )
+}
+
+function ProjectIconStyleRow() {
+  const style = usePreferences((state) => state.projectIconStyle)
+  return <SettingsRow
+    label={t('ProjectIconStyle.label')}
+    description={t('ProjectIconStyle.description')}
+    control={(labelId) => <Segmented labelId={labelId} value={style} onChange={(next) => setPreference('projectIconStyle', next)} options={[
+      { value: 'auto', label: t('ProjectIconStyle.auto') },
+      { value: 'letters', label: t('ProjectIconStyle.letters') },
+      { value: 'folder', label: t('ProjectIconStyle.folder') }
+    ]} />}
+  />
 }
 
 // What a project's config holds, in a few words; asked of core when the row shows and after a save.
