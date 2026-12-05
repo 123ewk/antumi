@@ -25,6 +25,7 @@ import { ChatPicker } from './ChatPicker'
 import { modeLabel, modeOptions } from './ChatOptionsBar'
 import { ProviderPicker } from './ProviderPicker'
 import { InfoTip } from './InfoTip'
+import { Toggle } from './SettingsControls'
 import { GroupedChecklist } from './GroupedChecklist'
 import type { ChecklistGroup } from '../grouped-checklist'
 import { AgentChannels } from './AgentChannels'
@@ -62,10 +63,6 @@ const CALLER_MODE = 'caller'
 // agent: one with no mode for it runs in the widest it has, and Antumi answers what it still asks.
 const HELD_MODES: readonly DelegationMode[] = ['ask', 'acceptEdits', 'auto']
 const heldModes = (agent: AgentKind): DelegationMode[] => HELD_MODES.filter((mode) => mode in agentDescriptor(agent).modes)
-const MEMORY_CONFIRM = 'confirm'
-const MEMORY_DIRECT = 'direct'
-const ALLOWED = 'allowed'
-const REFUSED = 'refused'
 const HANDS = 'hands'
 const COORDINATES = 'coordinates'
 
@@ -320,10 +317,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const modeTip = !mode ? t(develops ? 'AgentPermissions.modeUnsetHint' : 'AgentPermissions.modeUnsetReadOnly')
     : t(mode !== 'bypass' ? 'AgentPermissions.modeHeldHint' : ownBypass ? 'AgentPermissions.modeBypassHint' : 'AgentPermissions.modeBypassAnsweredHint', { agent: agentLabel(fields.agent), mode: widest ? modeLabel(fields.agent, widest) : '' })
   // Saving to memory is one of the agent's fields, saved with the form, set among its memory's switches.
-  const memoryWrite = memoryWriteShown && <div className="profile-editor-memory-write">
-    <div className="agent-profile-options single"><div className="squad-field">{named(t('AgentPermissions.memory'), t(direct ? 'AgentPermissions.memoryDirectHint' : 'AgentPermissions.memoryConfirmHint'))}<ChatPicker label={t('AgentPermissions.memory')} value={direct ? MEMORY_DIRECT : MEMORY_CONFIRM} placeholder="" size="field" placement="below"
-      options={[{ value: MEMORY_CONFIRM, label: t('AgentPermissions.memoryConfirm'), description: t('AgentPermissions.memoryConfirmHint') }, { value: MEMORY_DIRECT, label: t('AgentPermissions.memoryDirect') }]}
-      onChange={(value) => setFields(withMemory(fields, value === MEMORY_DIRECT))} /></div></div>
+  // A choice of two, on or off, is a switch, as the memory's other settings are.
+  const memoryWrite = memoryWriteShown && <div className="agent-memories-review">
+    <div><h4 id={`${formId}-memory-direct`}>{t('AgentPermissions.memoryDirectSwitch')}<InfoTip text={t(direct ? 'AgentPermissions.memoryDirectHint' : 'AgentPermissions.memoryConfirmHint')} /></h4></div>
+    <Toggle labelId={`${formId}-memory-direct`} checked={direct} onChange={(on) => setFields(withMemory(fields, on))} />
   </div>
   const discard = async () => {
     if (!draft.dirty || !await askConfirm({ message: t('ProfileEditor.discardQuestion'), confirm: t('ProfileEditor.discard'), danger: true })) return
@@ -392,9 +389,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       {lockedDown && <p className="profile-editor-note">{t('ProfileEditor.channelToolsNotice')}</p>}
       {(!lockedDown || targetGroups.some((group) => group.missing.length > 0)) && <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><PlugIcon /></span><div><h3>{t('AgentProfiles.sectionTools')}<InfoTip text={t('AgentTemplates.toolsHint')} /></h3></div></header>
       {permissionsSupported && offers.unattendedDelegation && !lockedDown && <>
-        <div className="agent-profile-options single"><div className="squad-field">{named(t('AgentPermissions.unattendedDelegation'), t('AgentPermissions.unattendedDelegationOnHint'))}<ChatPicker label={t('AgentPermissions.unattendedDelegation')} value={delegating ? ALLOWED : REFUSED} placeholder="" size="field" placement="below"
-          options={[{ value: REFUSED, label: t('AgentPermissions.refused'), description: t('AgentPermissions.unattendedDelegationOffHint') }, { value: ALLOWED, label: t('AgentPermissions.allowed') }]}
-          onChange={(value) => setFields(withUnattendedDelegation(fields, value === ALLOWED))} /></div></div>
+        <div className="profile-editor-switch">
+          <span id={`${formId}-unattended`}>{t('AgentPermissions.unattendedDelegation')}</span><InfoTip text={t(delegating ? 'AgentPermissions.unattendedDelegationOnHint' : 'AgentPermissions.unattendedDelegationOffHint')} />
+          <Toggle labelId={`${formId}-unattended`} checked={delegating} onChange={(on) => setFields(withUnattendedDelegation(fields, on))} />
+        </div>
       </>}
       <div className="profile-editor-resources">
         {targetGroups.filter((group) => !lockedDown || group.missing.length > 0).map(({ field, label, empty, records, available, selected, missing }) =>

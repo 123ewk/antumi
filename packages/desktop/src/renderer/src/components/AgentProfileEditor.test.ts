@@ -59,7 +59,7 @@ it('keeps each permission with what it governs: the mode by the agent and model,
   // made has it under the memory heading.
   editAgentProfile({ name: '新的', agent: 'claude' })
   const made = page()
-  expect(made.indexOf('记忆写入')).toBeGreaterThan(made.indexOf('没人看着时委派'))
+  expect(made.indexOf('记下的直接生效')).toBeGreaterThan(made.indexOf('没人看着时委派'))
 })
 
 it('opens on the home conversation where it has one, and says how it stands', () => {
