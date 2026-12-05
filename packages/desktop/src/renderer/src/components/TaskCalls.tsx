@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { taskCallOpen, type Conversation, type TaskCall } from '@antumi/protocol'
 import { perform, selectTask, useCore } from '../core-store'
-import { useTaskCalls, tasksToReview } from '../task-calls'
+import { useTaskCalls, tasksToReview, reviewFocus } from '../task-calls'
 import { t } from '../i18n'
 import { AgentCallQuestions } from './AgentCallQuestions'
-import { AgentIcon, BoardIcon } from './icons'
+import { AgentIcon, BoardIcon, ChevronDownIcon } from './icons'
 import { Spinner } from './Spinner'
 import { DelegationDelivery } from './DelegationDelivery'
 import './agent-calls.css'
@@ -73,10 +73,25 @@ export function TaskCalls({ conversationId }: { conversationId: string }) {
 export function TaskReviews({ conversation }: { conversation: Conversation }) {
   const { calls } = useTaskCalls(conversation.id)
   const tasks = useCore((state) => state.tasks)
-  const back = tasksToReview(calls ?? [], tasks)
-  if (!back.length) return null
+  const [picked, setPicked] = useState<string | null>(null)
+  const [listing, setListing] = useState(false)
+  const { shown, others } = reviewFocus(tasksToReview(calls ?? [], tasks), picked)
+  if (!shown) return null
+  // One card in full however many are back: the rest wait in a list, a click away.
   return <section className="task-reviews" aria-label={t('HandedOutTasks.reviewsLabel')}>
-    {back.map(({ call, acceptable }) => <TaskReview key={call.id} call={call} acceptable={acceptable} />)}
+    <TaskReview key={shown.call.id} call={shown.call} acceptable={shown.acceptable} />
+    {others.length > 0 && <div className="task-reviews-more">
+      <button type="button" className="link-button task-reviews-toggle" aria-expanded={listing} onClick={() => setListing(!listing)}>
+        {t('HandedOutTasks.moreToReview', { count: others.length })}<ChevronDownIcon />
+      </button>
+      {listing && <ul className="task-reviews-list">
+        {others.map(({ call }) => <li key={call.id}>
+          <button type="button" className="task-reviews-pick" onClick={() => { setPicked(call.id); setListing(others.length > 1) }}>
+            <AgentIcon agent={call.agent} /><span>{call.title}</span>
+          </button>
+        </li>)}
+      </ul>}
+    </div>}
   </section>
 }
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CallerQuestion, Task, TaskCall, type ChatItem } from '@antumi/protocol'
 import { chatBlocks } from './chat-state'
 import { withTaskDelegations } from './delegation-timeline'
-import { tasksToReview, tasksWaitingOnYou } from './task-calls'
+import { reviewFocus, tasksToReview, tasksWaitingOnYou } from './task-calls'
 
 const call = (over: Partial<TaskCall> = {}) => TaskCall.parse({
   id: '11111111-1111-4111-8111-111111111111', parentId: '22222222-2222-4222-8222-222222222222', taskId: 't1', ref: 'login', title: '修登录', brief: '修好',
@@ -26,6 +26,16 @@ describe('tasks a conversation handed out', () => {
     expect(tasksToReview([call({ state: 'review' })], { t1: task('running') })).toEqual([])
     expect(tasksToReview([call({ state: 'running' })], { t1: task('review') })).toEqual([])
     expect(tasksToReview([call({ state: 'review' })], {})).toEqual([])
+  })
+
+  it('shows one review in full, the one picked or else the oldest, and leaves the rest to a list', () => {
+    const back = ['a', 'b', 'c'].map((id) => ({ call: { id } }))
+    expect(reviewFocus(back, null).shown).toBe(back[0])
+    expect(reviewFocus(back, null).others).toEqual([back[1], back[2]])
+    expect(reviewFocus(back, 'c')).toEqual({ shown: back[2], others: [back[0], back[1]] })
+    // The one picked was accepted meanwhile: the oldest left comes forward.
+    expect(reviewFocus(back.slice(1), 'a').shown).toBe(back[1])
+    expect(reviewFocus([], 'a')).toEqual({ shown: null, others: [] })
   })
 
   it('shows its card beside the tool call that handed it out', () => {

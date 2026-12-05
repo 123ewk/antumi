@@ -298,6 +298,7 @@ export const MESSAGES = {
   "HandedOutTasks.cancelled": {"zh": "已取消", "en": "Cancelled"},
   "HandedOutTasks.reviewsLabel": {"zh": "交回待验收的任务", "en": "Tasks back for review"},
   "HandedOutTasks.backForReview": {"zh": "{name} 做完了，等你验收", "en": "{name} is done and waits for your review"},
+  "HandedOutTasks.moreToReview": {"zh": "还有 {count} 个待验收", "en": "{count} more to review"},
   "HandedOutTasks.accept": {"zh": "验收通过", "en": "Accept"},
   "HandedOutTasks.sendBack": {"zh": "打回", "en": "Send back"},
   "HandedOutTasks.sendBackLabel": {"zh": "打回的意见", "en": "Why it goes back"},

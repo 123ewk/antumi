@@ -26,3 +26,10 @@ export function useTaskCalls(id: string | null) {
 
 // Shared with the phone, which answers and accepts them in the caller's chat the same way.
 export { taskCallsToReview as tasksToReview, taskCallsWaitingOnUser as tasksWaitingOnYou } from '@antumi/protocol'
+
+// Of the tasks back for review, the one shown in full above the composer (the one picked while it
+// is still there, else the one waiting longest) and the others, left to a compact list.
+export function reviewFocus<T extends { call: { id: string } }>(back: readonly T[], picked: string | null): { shown: T | null; others: T[] } {
+  const shown = back.find((entry) => entry.call.id === picked) ?? back[0] ?? null
+  return { shown, others: back.filter((entry) => entry !== shown) }
+}

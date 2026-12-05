@@ -9,3 +9,13 @@
 .task-review-reply { display: flex; flex-direction: column; gap: 8px; }
 .task-review-reply textarea { resize: vertical; }
 .task-review-actions { display: flex; justify-content: flex-end; gap: 8px; }
+
+.task-reviews-more { display: flex; flex-direction: column; gap: 4px; font-size: var(--chat-font-small); }
+.task-reviews-toggle { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; }
+.task-reviews-toggle svg { width: 12px; height: 12px; transition: transform 120ms ease; }
+.task-reviews-toggle[aria-expanded='true'] svg { transform: rotate(180deg); }
+.task-reviews-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; max-height: 120px; overflow-y: auto; }
+.task-reviews-pick { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; height: 28px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.task-reviews-pick:hover { background: var(--surface-muted); }
+.task-reviews-pick .agent-mark { flex: none; width: 14px; height: 14px; }
+.task-reviews-pick span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
