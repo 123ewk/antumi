@@ -1020,7 +1020,9 @@ export class TaskService {
 
   // Handed in by the user, the task goes for review only once each project's check passes; a check
   // that fails goes back to the agent to fix, and the task keeps running.
-  async submitChecked(id: string): Promise<Task> {
+  // tell: a check that fails goes back to the agent to fix; without it the failure is only thrown,
+  // its text the rejection's message.
+  async submitChecked(id: string, tell = true): Promise<Task> {
     const task = this.get(id)
     const blocker = checkSubmit(task, this.turnOf(task))
     if (blocker) throw new Rejection(blocker)
@@ -1037,8 +1039,8 @@ export class TaskService {
       const after = checkSubmit(now, this.turnOf(now))
       if (after) throw new Rejection(after)
       if (failures?.length) {
-        await this.requireChats().send(conversationId, checkFailedPrompt(failures))
-        throw new Rejection('check-failed')
+        if (tell) await this.requireChats().send(conversationId, checkFailedPrompt(failures))
+        throw new Rejection('check-failed', failures.join('\n\n'))
       }
     } finally {
       this.checking.delete(task.id)

@@ -252,6 +252,39 @@ describe('a conversation handing a task out', () => {
     await waitFor(() => store.get(call.id).state === 'review')
   })
 
+  it('stops sending a failing hand-in check back at the third failure, fails, and tells its caller so', async () => {
+    let checks = 0
+    taskService.setWorktreeSetup({ requireTrusted: async () => [], setUp: async () => [], check: async () => { checks++; return ['在 app 运行 `npm test` 失败（退出码 1）'] } })
+    const call = await dispatch()
+    const session = await started(call.id)
+    const told = () => sent(session).filter((text) => text.startsWith('提交验收前运行项目配置的检查，没有通过'))
+    complete(session, '改好了')
+    await waitFor(() => told().length === 1)
+    complete(session, '再改了一次')
+    await waitFor(() => told().length === 2)
+    complete(session, '又改了一次')
+    await waitFor(() => store.get(call.id).state === 'failed')
+    expect(checks).toBe(3)
+    expect(told()).toHaveLength(2)
+    expect(store.get(call.id)).toMatchObject({ checkFailures: 3, version: 1 })
+    expect(store.get(call.id).error).toContain('项目检查连续 3 次没有通过')
+    expect(store.get(call.id).error).toContain('npm test')
+    // Nothing more goes to the task, which stays failed, and the caller hears it failed.
+    await waitFor(() => sent(parentSession()!).some((text) => text.includes('项目检查连续 3 次没有通过')))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(told()).toHaveLength(2)
+    expect(checks).toBe(3)
+    expect(store.get(call.id).state).toBe('failed')
+    // The user setting it going again in its chat: its checks count afresh.
+    daemon.reply = () => {}
+    await chats.send(taskService.get(call.taskId).conversationId!, '再看看')
+    await waitFor(() => store.get(call.id).state === 'running')
+    expect(store.get(call.id).checkFailures).toBe(0)
+    complete(session, '这次真改好了')
+    await waitFor(() => told().length === 3)
+    expect(store.get(call.id).state).toBe('running')
+  })
+
   it('gives a task to a saved agent in the mode the user holds it to', async () => {
     const builder = profiles.save({ name: 'Builder', agent: 'claude', capability: 'develop', delegationMode: 'ask' })
     profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly' })

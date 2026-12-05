@@ -40,6 +40,11 @@ const WAIT_TO_START = new Set(['agent-capacity', 'run-in-progress', 'git-busy'])
 const WAIT_TO_SUBMIT = new Set(['agent-working', 'run-in-progress', 'check-running', 'agent-call-writing', 'squad-busy', 'not-running'])
 const reasonOf = (error: unknown) => error instanceof Rejection ? error.reason : null
 const failure = (error: unknown) => error instanceof Error ? error.message : String(error)
+// The call failed on its project's check: what the caller is told, the last failure's output with it.
+const checksFailed = (count: number, error: unknown) => {
+  const output = failure(error)
+  return `项目检查连续 ${count} 次没有通过，没有再退回给任务修改${output && output !== 'check-failed' ? `。最后一次：\n\n${output.slice(0, 4000)}` : ''}`
+}
 const sameProject = (a: string, b: string) => path.resolve(a) === path.resolve(b)
 
 // A conversation's board tasks (feature task-calls): it hands a task out, the task runs as any
@@ -344,6 +349,8 @@ export class TaskCallService {
       case 'state':
         // Under review, only the user's message in the task's chat sets it going again: sent back there.
         if (step.state === 'running' && call.state === 'review') { this.patch(call.id, this.sentBackInChat(call, task)); return }
+        // Set going again after it failed (the user in the task's chat): its checks count afresh.
+        if (step.state === 'running' && call.state === 'failed') { this.patch(call.id, { state: 'running', checkFailures: 0 }); return }
         this.patch(call.id, step.state === 'cancelled' ? { state: 'cancelled', version: call.version + 1 } : { state: step.state })
         return
       case 'failed':
@@ -370,14 +377,16 @@ export class TaskCallService {
       }
       case 'submit': {
         if (!task) return
-        try { await this.tasks.submitChecked(task.id) } catch (error) {
+        // A check failing goes back to its agent, whose next turn's end is handed in again; the last
+        // one the call allows does not, or that turn would be handed in, and so on, past failing.
+        const failures = call.checkFailures + 1
+        const last = failures >= MAX_TASK_CALL_CHECKS
+        try { await this.tasks.submitChecked(task.id, !last) } catch (error) {
           const reason = reasonOf(error)
           if (reason && WAIT_TO_SUBMIT.has(reason)) return
           if (reason === 'check-failed') {
-            // The check's failures went to its agent, whose next turn's end is handed in again.
-            const failures = call.checkFailures + 1
-            this.patch(call.id, failures >= MAX_TASK_CALL_CHECKS
-              ? { handledTurn: step.turn, checkFailures: failures, state: 'failed', error: `项目检查 ${failures} 次没有通过，交给用户处理`, version: call.version + 1 }
+            this.patch(call.id, last
+              ? { handledTurn: step.turn, checkFailures: failures, state: 'failed', error: checksFailed(failures, error), version: call.version + 1 }
               : { handledTurn: step.turn, checkFailures: failures })
             return
           }
