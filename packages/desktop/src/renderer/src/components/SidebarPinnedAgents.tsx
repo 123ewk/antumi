@@ -1,9 +1,8 @@
-import { useMemo, useState, type MouseEvent } from 'react'
+import { useState, type MouseEvent } from 'react'
 import type { AgentProfile, Conversation } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { t } from '../i18n'
-import { pinnedAgentStatus } from '../pinned-agent-status'
-import { useTaskCalls } from '../task-calls'
+import { usePinnedAgentStatus } from '../pinned-agent-status'
 import { agentHome, resetAgentHome, useAgentHomeSupported } from '../agent-home'
 import { agentConversation, newAgentConversation, openPinnedAgent, pinAgent, pinnedAgents } from '../pinned-agents'
 import { usePreferences } from '../preferences'
@@ -51,14 +50,9 @@ function PinnedAgent({ profile, conversations, chats, current, draft, homes, men
   profile: AgentProfile; conversations: Readonly<Record<string, Conversation>>; chats: readonly Conversation[]; current: string | null; draft: string | null
   homes: boolean; menuOpen: boolean; onMenu: (id: string, event: MouseEvent<HTMLElement>) => void
 }) {
-  const tasks = useCore((s) => s.tasks)
-  const routines = useCore((s) => s.routines)
-  const unseen = useCore((s) => s.unseen)
   // What the row opens: the agent's home where core keeps one, else its latest chat.
-  const home = homes ? agentHome(profile, conversations) : null
-  const conversation = homes ? home : agentConversation(profile.id, chats, current)
-  const handedOut = useTaskCalls(home?.id ?? null).calls
-  const status = useMemo(() => pinnedAgentStatus(profile.id, { conversations: chats, tasks, handedOut: handedOut ?? [], routines, unseen }), [profile.id, chats, tasks, handedOut, routines, unseen])
+  const conversation = homes ? agentHome(profile, conversations) : agentConversation(profile.id, chats, current)
+  const status = usePinnedAgentStatus(profile)
   const active = conversation?.id === current || draft === profile.id
   const label = [t(STATE_LABEL[status.state]), ...(status.unread ? [t('SidebarPinnedAgents.unread')] : [])].join(' · ')
   const hint = conversation && conversation.title !== profile.name ? `${profile.name} · ${conversation.title}` : profile.name

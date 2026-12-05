@@ -11,6 +11,9 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { t } from '../i18n'
 import { timeAgo } from '../conversation-state'
+import { agentAvatarMotion } from '../avatar-motion'
+import { useJustFinished } from '../chat-motion'
+import { usePinnedAgentStatus } from '../pinned-agent-status'
 import { AgentAvatar } from './AgentAvatar'
 import { ArchiveIcon, ChannelPlatformIcon, CopyIcon, DocumentIcon, DownloadIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
@@ -58,6 +61,13 @@ export function AgentsView() {
     </nav>
     {tab === 'squads' && squadsSupported ? <SquadsView /> : <ProfilesView />}
   </section>
+}
+
+// A card's face moves with how all the agent has going stands, as its pinned row rings it.
+function AgentCardFace({ profile }: { profile: AgentProfile }) {
+  const { state } = usePinnedAgentStatus(profile)
+  const finished = useJustFinished(state === 'running') && state === 'idle'
+  return <span className="squad-card-icon" data-avatar-motion={agentAvatarMotion(state, finished)}><AgentAvatar id={profile.id} /></span>
 }
 
 function ProfilesView() {
@@ -133,7 +143,7 @@ function ProfilesView() {
       {shown.length === 0 ? <p className={!searching && tab === 'active' ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p> : <ul className="squad-cards agent-profile-list">{shown.map((item) => <li key={item.id}>
         <article className="squad-card agent-profile-card" data-archived={item.archivedAt !== null || undefined}>
           <button type="button" className="agent-profile-card-main" onClick={() => edit(item)}>
-            <span className="squad-card-top"><span className="squad-card-icon"><AgentAvatar id={item.id} /></span><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
+            <span className="squad-card-top"><AgentCardFace profile={item} /><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
             <span className="squad-card-description" data-empty={!item.description || undefined}>{item.description || t('Squads.noDescription')}</span>
             <span className="squad-card-members">{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
               {!forChannels(item) && agentMode(item) === 'bypass' && <span className="squad-card-member agent-profile-allowed">{t('ChatPlan.allowEverything')}</span>}

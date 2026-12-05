@@ -11024,6 +11024,17 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .agent-status-mark > .agent-avatar { width: 16px; height: 16px; }
 /* A saved agent's face (AgentAvatar); each place it stands in sets its size. */
 .agent-avatar { display: block; flex-shrink: 0; }
+/* A large face moves with how its agent stands (avatar-motion.ts), set only where it is 24px or
+   more. The hop plays once, when the attribute turns to done; a failed face keeps still. */
+[data-avatar-motion] > .agent-avatar { transform-origin: 50% 90%; }
+[data-avatar-motion='running'] > .agent-avatar { animation: avatar-sway 2.4s ease-in-out infinite; }
+[data-avatar-motion='awaiting'] > .agent-avatar { animation: avatar-tilt 2.8s ease-in-out infinite; }
+[data-avatar-motion='done'] > .agent-avatar { animation: avatar-hop 720ms linear; }
+[data-avatar-motion='failed'] > .agent-avatar { transform: translateY(4%) scale(1.03, 0.94); filter: saturate(0.25) brightness(0.95); }
+@keyframes avatar-sway { 0%, 100% { transform: none; } 25% { transform: rotate(6deg); } 75% { transform: rotate(-6deg); } }
+@keyframes avatar-tilt { 0%, 60%, 100% { transform: none; } 70%, 90% { transform: rotate(-12deg); } }
+@keyframes avatar-hop { 0%, 100% { transform: none; } 27% { transform: translateY(-14%) scale(0.96, 1.05); } 53% { transform: scale(1.06, 0.93); } 73% { transform: translateY(-6%); } }
+@media (prefers-reduced-motion: reduce) { [data-avatar-motion] > .agent-avatar { animation: none; } }
 .agent-status-ring { position: absolute; inset: -4px; border: 2px solid; border-radius: 50%; pointer-events: none; }
 .agent-status-mark[data-glyph='running'] .agent-status-ring { border-color: color-mix(in srgb, var(--status-running) 30%, transparent); border-top-color: var(--status-running); border-right-color: var(--status-running); animation: spin 1s linear infinite; }
 .agent-status-mark[data-glyph='unseen'] .agent-status-ring { border-color: var(--accent); border-style: dotted; }
@@ -11611,6 +11622,8 @@ button.squad-member-main { cursor: pointer; }
   .discussion-dot[data-tone='awaiting'],
   .discussion-mark[data-tone='awaiting'],
   .agent-status-mark[data-glyph='running'] .agent-status-ring,
+  [data-avatar-motion='running'] > .agent-avatar,
+  [data-avatar-motion='awaiting'] > .agent-avatar,
   .discussion-typing i
 ) { animation-play-state: paused; }
 /* A pseudo-element cannot stand inside :is(): the list is forgiving and drops what it cannot

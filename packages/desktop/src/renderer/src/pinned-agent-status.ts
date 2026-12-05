@@ -1,6 +1,9 @@
-import type { Conversation, Routine, Task, TaskCall } from '@antumi/protocol'
+import { useMemo } from 'react'
+import type { AgentProfile, Conversation, Routine, Task, TaskCall } from '@antumi/protocol'
+import { agentHome, useAgentHomeSupported } from './agent-home'
 import { conversationGlyph } from './conversation-state'
-import { tasksToReview, tasksWaitingOnYou } from './task-calls'
+import { useCore } from './core-store'
+import { tasksToReview, tasksWaitingOnYou, useTaskCalls } from './task-calls'
 
 export type PinnedAgentState = 'awaiting' | 'running' | 'idle'
 export type PinnedAgentStatus = { state: PinnedAgentState; unread: boolean }
@@ -25,4 +28,15 @@ export function pinnedAgentStatus(profileId: string, facts: {
   const unread = own.some((conversation) => facts.unseen[conversation.id])
     || facts.routines.some((routine) => routine.target.kind === 'profile' && routine.target.profileId === profileId && routine.unread > 0)
   return { state: awaiting ? 'awaiting' : glyphs.includes('running') ? 'running' : 'idle', unread }
+}
+
+// The same, live from this window's store: what its home handed out is read where core keeps one.
+export function usePinnedAgentStatus(profile: AgentProfile): PinnedAgentStatus {
+  const conversations = useCore((s) => s.conversations)
+  const tasks = useCore((s) => s.tasks)
+  const routines = useCore((s) => s.routines)
+  const unseen = useCore((s) => s.unseen)
+  const home = useAgentHomeSupported() ? agentHome(profile, conversations) : null
+  const handedOut = useTaskCalls(home?.id ?? null).calls
+  return useMemo(() => pinnedAgentStatus(profile.id, { conversations: Object.values(conversations), tasks, handedOut: handedOut ?? [], routines, unseen }), [profile.id, conversations, tasks, handedOut, routines, unseen])
 }
