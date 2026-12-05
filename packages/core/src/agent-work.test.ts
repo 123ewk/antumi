@@ -97,7 +97,7 @@ describe('agentWork', () => {
 
   it('lists what its own conversations handed out and has not ended, as its work list reads it', () => {
     const own = { channel: null, profile }
-    const home = conversation(1, { ...own, title: '主会话' })
+    const home = conversation(1, { ...own, title: '常驻会话' })
     const handedTask = (n: number, state: TaskCall['state'], parentId: string) => TaskCall.parse({
       id: id(800 + n), parentId, taskId: `task-${n}`, ref: `r${n}`, title: `派出的 ${n}`, brief: 'b', profileId: null, name: 'Codex', agent: 'codex',
       plan: false, planning: false, permissionMode: 'acceptEdits', allowBypass: false, state, conversationId: id(900 + n), createdAt: n, updatedAt: n
@@ -116,8 +116,8 @@ describe('agentWork', () => {
     })
     expect(work.handedOut?.map((item) => [item.kind, item.waits, item.parentTitle, item.taskId, item.conversationId])).toEqual([
       ['task', 'owner', '直接会话', 'task-3', id(903)],
-      ['agent', 'running', '主会话', null, id(301)],
-      ['task', 'review', '主会话', 'task-1', id(901)]
+      ['agent', 'running', '常驻会话', null, id(301)],
+      ['task', 'review', '常驻会话', 'task-1', id(901)]
     ])
     expect(work.handedOut?.[0]).toMatchObject({ title: '派出的 3', name: 'Codex', state: 'awaiting', parentId: id(702) })
     // With nothing to read it from, an older reader's shape.

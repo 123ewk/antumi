@@ -870,8 +870,8 @@ describe('RoutineService', () => {
       expect(create(crypto.randomUUID())).toThrow(expect.objectContaining({ reason: 'profile-not-found' }))
       expect(create(agent({ name: '归档', archivedAt: 1 }).id)).toThrow(expect.objectContaining({ reason: 'profile-archived' }))
       expect(create(agent({ name: '平台', audience: 'channels' }).id)).toThrow(expect.objectContaining({ reason: 'profile-for-channels' }))
-      expect(create(agent({ name: '主会话只读' }).id, 'home', true)()).toMatchObject({ target: { kind: 'profile', into: 'home', readOnly: true } })
-      expect(create(agent({ name: '主会话' }).id, 'home')()).toMatchObject({ target: { kind: 'profile', into: 'home' } })
+      expect(create(agent({ name: '常驻会话只读' }).id, 'home', true)()).toMatchObject({ target: { kind: 'profile', into: 'home', readOnly: true } })
+      expect(create(agent({ name: '常驻会话' }).id, 'home')()).toMatchObject({ target: { kind: 'profile', into: 'home' } })
       expect(create(agent({ name: '可以' }).id)()).toMatchObject({ target: { kind: 'profile', into: 'new' } })
     })
 

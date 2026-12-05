@@ -7,7 +7,7 @@ import { createMcpHandler } from './mcp-server'
 const id = '00000001-0000-4000-8000-000000000000'
 const profile = { id: '00000002-0000-4000-8000-000000000000', name: '主管', description: '', instructions: '', agent: 'claude', model: null, effort: null, modelProvider: null,
   capability: 'develop', skills: null, mcpServers: null, callableProfiles: [], archivedAt: null, createdAt: 0, updatedAt: 0 }
-const conversation = (over: Record<string, unknown>) => ({ id, title: '主会话', titleLocked: false, agent: 'claude', projectPaths: [], workspacePath: '/w', managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0, ...over })
+const conversation = (over: Record<string, unknown>) => ({ id, title: '常驻会话', titleLocked: false, agent: 'claude', projectPaths: [], workspacePath: '/w', managedWorkspace: false, sessionId: null, createdAt: 0, updatedAt: 0, ...over })
 const member = { ...profile, id: '00000003-0000-4000-8000-000000000000', name: '审阅', capability: 'readOnly' }
 const call = (n: number, state: string, updatedAt: number) => ({ id: `0000000${n}-0000-4000-8000-000000000000`, parentId: id, conversationId: '00000009-0000-4000-8000-000000000000',
   profile: member, instruction: `第 ${n} 件事\n细节`, permissionMode: 'ask', readOnly: true, state, result: null, error: null, delivered: false, createdAt: 0, updatedAt })
@@ -50,7 +50,7 @@ describe('the work list tool', () => {
     const other = '0000000a-0000-4000-8000-000000000000'
     const { withCore } = fakeCore(['agent-profiles', 'agent-work', 'agent-work-tools'], {
       'conversations.get': conversation({ profile }), 'agentCalls.list': [],
-      'agentProfiles.work': { tasks: [], calls: [], runs: [], handedOut: [handed(1, id, '主会话'), handed(2, other, '直接会话')] }
+      'agentProfiles.work': { tasks: [], calls: [], runs: [], handedOut: [handed(1, id, '常驻会话'), handed(2, other, '直接会话')] }
     })
     const result = JSON.parse((await workToolsOverCore(withCore, id)[0]!.run({})).content[0]!.text)
     expect(result.agentWork.handedOutElsewhere).toEqual([{ kind: 'task', id: 'h2', name: 'Codex', title: '派出的 2', waits: 'review', from: '直接会话' }])

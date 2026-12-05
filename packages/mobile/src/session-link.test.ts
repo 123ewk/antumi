@@ -429,7 +429,7 @@ describe('saved agents on the phone', () => {
       expect(phone.call).toHaveBeenCalledWith('agentProfiles.openHome', { id: profile.id })
       expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'chat', id: home.id })
       reset({ name: 'agent', id: profile.id })
-      phone.call.mockRejectedValueOnce(new RpcError('这个智能体还没有主会话，请在电脑上打开', -32000, 'agent-home-missing'))
+      phone.call.mockRejectedValueOnce(new RpcError('这个智能体还没有常驻会话，请在电脑上打开', -32000, 'agent-home-missing'))
       await session.openAgentHome(profile.id)
       expect(useNavigation.getState().stack.at(-1)).toEqual({ name: 'agent', id: profile.id })
       expect(session.useSession.getState().notice).toBeTruthy()
