@@ -483,14 +483,18 @@ export class ZCodeAppServer implements ChatDriver {
     return defaultLevel && levels.includes(defaultLevel) ? defaultLevel : levels[0] ?? null
   }
 
+  private reasoning(id: string): { levels: string[]; defaultLevel: string | null } {
+    return this.ownReasoning(id) ?? { levels: this.offered().find((model) => model.id === id)?.efforts ?? [], defaultLevel: null }
+  }
+
   // ZCode's own levels for a model, which may differ from a model provider's efforts for it: from
   // its catalog, else the session's for the model it runs.
-  private reasoning(id: string): { levels: string[]; defaultLevel: string | null } {
+  private ownReasoning(id: string): { levels: string[]; defaultLevel: string | null } | null {
     const listed = this.settings?.model?.available.find((model) => modelId(model.ref.providerId, model.ref.modelId) === id)?.reasoning
     if (listed) return { levels: listed.levels.map((level) => level.value), defaultLevel: listed.defaultLevel ?? null }
     const config = this.session.config ?? {}
     if (id === this.currentModelId() && config.thoughtLevels?.length) return { levels: config.thoughtLevels, defaultLevel: null }
-    return { levels: this.offered().find((model) => model.id === id)?.efforts ?? [], defaultLevel: null }
+    return null
   }
 
   // The model the conversation chose, where the stage offers it; none chosen, the one it runs; on a
@@ -1189,9 +1193,15 @@ export class ZCodeAppServer implements ChatDriver {
     return model ? { images: Boolean(model.properties?.inputFormat?.supportsImage) } : null
   }
 
-  // The models it offers: a model provider's in place of ZCode's own, which has the user's too.
+  // The models it offers: a model provider's in place of ZCode's own, which has the user's too, at
+  // the levels ZCode runs them at where it names any.
   private offered(): ChatModel[] {
-    if (this.options.providerModels) return [...this.options.providerModels]
+    if (this.options.providerModels) {
+      return this.options.providerModels.map((model) => {
+        const levels = this.ownReasoning(model.id)?.levels
+        return levels?.length ? { ...model, efforts: levels } : model
+      })
+    }
     const current = this.currentModelId()
     return (this.settings?.model?.available ?? []).map((model) => {
       const id = modelId(model.ref.providerId, model.ref.modelId)

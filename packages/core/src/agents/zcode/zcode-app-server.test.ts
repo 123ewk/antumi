@@ -244,6 +244,16 @@ describe('ZCode over its app-server', () => {
       expect(state(driver)).toMatchObject({ effort: thought })
     }
 
+    it('offers the provider\'s models at ZCode\'s own levels for them once it lists them', () => {
+      const catalogOnly = new ZCodeAppServer('catalog', { ...OPTIONS, providerModels: [{ ...providerModels[0]!, efforts: ['high'] }] }, true)
+      out(catalogOnly, catalogOnly.due()[0])
+      receive(catalogOnly, { id: 'zcode-create', result: { status: 'accepted', revisionAtDecision: 0, result: { type: 'createSession', sessionId: 'sess_c' } } })
+      for (const frame of catalogOnly.due()) out(catalogOnly, frame)
+      receive(catalogOnly, { id: 'zcode-resume', result: { settings: catalog, slashCommands: [] } })
+      expect(state(catalogOnly)?.models).toEqual([expect.objectContaining({ id: `${PROVIDER}/glm-5.4`, efforts: ['low', 'high', 'max'] })])
+      expect(state(made())?.models).toEqual([expect.objectContaining({ efforts: ['low', 'high', 'max'] })])
+    })
+
     it('switches a new session lacking a level to ZCode\'s default for its model', () => switched(made(), 'max'))
     it('switches to the effort chosen where ZCode offers it', () => switched(made('high'), 'high'))
     it('falls back to ZCode\'s default where it does not offer the effort chosen', () => switched(made('medium'), 'max'))

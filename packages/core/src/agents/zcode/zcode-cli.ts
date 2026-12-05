@@ -9,9 +9,12 @@ import { buildActiveAgentChildEnv, refreshActiveAgentProxy } from '../../agent-p
 import { probeChatCatalog } from '../../chat-catalog'
 import { findOnPath, parseVersion } from '../../environment-check'
 import { Rejection } from '../../rejection'
+import type { ProviderLaunch } from '../../provider-launch'
+import type { StageRef } from '../../stage-launch'
 import type { AgentDetection } from '../agent-adapter'
 import { ZCodeAppServer } from './zcode-app-server'
 import { zcodeCommand } from './zcode-command'
+import { zcodeProviderLaunch, zcodeProviderModels } from './zcode-provider'
 
 const execute = promisify(execFile)
 
@@ -117,6 +120,16 @@ export async function zcodeCatalog(cwd: string): Promise<ChatCatalog | null> {
   const runtime = await requireZCode()
   const command = zcodeCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] })
   return probeChatCatalog(new ZCodeAppServer('catalog', { cwd, extraDirs: [], resume: null }, true), { command: runtime.command, args: [...runtime.leadingArgs, ...command.args], env: runtime.env }, cwd, undefined, 'zcode')
+}
+
+// The same on a model provider, run on that provider's file as a stage on it is: what ZCode lists
+// for each of the provider's models, at its own levels for it.
+export async function zcodeProviderCatalog(stage: StageRef, provider: ProviderLaunch, cwd: string): Promise<ChatCatalog | null> {
+  const runtime = await requireZCode()
+  const { env } = await zcodeProviderLaunch(stage, provider)
+  const command = zcodeCommand({ providerSessionId: null, resume: false, handoffPath: null, extraProjects: [] })
+  const driver = new ZCodeAppServer('catalog', { cwd, extraDirs: [], resume: null, providerModels: zcodeProviderModels(provider) }, true)
+  return probeChatCatalog(driver, { command: runtime.command, args: [...runtime.leadingArgs, ...command.args], env: { ...runtime.env, ...env } }, cwd, undefined, 'zcode')
 }
 
 // Z.ai ships ZCode as a desktop app, whose runtime findZCode runs; on its own the CLI comes only from

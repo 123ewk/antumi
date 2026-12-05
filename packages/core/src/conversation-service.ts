@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatCommand, ChatReference, AgentProfile, FileRewind, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -270,6 +270,8 @@ export class ConversationService {
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
   private readonly observedEfforts = new Map<AgentKind, Map<string, readonly string[]>>()
   private readonly loadedEfforts = new Set<AgentKind>()
+  // By agent and provider: the revision last asked about, and its answer being read.
+  private readonly providerLevelProbes = new Map<string, { revision: number; done: Promise<void> }>()
   private readonly chats: ChatHost
   private readonly titles: ConversationTitles
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
@@ -2535,7 +2537,8 @@ export class ConversationService {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
       const offered = provider && providerEndpoint(provider, agent) ? adapterOf(agent).providerModels?.({ ...provider, providerId }) : undefined
-      if (!offered) return Promise.resolve(null)
+      if (!provider || !offered) return Promise.resolve(null)
+      if (adapterOf(agent).providerCatalog) return this.ownLevelsOnProvider(agent, provider, offered)
       const known = offered.some((model) => model.efforts.length === 0) ? this.knownEfforts(agent) : null
       const models = known?.size
         ? offered.map((model) => (model.efforts.length > 0 ? model : { ...model, efforts: [...(known.get(model.id) ?? [])] }))
@@ -2627,6 +2630,52 @@ export class ConversationService {
         await removeLaunch(stage)
       }
     })
+  }
+
+  // An agent that sets its own reasoning levels on a provider (adapter.providerCatalog) offers the
+  // levels it reported for each model, whatever the provider lists. It is asked once per revision of
+  // the provider, as an edit may change them (ZCode takes an OpenAI endpoint's efforts as its
+  // levels); a model it never reported any for keeps the provider's.
+  private async ownLevelsOnProvider(agent: AgentKind, provider: ModelProvider, offered: readonly ChatModel[]): Promise<ChatCatalog> {
+    await this.probeProviderLevels(agent, provider)
+    const known = this.knownEfforts(agent)
+    return { models: offered.map((model) => {
+      const levels = known.get(model.id)
+      return levels ? { ...model, efforts: [...levels] } : model
+    }) }
+  }
+
+  private probeProviderLevels(agent: AgentKind, provider: ModelProvider): Promise<void> {
+    const key = `${agent}\0${provider.id}`
+    const probed = this.providerLevelProbes.get(key)
+    if (probed?.revision === provider.revision) return probed.done
+    const done = this.readProviderCatalog(agent, provider.id).then((catalog) => {
+      if (catalog) this.noteEfforts(agent, catalog.models)
+      // A probe that failed is tried again next time rather than remembered.
+      else if (this.providerLevelProbes.get(key)?.done === done) this.providerLevelProbes.delete(key)
+    })
+    this.providerLevelProbes.set(key, { revision: provider.revision, done })
+    return done
+  }
+
+  // The key goes only into the probe's own private folder, removed as soon as it is done.
+  private async readProviderCatalog(agent: AgentKind, providerId: string): Promise<ChatCatalog | null> {
+    const adapter = adapterOf(agent)
+    const decision = decideRoute(providerId, agent, null, this.providers?.resolve(providerId) ?? null)
+    if (decision.kind !== 'provider' || !adapter.providerCatalog) return null
+    const stage = { sessionsRoot: this.sessionsRoot, conversationId: 'catalog-probe', stageId: randomUUID(), planOnly: false }
+    // Kept from the sweep of leftover launch folders while it runs.
+    this.preparing.add(stage.stageId)
+    try {
+      await mkdir(this.sessionsRoot, { recursive: true, mode: 0o700 })
+      const provider = providerLaunch(decision.route, decision.apiKey)
+      return await agentCliAccess.use(agent, async () => (await adapter.providerCatalog?.(stage, provider, this.sessionsRoot)) ?? null)
+    } catch {
+      return null
+    } finally {
+      await removeLaunch(stage).catch((error: unknown) => this.launchStuck(stage, error))
+      this.preparing.delete(stage.stageId)
+    }
   }
 
   // What the last probe that failed said, so a picker with no models can say why.

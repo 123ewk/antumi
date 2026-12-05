@@ -4245,6 +4245,62 @@ describe('ConversationService', () => {
         catalog.mockRestore()
       }
     })
+
+    describe('for ZCode, which runs each model at its own reasoning levels', () => {
+      const LEVELS = ['low', 'high', 'max']
+      const glm = () => gateway({ name: 'GLM', agents: ['zcode', 'claude'], models: [{ id: 'glm-5.4', label: null, contextWindow: null, maxOutput: null, efforts: ['high'] }], defaultModel: 'glm-5.4', smallModel: 'glm-5.4' })
+      const efforts = async (agent: 'zcode' | 'claude', providerId: string) => (await service.chatCatalog(agent, providerId))?.models.map((model) => [model.id, model.efforts])
+      const levels = (id: string) => ({ models: [{ id, label: 'glm-5.4', description: null, efforts: LEVELS, isDefault: true, autoMode: true }] })
+
+      it('offers the levels ZCode reported for the provider\'s model over the provider\'s efforts', async () => {
+        const saved = await providers.save(glm())
+        const id = `antumi-${saved.id}/glm-5.4`
+        // Not answered on the provider: what ZCode reported elsewhere for the model stands.
+        const probe = vi.spyOn(zcode, 'providerCatalog').mockResolvedValue(null)
+        const own = vi.spyOn(zcode, 'catalog').mockResolvedValueOnce(levels(id))
+        try {
+          await service.chatCatalog('zcode')
+          expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+          // Others run on what the provider lists.
+          expect(await efforts('claude', saved.id)).toEqual([['glm-5.4', ['high']]])
+        } finally { own.mockRestore() }
+      })
+
+      it('asks ZCode on the provider once a revision, in a launch folder removed after', async () => {
+        const saved = await providers.save(glm())
+        const id = `antumi-${saved.id}/glm-5.4`
+        const folders: string[] = []
+        const probe = vi.spyOn(zcode, 'providerCatalog').mockImplementation(async (stage, provider) => {
+          expect(provider).toMatchObject({ providerId: saved.id, apiKey: KEY })
+          const dir = launchDir(stage)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(path.join(dir, 'provider_config.json'), KEY)
+          folders.push(dir)
+          return levels(id)
+        })
+        expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+        expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+        expect(probe).toHaveBeenCalledTimes(1)
+        expect(folders.length).toBe(1)
+        expect(existsSync(folders[0]!)).toBe(false)
+        await expect(service.validateStartOptions('zcode', { model: id, effort: 'max' }, saved.id)).resolves.toBeUndefined()
+        await expect(service.validateStartOptions('zcode', { model: id, effort: 'medium' }, saved.id)).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        expect(probe).toHaveBeenCalledTimes(1)
+        await providers.save({ ...glm(), id: saved.id, apiKey: null })
+        await service.chatCatalog('zcode', saved.id)
+        expect(probe).toHaveBeenCalledTimes(2)
+      })
+
+      it('offers the provider\'s efforts where ZCode could not be asked, and asks again next time', async () => {
+        const saved = await providers.save(glm())
+        const id = `antumi-${saved.id}/glm-5.4`
+        const probe = vi.spyOn(zcode, 'providerCatalog').mockRejectedValueOnce(new Rejection('zcode-cli-missing')).mockResolvedValueOnce(null).mockResolvedValueOnce(levels(id))
+        expect(await efforts('zcode', saved.id)).toEqual([[id, ['high']]])
+        expect(await efforts('zcode', saved.id)).toEqual([[id, ['high']]])
+        expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+        expect(probe).toHaveBeenCalledTimes(3)
+      })
+    })
   })
 
   describe('forking at a message', () => {

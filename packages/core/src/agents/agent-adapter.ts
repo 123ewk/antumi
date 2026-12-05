@@ -219,6 +219,11 @@ export interface AgentAdapter {
   // A model provider's models under the ids it takes them by, for an agent that can run on one
   // (its descriptor's capabilities.modelProviders); its command then takes AgentLaunch.provider.
   providerModels?(provider: Pick<ProviderLaunch, 'providerId' | 'models' | 'defaultModel'>): ChatModel[]
+  // For an agent that sets each model's reasoning levels itself on a model provider (ZCode's own
+  // per-model levels), not as the provider lists them: the levels it reports for a provider's model
+  // are the ones offered, and this reads them without a chat. Anything it writes goes in the
+  // stage's private folder (stage-launch.ts), which core removes once it returns.
+  providerCatalog?(stage: AgentStage, provider: ProviderLaunch, cwd: string): Promise<ChatCatalog | null>
   // Resolves an equivalent model id (such as an earlier [1M] spelling) to one of providerModels'.
   matchProviderModel?(model: string, offered: readonly ChatModel[]): ChatModel | undefined
   // The sessions it kept of its runs outside Antumi, which an imported conversation resumes.
