@@ -1,4 +1,4 @@
-import { PROJECT_COLORS, projectColorKey, type ProjectColor } from './project-colors'
+import { projectColor, projectColorKey, type ProjectColor } from './project-colors'
 import { projectFolderName } from './project-names'
 import { setPreference, usePreferences, type ProjectMark } from './preferences'
 
@@ -30,16 +30,10 @@ export function suggestProjectMonogram(name: string, taken: ReadonlySet<string> 
   return valid.find((candidate) => !taken.has(candidate)) ?? valid[0] ?? '?'
 }
 
-// The colour no project shows yet, in palette order; once all are taken, the least used.
-function freeColor(used: readonly ProjectColor[]): ProjectColor {
-  const count = (color: ProjectColor) => used.filter((entry) => entry === color).length
-  return PROJECT_COLORS.reduce((best, color) => (count(color) < count(best) ? color : best), PROJECT_COLORS[0])
-}
-
-// Marks are handed out once and kept, oldest project first, so a project added later never
-// relabels or recolours the ones the user already knows. Renaming one redraws only its letters.
+// Letters are handed out once and kept, oldest project first, so a project added later never
+// relabels the ones the user already knows. Renaming one redraws its letters.
 export function assignProjectMarks(paths: readonly string[]): void {
-  const { projectMarks, projectNames, projectColors } = usePreferences.getState()
+  const { projectMarks, projectNames } = usePreferences.getState()
   const next: Record<string, ProjectMark> = { ...projectMarks }
   let changed = false
   for (const path of paths) {
@@ -49,17 +43,17 @@ export function assignProjectMarks(paths: readonly string[]): void {
     if (mark?.name === name) continue
     const others = Object.entries(next).filter(([other]) => other !== key)
     const taken = new Set(others.map(([, entry]) => entry.text))
-    const color = mark?.color ?? freeColor([...others.map(([other, entry]) => projectColors[other] ?? entry.color), ...Object.values(projectColors)])
-    next[key] = { name, text: suggestProjectMonogram(name, taken), color }
+    next[key] = { name, text: suggestProjectMonogram(name, taken) }
     changed = true
   }
   if (changed) setPreference('projectMarks', next)
 }
 
+// The colour is the one phones show too: the user's pick, else the project's default.
 export function useProjectMark(path: string): { text: string; color: ProjectColor } {
   const key = projectColorKey(path)
   const mark = usePreferences((state) => state.projectMarks[key])
-  const chosen = usePreferences((state) => state.projectColors[key])
+  const color = usePreferences((state) => projectColor(path, state.projectColors))
   const name = usePreferences((state) => state.projectNames[key] ?? projectFolderName(path))
-  return { text: mark?.text ?? suggestProjectMonogram(name), color: chosen ?? mark?.color ?? PROJECT_COLORS[0] }
+  return { text: mark?.text ?? suggestProjectMonogram(name), color }
 }

@@ -29,25 +29,19 @@ describe('suggestProjectMonogram', () => {
 })
 
 describe('assignProjectMarks', () => {
-  it('gives each project letters and a colour no earlier project shows, and keeps them', () => {
+  it('gives each project letters no earlier project shows, and keeps them', () => {
     assignProjectMarks(['/work/todo-web', '/work/api-server'])
     assignProjectMarks(['/work/todo-worker', '/work/todo-web'])
     const marks = usePreferences.getState().projectMarks
-    expect(marks['/work/todo-web']).toEqual({ name: 'todo-web', text: 'TW', color: 'blue' })
-    expect(marks['/work/api-server']).toEqual({ name: 'api-server', text: 'AS', color: 'green' })
-    expect(marks['/work/todo-worker']).toEqual({ name: 'todo-worker', text: 'TO', color: 'teal' })
+    expect(marks['/work/todo-web']).toEqual({ name: 'todo-web', text: 'TW' })
+    expect(marks['/work/api-server']).toEqual({ name: 'api-server', text: 'AS' })
+    expect(marks['/work/todo-worker']).toEqual({ name: 'todo-worker', text: 'TO' })
   })
 
-  it('skips colours the user picked for other projects', () => {
-    setPreference('projectColors', { '/work/a': 'blue' })
-    assignProjectMarks(['/work/a', '/work/b'])
-    expect(usePreferences.getState().projectMarks['/work/b']?.color).toBe('green')
-  })
-
-  it('redraws only the letters of a renamed project', () => {
+  it('redraws the letters of a renamed project', () => {
     assignProjectMarks(['/work/api'])
     renameProject('/work/api', 'Billing')
     assignProjectMarks(['/work/api'])
-    expect(usePreferences.getState().projectMarks['/work/api']).toEqual({ name: 'Billing', text: 'BI', color: 'blue' })
+    expect(usePreferences.getState().projectMarks['/work/api']).toEqual({ name: 'Billing', text: 'BI' })
   })
 })
