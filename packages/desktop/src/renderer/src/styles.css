@@ -6817,7 +6817,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   --chat-font-small: max(9px, calc(var(--chat-font-size) - 2px));
   --chat-font-tiny: var(--chat-font-small);
   --chat-font-heading: calc(var(--chat-font-size) + 2px);
-  container-type: inline-size;
+  container: chat-view / inline-size;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -7988,6 +7988,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-turn-metric { white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chat-turn-metric-dot { white-space: nowrap; flex-shrink: 0; }
 .chat-turn-requests-anchor { display: inline-flex; align-items: center; flex-shrink: 0; }
+.chat-turn-requests-toggle { display: inline-flex; align-items: center; flex-shrink: 0; }
+/* One request lists only where a narrow chat folds the metrics into it. */
+.chat-turn-performance:not([data-multiple]) > .chat-turn-requests-toggle { display: none; }
 .chat-turn-requests-button {
   display: inline-flex;
   align-items: center;
@@ -8035,6 +8038,12 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-family: var(--mono);
   font-size: 11px;
   font-weight: 400;
+  display: none;
+}
+@container chat-view (max-width: 680px) {
+  .chat-turn-performance[data-collapsible] > .chat-turn-metric { display: none; }
+  .chat-turn-performance[data-collapsible] > .chat-turn-requests-toggle { display: inline-flex; }
+  .chat-turn-performance[data-collapsible] .chat-turn-requests-summary { display: block; }
 }
 .chat-turn-request-row {
   display: flex;

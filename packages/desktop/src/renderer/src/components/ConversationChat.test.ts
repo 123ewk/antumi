@@ -206,7 +206,7 @@ describe('investigation prompt reference', () => {
 })
 
 describe('turn performance metrics (TTFB & TPS)', () => {
-  it('renders TTFB and TPS inline for a single-request reply without multi-request trigger', () => {
+  it('renders TTFB and TPS inline for a single-request reply, its request list only for a narrow chat', () => {
     const items: ChatItem[] = [
       message('u:1', '你好'),
       { kind: 'assistant', id: 'a:1', stageId: 'first', revision: 0, at: 2, text: '你好！', streaming: false },
@@ -220,7 +220,10 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     const html = render()
     expect(html).toContain('首字耗时 650 ms')
     expect(html).toContain('输出速度 84.0 tokens/s')
-    expect(html).not.toContain('次请求')
+    // The action bar's trigger shows only once styles.css folds the metrics for a narrow chat.
+    expect(html).toContain('1 次请求')
+    expect(html).toContain('data-collapsible="true"')
+    expect(html).not.toContain('data-multiple')
   })
 
   it('renders multi-request trigger in turn changes rollup and omits metrics in compact helper variant', () => {
