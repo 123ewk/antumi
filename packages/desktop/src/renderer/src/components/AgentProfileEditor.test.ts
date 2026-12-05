@@ -28,7 +28,7 @@ const rpc: RpcConnection = { ...createRpcClient(() => {}), features, close() {},
 const page = () => renderToStaticMarkup(createElement(AgentsView))
 const listed = (markup: string) => [...markup.matchAll(/<nav class="profile-editor-nav"[\s\S]*?<\/nav>/g)].flatMap(([nav]) => [...nav.matchAll(/<strong>([^<]+)<\/strong>/g)].map(([, title]) => title))
 const current = (markup: string) => /<button type="button" aria-current="page">.*?<strong>([^<]+)<\/strong>/.exec(markup)?.[1]
-const EVERY = ['配置', '常驻会话', '工作', '定时任务', '平台接入', '记忆', '权限']
+const EVERY = ['配置', '常驻会话', '工作', '定时任务', '平台接入', '记忆']
 
 beforeEach(() => {
   useCore.setState(useCore.getInitialState(), true)
@@ -46,6 +46,20 @@ it('lists the same sections for an agent being made as for a saved one, each ope
   expect(listed(saved)).toEqual(EVERY)
   expect(current(saved)).toBe('配置')
   expect(saved).toContain('还没有')
+})
+
+it('keeps each permission with what it governs: the mode by the agent and model, delegating unattended by the agents it may call, saving to memory in memory', () => {
+  openAgentProfile(profile.id)
+  const markup = page()
+  const at = (text: string) => markup.indexOf(text)
+  expect(at('权限模式')).toBeGreaterThan(at('工作指令'))
+  expect(at('没人看着时委派')).toBeGreaterThan(at('权限模式'))
+  expect(markup).not.toContain('恢复默认')
+  // Saving to memory sits among its memory's switches, shown once they are read; an agent being
+  // made has it under the memory heading.
+  editAgentProfile({ name: '新的', agent: 'claude' })
+  const made = page()
+  expect(made.indexOf('记忆写入')).toBeGreaterThan(made.indexOf('没人看着时委派'))
 })
 
 it('opens on the home conversation where it has one, and says how it stands', () => {

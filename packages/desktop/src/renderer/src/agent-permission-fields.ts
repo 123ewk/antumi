@@ -1,4 +1,4 @@
-import { agentDescriptor, agentMode, checkChannelConnections, checkChannelProfile, delegatesUnattended, heldMode, routineProfileRun, savesMemoryDirectly, type AgentKind, type AgentPermissions, type AgentProfileFields, type ChannelProfileBlocker, type DelegationMode } from '@antumi/protocol'
+import { agentDescriptor, agentMode, checkChannelConnections, checkChannelProfile, heldMode, routineProfileRun, savesMemoryDirectly, type AgentKind, type AgentPermissions, type AgentProfileFields, type ChannelProfileBlocker, type DelegationMode } from '@antumi/protocol'
 
 // What the editor reads and writes of an agent's permissions. It always names them (null for none),
 // so core knows this writer knows them, and keeps delegationMode the same as the mode, as core does:
@@ -30,33 +30,10 @@ export function withUnattendedDelegation<T extends Permitted>(fields: T, allowed
   return { ...fields, permissions: kept({ ...fields.permissions, unattendedDelegation: allowed || undefined }) }
 }
 
-// What the editor offers beyond the mode and the memory, which every core with permissions reads:
-// whatever this core has come to read since. Chat platforms are not among them: locked or open is
-// each connection's (ChannelFields.open), set where the connection is.
-export type PermissionOffers = { unattendedDelegation: boolean }
-
-// Everything the editor offers, as far open as it goes, for an agent that only reads too: its
-// instructions, not its mode, keep it to reading.
-export function allowingEverything<T extends Permitted>(fields: T, offers: PermissionOffers): T {
-  const open = withMemory(withMode(fields, 'bypass'), true)
-  return offers.unattendedDelegation ? withUnattendedDelegation(open, true) : open
-}
-
-// An agent allowed everything before a setting was offered is not, once it is: the user opens that
-// too. One allowed everything when chat platforms counted still is, open there or not.
-export function everythingAllowed(fields: Permitted, offers: PermissionOffers): boolean {
-  return agentMode(fields) === 'bypass' && savesMemoryDirectly(fields) && (!offers.unattendedDelegation || delegatesUnattended(fields))
-}
-
 // What keeps it from answering on its connections on its agent kind (checkChannelConnections):
 // opens, whether each is open; null where this core cannot open one, so every connection is locked.
 export function channelBlocker(fields: Permitted & { agent: AgentKind }, opens: readonly boolean[] | null): ChannelProfileBlocker | null {
   return opens ? checkChannelConnections(fields, opens) : checkChannelProfile(fields, false)
-}
-
-// As an agent starts: held to no mode, with nothing opened.
-export function withNothingAllowed<T extends Permitted>(fields: T): T {
-  return { ...fields, delegationMode: null, permissions: null }
 }
 
 // How an agent runs on a connection the user opened, as core runs it (ChannelService.openRun), which
@@ -76,11 +53,11 @@ export function openChannelRun(fields: Permitted & { agent: AgentKind }): OpenCh
   return { kind: 'waits', mode: heldMode(fields, Object.keys(agentDescriptor(fields.agent).modes)) ?? run.mode }
 }
 
-// What a save opens that was closed as last saved, which is said aloud before it takes effect: an
-// agent newly allowed everything, and with it whether its memory newly takes what it saves at once.
-export function newlyAllowed(saved: Permitted | null, next: Permitted): { everything: boolean; memory: boolean } {
+// What a save opens that was closed as last saved, each said aloud before it takes effect: the
+// agent newly allowed everything, and its memory newly taking what it saves at once.
+export function newlyAllowed(saved: Permitted | null, next: Permitted): { bypass: boolean; memory: boolean } {
   return {
-    everything: agentMode(next) === 'bypass' && (!saved || agentMode(saved) !== 'bypass'),
+    bypass: agentMode(next) === 'bypass' && (!saved || agentMode(saved) !== 'bypass'),
     memory: savesMemoryDirectly(next) && !(saved && savesMemoryDirectly(saved))
   }
 }

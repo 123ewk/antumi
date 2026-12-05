@@ -17,6 +17,8 @@
 .agent-profile-card-actions .tool-button[aria-pressed='true'] { background: var(--accent-bg); color: var(--accent); }
 .agent-profile-check { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .agent-profile-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; }
+/* A lone picker keeps the width of one column of the groups beside it, not the whole row. */
+.agent-profile-options.single { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .agent-profile-resources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); align-items: start; gap: 24px; }
 .agent-profile-resources > .squad-block { min-width: 0; }
 .agent-profile-resource-heading { position: relative; display: flex; align-items: center; gap: 6px; }

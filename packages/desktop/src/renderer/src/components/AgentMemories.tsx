@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useRef, useState, type ReactNode } from 'react'
 import { MAX_MEMORY_CHARS, type AgentMemory, type AgentProfile } from '@antumi/protocol'
 import { memoryAfter, memoryCount, memoryGroups, memoryNearlyFull, memoryProjectNames, memoryReplaced, memoryScopes, repeatedClick, saveAgentMemory, useAgentMemories, useAgentMemoriesProblem, withAccepted, writingNext } from '../agent-memories'
 import { askConfirm } from '../confirm-dialog'
@@ -68,7 +68,9 @@ function MemorySource({ conversationId }: { conversationId: string }) {
   return <button type="button" className="link-button" disabled={title === null} title={title ?? t('AgentMemories.sourceGone')} onClick={() => selectConversation(conversationId)}>{t('AgentMemories.source')}</button>
 }
 
-export function AgentMemories({ profile }: { profile: AgentProfile }) {
+// settings: what of its memory is saved with the agent's form (saving to memory), shown with the
+// switches though it waits for the save like any field.
+export function AgentMemories({ profile, settings }: { profile: AgentProfile; settings?: ReactNode }) {
   const headingId = useId()
   const pendingId = useId()
   const reviewId = useId()
@@ -178,6 +180,7 @@ export function AgentMemories({ profile }: { profile: AgentProfile }) {
         <div><h4 id={reviewId}>{t('AgentMemories.review')}</h4><p>{t('AgentMemories.reviewHint')}</p></div>
         <Toggle labelId={reviewId} checked={list.review} disabled={busy !== null} onChange={(review) => void configure({ review })} />
       </div>}
+      {list.enabled && settings}
       <div className="agent-memories-actions">
         <button type="button" className="button" data-memory-add="" disabled={writing === 'new'} onClick={() => write('new')}><PlusIcon />{t('AgentMemories.add')}</button>
         {memories.length > 0 && <button type="button" className="button ghost" disabled={busy !== null} onClick={() => void clear()}>{t('AgentMemories.clear')}</button>}

@@ -1,7 +1,9 @@
 // The sections of an agent's page, in the order the page lists them. The list is the same for an
 // agent being made and a saved one, and never grows or shrinks with what it has on: each ability
 // has one section holding its settings and what it is doing, so nothing moves when it is turned on.
-export const AGENT_PAGE_SECTIONS = ['config', 'home', 'work', 'routines', 'channels', 'memory', 'permissions'] as const
+// Its permissions sit with what they govern: the mode beside the agent and model in config, saving
+// to memory in memory, delegating unattended beside the agents it may call.
+export const AGENT_PAGE_SECTIONS = ['config', 'home', 'work', 'routines', 'channels', 'memory'] as const
 export type AgentPageSection = (typeof AGENT_PAGE_SECTIONS)[number]
 
 // The abilities the page can open on, in the order it looks at them.
