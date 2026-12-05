@@ -553,7 +553,6 @@ function ProjectSettings() {
   return (
     <>
       <ProjectIconStyleRow />
-      <p className="settings-note">{t('SettingsPage.projectConfigurationIsStoredInAntumiProjectJson')}</p>
       <ul className="settings-project-list">
         {projects.map((projectPath) => <ProjectRow key={projectPath} projectPath={projectPath} onForget={() => void forget(projectPath)} />)}
       </ul>

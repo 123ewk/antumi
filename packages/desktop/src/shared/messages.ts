@@ -8768,10 +8768,6 @@ export const MESSAGES = {
     "zh": "还没有用过的项目。给任务或会话添加项目后，会出现在这里。",
     "en": "No recent projects. Projects added to tasks or conversations appear here."
   },
-  "SettingsPage.projectConfigurationIsStoredInAntumiProjectJson": {
-    "zh": "「项目配置」写在项目里的 .antumi/project.json：新建 worktree 时复制哪些文件、运行什么准备命令，任务提交验收前跑什么检查。移除只是不在最近列表里显示，不影响已有任务和会话。",
-    "en": "“Project configuration” is stored in .antumi/project.json: files to copy and setup commands for new worktrees, plus checks before task review. Removing a recent entry does not affect existing tasks or conversations."
-  },
   "SettingsPage.invalidFormat": {
     "zh": "格式有误",
     "en": "Invalid format"
