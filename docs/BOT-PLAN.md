@@ -86,11 +86,11 @@ Bot 需要的部件，Antumi 大多已经有，只是没挂在同一个身份上
 
 - **只加可选字段，不加旧客户端要解析的枚举值。** `PROTOCOL_VERSION` 不动。
 - **智能体的默认值就是今天的行为。** 升级后已有的智能体和接入一个都不变，不会有哪个 Bot 因为升级而多出权限。唯一随升级变的是第零期：无人值守的运行一律全部放行，那是全局的规则，不是哪个 Bot 的。
-- **新能力各带一个能力标记**，客户端看到标记才显示入口：`agent-permissions`、`routine-profiles`、`agent-home`、`task-profiles`、`channel-task-profile`、`agent-work`、`channel-open`、`source-profiles`、`agent-call-questions`、`agent-work-tools`、`task-calls`、`agent-coordinator`。
+- **新能力各带一个能力标记**，客户端看到标记才显示入口：`agent-permissions`、`routine-profiles`、`agent-home`、`task-profiles`、`channel-task-profile`、`agent-work`、`channel-open`、`source-profiles`、`agent-call-questions`、`agent-work-tools`、`task-calls`、`agent-coordinator`、`channel-connection-open`、`caller-permission-mode`、`read-only-by-instruction`。
 - **不迁移数据。** `agent_profiles`、`agent_calls`、`agent_memories` 的结构不变，旧会话的配置快照照旧渲染。
 - **MCP 工具只增不减。** `antumi_agent_*`、`antumi_routine_*` 的现有参数含义不变。
 - **判定是纯函数。** 「这个 Bot 在这个入口用什么权限模式」「这个会话锁不锁」「这条记忆要不要确认」各是一个带表格测试的纯函数，服务只取事实、调函数、执行结果。
-- **不静默降级，也不静默升级。** 指定的智能体不可用时运行失败并说明原因，不退回裸的外部智能体。外部智能体不支持所设的权限模式时，落到它支持的下一档（`delegatedMode` 现在的做法），绝不往上。
+- **不静默降级，也不静默升级。** 指定的智能体不可用时运行失败并说明原因，不退回裸的外部智能体。外部智能体不支持所设的权限模式时，落到它支持的下一档（`handedOutMode` 的做法，原来叫 `delegatedMode`），绝不往上。
 - **权限只有用户能设。** Agent 经 MCP 管理工具能建和改智能体，但改不了权限：`permissions`、`delegationMode`、`audience`、`coordinator`（第十期），以及主会话的创建和重开，工具都不提供。「用户自己负责」的前提是这些是用户自己设的。
 - 新增的 RPC 默认不进 `MOBILE_METHODS`，第八期统一放开要放的。权限只能在桌面端设。
 - 每期最后一个提交带 `CHANGELOG.md` 的一行。
@@ -111,6 +111,8 @@ Bot 需要的部件，Antumi 大多已经有，只是没挂在同一个身份上
 | `AgentCall` | 加可选 `questions`（成员问过的和得到的回答） | 九 |
 | 新表 | 会话派出的任务：来源会话、任务、幂等 `ref`、已交回的版本 | 九 |
 | `AgentProfileFields` | 加可选 `coordinator` | 十 |
+| `ChannelFields` | 加可选 `open`（锁死或放开，按接入选） | 十一 |
+| `SquadCall` | 加可选 `pickedMode`（调用者指定的模式） | 十一 |
 
 新增 RPC：`agentProfiles.openHome`、`agentProfiles.resetHome`（三），`agentProfiles.work`（四），`agentCalls.reply`、`taskCalls.*`（九）。
 
@@ -166,7 +168,7 @@ Bot 需要的部件，Antumi 大多已经有，只是没挂在同一个身份上
 ```ts
 permissions?: {
   mode?: 'ask' | 'acceptEdits' | 'auto' | 'bypass'
-  channels?: 'locked' | 'open'
+  channels?: 'locked' | 'open'   // 已搬到接入（`ChannelFields.open`，第十一期）
   unattendedDelegation?: boolean
   memory?: 'confirm' | 'direct'
 }
@@ -175,7 +177,7 @@ permissions?: {
 | 项 | 管什么 | 不填时（今天的行为） | 放开后 |
 |---|---|---|---|
 | `mode` | 它干活时的权限模式 | 跟着入口走：委派用 `delegationMode` 或调用者的；任务在开始时选；没人看着的入口全部放行（第零期的全局规则） | 所有入口都用这一档：`bypass` 什么都不问，别的在没人时停下等你 |
-| `channels` | 聊天平台上的会话锁不锁 | 锁死，只能读指定项目、建任务 | 和它的普通会话一样，带技能、MCP、委派，按 `mode` 运行（第五期） |
+| ~~channels~~ | 已搬到接入上（`ChannelFields.open`，第十一期第 6 条）：每个接入建的时候由用户选锁死或放开，不再是智能体的权限 | — | — |
 | `unattendedDelegation` | 没人看着的运行能不能委派和派团队 | 不能 | 能（第二、五期接上） |
 | `memory` | 无人值守或读过外部内容时，记忆写入要不要确认 | 进待确认 | 直接生效 |
 
@@ -198,7 +200,7 @@ permissions?: {
 4. 委派接上：`delegatedMode` 的 `profileMode` 取 `permissions.mode ?? delegationMode`。新界面保存时把两个字段写成一样，旧客户端和旧 core 照常读 `delegationMode`。
 5. 记忆接上：`AgentMemoryService.unconfirmed` 在 `permissions.memory === 'direct'` 时返回否。自动回顾提出的条目不受它影响，仍然进待确认，因为那是另一个模型替 Bot 写的。
 6. 直接会话里，输入框的权限模式默认取 Bot 的 `mode`，用户照样可以临时改。
-7. **「全部放行」是一个预设**：`mode: 'bypass'`、`channels: 'open'`、`unattendedDelegation: true`、`memory: 'direct'`。点它时弹一次确认，写明三件事：它执行命令和改文件不再问你；聊天平台上你允许的人说的话会直接驱动它；它读到的外部内容可能被写进记忆。确认后不再提示。逐项打开时，只有 `bypass` 和 `channels: 'open'` 各确认一次。打开 `channels: 'open'` 的确认框写明它在聊天平台上会用哪一档运行（权限模式没设时是全部放行），并让你当场改。
+7. **「全部放行」是一个预设**：`mode: 'bypass'`、`unattendedDelegation: true`、`memory: 'direct'`。点它时弹一次确认，写明两件事：它执行命令和改文件不再问你；它读到的外部内容可能被写进记忆。确认后不再提示。逐项打开时只有 `bypass` 确认一次。聊天平台的放开在接入上选，保存接入时确认（第十一期）。
 8. 权限区在编辑器里单独成一节，每项一行，写清「现在是什么、放开后是什么」。放开的 Bot 在列表和会话头部有一个标记，方便一眼看出哪些是放开的。
 
 **改动。**
@@ -676,7 +678,7 @@ permissions?: {
 
 ## 十一、权限只靠提示词
 
-2026-12-05 真机验证后加的，在前十期之上改，状态：待用户看过再动手。
+2026-12-05 真机验证后加的，在前十期之上改。
 
 **原则（用户定的）。** 任何智能体都不被锁在某个权限模式里，「只读」「只协调」这类约束只写在提示词里。一次运行的权限模式按这个顺序取：
 
@@ -716,6 +718,28 @@ permissions?: {
 - 事项中枢：新配置的选单默认「只读分析」，改成全部放行后下一次分析按全部放行跑；已有配置升级后行为不变。
 - 聊天平台：两个接入挂同一个智能体，一个锁死一个放开，各自按设置跑；升级前放开的智能体，名下接入升级后仍放开。
 - 规划阶段照旧只读。
+
+状态：已完成（2026-12-05），分支 `feat/bot`（第 1 到 4、6、7 条；第 5 条事项中枢没做），还没有真机验证。和上面的计划不同处，以实现为准：
+
+- **提交。** ① `29a23e34` 调用者指定模式 ② `057de02e` 只读能力和例程只读改成提示词 ③ `224fa679` 只协调去掉挂法 ④ `15bb2122`、`9343e9b7` 聊天平台锁死搬到接入，加上这份文档。桌面端的改动跟着各自的提交，没有单独的第 ⑤ 个。
+- **顺序的纯函数**是 `handedOutMode`（`protocol/src/delegation-policy.ts`），取代 core 的 `delegatedMode`：用户在智能体上设的，否则调用者指定的（比调用者当时的模式宽就不用），否则调用者的，再落到外部智能体有的那一档。校验是 `checkCallerMode`，宽了 core 以 `mode-wider-than-caller` 拒绝，说明调用者当时是哪一档。能力标记 `caller-permission-mode`，三个工具只在有它时才有 `permissionMode`。
+- **团队记下指定的模式**（`SquadCall.pickedMode`）：团队原来就跟着调用者的模式变，现在调用者降到指定的以下时跟着降，升回来不超过指定的。委派和派出的任务的模式在派出时定下，之后不跟调用者变（原来就这样）。
+- **调用者「只读」分两种。** `callerReadOnly`（会话被围住、在规划、在只读或规划模式，或靠说明只读）照旧决定成员只读、派不出任务和团队。新的 `callerFenced` 只算前三种：这时成员照旧锁在只读模式里，要求外部智能体有只读模式。靠说明只读的调用者（只读智能体自己的会话），成员同样靠说明只读，用调用者的模式。
+- **只读的智能体。** 能力标记 `read-only-by-instruction`。会话不传模式时 core 默认用外部智能体的只读模式（没有就是它的默认模式），和桌面端选单的默认一样；会话在里面可以改模式（`readOnlyManaged` 只拦被围住的会话和团队队长）。启动说明多一段 `READ_ONLY_NOTE`，只给它自己的会话（成员、团队成员另有各自的说明）。只读的智能体自己没有权限模式（`agentMode` 照旧返回空），所以没人看着的入口是全部放行，被委派时跟调用者。升级前建的、被围住的只读会话照旧被围着，没有迁移。
+- **例程的「这次只读」和巡视**是消息里无人值守说明后面的一句 `LOOK_ONLY_NOTE`（「这次只看不改……」），会话不标只读。`routineProfileRun` 不再有 `reads`，`checkRoutineProfile` 不再回 `agent-read-only-unsupported`，所以巡视开关对没有只读模式的外部智能体也能打开。发到主会话的运行仍不能单独设「这次只读」（`routine-home-read-only` 留着），计划没提，没动。
+- **聊天平台上的只读智能体。** 放开的接入上它和别的放开会话一样按第 4 条跑，靠说明只读；`checkChannelProfile` 对没有只读模式的外部智能体的拒绝去掉了。
+- **只协调。** 项目照常挂上，启动说明（`coordinatorNote`）写明即使权限允许也不改项目文件、代码活派任务、分析派只读委派、不派在这里改文件的开发委派、笔记写在项目外。删掉了：`fencesReferences`（描述符和表）、`handOutProjects`、`coordinatorAttachFits`、`checkCoordinatorCall`（`agent-call-coordinator`）、会话里加项目变参考目录、记忆在没有项目时按参考目录算、`f0a20a4b` 里只为只协调做的「参考：」显示。改「工作方式」后主会话不再重开，下一条消息说明新的工作方式。**已有的数据：** 早先挂成参考目录的只协调主会话（没有项目、只有参考目录）`homeFollows` 不再认它，下次打开另开一条在项目里的，旧的留着；别的这类会话照原样留着，派任务会说没有项目，用户可以给它加项目。没做数据迁移（这些只在 `feat/bot` 上有过）。
+- **没改的。** 团队的只读成员和队长从 `57819add` 起已经靠说明只读，但团队设置和派活时仍要求它们的外部智能体有只读模式（`squadReadOnlyIssues`、`SquadService.dispatch`/`retry`），计划没列，留着待定。规划阶段照旧（第 7 条）。
+- **清单**（动手前逐处看过的用只读模式、`workspaceReadOnly`、`hasReadOnlyFence`、`fencesReferences`、`handOutProjects` 和只协调判断的地方）：
+  - 改成提示词：`conversations.create`（只读智能体的模式）、`AgentProfileService.home`（主会话的模式）、`.save`（没有只读模式的拒绝）、`.dispatch`（成员的拒绝和围栏只在 `callerFenced` 时）、`.direct`（直接调用的拒绝）、`describeTargets`（`readOnly` 按调用者算）、`ConversationService.create`（只读智能体记 `readOnlyByInstruction`，拒绝只给要围住的）、`.configuration`、`.reusableProfile`、`.setOption`（`readOnlyManaged`）、`roleInstructions`（`READ_ONLY_NOTE`、`coordinatorNote`）、`ScheduleService.fireProfileRoutine`、`routineProfileRun`、`checkRoutineProfile`、`ChannelService.openRun`、`checkChannelProfile`、`homeFollows`、`.addProject`、`TaskCallService.projectsOf`、`SquadCallService.dispatch`、`AgentMemoryService.place`、各描述符的 `fencesReferences`；桌面端 `ConversationDraft`（默认值、选单可改）、`ConversationActions`（沿用配置）、`ChatOptionsBar`、`AgentProfileEditor`（没有只读模式的提示和「工作方式」的说明）、`agent-profile-markdown`、`agent-patrol`、`RoutineEditor`、`openChannelRun`、`agent-coordinator-fields`、`ChatProjects`/`ConversationList`/`ConversationPeek`/`ConversationView`/`ProjectPicker` 的「参考：」。
+  - 保留（调度、Antumi 自己的工具，或用户自己选的）：`ScheduleService.create`、`runScheduled`、`ChatComposer` 的预约按钮、`ChatPlan`（都用 `hasReadOnlyFence`，只拦被围住的）；`conversationToolLimits`、`managementAccess`、`terminals.run`、`AgentPullRequests`、知识库写入、用户 MCP、`agentStage.planOnly`（Antumi 自己的工具照旧当它只读）；`writersOver`、`SquadService.roster`（调度）；`callerReadOnly` 的各处（只读调用者派不出写的活）；`homeFollows` 比对只读和开发；`checkTaskProfile` 的 `profile-read-only`、`profile-coordinator`，`takesWork`（只协调的不接任务、委派、团队席位）；被围住的会话的 `agentSupportsReadOnly` 拒绝；`TaskService` 队长没有成员时退回只读模式（走不到）；`driver-quick`（Antumi 自己的小调用）；ACP 的只读模式映射（围栏的实现）；`agent-profile-templates` 优先选有只读模式的（只是默认）；团队的 `squadReadOnlyIssues`（见上）；事项中枢的 `source-investigation-service`、`source-hub`、`sourceHubRun`、`checkHubProfile`、`AutoInvestigationSettings`（第 5 条，没做）。
+- **验证。** `pnpm typecheck`、`pnpm test`（8539 通过；手机端 `session-link.test.ts` 里有一项时过时不过，与这一期无关，单独重跑能过）、`pnpm build`。全是带假 Agent 的测试。没有跑过的：真的外部智能体照提示词只读和只协调（真机里全部放行的 Codex 当只协调者时会用命令改文件，现在只靠提示词，更可能发生）、只读智能体在全部放行的会话里被委派、Gemini 或 Hermes 当只读智能体、指定模式的委派、桌面端选单和「工作方式」的样子。
+
+第 6 条（聊天平台锁不锁搬到接入）：
+
+- **升级**是 `MIGRATIONS` 最后一条：智能体原来放开的，它名下的接入记成放开，其余记成锁死；之后每个接入都有明确的 `open`，新建时不带就是锁死。智能体上的 `permissions.channels` core 不再读写，「全部放行」也不再包括聊天平台。能力标记 `channel-connection-open`。
+- **新旧客户端。** 旧桌面端照旧显示智能体上的那一行（改它不起作用），「全部放行」照旧算上聊天平台，新建的接入是锁死的。新桌面端连旧 core，每个接入都显示成锁死。
+- **桌面端。** 接入的对话框多一步必选的「锁死还是放开」，选放开时确认一次；「放开时单次最长」只在放开时出现；智能体页的接入行写着锁死或放开；只接聊天平台的智能体，有接入放开之后才显示工具、技能和记忆几节。
 
 ## 权限和责任
 
