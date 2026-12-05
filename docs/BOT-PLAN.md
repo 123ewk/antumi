@@ -866,8 +866,8 @@ Antumi 在放开时把这几条说一次，之后不再提示、不再拦截。
 **没查到底的：**
 
 - Cursor 在有人的会话里发出的确认，Antumi 能不能代答。它不支持无人值守的原因没查，可能正与此有关。
-- 记忆的更新到不到已有的 Claude Code 会话：记忆和工作指令走同一个 `--append-system-prompt`，按第三期的实测，续接的会话应该还是看到会话开始时的那份记忆，新记下的要到新会话才带上。只是推断，没有单独验证，也没有改；这是现有记忆功能的事，不只是主会话。
-- Codex、Pi、omp 续接会话时用不用新的系统级指令。
+- ~~记忆的更新到不到已有的 Claude Code 会话~~：实测到不了（Claude 和 Codex 续接都沿用第一次的提示），已修：每条会话记下它的会话知道哪些记忆，用户每次发消息前把新增、改写、删除的差异随消息带过去（`memoryUpdateMessage`，表 `agent_memory_notes` 加 `known` 列）。
+- Pi、omp 续接会话时用不用新的系统级指令。Codex 已实测（0.173，2026-12-05）：续接的线程只认最初的开发者指令，`collaborationMode.settings.developer_instructions`、`thread/resume` 的 `developerInstructions`、重启进程时的 `-c developer_instructions` 都换不掉，随消息的说明也被模型当成用户想改它的配置。所以 Codex 的主会话改了名字或指令后，下一次启动另开一个线程，之前的对话放进交接文件（`session.renewForInstructions`）。这个标记只在内存里，core 在改动和下一条消息之间重启的话会漏掉。
 - 旧桌面端遇到认不出的例程，只查了列表和总览，其他界面没逐个看。
 - `unattendedPermission` 和 `unattendedModes` 在第零期能清到什么程度，要逐个看调用方。
 - 等着的运行占满并发名额在实际使用中有多常见，要不要加超时释放。
