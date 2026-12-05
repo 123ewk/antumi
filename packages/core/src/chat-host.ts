@@ -395,6 +395,11 @@ export class ChatHost {
     return [...this.lives.values()].filter((live) => live.lastActive < before && this.isIdle(live)).map((live) => live.conversationId)
   }
 
+  // Conversations whose agent sits idle, the one idle longest first.
+  idleOldestFirst(): string[] {
+    return [...this.lives.values()].filter((live) => this.isIdle(live)).sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
+  }
+
   private isIdle(live: Live): boolean {
     return live.attached && live.driver.ready() && live.driver.activity() === 'idle' && this.queued(live).length === 0
   }
