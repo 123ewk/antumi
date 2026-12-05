@@ -204,3 +204,118 @@ describe('investigation prompt reference', () => {
     expect(html.indexOf('清空重做后采集失败')).toBeLessThan(html.indexOf('看下是什么意思？'))
   })
 })
+
+describe('turn performance metrics (TTFB & TPS)', () => {
+  it('renders TTFB and TPS inline for a single-request reply without multi-request trigger', () => {
+    const items: ChatItem[] = [
+      message('u:1', '你好'),
+      { kind: 'assistant', id: 'a:1', stageId: 'first', revision: 0, at: 2, text: '你好！', streaming: false },
+      {
+        kind: 'turn', id: 'turn:1', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null, durationMs: 2000,
+        usage: { input: 100, output: 84 },
+        requests: [{ startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 84 }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items, before: null } }, true)
+    const html = render()
+    expect(html).toContain('首字耗时 650 ms')
+    expect(html).toContain('输出速度 84.0 tokens/s')
+    expect(html).not.toContain('次请求')
+  })
+
+  it('renders multi-request trigger in turn changes rollup and omits metrics in compact helper variant', () => {
+    const items: ChatItem[] = [
+      message('u:2', '修改文件'),
+      {
+        kind: 'tool', id: 't:1', stageId: 'first', revision: 0, at: 2, name: 'Edit', title: 'src/a.ts',
+        input: null, status: 'done', output: 'ok', diffs: [{ path: '/repo/src/a.ts', change: 'update', patch: '@@ -1 +1 @@\n-old\n+new' }]
+      },
+      { kind: 'assistant', id: 'a:2', stageId: 'first', revision: 0, at: 3, text: '已修改。', streaming: false },
+      {
+        kind: 'turn', id: 'turn:2', stageId: 'first', revision: 0, at: 4, state: 'completed', error: null, durationMs: 5000,
+        usage: { input: 500, output: 120 },
+        requests: [
+          { startedAt: 1000, firstTextAt: null, streamEndedAt: null, outputTokens: null },
+          { startedAt: 3500, firstTextAt: 3920, streamEndedAt: 4920, outputTokens: 50 }
+        ]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items, before: null } }, true)
+    const html = render()
+    expect(html).toContain('首字耗时 420 ms')
+    expect(html).toContain('输出速度 50.0 tokens/s')
+    expect(html).toContain('2 次请求')
+
+    const compactHtml = renderToStaticMarkup(createElement(ConversationChat, { conversation, variant: 'compact' }))
+    expect(compactHtml).not.toContain('首字耗时')
+    expect(compactHtml).not.toContain('输出速度')
+  })
+
+  it('hides the entire row on legacy turns without requests, and shows 暂无数据 only on supported metrics that were not computed', () => {
+    const items: ChatItem[] = [
+      message('u:legacy', '旧会话'),
+      { kind: 'assistant', id: 'a:legacy', stageId: 'first', revision: 0, at: 2, text: '旧回复', streaming: false },
+      { kind: 'turn', id: 'turn:legacy', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null, durationMs: 1200 }
+    ]
+    useChat.setState({ [conversation.id]: { items, before: null } }, true)
+    const legacyHtml = render()
+    expect(legacyHtml).not.toContain('首字耗时')
+    expect(legacyHtml).not.toContain('输出速度')
+
+    const partialItems: ChatItem[] = [
+      message('u:notok', '无 token 统计'),
+      { kind: 'assistant', id: 'a:notok', stageId: 'first', revision: 0, at: 5, text: '新回复', streaming: false },
+      {
+        kind: 'turn', id: 'turn:notok', stageId: 'first', revision: 0, at: 6, state: 'completed', error: null, durationMs: 1800,
+        requests: [{ startedAt: 4000, firstTextAt: 5250, streamEndedAt: 5250, outputTokens: null }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items: partialItems, before: null } }, true)
+    const partialHtml = render()
+    expect(partialHtml).toContain('首字耗时 1.3 秒')
+    expect(partialHtml).toContain('输出速度 暂无数据')
+    expect(partialHtml).not.toContain('0.0 tokens/s')
+  })
+
+  it('omits TTFB on TPS-only agents (Codex) and hides the entire row on agents without usage metrics (Cursor)', () => {
+    const codexItems: ChatItem[] = [
+      message('u:codex', '写个脚本'),
+      { kind: 'assistant', id: 'a:codex', stageId: 'first', revision: 0, at: 2, text: '已完成。', streaming: false },
+      {
+        kind: 'turn', id: 'turn:codex', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null, durationMs: 2000,
+        requests: [{ startedAt: null, firstTextAt: 1000, streamEndedAt: 2000, outputTokens: 60 }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items: codexItems, before: null } }, true)
+    const codexHtml = render({ ...conversation, agent: 'codex' })
+    expect(codexHtml).not.toContain('首字耗时')
+    expect(codexHtml).toContain('输出速度 60.0 tokens/s')
+
+    const cursorItems: ChatItem[] = [
+      message('u:cursor', '你好'),
+      { kind: 'assistant', id: 'a:cursor', stageId: 'first', revision: 0, at: 2, text: '你好！', streaming: false },
+      {
+        kind: 'turn', id: 'turn:cursor', stageId: 'first', revision: 0, at: 3, state: 'completed', error: null, durationMs: 1500,
+        requests: [{ startedAt: null, firstTextAt: 1000, streamEndedAt: 2000, outputTokens: null }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items: cursorItems, before: null } }, true)
+    const cursorHtml = render({ ...conversation, agent: 'cursor' })
+    expect(cursorHtml).not.toContain('首字耗时')
+    expect(cursorHtml).not.toContain('输出速度')
+  })
+
+  it('omits redundant empty 暂无数据 metrics on failed or interrupted turns without recorded metrics', () => {
+    const items: ChatItem[] = [
+      message('u:fail', '报错回合'),
+      {
+        kind: 'turn', id: 'turn:fail', stageId: 'first', revision: 0, at: 2, state: 'failed', error: 'API Error', durationMs: 300,
+        requests: [{ startedAt: 1000, firstTextAt: null, streamEndedAt: null, outputTokens: null }]
+      }
+    ]
+    useChat.setState({ [conversation.id]: { items, before: null } }, true)
+    const html = render()
+    expect(html).not.toContain('首字耗时')
+    expect(html).not.toContain('输出速度')
+  })
+})

@@ -1,4 +1,4 @@
-import { cursorProviderError, formatTokens, type ChatItem } from '@antumi/protocol'
+import { cursorProviderError, formatTokens, formatTps, formatTtfb, turnPerformance, turnPerformanceVisibility, type ChatItem, type TurnMetricsCapability } from '@antumi/protocol'
 import { locale, t } from './i18n'
 
 // How the chat's own lines read (desktop ConversationChat, chat-notices and ChatUsageLimit), in this
@@ -32,6 +32,41 @@ export function turnText(item: Turn): string {
   const error = item.error ? `：${readableNotice(item.error)}` : ''
   if (item.state === 'completed') return t('turnCompleted', { why, took })
   return t(item.state === 'interrupted' ? 'turnInterrupted' : 'turnFailed', { why, took, error })
+}
+
+export function formatTurnTtfb(ttfbMs: number | null): string {
+  return formatTtfb(
+    ttfbMs,
+    workedFor,
+    (seconds) => t('durationTenthsSeconds', { seconds }),
+    t('noMetricData')
+  )
+}
+
+export function formatTurnTps(tps: number | null): string {
+  return formatTps(tps, t('noMetricData'))
+}
+
+export function turnPerformanceText(item: Pick<Turn, 'state' | 'requests'>, capability?: TurnMetricsCapability): string {
+  const perf = turnPerformance(item)
+  const { visible, showTtfb, showTps } = turnPerformanceVisibility(item, capability, perf)
+  if (!visible) return ''
+  const parts: string[] = []
+  if (showTtfb) parts.push(t('turnTtfb', { value: formatTurnTtfb(perf.ttfbMs) }))
+  if (showTps) parts.push(t('turnTps', { value: formatTurnTps(perf.tps) }))
+  return parts.join(' · ')
+}
+
+export function turnRequestLines(item: Pick<Turn, 'state' | 'requests'>, capability?: TurnMetricsCapability): string[] {
+  const perf = turnPerformance(item)
+  const { visible, showTtfb, showTps } = turnPerformanceVisibility(item, capability, perf)
+  if (!visible) return []
+  return perf.requests.map((request) => {
+    const parts = [t('turnRequestItem', { index: request.index })]
+    if (showTtfb) parts.push(t('turnTtfb', { value: formatTurnTtfb(request.ttfbMs) }))
+    if (showTps) parts.push(t('turnTps', { value: formatTurnTps(request.tps) }))
+    return parts.join(' · ')
+  })
 }
 
 // Claude Code once said when a usage limit lifts only as epoch seconds after a bar; a Cursor
