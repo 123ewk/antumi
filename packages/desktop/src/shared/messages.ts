@@ -2038,6 +2038,10 @@ export const MESSAGES = {
     "zh": "Agent 默认模型",
     "en": "Agent default model"
   },
+  "AgentModelPicker.unlisted": {
+    "zh": "不在当前模型列表中，仍按这个名字启动",
+    "en": "Not in the agent's model list; it still starts under this name"
+  },
   "AgentPicker.chooseAgent": {
     "zh": "选择 Agent",
     "en": "Choose Agent"
