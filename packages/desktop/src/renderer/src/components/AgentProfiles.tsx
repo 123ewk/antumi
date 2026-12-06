@@ -11,7 +11,7 @@ import { agentLabel } from '../labels'
 import { t } from '../i18n'
 import { timeAgo } from '../conversation-state'
 import { AgentAvatar } from './AgentAvatar'
-import { ArchiveIcon, ChannelPlatformIcon, CheckIcon, ChevronDownIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon } from './icons'
+import { ArchiveIcon, ChannelPlatformIcon, CheckIcon, ChevronDownIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { DiscussionPresetsView } from './DiscussionPresets'
 import { SquadsView } from './Squads'
@@ -28,7 +28,7 @@ import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { ALL_GROUPS, UNGROUPED, currentGroupFilter, groupOf, inGroupFilter, type GroupFilter } from '../agent-groups'
 import { AgentGroupBar, MoveToGroupMenu, menuBelow } from './AgentGroups'
-import type { MenuPoint } from './ContextMenu'
+import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import './agent-profiles.css'
 
 // section: the one the editor opens on, where something led here about it (an agent's memory).
@@ -99,6 +99,8 @@ function ProfilesView() {
   const [chosen, setChosen] = useState<string[]>([])
   const picked = chosen.filter((id) => shown.some((item) => item.id === id))
   const [moving, setMoving] = useState<{ at: MenuPoint; trigger: HTMLElement; ids: string[]; current?: string | null; batch: boolean } | null>(null)
+  // A card's ⋯ menu: what a card does less often, so its row of buttons stays one row.
+  const [cardMenu, setCardMenu] = useState<{ at: MenuPoint; trigger: HTMLElement; item: AgentProfile } | null>(null)
   const stopSelecting = () => { setSelecting(false); setChosen([]) }
   const toggle = (id: string) => setChosen((current) => current.includes(id) ? current.filter((each) => each !== id) : [...current, id])
   const setFilter = (next: GroupFilter) => { useProfileEditor.setState({ groupFilter: next }); setChosen([]) }
@@ -162,14 +164,16 @@ function ProfilesView() {
       {shown.length === 0 ? <p className={!searching && tab === 'active' && filter === ALL_GROUPS ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p> : <ul className="squad-cards agent-profile-list" data-selecting={selecting || undefined}>{shown.map((item) => <li key={item.id}>
         <article className="squad-card agent-profile-card" data-archived={item.archivedAt !== null || undefined} data-selected={(selecting && picked.includes(item.id)) || undefined}>
           <button type="button" className="agent-profile-card-main" aria-pressed={selecting ? picked.includes(item.id) : undefined} onClick={() => selecting ? toggle(item.id) : edit(item)}>
-            <span className="squad-card-top">{selecting && <span className="agent-profile-select" aria-hidden="true"><CheckIcon /></span>}<span className="squad-card-icon"><AgentAvatar id={item.id} /></span><span className="squad-card-name">{item.name}</span>{filter === ALL_GROUPS && groupOf(item, groups) && <span className="squad-tag agent-profile-group">{groups.find((group) => group.id === item.groupId)?.name}</span>}{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
+            <span className="squad-card-top">{selecting && <span className="agent-profile-select" aria-hidden="true"><CheckIcon /></span>}<span className="squad-card-icon"><AgentAvatar id={item.id} /></span><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
             <span className="squad-card-description" data-empty={!item.description || undefined}>{item.description || t('Squads.noDescription')}</span>
-            <span className="squad-card-members">{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
+            <span className="squad-card-members">{filter === ALL_GROUPS && groupOf(item, groups) && <span className="squad-card-member agent-profile-group"><FolderIcon />{groups.find((group) => group.id === item.groupId)?.name}</span>}{!forChannels(item) && <span className="squad-card-member">{t(item.capability === 'readOnly' ? 'Squads.readOnlyAnalysis' : 'Squads.developmentTesting')}</span>}
               {allowsChannels(item) && !channels.some((channel) => channel.profileId === item.id) && <span className="squad-card-member">{t('AgentProfiles.audienceChannels')}</span>}
               {channels.filter((channel) => channel.profileId === item.id).map((channel) => <span key={channel.id} className="squad-card-member agent-profile-channel" title={t('AgentChannels.onPlatform', { platform: channelPlatform(channel.platform).label, state: channelStateText(channel) })}>
                 <span className="agent-channel-dot" data-state={channel.enabled ? channel.state : 'off'} aria-hidden="true" /><ChannelPlatformIcon platform={channel.platform} />{channelPlatform(channel.platform).label}</span>)}</span>
             <span className="squad-card-foot"><span className="agent-profile-engine" title={[agentLabel(item.agent), item.model].filter(Boolean).join(' · ')}>{[agentLabel(item.agent), item.model].filter(Boolean).join(' · ')}</span><span className="squad-card-time">{t('SourceInboxView.updated', { value1: timeAgo(item.updatedAt, now) })}</span></span>
           </button>
+          {!selecting && <button type="button" className="tool-button agent-profile-more" aria-label={t('AgentProfiles.moreActions')} data-tooltip={t('AgentProfiles.moreActions')} aria-haspopup="menu" aria-expanded={cardMenu?.item.id === item.id}
+            onClick={(event) => { const trigger = event.currentTarget; setCardMenu(cardMenu ? null : { at: { ...menuBelow(trigger), x: trigger.getBoundingClientRect().right }, trigger, item }) }}><MoreIcon /></button>}
           {!selecting && <footer className="agent-profile-card-actions">
             {item.archivedAt === null && !forChannels(item) && <>
               <button type="button" className="button" onClick={() => newAgentConversation(item.id)}>{t('AgentProfiles.chat')}</button>
@@ -177,10 +181,7 @@ function ProfilesView() {
             </>}
             <button type="button" className="tool-button" aria-label={t('AgentProfiles.edit')} data-tooltip={t('AgentProfiles.edit')} onClick={() => edit(item)}><PencilIcon /></button>
             <button type="button" className="tool-button" aria-label={t('CopyButton.copy')} data-tooltip={t('CopyButton.copy')} onClick={() => copy(item)}><CopyIcon /></button>
-            {groupsSupported && <button type="button" className="tool-button" aria-label={t('AgentGroups.moveTo')} data-tooltip={t('AgentGroups.moveTo')} aria-haspopup="menu" aria-expanded={moving !== null && !moving.batch && moving.ids[0] === item.id}
-              onClick={(event) => { const trigger = event.currentTarget; setMoving(moving ? null : { at: menuBelow(trigger), trigger, ids: [item.id], current: groupOf(item, groups), batch: false }) }}><FolderIcon /></button>}
-            <button type="button" className="tool-button" aria-label={t('AgentMarkdown.exportButton')} data-tooltip={t('AgentMarkdown.exportButton')} onClick={() => downloadAgentProfileMarkdown(item)}><DownloadIcon /></button>
-            <button type="button" className="tool-button" aria-label={t(item.archivedAt === null ? 'AgentProfiles.archive' : 'AgentProfiles.restore')} data-tooltip={t(item.archivedAt === null ? 'AgentProfiles.archive' : 'AgentProfiles.restore')} disabled={busy} onClick={() => void archive(item)}>{item.archivedAt === null ? <ArchiveIcon /> : <RevertIcon />}</button>
+            {item.archivedAt !== null && <button type="button" className="tool-button" aria-label={t('AgentProfiles.restore')} data-tooltip={t('AgentProfiles.restore')} disabled={busy} onClick={() => void archive(item)}><RevertIcon /></button>}
           </footer>}
         </article>
       </li>)}
@@ -188,6 +189,14 @@ function ProfilesView() {
       </ul>}
     </section>}
     {templatesOpen && <AgentProfileTemplatesDialog onPick={pick} onBlank={blank} onImportMarkdown={openImport} onClose={() => useProfileEditor.setState({ templatesOpen: false })} />}
+    {cardMenu && <ContextMenu at={cardMenu.at} align="end" trigger={cardMenu.trigger} label={t('AgentProfiles.moreActions')} onClose={() => setCardMenu(null)}>
+      {groupsSupported && <MenuItem label={t('AgentGroups.moveTo')} icon={<FolderIcon />} onSelect={() => { const { trigger, item } = cardMenu; setCardMenu(null); setMoving({ at: menuBelow(trigger), trigger, ids: [item.id], current: groupOf(item, groups), batch: false }) }} />}
+      <MenuItem label={t('AgentMarkdown.exportButton')} icon={<DownloadIcon />} onSelect={() => { setCardMenu(null); downloadAgentProfileMarkdown(cardMenu.item) }} />
+      {cardMenu.item.archivedAt === null && <>
+        <div className="menu-separator" role="separator" />
+        <MenuItem label={t('AgentProfiles.archive')} icon={<ArchiveIcon />} disabled={busy} onSelect={() => { setCardMenu(null); void archive(cardMenu.item) }} />
+      </>}
+    </ContextMenu>}
     {moving && <MoveToGroupMenu at={moving.at} trigger={moving.trigger} ids={moving.ids} current={moving.current} onClose={() => setMoving(null)} onMoved={moving.batch ? stopSelecting : undefined} />}
     {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
   </section>

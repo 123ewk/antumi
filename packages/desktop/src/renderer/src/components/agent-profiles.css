@@ -6,7 +6,11 @@
 .agents-page > * { width: 100%; max-width: var(--page-wide); margin-inline: auto; }
 .agents-page > .squad-page-body { max-width: var(--page-form); margin-left: max(0px, calc((100% - var(--page-wide)) / 2)); margin-right: auto; }
 .agents-page-header > .tool-button:first-child { margin-left: -4px; }
-.agent-profile-card.squad-card { gap: 0; padding: 0; cursor: default; }
+.agent-profile-card.squad-card { position: relative; gap: 0; padding: 0; cursor: default; }
+/* Faint until the card is pointed at or the menu is open, so a grid of cards reads calmly. */
+.agent-profile-more { position: absolute; top: 16px; right: 12px; color: var(--text-3); }
+.agent-profile-card:hover .agent-profile-more, .agent-profile-more:focus-visible, .agent-profile-more[aria-expanded='true'] { color: var(--text); }
+.agent-profile-card-main .squad-card-top { padding-right: 32px; }
 .agent-profile-card-main { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; width: 100%; padding: 16px; border: 0; border-radius: var(--radius-lg); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .agent-profile-card-main:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .agent-profile-engine { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -103,6 +107,7 @@
 .agent-profile-select svg { width: 12px; height: 12px; }
 .agent-profile-card[data-selected] { border-color: var(--accent); }
 .agent-profile-card[data-selected] .agent-profile-select { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
-.agent-profile-group { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.agent-profile-group { display: inline-flex; align-items: center; gap: 4px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-profile-group svg { width: 12px; height: 12px; flex-shrink: 0; }
 .profile-editor-group-heading { margin: 12px 0 4px; color: var(--text-muted); font-size: 12px; font-weight: 500; }
 .profile-editor-group-heading:first-child { margin-top: 0; }

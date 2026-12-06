@@ -24,7 +24,7 @@ export async function moveToAgentGroup(ids: readonly string[], groupId: string |
 }
 
 async function deleteAgentGroup(group: AgentGroup, count: number): Promise<boolean> {
-  if (!await askConfirm({ message: t('AgentGroups.deleteQuestion', { name: group.name, count }), confirm: t('AgentGroups.deleteConfirm'), danger: true })) return false
+  if (!await askConfirm({ message: count > 0 ? t('AgentGroups.deleteQuestion', { name: group.name, count }) : t('AgentGroups.deleteEmptyQuestion', { name: group.name }), confirm: t('AgentGroups.deleteConfirm'), danger: true })) return false
   const done = await perform((rpc) => rpc.call('agentGroups.delete', { id: group.id }))
   if (!done) return false
   useCore.setState((state) => ({
