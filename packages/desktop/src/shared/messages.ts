@@ -1119,6 +1119,27 @@ export const MESSAGES = {
   "AgentProfiles.customMember": {"zh": "单独配置成员", "en": "Configure this member"},
   "AgentProfiles.noRole": {"zh": "直接使用外部智能体", "en": "Use an external agent directly"},
   "AgentProfiles.saveFromConversation": {"zh": "保存为智能体", "en": "Save as agent"},
+  "AgentGroups.groups": {"zh": "分组", "en": "Groups"},
+  "AgentGroups.all": {"zh": "全部", "en": "All"},
+  "AgentGroups.ungrouped": {"zh": "未分组", "en": "Ungrouped"},
+  "AgentGroups.newGroup": {"zh": "新建分组", "en": "New group"},
+  "AgentGroups.newGroupPlaceholder": {"zh": "新建分组…", "en": "New group…"},
+  "AgentGroups.name": {"zh": "分组名称", "en": "Group name"},
+  "AgentGroups.nameTaken": {"zh": "已有同名分组", "en": "A group with this name already exists"},
+  "AgentGroups.actions": {"zh": "分组操作", "en": "Group actions"},
+  "AgentProfiles.moreActions": {"zh": "更多操作", "en": "More actions"},
+  "AgentGroups.rename": {"zh": "重命名", "en": "Rename"},
+  "AgentGroups.delete": {"zh": "删除分组", "en": "Delete group"},
+  "AgentGroups.deleteQuestion": {"zh": "删除分组「{name}」？其中的 {count} 个智能体会变为未分组，智能体本身不受影响。", "en": "Delete the group “{name}”? Its {count} {count, plural, one {agent becomes} other {agents become}} ungrouped; the agents themselves are kept."},
+  "AgentGroups.deleteEmptyQuestion": {"zh": "删除分组「{name}」？", "en": "Delete the group “{name}”?"},
+  "AgentGroups.deleteConfirm": {"zh": "删除", "en": "Delete"},
+  "AgentGroups.moveTo": {"zh": "移到分组", "en": "Move to group"},
+  "AgentGroups.select": {"zh": "选择", "en": "Select"},
+  "AgentGroups.selectedCount": {"zh": "已选 {count} 个", "en": "{count} selected"},
+  "AgentGroups.selectAll": {"zh": "全选", "en": "Select all"},
+  "AgentGroups.done": {"zh": "完成", "en": "Done"},
+  "AgentGroups.empty": {"zh": "这个分组里还没有智能体。", "en": "No agents in this group yet."},
+  "AgentGroups.inGroup": {"zh": "分组：{name}", "en": "Group: {name}"},
   "AgentProfiles.editAgent": {"zh": "编辑智能体", "en": "Edit agent"},
   "AgentProfiles.calls": {"zh": "委派", "en": "Delegation"},
   "AgentProfiles.delegate": {"zh": "委派子任务", "en": "Delegate work"},
@@ -2211,6 +2232,10 @@ export const MESSAGES = {
   "AgentModelPicker.agentDefaultModel": {
     "zh": "Agent 默认模型",
     "en": "Agent default model"
+  },
+  "AgentModelPicker.unlisted": {
+    "zh": "不在当前模型列表中，仍按这个名字启动",
+    "en": "Not in the agent's model list; it still starts under this name"
   },
   "AgentPicker.chooseAgent": {
     "zh": "选择 Agent",

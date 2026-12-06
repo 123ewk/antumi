@@ -9107,6 +9107,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 11px;
   font-weight: 500;
 }
+/* Options under a heading of their own, as an agent's group, below the menu's. */
+.chat-picker-section { padding-top: 8px; }
 .chat-picker-suffix { color: var(--text-muted); }
 .chat-picker[data-tone] .chat-picker-suffix { color: inherit; opacity: 0.8; }
 /* Keep the model list in its own scroller so the effort footer stays still and the scrollbar ends above it. */

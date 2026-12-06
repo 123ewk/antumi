@@ -51,6 +51,7 @@ import {
   type Discussion,
   type DiscussionFormat,
   type DiscussionPreset,
+  type AgentGroup,
   type Squad,
   type SquadRun,
   type SquadPlanRef,
@@ -140,6 +141,8 @@ export type CoreState = {
   conversationDraftCarry: DraftCarry | null
   // Group chats as core keeps them; empty on a core without them.
   agentProfiles: Record<string, AgentProfile>
+  // The groups the Agents page files saved agents under, by name; empty on a core without them.
+  agentGroups: AgentGroup[]
   // What each saved agent remembers, as core last listed it: asked for by whatever shows it (see
   // watchAgentMemories), so an agent nothing has shown yet has no entry here.
   agentMemories: Record<string, AgentMemoryList>
@@ -315,6 +318,7 @@ export const useCore = create<CoreState>()(() => ({
   conversationDraftIssue: null,
   conversationDraftFrom: null,
   agentProfiles: {},
+  agentGroups: [],
   agentMemories: {},
   agentMemoryProblems: {},
   agentProfilesTab: 'profiles',
@@ -1109,6 +1113,11 @@ export function closeSaveDiscussionPreset(): void {
 // Whether core runs group chats (discussions.*).
 export function useDiscussionsSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussions') ?? false)
+}
+
+// Whether core files saved agents under groups (agentGroups.*).
+export function useAgentGroupsSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('agent-groups') ?? false)
 }
 
 // Whether core saves and lists reusable group chat configs (discussionPresets.*).
@@ -2029,6 +2038,11 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         const squadChanges = new Map<string, Squad | null>()
         const profileChanges = new Map<string, AgentProfile | null>()
         let changedPresets: DiscussionPreset[] | null = null
+        let changedGroups: AgentGroup[] | null = null
+        if (full && rpc.features.includes('agent-groups')) rpc.on('agentGroups.changed', ({ groups }) => {
+          if (!initialized) changedGroups = groups
+          useCore.setState({ agentGroups: groups })
+        })
         if (withPetContext) rpc.on('agentProfiles.changed', ({ profile }) => {
           if (!initialized) profileChanges.set(profile.id, profile)
           useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [profile.id]: profile } }))
@@ -2212,6 +2226,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         const squads = full && rpc.features.includes('squads') ? await rpc.call('squads.list', {}) : []
         const discussions = full && rpc.features.includes('discussions') ? await rpc.call('discussions.list', {}).catch(() => []) : []
         const discussionPresets = full && rpc.features.includes('discussion-presets') ? await rpc.call('discussionPresets.list', {}).catch(() => []) : []
+        const agentGroups = full && rpc.features.includes('agent-groups') ? await rpc.call('agentGroups.list', {}).catch(() => []) : []
         if (full && rpc.features.includes('chat-commands')) void rpc.call('chatCommands.list', {}).then((chatCommands) => useCore.setState({ chatCommands })).catch(() => {})
         if (full && rpc.features.includes('skills-library')) void rpc.call('skills.list', {}).then((skillRepos) => useCore.setState({ skillRepos })).catch(() => {})
         if (full && rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
@@ -2233,6 +2248,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           squadRuns: replaySummaryChanges(activeSquadRuns, runChanges),
           discussions: replaySummaryChanges(discussions, discussionChanges),
           discussionPresets: changedPresets ?? discussionPresets,
+          agentGroups: changedGroups ?? agentGroups,
           attentionSummaryMode: attentionSummaryMode(rpc),
           attentionSummaryLoading: false,
           attentionSummaryError: summaryError,

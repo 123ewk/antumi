@@ -21,6 +21,7 @@ import { AgentModelPicker } from './AgentModelPicker'
 import { useProviderCatalog, type ModelChoice } from '../agent-models'
 import { useConversationPane } from './conversation-pane'
 import { AgentIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
+import { withGroupSections } from '../agent-groups'
 import './agent-calls.css'
 
 // initial: what a call delegated before asked, to start the dialog from (`agent:<kind>` for an agent
@@ -33,6 +34,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   const [providerPick, setProviderPick] = useState<string | null | undefined>()
   const [modelChoice, setModelChoice] = useState<ModelChoice>({})
   const profiles = useCore((state) => state.agentProfiles)
+  const groups = useCore((state) => state.agentGroups)
   const [targets, setTargets] = useState<DelegationTarget[]>([])
   const disabledAgents = usePreferences((state) => state.disabledAgents)
   const display = usePreferences((state) => state.usageDisplay)
@@ -68,6 +70,11 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   const valueOf = (item: DelegationTarget) => item.profileId ?? `agent:${item.agent}`
   const selected = offered.find((item) => valueOf(item) === profileId && (!item.profileId || item.quota.state !== 'exhausted'))
   const direct = selected?.profileId === null ? selected : null
+  // Saved agents under their groups' names, then agents called as they are under theirs.
+  const listed: (DelegationTarget & { section?: string })[] = [
+    ...withGroupSections(offered.filter((item) => item.profileId), (item) => item.profileId ? profiles[item.profileId]?.groupId : null, groups, t('AgentGroups.ungrouped')),
+    ...offered.filter((item) => !item.profileId).map((item) => groups.length > 0 ? { ...item, section: t('AgentProfiles.engine') } : item)
+  ]
   const modelProvider = direct ? providerPick !== undefined ? providerPick : direct.modelProvider ?? null : selected?.profileId ? profiles[selected.profileId]?.modelProvider ?? null : null
   const catalog = useProviderCatalog(selected?.agent ?? null, modelProvider)
   const edits = direct ? develop || !direct.readOnly : selected?.capability === 'develop'
@@ -97,8 +104,8 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
     <form className="modal-body" onSubmit={(event) => { event.preventDefault(); void dispatch() }}>
       <header className="modal-header"><h2 id={titleId}>{t('AgentProfiles.delegate')}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={busy} onClick={onClose}><CloseIcon /></button></header>
       <p className="delegation-hint muted">{t('AgentProfiles.dispatchHint')}</p>
-      <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={offered.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: <AgentIcon agent={item.agent} />,
-        description: [item.profileId ? item.description || agentLabel(item.agent) : t('AgentProfiles.engine'), item === direct && modelProvider ? t('ProviderPicker.provider') : delegationQuotaText(item.quota, display, now)].filter(Boolean).join(' · ') }))}
+      <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={listed.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: <AgentIcon agent={item.agent} />, section: item.section,
+        description: [item.profileId ? item.description || agentLabel(item.agent) : t('AgentProfiles.engine'), direct && valueOf(item) === valueOf(direct) && modelProvider ? t('ProviderPicker.provider') : delegationQuotaText(item.quota, display, now)].filter(Boolean).join(' · ') }))}
         onChange={(value) => { setProfileId(value); setProviderPick(undefined); setModelChoice({}); requestRef.current = crypto.randomUUID() }} /></div>
       {selected && rpc?.features.includes('provider-selection-v2') && <div className="delegation-field">
         <ProviderPicker agent={selected.agent} value={modelProvider} disabled={busy || Boolean(selected.profileId)} size="field" placement="below" onChange={(value) => { setProviderPick(value); setModelChoice({}); requestRef.current = crypto.randomUUID() }} />

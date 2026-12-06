@@ -93,6 +93,7 @@ export * from './agent-work'
 export * from './task-profile'
 export * from './saved-agent-name'
 export * from './source-profile'
+export * from './agent-group'
 export * from './agent-memory'
 export * from './pull-request'
 

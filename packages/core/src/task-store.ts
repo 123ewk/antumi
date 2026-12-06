@@ -591,6 +591,8 @@ export const MIGRATIONS = [
   `ALTER TABLE discussion_members ADD COLUMN permission_mode TEXT;`,
   // Reusable named group chat configurations (#257).
   `CREATE TABLE IF NOT EXISTS discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`,
+  // Groups saved agents are filed under (#278); a profile names its own in its data.
+  `CREATE TABLE agent_groups (id TEXT PRIMARY KEY, data TEXT NOT NULL);`,
   // The saved agent a task is given to (Task.profileId).
   `ALTER TABLE tasks ADD COLUMN profile_id TEXT;`,
   // Each turn a returned result brought to a conversation open on a chat platform, by its user

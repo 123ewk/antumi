@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { t, tr } from '../i18n'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { forChannels, takesWork, AgentKind, SquadFields, SquadMember, type Squad } from '@antumi/protocol'
+import { forChannels, takesWork, AgentKind, SquadFields, SquadMember, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -19,8 +19,8 @@ import { ChatPicker } from './ChatPicker'
 import { Segmented } from './SettingsControls'
 import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
+import { withGroupSections } from '../agent-groups'
 
-const MAX_MEMBERS = 5
 const LEADER_DUTY = () => t('Squads.readOnlyLeaderBreaksDownWorkAssignsMembers')
 
 // The squads live on a page of their own, opened from here like the routines; the sidebar keeps
@@ -208,6 +208,7 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
   onToggle(): void; onChange(member: SquadMember): void; onLead(): void; onRemove(): void
 }) {
   const profiles = useCore((state) => state.agentProfiles)
+  const groups = useCore((state) => state.agentGroups)
   const providersSupported = useCore((state) => state.rpc?.features.includes('provider-selection-v2') ?? false)
   const profile = member.profileId ? profiles[member.profileId] : null
   const effectiveAgent = profile ? profile.agent : member.agent
@@ -255,7 +256,7 @@ function MemberEditor({ member, leader, open, agents, disabled, onToggle, onChan
             <ChatPicker label={t('AgentProfiles.role')} value={member.profileId ?? ''} placeholder={t('AgentProfiles.customMember')} size="field" placement="below"
               options={[{ value: '', label: t('AgentProfiles.customMember') },
                 ...(referenceIssue && member.profileId ? [{ value: member.profileId, label: referenceName, disabled: true }] : []),
-                ...profileOptions.map((item) => ({ value: item.id, label: item.name, description: item.description }))]}
+                ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section }))]}
               onChange={(id) => {
                 const picked = profiles[id]
                 onChange(picked ? { ...member, profileId: id, name: picked.name, agent: picked.agent, model: picked.model, effort: picked.effort, modelProvider: picked.modelProvider, capability: leader ? 'readOnly' : picked.capability } : { ...member, profileId: null, profile: undefined, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort, modelProvider })
@@ -373,8 +374,8 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
         <p className="muted squad-block-hint">{t('Squads.atLeastOneDevelopmentTestingMemberDevelopersRun')}</p>
         <ul className="squad-member-lines">{others.map(editor)}</ul>
-        <button type="button" className="link-button squad-add" disabled={busy || members.length >= MAX_MEMBERS} onClick={add}>
-          {members.length >= MAX_MEMBERS ? t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_MEMBERS }) : t('Squads.addMember')}
+        <button type="button" className="link-button squad-add" disabled={busy || members.length >= MAX_SQUAD_MEMBERS} onClick={add}>
+          {members.length >= MAX_SQUAD_MEMBERS ? t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_SQUAD_MEMBERS }) : t('Squads.addMember')}
         </button>
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>

@@ -80,7 +80,10 @@ export function allowsChannels(profile: { audience?: 'user' | 'channels' | 'both
 // sets it. Null or left out, it has none yet.
 export const AgentProfile = AgentProfileFields.extend({
   id: z.string().uuid(), archivedAt: z.number().nullable(), createdAt: z.number(), updatedAt: z.number(),
-  homeConversationId: z.string().uuid().nullable().optional()
+  homeConversationId: z.string().uuid().nullable().optional(),
+  // The group it is filed under (feature agent-groups); null or left out, none. Not a field the
+  // editor saves: only agentProfiles.setGroup, and agentProfiles.save on creating, set it.
+  groupId: z.string().uuid().nullable().optional()
 })
 export type AgentProfile = z.infer<typeof AgentProfile>
 

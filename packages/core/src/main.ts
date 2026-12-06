@@ -757,6 +757,7 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
     service.profileChanged(profile)
   },
+  groups: (groups) => server?.broadcast('agentGroups.changed', { groups }),
   call: (call) => {
     server?.broadcast('agentCalls.changed', { call })
     conversations.refreshDelegation(call.parentId)

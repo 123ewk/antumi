@@ -1,11 +1,12 @@
 import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
-import { useCallback, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { CheckIcon, ChevronDownIcon } from './icons'
 
-// `icon`: a mark before the label, in the menu and on the button, as an agent's.
-export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode }
+// `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
+// heading it is listed under, as an agent's group; options of one section come together.
+export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string }
 export type PickerSize = 'large' | 'field'
 
 // What a model takes and what it costs, where its agent tells: "1M · 0.12x".
@@ -163,7 +164,10 @@ function PickerChoices({ options, value, search, onSelect }: {
         if (first) onSelect(first.value)
       }}
     />}
-    {shown.map((option) => <PickerItem key={option.value} option={option} checked={option.value === value} onSelect={() => onSelect(option.value)} />)}
+    {shown.map((option, index) => <Fragment key={option.value}>
+      {option.section && option.section !== shown[index - 1]?.section && <div className="chat-picker-heading chat-picker-section" role="presentation">{option.section}</div>}
+      <PickerItem option={option} checked={option.value === value} onSelect={() => onSelect(option.value)} />
+    </Fragment>)}
     {search && shown.length === 0 && <p className="menu-note">{search.empty}</p>}
   </>
 }

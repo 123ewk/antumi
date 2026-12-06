@@ -1,6 +1,6 @@
 import { SupportActions } from './ContactAuthor'
-import { useEffect, useId, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, useReadsByInstruction, useAgentAvatarSupported, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCore, useProfileDelegationModeSupported } from '../core-store'
@@ -39,6 +39,7 @@ import { AgentPatrol } from './AgentPatrol'
 import { AgentRoutines } from './AgentRoutines'
 import { AgentHomeStatus } from './AgentHomeStatus'
 import { AgentChannelThreads } from './AgentChannelThreads'
+import { groupSections } from '../agent-groups'
 import './agent-profile-editor.css'
 
 // A skill as the checklist names it, and the skills of each repository as its groups.
@@ -90,8 +91,9 @@ function markdownWarningText(warning: AgentProfileMarkdownWarning): string {
   return t('AgentMarkdown.warningUnmatchedMcp', { names: warning.names.join(', ') })
 }
 
-// initialSection: the one to open on, for whatever leads here about one of them.
-export function AgentProfileEditor({ profile, seed, template, copyFrom, imported, draftKey, onCancelCopy, initialSection, onSaved }: { profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; copyFrom?: string | null; imported?: { sourceName: string | null; warnings: readonly AgentProfileMarkdownWarning[] } | null; draftKey?: string; onCancelCopy?: () => void; initialSection?: ProfileEditorSection; onSaved: (profile: AgentProfile) => void }) {
+// initialSection: the one to open on, for whatever leads here about one of them. groupId: the group
+// a new profile goes in; the form has no group field, and saving an existing profile keeps its own.
+export function AgentProfileEditor({ profile, seed, template, copyFrom, imported, draftKey, onCancelCopy, initialSection, groupId = null, onSaved }: { profile: AgentProfile | null; seed: AgentProfileFields | null; template: AgentProfileTemplate | null; copyFrom?: string | null; imported?: { sourceName: string | null; warnings: readonly AgentProfileMarkdownWarning[] } | null; draftKey?: string; onCancelCopy?: () => void; initialSection?: ProfileEditorSection; groupId?: string | null; onSaved: (profile: AgentProfile) => void }) {
   const formId = useId()
   const installed = useInstalledAgents()
   const draft = useAgentProfileDraft(profile, seed, template?.id, installed[0] ?? 'claude', copyFrom, draftKey)
@@ -100,6 +102,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const [saved, setSaved] = useState(false)
   const profiles = useCore((state) => state.agentProfiles)
   const squads = useCore((state) => state.squads)
+  const groups = useCore((state) => state.agentGroups)
+  const groupName = groups.find((group) => group.id === (profile ? profile.groupId : groupId))?.name ?? null
   const repos = useCore((state) => state.skillRepos)
   const servers = useCore((state) => state.mcpServers)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === fields.modelProvider) ?? null)
@@ -182,7 +186,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     saving.current = true
     setBusy(true)
     setError(null)
-    const saved = await perform((rpc) => rpc.call('agentProfiles.save', { ...parsed.data, ...(profile ? { id: profile.id } : {}) }))
+    const saved = await perform((rpc) => rpc.call('agentProfiles.save', { ...parsed.data, ...(profile ? { id: profile.id } : groupId ? { groupId } : {}) }))
     saving.current = false
     if (saved) {
       useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))
@@ -217,6 +221,9 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       records: squads, available: Object.values(squads).filter((item) => item.archivedAt === null)
     }
   ] as const
+  // Agents it may call under their groups' names; teams have no groups.
+  const targetSections = (field: (typeof targets)[number]['field'], available: readonly { id: string; name: string; groupId?: string | null }[]) =>
+    field === 'callableProfiles' ? groupSections(available, (item) => item.groupId, groups, t('AgentGroups.ungrouped')) : [{ id: field, label: null, items: available }]
   const targetGroups = targets.map((group) => {
     const selected = fields[group.field] ?? []
     const missing = selected.filter((id) => !group.available.some((item) => item.id === id))
@@ -335,7 +342,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
         <span className="profile-editor-avatar">{profile ? <MascotAvatar id={profile.id} avatar={fields.avatar} /> : <AgentIcon agent={fields.agent} />}</span>
         {rerolls && <button type="button" className="link-button profile-editor-reroll" disabled={busy} title={t('ProfileEditor.rerollAvatarHint')} onClick={() => setFields({ ...fields, avatar: rerolledAvatar(profile.id, fields.avatar) })}>{t('ProfileEditor.rerollAvatar')}</button>}
       </div>
-      <div><h3>{fields.name.trim() || t('AgentProfiles.create')}</h3><p>{[agentLabel(fields.agent), fields.model].filter(Boolean).join(' · ')} · {t(toChannels ? 'ProfileEditor.platformOnly' : 'ProfileEditor.localAvailable')}{permissionsSupported && !lockedDown && mode === 'bypass' ? ` · ${t('ChatPlan.allowEverything')}` : ''}</p></div>
+      <div><h3>{fields.name.trim() || t('AgentProfiles.create')}</h3><p>{[agentLabel(fields.agent), fields.model].filter(Boolean).join(' · ')} · {t(toChannels ? 'ProfileEditor.platformOnly' : 'ProfileEditor.localAvailable')}{permissionsSupported && !lockedDown && mode === 'bypass' ? ` · ${t('ChatPlan.allowEverything')}` : ''}{groupName && <> · {t('AgentGroups.inGroup', { name: groupName })}</>}</p></div>
     </header>
     <div className="profile-editor-layout">
       <nav className="profile-editor-nav" aria-label={t('ProfileEditor.navigation')}>
@@ -401,7 +408,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
             <div className="profile-editor-resource-body">
               {missing.map((id) => <label key={id} className="agent-profile-check"><input type="checkbox" checked onChange={() => setFields({ ...fields, [field]: selected.filter((each) => each !== id) })} />{t('ProfileEditor.unavailableTarget', { name: records[id]?.name ?? id })}</label>)}
               {!lockedDown && available.length === 0 && <p className="muted">{empty}</p>}
-              {!lockedDown && available.map((item) => <label key={item.id} className="agent-profile-check"><input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setFields({ ...fields, [field]: event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id) })} />{item.name}</label>)}
+              {!lockedDown && targetSections(field, available).map((section) => <Fragment key={section.id}>
+                {section.label && <p className="profile-editor-group-heading">{section.label}</p>}
+                {section.items.map((item) => <label key={item.id} className="agent-profile-check"><input type="checkbox" checked={selected.includes(item.id)} onChange={(event) => setFields({ ...fields, [field]: event.target.checked ? [...selected, item.id] : selected.filter((id) => id !== item.id) })} />{item.name}</label>)}
+              </Fragment>)}
             </div>
           </details>
         )}
