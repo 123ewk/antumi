@@ -347,6 +347,15 @@ export class AgentProfileService {
   mayDelegate(id: string): boolean { return !this.closed && this.canDelegate(this.chats.get(id)) }
   // The agents it may call as they are: none for one running as a saved agent.
   directAgents(id: string): ReadyAgent[] { return this.agents(id) }
+
+  // Who this conversation may delegate to, and how to name each: said after a refusal, as an agent
+  // that named one wrongly (a saved agent by its agent kind) otherwise takes it as unreachable.
+  private callable(id: string): string {
+    const saved = this.available(id).map((each) => `「${each.name}」（只传 profileId ${each.id}）`)
+    const direct = this.agents(id).map((each) => `外部智能体 ${each.agent}（传 agent）`)
+    const all = [...saved, ...direct]
+    return all.length ? `能委派的：${all.join('、')}。` : '这个会话没有能委派的智能体。'
+  }
   // A conversation running as a profile calls only the profiles it lists.
   private agents(id: string): ReadyAgent[] {
     if (this.closed) return []
@@ -416,7 +425,7 @@ export class AgentProfileService {
       const profile = typeof target === 'string' ? this.available(id).find((each) => each.id === target) : this.direct(id, target)
       const named = typeof target === 'string' ? this.store.find(target) : null
       if (!profile && named && !takesWork(named)) throw new Rejection('profile-coordinator', `「${named.name}」只协调，不接委派；代码活用 antumi_task_dispatch 派给别的智能体`)
-      if (!profile) throw new Rejection('agent-call-forbidden', '此会话不能调用这个智能体')
+      if (!profile) throw new Rejection('agent-call-forbidden', `此会话不能调用这个智能体。${this.callable(id)}`)
       const quota = this.quota(profile.agent, profile.model, profile.modelProvider)
       if (quota.state === 'exhausted') {
         const reset = quota.window?.resetsAt ? `，${resetClock(quota.window.resetsAt)} 重置` : ''

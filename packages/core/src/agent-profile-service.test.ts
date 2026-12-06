@@ -270,7 +270,10 @@ describe('reusable agent roles and delegated work', () => {
     await expect(profiles.dispatch(call.conversationId, reviewer.id, 'Nested work')).rejects.toMatchObject({ reason: 'agent-call-unavailable' })
     conversations.setProfile(parentId, profiles.save({ name: 'Restricted', agent: 'claude', callableProfiles: [] }))
     expect(profiles.available(parentId)).toEqual([])
-    await expect(profiles.dispatch(parentId, reviewer.id, 'Not allowed')).rejects.toMatchObject({ reason: 'agent-call-forbidden' })
+    await expect(profiles.dispatch(parentId, reviewer.id, 'Not allowed')).rejects.toMatchObject({ reason: 'agent-call-forbidden', message: expect.stringContaining('没有能委派的智能体') })
+    conversations.setProfile(parentId, profiles.save({ name: 'Caller', agent: 'claude', callableProfiles: [developer.id] }))
+    // Named by its agent kind, a saved agent is refused with how to name the ones it may call.
+    await expect(profiles.dispatch(parentId, { agent: 'claude' }, 'Wrongly named')).rejects.toMatchObject({ reason: 'agent-call-forbidden', message: expect.stringContaining(`「Developer」（只传 profileId ${developer.id}）`) })
   })
   it('lets a routine\'s run delegate only as an agent the user lets delegate with nobody watching, as it is saved now', async () => {
     const paths = chats.get(parentId).projectPaths

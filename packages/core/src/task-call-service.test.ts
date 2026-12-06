@@ -352,10 +352,10 @@ describe('a conversation handing a task out', () => {
 
   it('refuses what it may not hand out, saying why', async () => {
     const reader = profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly' })
-    await expect(dispatch({ agent: undefined, profileId: reader.id, ref: 'a' })).rejects.toMatchObject({ reason: 'profile-read-only', message: expect.stringContaining('Reader') })
+    await expect(dispatch({ agent: undefined, profileId: reader.id, ref: 'a' })).rejects.toMatchObject({ reason: 'profile-read-only', message: expect.stringMatching(/Reader[\s\S]*能接任务的/) })
     const lead = profiles.save({ name: 'Lead', agent: 'claude', capability: 'develop', coordinator: true })
-    await expect(dispatch({ agent: undefined, profileId: lead.id, ref: 'lead' })).rejects.toMatchObject({ reason: 'profile-coordinator', message: expect.stringContaining('Lead') })
-    await expect(dispatch({ agent: 'codex', ref: 'b' })).rejects.toMatchObject({ reason: 'task-call-forbidden' })
+    await expect(dispatch({ agent: undefined, profileId: lead.id, ref: 'lead' })).rejects.toMatchObject({ reason: 'profile-coordinator', message: expect.stringMatching(/Lead[\s\S]*能接任务的/) })
+    await expect(dispatch({ agent: 'codex', ref: 'b' })).rejects.toMatchObject({ reason: 'task-call-forbidden', message: expect.stringContaining('能接任务的') })
     ready = [...ready, { agent: 'hermes', modelProvider: null }]
     await expect(dispatch({ agent: 'hermes', plan: true, ref: 'c' })).rejects.toMatchObject({ reason: 'task-call-no-plan-mode' })
     elsewhere = 10
