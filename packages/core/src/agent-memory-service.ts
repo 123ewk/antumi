@@ -91,12 +91,20 @@ export class AgentMemoryService {
 
   // The saved agent whose memory the conversation runs with, or null: only a profile still found
   // among the saved ones has one (what a direct call runs as has an id too, and an inline squad
-  // member has no profile), never where it is locked down for a chat platform, sits in a group chat or helps
-  // another conversation, and not while the user has it off.
+  // member has no profile), never where it is locked down for a chat platform or helps another
+  // conversation, and not while the user has it off. One in a group chat reads it and writes
+  // nothing (readsOnly).
   profileOf(conversation: Conversation): string | null {
-    if (isLocked(conversation) || conversation.discussionId || isHelper(conversation) || !conversation.profile) return null
+    if (isLocked(conversation) || isHelper(conversation) || !conversation.profile) return null
     const profile = this.deps.profiles.saved(conversation.profile.id)
     return profile && this.store.settings(profile.id).enabled ? profile.id : null
+  }
+
+  // A group chat member reads its agent's memory and keeps nothing from there: members talk each
+  // other round, and what one is talked into is no word of the user's. Waiting for the user would
+  // only hand them that to sort out.
+  readsOnly(conversation: Pick<Conversation, 'discussionId'>): boolean {
+    return Boolean(conversation.discussionId)
   }
 
   // Where git cannot say which repository its project is in, the conversation runs with what
@@ -269,6 +277,7 @@ export class AgentMemoryService {
     const conversation = this.deps.chats.get(conversationId)
     const profileId = this.profileOf(conversation)
     if (!profileId) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
+    if (this.readsOnly(conversation)) throw new Rejection('memory-read-only', '群聊里不记记忆：要记下的，请用户在这个智能体的「记忆」页里添加')
     const text = this.clean(input.text)
     const named = input.replaces === undefined ? null : this.store.find(input.replaces)
     // Another agent's entry reads as one that is gone.
@@ -291,6 +300,7 @@ export class AgentMemoryService {
     const conversation = this.deps.chats.get(conversationId)
     const profileId = this.profileOf(conversation)
     if (!profileId) throw new Rejection('memory-unavailable', '这个会话没有可用的智能体记忆')
+    if (this.readsOnly(conversation)) throw new Rejection('memory-read-only', '群聊里不删记忆：要删的，请用户在这个智能体的「记忆」页里删掉')
     const memory = this.store.find(id)
     if (!memory || memory.profileId !== profileId) throw new Rejection('memory-not-found', `没有 id 为 ${id} 的记忆，可能已经删掉了`)
     if (memory.status === 'active' && this.waits(conversation, profileId)) {

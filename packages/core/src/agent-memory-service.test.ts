@@ -95,7 +95,7 @@ describe('a saved agent\'s memory', () => {
       }
     })
 
-    it('gives none to an agent called as it is, an inline member, a chat platform\'s conversation, a group chat\'s member or a helper', async () => {
+    it('gives none to an agent called as it is, an inline member, a chat platform\'s conversation or a helper', async () => {
       // What a direct call runs as has an id too, made up for the call.
       const direct = AgentProfile.parse({ ...reviewer, id: randomUUID(), name: 'Claude Code' })
       const onChannel = asReviewer({ projects: [] })
@@ -104,7 +104,7 @@ describe('a saved agent\'s memory', () => {
       conversations.setSquad(inline, randomUUID(), true)
       const none = [
         open(), open({ profile: direct, parentId: open(), callId: randomUUID() }), inline, onChannel,
-        asReviewer({ discussion: randomUUID() }), asReviewer({ helperOf: open() })
+        asReviewer({ helperOf: open() })
       ]
       for (const id of none) {
         expect(await memories.of(id), id).toBeNull()
@@ -113,6 +113,18 @@ describe('a saved agent\'s memory', () => {
         expect(() => memories.forget(id, 'abcd1234')).toThrow(expect.objectContaining({ reason: 'memory-unavailable' }))
       }
       expect(store.list(reviewer.id)).toEqual([])
+    })
+
+    it('lets a group chat\'s member read its agent\'s memory and keep nothing there', async () => {
+      await memories.remember(asReviewer(), { text: '先跑测试' })
+      const id = asReviewer({ discussion: randomUUID() })
+      expect(await memories.of(id)).toMatchObject({ profileId: reviewer.id, project })
+      expect(memories.inUse((await memories.of(id))!).map((each) => each.text)).toEqual(['先跑测试'])
+      expect(memories.readsOnly(chats.get(id))).toBe(true)
+      await expect(memories.remember(id, { text: '用 pnpm' })).rejects.toMatchObject({ reason: 'memory-read-only' })
+      const kept = store.list(reviewer.id)[0]!
+      expect(() => memories.forget(id, kept.id)).toThrow(expect.objectContaining({ reason: 'memory-read-only' }))
+      expect(texts()).toEqual(['active:先跑测试'])
     })
 
     it('gives none while the user has it off, keeping what was kept, and still gives an archived agent its own', async () => {

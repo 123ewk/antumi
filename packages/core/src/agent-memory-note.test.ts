@@ -175,16 +175,21 @@ describe('the notes an agent starts with', () => {
     expect(told()).toBe([REVIEWER_ROLE, note].join('\n\n'))
   })
 
-  it.each(['claude', 'codex'] as const)('gives %s none in a plain conversation, an agent called as it is, an inline member or a group chat', async (agent) => {
+  it.each(['claude', 'codex'] as const)('gives %s none in a plain conversation, an agent called as it is or an inline member', async (agent) => {
     const plain = await opens(agent, chats.create(agent, [project]))
     // What a direct call runs as has an id too, made up for the call.
     const direct = AgentProfile.parse({ ...as(agent), id: randomUUID(), name: 'Direct', instructions: '' })
     await opens(agent, chats.create(agent, [project], false, { profile: direct, parentId: plain.id, callId: randomUUID(), readOnly: true }))
     await opens(agent, chats.create(agent, [project], false, {}, null, randomUUID(), null, { runId: randomUUID(), readOnly: false }))
+    expect(daemon.spawns).toHaveLength(3)
+    for (const index of [0, 1, 2]) expect(told(index), String(index)).not.toMatch(/agent_memory|memory_save/)
+  })
+
+  it.each(['claude', 'codex'] as const)('gives %s in a group chat its notes to read and nothing on keeping more', async (agent) => {
     await opens(agent, chats.create(agent, [project], false, { profile: as(agent) }, null, randomUUID(), { id: randomUUID(), title: 'Group' }))
-    expect(daemon.spawns).toHaveLength(4)
-    for (const index of [0, 1, 2, 3]) expect(told(index), String(index)).not.toMatch(/agent_memory|memory_save/)
-    expect(told(3)).toContain('只审阅，不改文件。')
+    expect(told()).toContain('只审阅，不改文件。')
+    expect(told()).toMatch(/<agent_memory>[\s\S]*结论先行[\s\S]*这个仓库用 pnpm/)
+    expect(told()).not.toMatch(/memory_save|memory_forget/)
   })
 
   it('never gives them to an agent answering a chat platform, whatever is kept for its conversation', async () => {

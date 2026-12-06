@@ -618,7 +618,9 @@ export const MIGRATIONS = [
   // permissions.channels is left as it was, for clients from before.
   `UPDATE channels SET data = json_set(data, '$.open', json(CASE WHEN EXISTS (SELECT 1 FROM agent_profiles p WHERE p.id = channels.profile_id
      AND json_valid(p.data) AND json_extract(p.data, '$.permissions.channels') = 'open') THEN 'true' ELSE 'false' END))
-   WHERE json_valid(data);`
+   WHERE json_valid(data);`,
+  // The saved agent a group chat member is (DiscussionMember.profileId).
+  `ALTER TABLE discussion_members ADD COLUMN profile_id TEXT;`
 ]
 
 
