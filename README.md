@@ -322,6 +322,27 @@ ANTUMI_HOME=~/.antumi-demo pnpm dev
 - 用下来哪里别扭、想接哪个 Agent，欢迎提 [issue](https://github.com/flyhero/antumi/issues)。
 - 感谢 [LINUX DO](https://linux.do) 和 [V2EX](https://www.v2ex.com) 社区的支持。
 
+## 赞助
+
+Antumi 免费开源。如果它帮到了你，欢迎赞助支持。赞助会用于 Antumi 的持续开发，包括中继服务，以及全端研发与证书。
+
+<table>
+  <tr>
+    <th>微信赞赏</th>
+    <th>支付宝</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <img src="packages/desktop/src/renderer/src/assets/sponsor-wechat.jpg" alt="Antumi 微信赞赏码" width="200" />
+    </td>
+    <td align="center">
+      <img src="packages/desktop/src/renderer/src/assets/sponsor-alipay.jpg" alt="Antumi 支付宝收款码" width="200" />
+    </td>
+  </tr>
+</table>
+
+赞助时留言写上昵称或 GitHub 账号，之后会在这里致谢。
+
 ## 参与
 
 随着越来越多的小伙伴加入，Antumi 越来越完善。也欢迎你一起来改进它，哪怕只是提一个 [issue](https://github.com/flyhero/antumi/issues)、改一处文档，动手之前可以先看一眼[参与贡献](CONTRIBUTING.md)。期待在贡献者里看到你。
