@@ -2014,9 +2014,8 @@ describe('ConversationService', () => {
     expect(service.get(newer.id).sessionId).not.toBeNull()
   })
 
-  it('lets go only an agent of its own kind when that agent\'s limit is what is full, and tells starts waiting once one went', async () => {
-    let released = 0
-    service.setCapacity({ maxConcurrentAgents: 3, agentConcurrency: { claude: 1, codex: 2 } }, () => { released++ })
+  it('lets go only an agent of its own kind when that agent\'s limit is what is full', async () => {
+    service.setCapacity({ maxConcurrentAgents: 3, agentConcurrency: { claude: 1, codex: 2 } }, () => {})
     const codex = await codexOpens(service.create('codex', []))
     daemon.reply = () => {}
     const claude = await service.create('claude', [])
@@ -2026,19 +2025,93 @@ describe('ConversationService', () => {
     await expect(service.create('claude', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
     expect(service.get(codex.id).sessionId).not.toBeNull()
 
-    // A service asking for a slot (a routine, a delegation) is told once one has been made.
+    // Once that process is idle, it is the one that goes for the start.
     daemon.emit(claude.sessionId!, { type: 'result', subtype: 'success', is_error: false, result: 'done', terminal_reason: 'completed', duration_ms: 5 })
     await settle()
-    released = 0
-    expect(service.capacityAvailable('claude')).toBe(false)
-    await vi.waitFor(() => expect(service.get(claude.id).sessionId).toBeNull())
-    expect(released).toBeGreaterThan(0)
     expect(service.capacityAvailable('claude')).toBe(true)
+    const started = await service.create('claude', [])
+    expect(started.sessionId).not.toBeNull()
+    expect(service.get(claude.id).sessionId).toBeNull()
     expect(service.get(codex.id).sessionId).not.toBeNull()
+  })
+
+  it('stops the chat idle longest of the same agent to start one past its limit', async () => {
+    service.setCapacity({ maxConcurrentAgents: 10, agentConcurrency: { claude: 2 } }, () => {})
+    const oldest = await service.create('claude', [])
+    await service.send(oldest.id, 'first')
+    await settle()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const newer = await service.create('claude', [])
+    await service.send(newer.id, 'second')
+    await settle()
+    const started = await service.create('claude', [])
+    expect(started.sessionId).not.toBeNull()
+    expect(service.get(oldest.id).sessionId).toBeNull()
+    expect(daemon.killed).toEqual([{ sessionId: oldest.sessionId, force: false }])
+    expect(service.get(newer.id).sessionId).toBe(newer.sessionId)
+    // Its next message starts it again, on the same session, in turn stopping the one idle longest.
+    await service.continue(oldest.id)
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--resume', service.stages(oldest.id)[0]?.providerSessionId]))
+    expect(service.get(newer.id).sessionId).toBeNull()
+  })
+
+  it('never stops a chat at work, nor an idle one of another agent, to start past an agent limit', async () => {
+    service.setCapacity({ maxConcurrentAgents: 10, agentConcurrency: { claude: 1, codex: 2 } }, () => {})
+    const codex = await codexOpens(service.create('codex', []))
+    daemon.reply = () => {}
+    const working = await service.create('claude', [])
+    await service.send(working.id, 'still going')
+    await settle()
+    expect(service.capacityAvailable('claude')).toBe(false)
+    await expect(service.create('claude', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
+    expect(daemon.killed).toEqual([])
+    expect(service.get(working.id).sessionId).not.toBeNull()
+    expect(service.get(codex.id).sessionId).not.toBeNull()
+  })
+
+  it('stops an idle chat of any agent when only the overall limit is reached', async () => {
+    service.setCapacity({ maxConcurrentAgents: 2, agentConcurrency: { claude: 5, codex: 5 } }, () => {})
+    const idle = await service.create('claude', [])
+    await service.send(idle.id, 'first')
+    await settle()
+    daemon.reply = () => {}
+    const working = await service.create('claude', [])
+    await service.send(working.id, 'still going')
+    await settle()
+    const codex = await codexOpens(service.create('codex', []))
+    expect(codex.sessionId).not.toBeNull()
+    expect(service.get(idle.id).sessionId).toBeNull()
+    expect(service.get(working.id).sessionId).not.toBeNull()
+  })
+
+  it('lets two launches at once count on one idle chat only, and never on the chat itself', async () => {
+    service.setCapacity({ maxConcurrentAgents: 10, agentConcurrency: { claude: 1 } }, () => {})
+    const idle = await service.create('claude', [])
+    await service.send(idle.id, 'first')
+    await settle()
+    expect(service.capacityAvailable('claude', idle.id)).toBe(true)
+    // The idle chat's stop is held, so both launches are under way while it goes.
+    let stopped = () => {}
+    const held = new Promise<void>((resolve) => { stopped = resolve })
+    const request = daemon.request
+    vi.spyOn(daemon, 'request').mockImplementation(async (method, params) => {
+      if (method === 'kill') await held
+      return request(method, params)
+    })
+    const first = service.create('claude', [])
+    while (!vi.mocked(daemon.request).mock.calls.some(([method]) => method === 'kill')) await settle()
+    await expect(service.create('claude', [])).rejects.toMatchObject({ reason: 'agent-capacity' })
+    stopped()
+    expect((await first).sessionId).not.toBeNull()
+    expect(service.get(idle.id).sessionId).toBeNull()
+    expect(service.listAll().filter((conversation) => conversation.sessionId !== null)).toHaveLength(1)
   })
 
   it('counts persisted live sessions while core reconnects to the daemon', async () => {
     const first = await service.create('claude', [])
+    daemon.reply = () => {}
+    await service.send(first.id, 'still going')
+    await settle()
     const recovered = serve()
     recovered.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => {})
     expect(recovered.capacityAvailable('claude')).toBe(false)
@@ -4361,6 +4434,62 @@ describe('ConversationService', () => {
       } finally {
         catalog.mockRestore()
       }
+    })
+
+    describe('for ZCode, which runs each model at its own reasoning levels', () => {
+      const LEVELS = ['low', 'high', 'max']
+      const glm = () => gateway({ name: 'GLM', agents: ['zcode', 'claude'], models: [{ id: 'glm-5.4', label: null, contextWindow: null, maxOutput: null, efforts: ['high'] }], defaultModel: 'glm-5.4', smallModel: 'glm-5.4' })
+      const efforts = async (agent: 'zcode' | 'claude', providerId: string) => (await service.chatCatalog(agent, providerId))?.models.map((model) => [model.id, model.efforts])
+      const levels = (id: string) => ({ models: [{ id, label: 'glm-5.4', description: null, efforts: LEVELS, isDefault: true, autoMode: true }] })
+
+      it('offers the levels ZCode reported for the provider\'s model over the provider\'s efforts', async () => {
+        const saved = await providers.save(glm())
+        const id = `antumi-${saved.id}/glm-5.4`
+        // Not answered on the provider: what ZCode reported elsewhere for the model stands.
+        const probe = vi.spyOn(zcode, 'providerCatalog').mockResolvedValue(null)
+        const own = vi.spyOn(zcode, 'catalog').mockResolvedValueOnce(levels(id))
+        try {
+          await service.chatCatalog('zcode')
+          expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+          // Others run on what the provider lists.
+          expect(await efforts('claude', saved.id)).toEqual([['glm-5.4', ['high']]])
+        } finally { own.mockRestore() }
+      })
+
+      it('asks ZCode on the provider once a revision, in a launch folder removed after', async () => {
+        const saved = await providers.save(glm())
+        const id = `antumi-${saved.id}/glm-5.4`
+        const folders: string[] = []
+        const probe = vi.spyOn(zcode, 'providerCatalog').mockImplementation(async (stage, provider) => {
+          expect(provider).toMatchObject({ providerId: saved.id, apiKey: KEY })
+          const dir = launchDir(stage)
+          mkdirSync(dir, { recursive: true })
+          writeFileSync(path.join(dir, 'provider_config.json'), KEY)
+          folders.push(dir)
+          return levels(id)
+        })
+        expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+        expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+        expect(probe).toHaveBeenCalledTimes(1)
+        expect(folders.length).toBe(1)
+        expect(existsSync(folders[0]!)).toBe(false)
+        await expect(service.validateStartOptions('zcode', { model: id, effort: 'max' }, saved.id)).resolves.toBeUndefined()
+        await expect(service.validateStartOptions('zcode', { model: id, effort: 'medium' }, saved.id)).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+        expect(probe).toHaveBeenCalledTimes(1)
+        await providers.save({ ...glm(), id: saved.id, apiKey: null })
+        await service.chatCatalog('zcode', saved.id)
+        expect(probe).toHaveBeenCalledTimes(2)
+      })
+
+      it('offers the provider\'s efforts where ZCode could not be asked, and asks again next time', async () => {
+        const saved = await providers.save(glm())
+        const id = `antumi-${saved.id}/glm-5.4`
+        const probe = vi.spyOn(zcode, 'providerCatalog').mockRejectedValueOnce(new Rejection('zcode-cli-missing')).mockResolvedValueOnce(null).mockResolvedValueOnce(levels(id))
+        expect(await efforts('zcode', saved.id)).toEqual([[id, ['high']]])
+        expect(await efforts('zcode', saved.id)).toEqual([[id, ['high']]])
+        expect(await efforts('zcode', saved.id)).toEqual([[id, LEVELS]])
+        expect(probe).toHaveBeenCalledTimes(3)
+      })
     })
   })
 

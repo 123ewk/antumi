@@ -3,7 +3,7 @@ import type { AgentProfile, Conversation } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { t } from '../i18n'
 import { timeAgo } from '../conversation-state'
-import { conversationItem, type ListItem } from '../conversation-list-items'
+import { conversationItem } from '../conversation-list-items'
 import { usePinnedAgentSummary } from '../pinned-agent-status'
 import type { PinnedAgentEntry } from '../pinned-agent-items'
 import { resetAgentHome, useAgentHomeSupported } from '../agent-home'
@@ -21,14 +21,14 @@ const SECTION_FOLD = 'pinnedAgents'
 
 // The 智能体 section atop the conversation list: each pinned agent a row that opens its home, with
 // all that runs as it folded under it. agents: as pinned-agent-items arranged them; current: the
-// conversation in front; item: a row the list draws, as it does in its groups.
-export function PinnedAgentSection({ agents, homes, searching, current, now, item }: {
+// conversation in front; rows: an agent's rows as the list draws them, nested as in its groups.
+export function PinnedAgentSection({ agents, homes, searching, current, now, rows }: {
   agents: readonly PinnedAgentEntry[]
   homes: ReadonlyMap<string, Conversation>
   searching: boolean
   current: string | null
   now: number
-  item: (item: ListItem) => ReactNode
+  rows: (entry: PinnedAgentEntry) => ReactNode
 }) {
   const groups = usePreferences((p) => p.foldedConversationGroups)
   const foldedAgents = usePreferences((p) => p.foldedPinnedAgents)
@@ -62,7 +62,7 @@ export function PinnedAgentSection({ agents, homes, searching, current, now, ite
       {agents.map((entry) => <PinnedAgentRow key={entry.profile.id} entry={entry} home={homes.get(entry.profile.id) ?? null} now={now}
         active={(current !== null && homes.get(entry.profile.id)?.id === current) || draft === entry.profile.id}
         open={searching || !foldedAgents.includes(entry.profile.id)} menuOpen={menu?.profile.id === entry.profile.id}
-        onToggle={() => toggleAgent(entry.profile.id)} onMenu={openMenu} item={item} />)}
+        onToggle={() => toggleAgent(entry.profile.id)} onMenu={openMenu} rows={rows} />)}
     </ul>}
     {menu && <PinnedAgentMenu profile={menu.profile} home={homes.get(menu.profile.id) ?? null} at={menu.at} onClose={() => setMenu(null)} />}
   </section>
@@ -72,9 +72,9 @@ const STATE_LABEL = { awaiting: 'PinnedAgentSection.awaiting', running: 'PinnedA
 
 // One pinned agent: its face ringed by how all it has going stands, that in words below its name,
 // when anything of its last moved, a dot for what is unread, and what runs as it under it.
-function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, onMenu, item }: {
+function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, onMenu, rows }: {
   entry: PinnedAgentEntry; home: Conversation | null; now: number; active: boolean; open: boolean; menuOpen: boolean
-  onToggle: () => void; onMenu: (profile: AgentProfile, event: MouseEvent<HTMLElement>) => void; item: (item: ListItem) => ReactNode
+  onToggle: () => void; onMenu: (profile: AgentProfile, event: MouseEvent<HTMLElement>) => void; rows: (entry: PinnedAgentEntry) => ReactNode
 }) {
   const { profile, items } = entry
   const summary = usePinnedAgentSummary(profile)
@@ -94,7 +94,7 @@ function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, on
       <span className="task-row-meta"><span className="conversation-live" data-state={summary.state}>{summary.text}</span></span>
     </button>
     {items.length > 0 && <button type="button" className="pinned-agent-fold" aria-expanded={open} aria-label={t('PinnedAgentSection.items', { name: profile.name })} title={t('PinnedAgentSection.items', { name: profile.name })} onClick={onToggle}><ChevronDownIcon /></button>}
-    {open && items.length > 0 && <ul className="pinned-agent-items" aria-label={t('PinnedAgentSection.items', { name: profile.name })}>{items.map(item)}</ul>}
+    {open && items.length > 0 && <ul className="pinned-agent-items" aria-label={t('PinnedAgentSection.items', { name: profile.name })}>{rows(entry)}</ul>}
   </li>
 }
 

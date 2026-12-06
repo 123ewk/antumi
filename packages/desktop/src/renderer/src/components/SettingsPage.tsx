@@ -55,7 +55,7 @@ import {
   RobotIcon,
   PulseIcon,
   ProxyIcon,
-  TerminalIcon, PhoneIcon, LaptopIcon, TuningIcon, MicIcon } from './icons'
+  TerminalIcon, PhoneIcon, LaptopIcon, TuningIcon, MicIcon, PenLineIcon, NutIcon, CloseCircleIcon } from './icons'
 import { ChatCommandSettings } from './ChatCommandSettings'
 import { VoiceSettings } from './VoiceSettings'
 import { DefaultPermissionModeSettings } from './DefaultPermissionModeSettings'
@@ -561,12 +561,24 @@ function ProjectSettings() {
   }
   return (
     <>
-      <p className="settings-note">{t('SettingsPage.projectConfigurationIsStoredInAntumiProjectJson')}</p>
+      <ProjectIconStyleRow />
       <ul className="settings-project-list">
         {projects.map((projectPath) => <ProjectRow key={projectPath} projectPath={projectPath} onForget={() => void forget(projectPath)} />)}
       </ul>
     </>
   )
+}
+
+function ProjectIconStyleRow() {
+  const style = usePreferences((state) => state.projectIconStyle)
+  return <SettingsRow
+    label={t('ProjectIconStyle.label')}
+    control={(labelId) => <Segmented labelId={labelId} value={style} onChange={(next) => setPreference('projectIconStyle', next)} options={[
+      { value: 'auto', label: t('ProjectIconStyle.auto') },
+      { value: 'letters', label: t('ProjectIconStyle.letters') },
+      { value: 'folder', label: t('ProjectIconStyle.folder') }
+    ]} />}
+  />
 }
 
 // What a project's config holds, in a few words; asked of core when the row shows and after a save.
@@ -597,9 +609,11 @@ function ProjectRow({ projectPath, onForget }: { projectPath: string; onForget: 
       </span>
       {summary && <span className="settings-project-config muted">{summary}</span>}
       <ProjectColorPicker path={projectPath} />
-      <button type="button" className="button" onClick={() => setRenaming(true)}>{t('ConversationActions.rename')}</button>
-      {editable && <button type="button" className="button" onClick={() => setEditing(true)}>{t('ProjectConfigDialog.projectConfiguration')}</button>}
-      <button type="button" className="button" onClick={onForget}>{t('ChatQuoteCards.remove')}</button>
+      <span className="settings-project-actions">
+        <button type="button" className="tool-button" aria-label={t('ConversationActions.rename')} data-tooltip={t('ConversationActions.rename')} onClick={() => setRenaming(true)}><PenLineIcon /></button>
+        {editable && <button type="button" className="tool-button" aria-label={t('ProjectConfigDialog.projectConfiguration')} data-tooltip={t('ProjectConfigDialog.projectConfiguration')} onClick={() => setEditing(true)}><NutIcon /></button>}
+        <button type="button" className="tool-button" aria-label={t('ChatQuoteCards.remove')} data-tooltip={t('ChatQuoteCards.remove')} data-tooltip-side="top-end" onClick={onForget}><CloseCircleIcon /></button>
+      </span>
       {editing && <ProjectConfigDialog projectPath={projectPath} onClose={() => setEditing(false)} onSaved={() => setReads((count) => count + 1)} />}
     </li>
   )

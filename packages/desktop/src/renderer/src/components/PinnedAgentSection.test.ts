@@ -26,7 +26,7 @@ const render = (props: { items?: ListItem[]; homes?: Map<string, Conversation>; 
   const agents: PinnedAgentEntry[] = [{ profile, items: props.items ?? [conversationItem(conversation)] }]
   return renderToStaticMarkup(createElement(PinnedAgentSection, {
     agents, homes: props.homes ?? new Map(), searching: props.searching ?? false, current: props.current ?? null, now: 60_000 * 5,
-    item: (item: ListItem) => createElement('li', { key: item.id, 'data-row': item.id })
+    rows: (entry: PinnedAgentEntry) => entry.items.map((item) => createElement('li', { key: item.id, 'data-row': item.id }))
   }))
 }
 
@@ -89,5 +89,5 @@ it('rings the agent by all it has going, waiting first, and marks what is unread
 })
 
 it('shows nothing without a pinned agent', () => {
-  expect(renderToStaticMarkup(createElement(PinnedAgentSection, { agents: [], homes: new Map(), searching: false, current: null, now: 0, item: () => null }))).toBe('')
+  expect(renderToStaticMarkup(createElement(PinnedAgentSection, { agents: [], homes: new Map(), searching: false, current: null, now: 0, rows: () => null }))).toBe('')
 })

@@ -186,6 +186,7 @@ export class ChatHost {
     const driver = createDriver(stage)
     const { records, end } = log.read()
     records.forEach((record) => driver.apply(record))
+    driver.takeTurnRequests?.()
     const pendingReceipts = new Set<string>()
     for (const record of records) {
       if (record.dir === 'out' && record.ref) pendingReceipts.add(record.ref)
@@ -396,19 +397,10 @@ export class ChatHost {
   }
 
   // Conversations whose agent sits idle with nothing asked of the user, even where it says it is
-  // idle, the one idle longest first: the ones a start may have let go to make room.
-  idleByAge(): string[] {
-    return [...this.lives.values()].filter((live) => this.asksNothing(live)).sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
-  }
-
-  // Whether idleByAge has this conversation, as it is now.
-  idleAskingNothing(conversationId: string): boolean {
-    const live = this.liveOf(conversationId)
-    return live !== undefined && this.asksNothing(live)
-  }
-
-  private asksNothing(live: Live): boolean {
-    return this.isIdle(live) && openRequests(live.driver).length === 0
+  // idle, the one idle longest first.
+  idleOldestFirst(): string[] {
+    return [...this.lives.values()].filter((live) => this.isIdle(live) && openRequests(live.driver).length === 0)
+      .sort((a, b) => a.lastActive - b.lastActive).map((live) => live.conversationId)
   }
 
   private isIdle(live: Live): boolean {
@@ -527,6 +519,20 @@ export class ChatHost {
     const sent = this.dispatch(live, live.driver.steer(text, files, references, literalSlashPrompt), ref, images, references, true, deliveryAttempt, literalSlashPrompt)
     this.flush(live)
     await sent
+    // A successful pipe write can precede a refusal. The sender still holds the images.
+    if (images.length) await this.waitForSteer(live, ref)
+  }
+
+  private async waitForSteer(live: Live, ref: string): Promise<void> {
+    const until = Date.now() + STEER_TIMING.answerMs
+    const { items } = live.driver
+    while (true) {
+      const refused = items.get(`steer-refused:${ref}`)
+      if (refused?.kind === 'notice') throw new Rejection('chat-no-steer', refused.text)
+      if (items.get(`u:${ref}`)) return
+      if (this.lives.get(live.sessionId) !== live || Date.now() >= until) throw new Rejection('delivery-uncertain')
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
   }
 
   // Whether a message sent into a turn for it alone may still change which turn is the last: the
@@ -653,11 +659,21 @@ export class ChatHost {
   }
 
   private record(live: Live, record: LoggedRecord): void {
-    live.log.append([record])
     if (record.dir === 'out' && record.ref) live.pendingReceipts.add(record.ref)
     else if (record.dir === 'receipt' || record.dir === 'undelivered') live.pendingReceipts.delete(record.ref)
     live.driver.apply(record)
+    const records: LoggedRecord[] = [record]
+    if (record.dir !== 'requests') this.appendTurnRequests(live, record.at, records)
+    live.log.append(records)
     live.lastActive = record.at
+  }
+
+  private appendTurnRequests(live: Live, at: number, records: LoggedRecord[]): void {
+    for (const entry of live.driver.takeTurnRequests?.() ?? []) {
+      const record: LoggedRecord = { dir: 'requests', at, turn: entry.turn, requests: entry.requests }
+      records.push(record)
+      live.driver.apply(record)
+    }
   }
 
   // Antumi's own question to the user, put to the running stage as an approval: logged first like
@@ -846,6 +862,7 @@ export class ChatHost {
       records.push(note)
     }
     let end: number | null = null
+    const busy = live.driver.activity() !== 'idle'
     for (const line of lines) {
       end = line.end
       let frame: unknown
@@ -866,6 +883,7 @@ export class ChatHost {
       if (before !== 'idle' && live.driver.activity() === 'idle') this.watchEnded(live, at)
       const kept = live.driver.logged(frame)
       if (kept !== null) records.push({ dir: 'in', at, frame: kept, end: line.end })
+      this.appendTurnRequests(live, at, records)
       // Only agent output can confirm a turn or a steer. A local exit must remain uncertain.
       const confirmed = awaitingUser.filter((ref) => live.driver.items.get(`u:${ref}`))
       if (previousRef && previousRef !== nextRef && live.pendingReceipts.has(previousRef)) confirmed.push(previousRef)
@@ -886,7 +904,9 @@ export class ChatHost {
       }
     }
     live.log.append(records)
-    if (lines.length) live.lastActive = this.now()
+    // What the driver drops of an idle agent (ZCode's minutely resource samples) is no activity,
+    // or it would never count as idle; a turn's dropped frames are.
+    if (records.length || (lines.length && (busy || live.driver.activity() !== 'idle'))) live.lastActive = this.now()
     if (end !== null) this.sink.offset(live.stageId, end)
   }
 
@@ -1062,11 +1082,14 @@ export class ChatHost {
     this.clearWatchTimer(live)
     const last = live.framer.flush()
     if (last) this.read(live, [last], false)
-    this.watchEnded(live, this.now())
-    const record: LoggedRecord = { dir: 'exit', at: this.now(), code, stderr: live.stderr.slice(-2000) }
+    const at = this.now()
+    this.watchEnded(live, at)
+    const exitRecord: LoggedRecord = { dir: 'exit', at, code, stderr: live.stderr.slice(-2000) }
     this.tap(live, [{ dir: 'exit', text: JSON.stringify({ code }) }])
-    live.log.append([record])
-    live.driver.apply(record)
+    live.driver.apply(exitRecord)
+    const records: LoggedRecord[] = [exitRecord]
+    this.appendTurnRequests(live, at, records)
+    live.log.append(records)
     this.flush(live)
     live.started?.reject(this.startFailure(live, live.driver.failure() ?? 'exited'))
     live.started = null

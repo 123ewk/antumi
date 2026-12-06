@@ -587,6 +587,10 @@ export const MIGRATIONS = [
    ALTER TABLE routines ADD COLUMN conversation_id TEXT;
    ALTER TABLE scheduled_runs ADD COLUMN result TEXT;
    CREATE INDEX scheduled_runs_routine_chat ON scheduled_runs(conversation_id) WHERE routine_id IS NOT NULL;`,
+  // The mode a group chat member was made with; null for members made before (discussion-member-modes).
+  `ALTER TABLE discussion_members ADD COLUMN permission_mode TEXT;`,
+  // Reusable named group chat configurations (#257).
+  `CREATE TABLE IF NOT EXISTS discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`,
   // The saved agent a task is given to (Task.profileId).
   `ALTER TABLE tasks ADD COLUMN profile_id TEXT;`,
   // Each turn a returned result brought to a conversation open on a chat platform, by its user

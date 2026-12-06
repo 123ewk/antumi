@@ -1,15 +1,15 @@
-import { createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
+import { Fragment, createContext, useContext, useEffect, useRef, useState, type ComponentRef, type ReactNode, type Ref } from 'react'
 import { ActivityIndicator, Animated, Image, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native'
 import {
-  Brain, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, FilePen, FileText, Globe, Hand, Info, ListChecks, RotateCcw, Search, ShieldQuestion, Terminal, Users, Wrench,
+  Brain, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, Clock, FilePen, FileText, Gauge, Globe, Hand, Info, ListChecks, RotateCcw, Search, ShieldQuestion, Terminal, Users, Wrench,
   type LucideIcon
 } from 'lucide-react-native'
 import {
-  CONTEXT_COMPACTED, agentResultCallIds, browserToolKind, commandExitCode, deliveredResults, diffCounts, formatTokens, isCommandTool, isPlanApproval, isPreviewTool, isSubagent,
-  isTerminalRunTool, parseHandoffMessage, parseQuotes, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
+  CONTEXT_COMPACTED, agentDescriptor, agentResultCallIds, browserToolKind, commandExitCode, deliveredResults, diffCounts, formatTokens, isCommandTool, isPlanApproval, isPreviewTool, isSubagent,
+  isTerminalRunTool, parseHandoffMessage, parseQuotes, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
   type AgentKind, type ChatDecision, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
 } from '@antumi/protocol'
-import { readableNotice, turnText, usageLimitText, workedFor } from '../chat-text'
+import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from '../chat-text'
 import { parseDiffLines } from '../diff-lines'
 import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
@@ -562,11 +562,52 @@ export function UsageLimitLine({ item }: { item: Extract<ChatItem, { kind: 'usag
   return <NoticeLine text={usageLimitText(item)} tone={item.status === 'continued' ? 'info' : 'warning'} />
 }
 
-// How a turn ended: a quiet line when it completed, a notice when it did not.
-export function TurnEnd({ item }: { item: Extract<ChatItem, { kind: 'turn' }> }) {
+// How a turn ended: a quiet line when it completed, a notice when it did not, with per-request TTFB and TPS.
+export function TurnEnd({ item, agent }: { item: Extract<ChatItem, { kind: 'turn' }>; agent: AgentKind }) {
   const theme = useTheme()
-  if (item.state !== 'completed') return <NoticeLine text={turnText(item)} tone={item.state === 'interrupted' ? 'warning' : 'error'} />
-  return <Text style={[type.micro, styles.turnEnd, { color: theme.text3 }]}>{turnText(item)}</Text>
+  const [open, setOpen] = useState(false)
+  const capability = agentDescriptor(agent).capabilities.turnMetrics
+  const showMetrics = shouldShowTurnPerformance(item, capability)
+  const requests = showMetrics ? turnRequestLines(item, capability) : []
+  const expandable = requests.length > 1
+  const count = expandable ? t('turnRequestsCount', { count: requests.length }) : null
+  const muted = [type.micro, { color: theme.text3 }]
+  return (
+    <View style={styles.turnWrap}>
+      {item.state !== 'completed'
+        ? <NoticeLine text={turnText(item)} tone={item.state === 'interrupted' ? 'warning' : 'error'} />
+        : <Text style={[type.micro, styles.turnEnd, { color: theme.text3 }]}>{turnText(item)}</Text>}
+      {showMetrics ? (
+        <Pressable
+          accessible
+          accessibilityLabel={[turnPerformanceText(item, capability), count].filter(Boolean).join(' · ')}
+          accessibilityRole={expandable ? 'button' : undefined}
+          accessibilityState={expandable ? { expanded: open } : undefined}
+          disabled={!expandable}
+          onPress={() => setOpen((value) => !value)}
+          style={styles.turnMetricsRow}
+        >
+          {/* Icons in place of the names, which the expanded list spells out. */}
+          {turnMetricValues(item, capability).map(({ metric, value }, index) => (
+            <Fragment key={metric}>
+              {index > 0 ? <Text style={muted}>·</Text> : null}
+              {metric === 'ttfb' ? <Clock size={12} color={theme.text3} /> : <Gauge size={12} color={theme.text3} />}
+              <Text style={muted}>{value}</Text>
+            </Fragment>
+          ))}
+          {count ? <Text style={muted}>· {count}</Text> : null}
+          {expandable ? (open ? <ChevronDown size={12} color={theme.text3} /> : <ChevronRight size={12} color={theme.text3} />) : null}
+        </Pressable>
+      ) : null}
+      {showMetrics && expandable && open ? (
+        <View style={[styles.turnRequestsList, { borderLeftColor: theme.border }]}>
+          {requests.map((line, index) => (
+            <Text key={index} style={[type.micro, { color: theme.textMuted }]}>{line}</Text>
+          ))}
+        </View>
+      ) : null}
+    </View>
+  )
 }
 
 export function TodosCard({ item }: { item: Extract<ChatItem, { kind: 'todos' }> }) {
@@ -638,7 +679,10 @@ const styles = StyleSheet.create({
   divider: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   rule: { flex: 1, height: StyleSheet.hairlineWidth },
   retry: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: radius.pill, paddingHorizontal: space.md, paddingVertical: 7, marginLeft: space.lg },
+  turnWrap: { gap: 2 },
   turnEnd: { paddingHorizontal: space.xs },
+  turnMetricsRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: space.xs },
+  turnRequestsList: { marginLeft: space.sm, paddingLeft: space.sm, borderLeftWidth: StyleSheet.hairlineWidth, gap: 2 },
   stepDetail: { flex: 1 },
   output: { borderRadius: radius.sm, padding: space.sm, marginBottom: space.sm },
   outputText: { fontFamily: mono, fontSize: 12, lineHeight: 18 },

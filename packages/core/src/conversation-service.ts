@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatCommand, ChatReference, AgentProfile, FileRewind, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -237,6 +237,8 @@ export class ConversationService {
   private readonly pendingLaunchRecovery = new Map<string, Promise<void>>()
   private readonly pendingLaunchReleases = new Map<string, Promise<void>>()
   private readonly launching = new Map<string, PendingLaunch>()
+  // Idle chats being stopped so a launch fits (see room).
+  private readonly evicting = new Set<string>()
   // Issue conversations whose issue is being fetched, or failed to be (see openInvestigation).
   private readonly fetchingIssues = new Map<string, NonNullable<Conversation['preparing']>>()
   // Conversations whose last start took its opening into the handoff it began from.
@@ -272,7 +274,6 @@ export class ConversationService {
   setSquadLeader(leads: (conversation: Conversation) => boolean): void { this.squadLeader = leads }
 
   private capacityReleased: (() => void) | null = null
-  private roomMaking: Promise<unknown> = Promise.resolve()
   private readonly freshCatalogs = new Set<AgentKind>()
   private readonly catalogs = new Map<AgentKind, Promise<ChatCatalog | null>>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
@@ -280,6 +281,8 @@ export class ConversationService {
   private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string }>()
   private readonly observedEfforts = new Map<AgentKind, Map<string, readonly string[]>>()
   private readonly loadedEfforts = new Set<AgentKind>()
+  // By agent and provider: the revision last asked about, and its answer being read.
+  private readonly providerLevelProbes = new Map<string, { revision: number; done: Promise<void> }>()
   private readonly chats: ChatHost
   private readonly titles: ConversationTitles
   // Sessions being stopped on purpose: their exit reads as a stop, not a crash.
@@ -541,62 +544,56 @@ export class ConversationService {
     return Boolean(sessionId && (this.readied.has(sessionId) || this.gitSending.has(id) || this.serialActions.has(id)))
   }
 
-  // Count sessions, not turns: an agent awaiting approval still owns a process and a slot. A
-  // launch in progress reserves its slot until it either attaches a session or fails.
-  // A start finding no slot has idle agents let go for it (makeRoom), and is told once one has
-  // gone (capacityReleased), so it never waits behind processes that hold nothing.
+  // Whether an agent may start: there is a free slot, or an idle chat to stop for one (see room).
   capacityAvailable(agent: AgentKind, conversationId?: string | null): boolean {
-    if (this.room(agent, conversationId).free) return true
-    void this.makeRoom(agent, conversationId)
-    return false
+    return this.room(agent, conversationId) !== null
   }
 
-  // own: this agent's own limit is what is full, so only one of its processes going makes room.
-  private room(agent: AgentKind, conversationId?: string | null): { free: boolean; own: boolean } {
-    const existing = conversationId ? this.store.get(conversationId) : null
-    if (existing?.sessionId && existing.agent === agent) return { free: true, own: false }
-    const active = new Map(this.store.list().filter((conversation) => conversation.sessionId !== null)
+  // Count sessions, not turns: an agent awaiting approval still owns a process and a slot. A
+  // launch in progress reserves its slot until it either attaches a session or fails; a chat being
+  // stopped to make room has given its slot up already.
+  private slots(): Map<string, AgentKind> {
+    const active = new Map(this.store.list().filter((conversation) => conversation.sessionId !== null && !this.evicting.has(conversation.id))
       .map((conversation) => [conversation.id, conversation.agent]))
+    for (const [id, launch] of this.launching) if (!active.has(id)) active.set(id, launch.agent)
+    return active
+  }
+
+  private agentLimit(agent: AgentKind): number { return this.agentConcurrency[agent] ?? DEFAULT_AGENT_CONCURRENCY }
+
+  // What starting the agent takes: nothing (evict null), stopping the chat idle longest that frees
+  // the limit in the way, or null when no such chat is there. Only one of the same agent frees its
+  // own limit. Never one launching, nor one readied for a message on its way.
+  private room(agent: AgentKind, conversationId?: string | null): { evict: string | null } | null {
+    const existing = conversationId ? this.store.get(conversationId) : null
+    if (existing?.sessionId && existing.agent === agent) return { evict: null }
+    const active = this.slots()
     // A handoff may replace this conversation's old process before starting the new agent.
     if (existing?.sessionId && conversationId) active.delete(conversationId)
-    for (const [id, launch] of this.launching) if (!active.has(id)) active.set(id, launch.agent)
-    const own = [...active.values()].filter((kind) => kind === agent).length >= (this.agentConcurrency[agent] ?? DEFAULT_AGENT_CONCURRENCY)
-    return { free: active.size < this.maxConcurrentAgents && !own, own }
+    const sameAgent = [...active.values()].filter((kind) => kind === agent).length >= this.agentLimit(agent)
+    if (active.size < this.maxConcurrentAgents && !sameAgent) return { evict: null }
+    const evict = this.chats.idleOldestFirst().find((id) => {
+      const sessionId = this.store.get(id)?.sessionId
+      return id !== conversationId && active.has(id) && !this.launching.has(id) && !(sessionId && this.readied.has(sessionId)) &&
+        (!sameAgent || active.get(id) === agent)
+    })
+    return evict ? { evict } : null
   }
 
-  // Lets idle agents go, the one idle longest first, until this agent has a slot; each resumes on
-  // its next message, as after releaseIdle. Only what releaseIdle would let go: never one mid-turn,
-  // awaiting the user, starting, or readied for a message on its way. One at a time, so starts
-  // asking together let go one each rather than the same one twice.
-  makeRoom(agent: AgentKind, conversationId?: string | null): Promise<boolean> {
-    const making = this.roomMaking.then(() => this.reclaimFor(agent, conversationId))
-    this.roomMaking = making.catch(() => false)
-    return making
-  }
-
-  // Whether this agent has a slot now, with nothing let go for it.
-  hasRoom(agent: AgentKind, conversationId?: string | null): boolean { return this.room(agent, conversationId).free }
-
-  // Whether this agent has a slot, once idle agents have gone to make one: for a start that would
-  // rather wait for that than be refused, as the user's own are.
-  async roomFor(agent: AgentKind, conversationId?: string | null): Promise<boolean> {
-    return this.room(agent, conversationId).free || await this.makeRoom(agent, conversationId)
-  }
-
-  private async reclaimFor(agent: AgentKind, conversationId?: string | null): Promise<boolean> {
-    for (const id of this.chats.idleByAge()) {
-      const room = this.room(agent, conversationId)
-      if (room.free) return true
-      const conversation = this.store.get(id)
-      if (!conversation?.sessionId || id === conversationId || this.launching.has(id) || this.readied.has(conversation.sessionId) || !this.chats.idleAskingNothing(id)) continue
-      if (room.own && conversation.agent !== agent) continue
-      try {
-        await this.stop(id)
-      } catch (error) {
-        console.error('[antumi-core] releasing an idle chat agent for a start failed', error)
-      }
+  // Stops the chat room() picked, then checks the launch, already holding its slot, still fits.
+  private async evict(id: string, agent: AgentKind): Promise<void> {
+    this.evicting.add(id)
+    try {
+      await this.stop(id)
+    } catch (error) {
+      console.error('[antumi-core] stopping an idle chat agent to make room failed', error)
+    } finally {
+      this.evicting.delete(id)
     }
-    return this.room(agent, conversationId).free
+    const active = this.slots()
+    if (active.size > this.maxConcurrentAgents || [...active.values()].filter((kind) => kind === agent).length > this.agentLimit(agent)) {
+      throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
+    }
   }
 
   // Task summaries are opt-in; older clients expect only free conversations. A group chat's members
@@ -838,7 +835,7 @@ export class ConversationService {
       const permissionMode = start.permissionMode ?? 'ask'
       if (!helperAllowsMode(permissionMode)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
       if (this.store.helper(parent.id)) throw new Rejection('invalid-params', '这个会话已有小助手')
-      if (!start.deferStart && !(await this.roomFor(agent))) throw new Rejection('agent-capacity')
+      if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
       // On what its parent runs on now: the provider, unless the parent's agent runs on its own account.
       const parentStage = this.store.stages(parent.id).at(-1)
       const modelProvider = parentStage ? parentStage.route?.providerId ?? null : parent.modelProvider ?? null
@@ -862,7 +859,7 @@ export class ConversationService {
     const { permissionMode, model, effort, worktree = false, branch } = start
     const worktreesRoot = worktree ? this.worktreesRoot : null
     if (worktree && (!worktreesRoot || projectPaths.length === 0)) throw new Rejection('missing-repo', 'a worktree needs a project to lay out')
-    if (!start.deferStart && !(await this.roomFor(agent))) throw new Rejection('agent-capacity')
+    if (!start.deferStart && !this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     if (start.modelProvider) this.requireProvider(start.modelProvider, agent)
     // Read-only is held by its instructions (an agent that only reads, a member told to read)
     // unless asked to be fenced in its agent's read-only mode: a member of a caller that only reads.
@@ -1335,7 +1332,7 @@ export class ConversationService {
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId && !stopRunning && !this.chats.idle(id)) throw new Rejection('conversation-running')
-    if (!(await this.roomFor(agent, id))) throw new Rejection('agent-capacity')
+    if (!this.capacityAvailable(agent, id)) throw new Rejection('agent-capacity')
     const images = await this.chatImages(choice.images ?? [])
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (current.sessionId) await this.stop(id)
@@ -1412,7 +1409,7 @@ export class ConversationService {
       }
       return this.get(existing.id)
     }
-    if (!(await this.roomFor(agent))) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
+    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
     const { id } = await this.create(agent, projectPaths, allowBypass, { ...start, deferStart: true, investigation: issue }, null, issue.automaticId)
     this.fetchingIssues.set(id, { step: 'issue', error: null })
     this.store.setSource(id, { ...issue.source, title: issue.title })
@@ -1544,7 +1541,7 @@ export class ConversationService {
     if (source.squadRunId || source.parentConversationId) throw new Rejection('squad-managed')
     const point = this.cutPoint(source, stageId, itemId)
     const { stages, index, cutStage, kept, before, fork, agent } = point
-    if (!(await this.roomFor(agent))) throw new Rejection('agent-capacity')
+    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity')
     const messages = this.forkMessages(source, point)
     // A fork of a Claude session must run in the folder the session ran in: the same projects, or
     // the source's own managed workspace, shared from now on (remove() leaves a workspace in place).
@@ -1804,19 +1801,20 @@ export class ConversationService {
   }
 
   private async start(id: string, agent: AgentKind, note: string, handoff: boolean, launch: StageLaunch = {}): Promise<Conversation> {
-    // Room is made first: nothing below waits between its checks and taking the slot.
-    if (!this.room(agent).free) await this.makeRoom(agent)
     this.squadGuard?.(this.get(id), launch.byUser ?? false)
     if (this.configurationChanges.has(id) && !launch.providerSwitch) throw new Rejection('chat-busy')
     if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
     // Its agent waits for the issue, which only beginInvestigation hands over.
     if (!launch.brief && this.preparingOf(this.store.get(id)!)) throw new Rejection('conversation-preparing', 'the issue is still being fetched')
-    if (!this.capacityAvailable(agent)) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
+    // Picked and its slot taken in one go, so two launches cannot count on the same idle chat.
+    const room = this.room(agent)
+    if (!room) throw new Rejection('agent-capacity', 'Agent 运行数量已达到上限，请等待其他会话结束，或预约稍后执行')
     let finish = () => {}
     const finished = new Promise<void>((resolve) => { finish = resolve })
     this.launching.set(id, { agent, opening: null, finished })
     try {
       this.changed(this.get(id))
+      if (room.evict) await this.evict(room.evict, agent)
       if (this.store.pendingLaunch(id)) {
         const listedAt = Date.now()
         await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
@@ -2652,7 +2650,8 @@ export class ConversationService {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
       const offered = provider && providerEndpoint(provider, agent) ? adapterOf(agent).providerModels?.({ ...provider, providerId }) : undefined
-      if (!offered) return Promise.resolve(null)
+      if (!provider || !offered) return Promise.resolve(null)
+      if (adapterOf(agent).providerCatalog) return this.ownLevelsOnProvider(agent, provider, offered)
       const known = offered.some((model) => model.efforts.length === 0) ? this.knownEfforts(agent) : null
       const models = known?.size
         ? offered.map((model) => (model.efforts.length > 0 ? model : { ...model, efforts: [...(known.get(model.id) ?? [])] }))
@@ -2744,6 +2743,52 @@ export class ConversationService {
         await removeLaunch(stage)
       }
     })
+  }
+
+  // An agent that sets its own reasoning levels on a provider (adapter.providerCatalog) offers the
+  // levels it reported for each model, whatever the provider lists. It is asked once per revision of
+  // the provider, as an edit may change them (ZCode takes an OpenAI endpoint's efforts as its
+  // levels); a model it never reported any for keeps the provider's.
+  private async ownLevelsOnProvider(agent: AgentKind, provider: ModelProvider, offered: readonly ChatModel[]): Promise<ChatCatalog> {
+    await this.probeProviderLevels(agent, provider)
+    const known = this.knownEfforts(agent)
+    return { models: offered.map((model) => {
+      const levels = known.get(model.id)
+      return levels ? { ...model, efforts: [...levels] } : model
+    }) }
+  }
+
+  private probeProviderLevels(agent: AgentKind, provider: ModelProvider): Promise<void> {
+    const key = `${agent}\0${provider.id}`
+    const probed = this.providerLevelProbes.get(key)
+    if (probed?.revision === provider.revision) return probed.done
+    const done = this.readProviderCatalog(agent, provider.id).then((catalog) => {
+      if (catalog) this.noteEfforts(agent, catalog.models)
+      // A probe that failed is tried again next time rather than remembered.
+      else if (this.providerLevelProbes.get(key)?.done === done) this.providerLevelProbes.delete(key)
+    })
+    this.providerLevelProbes.set(key, { revision: provider.revision, done })
+    return done
+  }
+
+  // The key goes only into the probe's own private folder, removed as soon as it is done.
+  private async readProviderCatalog(agent: AgentKind, providerId: string): Promise<ChatCatalog | null> {
+    const adapter = adapterOf(agent)
+    const decision = decideRoute(providerId, agent, null, this.providers?.resolve(providerId) ?? null)
+    if (decision.kind !== 'provider' || !adapter.providerCatalog) return null
+    const stage = { sessionsRoot: this.sessionsRoot, conversationId: 'catalog-probe', stageId: randomUUID(), planOnly: false }
+    // Kept from the sweep of leftover launch folders while it runs.
+    this.preparing.add(stage.stageId)
+    try {
+      await mkdir(this.sessionsRoot, { recursive: true, mode: 0o700 })
+      const provider = providerLaunch(decision.route, decision.apiKey)
+      return await agentCliAccess.use(agent, async () => (await adapter.providerCatalog?.(stage, provider, this.sessionsRoot)) ?? null)
+    } catch {
+      return null
+    } finally {
+      await removeLaunch(stage).catch((error: unknown) => this.launchStuck(stage, error))
+      this.preparing.delete(stage.stageId)
+    }
   }
 
   // What the last probe that failed said, so a picker with no models can say why.

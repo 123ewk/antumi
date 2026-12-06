@@ -79,7 +79,7 @@ export type BranchNamer = (agent: AgentKind, title: string, modelProvider: strin
 const SLUG_WAIT_MS = 10_000
 
 // What a task needs of its chat.
-export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'hasRoom' | 'roomFor' | 'dropProfile' | 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef'>>
+export type TaskConversations = Pick<ConversationService, 'startForTask' | 'send' | 'markUnattended' | 'savePlan' | 'stopForTask' | 'deleteForTask' | 'get' | 'runUsage' | 'capacityAvailable' | 'validateStartOptions' | 'pickedProvider' | 'unattendedStartMode'> & Partial<Pick<ConversationService, 'dropProfile' | 'prepareInvestigationHandoff' | 'publishTaskConversation' | 'sourceDeliveryReceipt' | 'takeDeferredOpening' | 'sentRef'>>
 
 export type TaskProfiles = { saved(id: string): AgentProfile | null; heldMode(profile: AgentProfile): Promise<ChatPermissionMode | null> }
 const PROFILE_UNFIT: Record<TaskProfileBlocker, string> = {
@@ -764,8 +764,6 @@ export class TaskService {
     // Given to a saved agent, it runs as that agent is saved now, on the agent it runs on now.
     const given = coordinator ? undefined : this.givenTo(this.get(id))
     if (given && !checkTaskProfile(given) && given.agent !== this.get(id).agent && this.get(id).status === 'pending') this.changed(this.store.update(id, { agent: given.agent, launch: {} }))
-    const making = this.makeRoom(id)
-    if (making) await making
     const task = this.get(id)
     if (task.sourceInvestigationOnly) throw new Rejection('missing-repo', '请在原分析会话确认要改的项目后启动')
     const initial = this.sourceInitial(task)
@@ -947,8 +945,6 @@ export class TaskService {
 
   // byUser: the user going on in the chat themselves (ConversationService.setSquadGuard).
   async resumeChat(id: string, allowBypass?: boolean, byUser = false): Promise<Task> {
-    const making = this.makeRoom(id)
-    if (making) await making
     const task = this.get(id)
     const initial = task.conversationId ? this.sourceInitial(task) : undefined
     if (initial && (task.status === 'pending' || task.status === 'running')) {
@@ -993,15 +989,6 @@ export class TaskService {
   private providerOf(task: Task, launch: TaskLaunchOptions): string | undefined {
     const fixed = task.conversationId ? this.requireChats().get(task.conversationId).modelProvider : launch.modelProvider
     return fixed ?? undefined
-  }
-
-  // Idle agents go first where the agent has no slot, so the start after is not refused for one; it
-  // reads the task as it is then, and still refuses where none could go. Nothing waits where there
-  // is room, so a start with room takes the task before anything else reads it.
-  private makeRoom(id: string): Promise<unknown> | null {
-    const { agent, conversationId } = this.get(id)
-    const chats = this.chats
-    return agent && chats?.hasRoom && chats.roomFor && !chats.hasRoom(agent, conversationId) ? chats.roomFor(agent, conversationId) : null
   }
 
   // The agent is the task's from here on once it has started.

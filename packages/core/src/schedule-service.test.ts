@@ -481,16 +481,16 @@ describe('ScheduleService', () => {
     expect(starts).toHaveLength(1)
   })
 
-  it('starts a run whose slots only idle agents hold, letting one go for it', async () => {
+  it('starts a run whose slots only idle agents hold, without waiting for them to go', async () => {
     conversations.setCapacity({ maxConcurrentAgents: 1, agentConcurrency: { claude: 1 } }, () => { void schedules.tick() })
     const idle = await conversations.create('claude', [])
     await conversations.send(idle.id, 'done already')
     task = pendingTask()
     const queued = schedules.create({ kind: 'task', taskId: 'task-1' }, null)
     await due()
-    await vi.waitFor(() => expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 }))
+    // The idle one is stopped once the run's own chat launches (ConversationService.room).
+    expect(run(queued.id)).toMatchObject({ status: 'started', attempts: 0 })
     expect(starts).toHaveLength(1)
-    expect(conversations.get(idle.id).sessionId).toBeNull()
   })
 
   it('does not exhaust retries if capacity becomes full between admission and launch', async () => {

@@ -68,6 +68,8 @@ import { SquadService } from './squad-service'
 import { SquadStore } from './squad-store'
 import { TodoStore } from './todo-store'
 import { DiscussionService } from './discussion-service'
+import { DiscussionPresetService } from './discussion-preset-service'
+import { DiscussionPresetStore } from './discussion-preset-store'
 import { startRpcServer, type RpcServer } from './rpc-server'
 import { TaskService } from './task-service'
 import { ProjectRegistry } from './project-registry'
@@ -111,6 +113,7 @@ import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
+import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
 import { knowledgeBaseSkills } from './skills-recommended'
@@ -609,11 +612,9 @@ const authentication: Partial<Record<AgentKind, () => Promise<AgentAuthenticatio
 for (const kind of AGENT_KINDS) {
   const adapter = adapterOf(kind)
   const source = adapter.usage
-  if (source) usageSources[kind] = async (home) => {
-    const account = accounts.homes().find((entry) => entry.agent === kind && entry.home === home)
-    if (account) await accounts.refreshIdentity(kind, account.id)
-    return source(home)
-  }
+  // The account's identity is refreshed by UsageService (through homes().identify) before each
+  // reading, so a changed slot never inherits the previous owner's wallet.
+  if (source) usageSources[kind] = source
   if (adapter.useResetCredit) resetCreditUses[kind] = adapter.useResetCredit
   const check = adapter.signedIn
   // The account its next process starts on.
@@ -732,6 +733,12 @@ const discussions = new DiscussionService(paths.database, {
     posts: (discussionId, posts) => server?.broadcast('discussions.posts', { discussionId, posts })
   }
 })
+const discussionPresetStore = new DiscussionPresetStore(paths.database)
+const discussionPresets = new DiscussionPresetService(
+  discussionPresetStore,
+  (id) => discussions.get(id),
+  (presets) => server?.broadcast('discussionPresets.changed', { presets })
+)
 
 function notifyWorkFailure(notice: WorkFailureNotice): void {
   server?.broadcast('conversations.workFailed', notice)
@@ -837,6 +844,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
     else void usage.readAccount(agent, id)
     void environment.check(true).catch(() => {})
   },
+  usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   credentials,
@@ -996,6 +1004,7 @@ const announcements = new ResetAnnouncements(
   (agent, resets) => usage.setGlobalResets(agent, resets)
 )
 usage.onManualRefresh(() => void announcements.refresh())
+usage.onManualRefresh(() => void planUsage.refresh())
 const autoArchive = new ConversationAutoArchive(
   () => chatSettings.current().autoArchiveDays,
   (before) => conversationsStore.idleSince(before),
@@ -1011,7 +1020,13 @@ const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('ski
 await skills.load()
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
-const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => server?.broadcast('modelProviders.changed', { providers }))
+// Built before the store it reads, which tells it of every change: a provider saved with a new key
+// is read at once.
+const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))
+const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
+  server?.broadcast('modelProviders.changed', { providers })
+  planUsage.sync()
+})
 await modelProviders.load()
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.
@@ -1426,7 +1441,7 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, taskCalls)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 mobile.seed(conversations.list(true, true, true))
@@ -1439,6 +1454,7 @@ await awake.start()
 refreshAwake()
 usage.start()
 modelProviders.startQuotaMonitoring(quotaAlerts)
+planUsage.start()
 pullRequests.current?.start()
 analytics.start()
 automation.start()
@@ -1485,6 +1501,7 @@ async function shutdown(): Promise<void> {
   await schedules.stop()
   await automation.close()
   modelProviders.stopQuotaMonitoring()
+  await planUsage.stop()
   await usage.stop()
   setActiveAgentProxy(null)
   await agentProxy.close()
@@ -1538,6 +1555,7 @@ async function shutdown(): Promise<void> {
   mobileStore.close()
   channelStore.close()
   wechatStore.close()
+  discussionPresetStore.close()
   process.exit(0)
 }
 process.on('SIGINT', () => void shutdown())
