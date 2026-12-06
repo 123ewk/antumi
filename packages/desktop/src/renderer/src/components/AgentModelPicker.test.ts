@@ -62,7 +62,7 @@ describe('Antigravity model choices', () => {
     expect(element.props.models[0]).toMatchObject({ value: 'haiku', label: 'haiku', efforts: [{ value: 'medium' }] })
     expect(renderToStaticMarkup(element)).toContain('haiku')
     element.props.onModel('flash')
-    expect(changed).toHaveBeenLastCalledWith({ model: 'flash' })
+    expect(changed).toHaveBeenLastCalledWith({ model: 'flash', effort: 'medium' })
     element.props.onEffort('medium')
     expect(changed).toHaveBeenLastCalledWith({ model: 'haiku', effort: 'medium' })
     expect(picker({ model: 'flash' }, changed).props.models.map((each) => each.value)).toEqual(['flash', 'neon', 'none'])
