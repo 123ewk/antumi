@@ -79,7 +79,11 @@ function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, on
   const { profile, items } = entry
   const summary = usePinnedAgentSummary(profile)
   const label = [t(STATE_LABEL[summary.state]), ...(summary.unread ? [t('PinnedAgentSection.unread')] : [])].join(' · ')
-  return <li className="pinned-agent" data-menu-open={menuOpen || undefined}>
+  const folds = items.length > 0
+  const foldLabel = t('PinnedAgentSection.items', { name: profile.name })
+  // Folded as a family is: the arrow after its age, a hidden toggle for the keyboard, its rows
+  // stepping in under it with the family's elbows.
+  return <li className={folds ? 'pinned-agent conversation-family' : 'pinned-agent'} data-menu-open={menuOpen || undefined}>
     <button type="button" className="task-row conversation-row pinned-agent-row" aria-current={active} title={home && home.title !== profile.name ? `${profile.name} · ${home.title}` : profile.name}
       data-menu-open={menuOpen || undefined} onClick={() => openPinnedAgent(profile.id)} onContextMenu={(event) => onMenu(profile, event)}>
       <span className="agent-status-mark" data-glyph={summary.state} role="img" aria-label={label} title={label}>
@@ -88,13 +92,17 @@ function PinnedAgentRow({ entry, home, now, active, open, menuOpen, onToggle, on
       </span>
       <span className="conversation-row-title"><span className="task-row-title">{profile.name}</span></span>
       <span className="conversation-trailing">
-        <span className="conversation-age">{summary.latest !== null ? timeAgo(summary.latest, now) : ''}</span>
+        <span className="conversation-trailing-top">
+          <span className="conversation-age">{summary.latest !== null ? timeAgo(summary.latest, now) : ''}</span>
+          {folds && <span className="conversation-family-fold" data-expanded={open || undefined} title={open ? t('ChatVisualization.collapse') : t('ChatVisualization.expand')}
+            onClick={(event) => { event.stopPropagation(); event.preventDefault(); onToggle() }}><ChevronDownIcon /></span>}
+        </span>
         {summary.unread && <span className="pinned-agent-unread" aria-hidden="true" />}
       </span>
       <span className="task-row-meta"><span className="conversation-live" data-state={summary.state}>{summary.text}</span></span>
     </button>
-    {items.length > 0 && <button type="button" className="pinned-agent-fold" aria-expanded={open} aria-label={t('PinnedAgentSection.items', { name: profile.name })} title={t('PinnedAgentSection.items', { name: profile.name })} onClick={onToggle}><ChevronDownIcon /></button>}
-    {open && items.length > 0 && <ul className="pinned-agent-items" aria-label={t('PinnedAgentSection.items', { name: profile.name })}>{rows(entry)}</ul>}
+    {folds && <button type="button" className="conversation-family-toggle" aria-expanded={open} aria-label={foldLabel} onClick={onToggle} />}
+    {open && folds && <ul className="pinned-agent-items" aria-label={foldLabel}>{rows(entry)}</ul>}
   </li>
 }
 

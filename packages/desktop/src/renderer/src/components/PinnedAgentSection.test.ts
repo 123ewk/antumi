@@ -49,7 +49,10 @@ it('heads the list with the agents, each with its face, how it stands, and what 
   expect(html).toContain(`data-row="${conversation.id}"`)
   expect(html).toContain('aria-label="「代码审查」的会话"')
   expect(html).not.toContain('data-avatar-motion')
-  expect(render({ items: [] })).not.toContain('pinned-agent-fold')
+  // Folded as a family is: the arrow after its age, the keyboard's toggle beside the row.
+  expect(html).toContain('class="conversation-family-fold" data-expanded="true"')
+  expect(html).toContain('class="conversation-family-toggle" aria-expanded="true"')
+  expect(render({ items: [] })).not.toContain('conversation-family-fold')
   expect(render({ items: [] })).not.toContain('data-row')
 })
 

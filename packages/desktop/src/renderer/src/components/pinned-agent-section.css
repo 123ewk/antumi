@@ -1,26 +1,16 @@
 /* The 智能体 section atop the conversation list: a group like the others, whose rows are the pinned
-   agents, each with what runs as it indented under it. */
+   agents, each a family's root (folded by the arrow after its age) with what runs as it under it. */
 .pinned-agent { position: relative; }
-/* Folds what runs as the agent: left of its face, in the row's own padding, off the guide. */
-.pinned-agent-fold { position: absolute; top: 9px; left: -5px; width: 14px; height: 20px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-3); cursor: pointer; }
-.conversation-list[data-density='compact'] .pinned-agent-fold { top: 6px; }
-.pinned-agent-fold:hover { color: var(--text); }
-.pinned-agent-fold:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.pinned-agent-fold svg { width: 12px; height: 12px; transition: transform 0.15s; }
-.pinned-agent-fold[aria-expanded='false'] svg { transform: rotate(-90deg); }
 /* How it stands, in the colour its ring has. */
 .pinned-agent-row .conversation-live[data-state='running'] { color: var(--status-running); }
 /* Something of the agent's is unread, whatever its ring says: the accent, as an unseen conversation's. */
 .pinned-agent-unread { flex-shrink: 0; width: 6px; height: 6px; margin-bottom: 5px; border-radius: 50%; background: var(--accent); }
 .conversation-list[data-density='compact'] .pinned-agent-unread { margin-bottom: 0; }
-/* Its rows, indented past its face: the section's guide runs on down beside them, unbroken, and
-   they draw none of their own. */
-.conversation-list .pinned-agent-items { position: relative; padding: 0 0 4px 26px; }
-.pinned-agent-items::before { content: ''; position: absolute; top: 0; bottom: 0; left: 19px; width: 1px; background: var(--border); pointer-events: none; }
-.conversation-group[data-tree] .pinned-agent-items .conversation-row::before { display: none; }
-/* Standard density: the fold centred on the agent's row (an absolute child of a grid sits in its cell),
-   its rows starting under the agent's name, the guide under the centre of its 28px face. */
-.conversation-list[data-density='comfortable'] .pinned-agent { display: grid; grid-template-columns: minmax(0, 1fr); }
-.conversation-list[data-density='comfortable'] .pinned-agent-fold { grid-area: 1 / 1 / 2 / 2; top: calc(50% - 10px); }
-.conversation-list[data-density='comfortable'] .pinned-agent-items { padding-left: 38px; }
-.conversation-list[data-density='comfortable'] .pinned-agent-items::before { left: 26px; }
+/* Its rows sit in the section's own column, no list padding of their own. */
+.conversation-list .pinned-agent-items { padding: 0; }
+/* Its rows step in as a family's children do (styles.css, .conversation-family-child); one that is
+   itself a child of another of its rows steps in once more, its elbow from that row's mark. */
+.conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row { padding-left: 43px; }
+.conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row::after { left: 35px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row { padding-left: 67px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row::after { left: 53px; }
