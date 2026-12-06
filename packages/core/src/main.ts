@@ -762,6 +762,7 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
     service.profileChanged(profile)
     try { wechat?.agentChanged(profile) } catch { console.error('[antumi-core] WeChat remote could not process an agent change') }
   },
+  deleted: (id) => server?.broadcast('agentProfiles.deleted', { id }),
   groups: (groups) => server?.broadcast('agentGroups.changed', { groups }),
   call: (call) => {
     server?.broadcast('agentCalls.changed', { call })

@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerFenced, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, MAX_OPEN_HANDED_OUT, CallerQuestion, answerToSend, callerAnswerMessage, checkAnswerQuestion, latestQuestion, checkAskCaller, openQuestion, type AnswerQuestionBlocker, type AskCallerBlocker, type CallerQuestionAnswerer, agentMode, callerFenced, callerMode, checkCallerMode, handedOutMode, type DelegationMode, homeFollows, isHome, savedPermissions, savedCoordinator, takesWork, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, checkChannelConnections, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileDeletionBlocker, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider, agentGroupNameTaken, type AgentGroup } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -12,6 +12,7 @@ import { gitTopLevel } from './workspace'
 import type { WorktreeSetup } from './worktree-setup'
 import { worktreeRoots, type WorktreeRootsInput } from './worktree-roots'
 
+type DeletionDependencies = (conversations: readonly Conversation[]) => AgentProfileDeletionBlocker[]
 type Chats = Pick<ConversationService, 'get' | 'listAll' | 'create' | 'setPinned' | 'setArchived' | 'awaitingMessage' | 'continue' | 'resumeDelegation' | 'send' | 'stop' | 'interrupt' | 'chatPage' | 'messages' | 'capacityAvailable' | 'validateStartOptions' | 'turnOver' | 'agentIdle' | 'allowsBypass' | 'steerUnsettled' | 'steer'>
 // What the user set an agent up as, apart from when they last saved it and the face it shows,
 // which its agent never sees.
@@ -83,7 +84,7 @@ export class AgentProfileService {
   // Cancelling the call calls the setup off through its controller.
   private readonly settingUp = new Map<string, AbortController>()
   constructor(private readonly store: AgentProfileStore, private readonly chats: Chats,
-    private readonly events: { profile: (profile: AgentProfile) => void; call: (call: AgentCall) => void; groups?: (groups: AgentGroup[]) => void },
+    private readonly events: { profile: (profile: AgentProfile) => void; deleted?: (id: string) => void; call: (call: AgentCall) => void; groups?: (groups: AgentGroup[]) => void },
     private readonly stopTerminals: (id: string) => Promise<void> = async () => {},
     private readonly scopeAllowed: (conversation: Conversation) => boolean = () => true,
     private readonly sources: DelegationSources = NO_SOURCES) {}
@@ -241,6 +242,34 @@ export class AgentProfileService {
     const profile = this.store.archive(id, archived)
     this.events.profile(profile)
     return profile
+  }
+  deleteCheck(id: string, dependencies: DeletionDependencies): AgentProfileDeletionBlocker[] {
+    const profile = this.store.get(id)
+    if (profile.archivedAt === null) throw new Rejection('profile-delete-active', '请先归档这个智能体')
+    const related = this.chats.listAll().filter((conversation) => conversation.profile?.id === id)
+    const parents = new Set(related.map((conversation) => conversation.id))
+    const blockers = dependencies(related)
+    if (this.openingHomes.has(id)) blockers.push({ kind: 'conversation', name: profile.name })
+    for (const conversation of related) {
+      if (busy(conversation) || conversation.preparing || (conversation.sessionId && !conversation.chat)) {
+        blockers.push({ kind: 'conversation', name: conversation.title })
+      }
+    }
+    for (const call of this.store.calls()) {
+      if (agentCallOpen(call) && (call.profile.id === id || parents.has(call.parentId))) {
+        blockers.push({ kind: 'delegation', name: call.instruction.slice(0, 120).replace(/\n[\s\S]*/, '') })
+      }
+    }
+    return blockers
+  }
+  delete(id: string, dependencies: DeletionDependencies): AgentProfileDeletionBlocker[] {
+    if (!this.store.find(id)) return []
+    const blockers = this.deleteCheck(id, dependencies)
+    if (blockers.length) return blockers
+    const changed = this.store.delete(id)
+    this.events.deleted?.(id)
+    changed.forEach((profile) => this.events.profile(profile))
+    return []
   }
   guardUser(id: string, changing = false): void {
     const conversation = this.chats.get(id)

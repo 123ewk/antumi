@@ -9,6 +9,7 @@ import { ModelProviderStore } from './model-providers'
 import { agentUpdateMessage, delegationWritingMessage, rpcSchemas, ModelProvider, withoutDelegationWritingNote, withoutMessageNotes, type AgentKind, type AgentProfile, type AgentUsage } from '@antumi/protocol'
 import { AgentProfileService, readyAgents, type ReadyAgent } from './agent-profile-service'
 import { AgentProfileStore } from './agent-profile-store'
+import { AgentMemoryStore } from './agent-memory-store'
 import { TaskStore } from './task-store'
 import { ConversationStore } from './conversation-store'
 import { ConversationService } from './conversation-service'
@@ -33,6 +34,7 @@ describe('reusable agent roles and delegated work', () => {
     delivery.register(profiles.deliverySource()); delivery.register(profiles.questionSource()); delivery.tick()
   }
   let reviewer: AgentProfile
+  const deleted = vi.fn<(id: string) => void>()
   let parentId: string
   let ready: ReadyAgent[]
   let disabled: AgentKind[]
@@ -62,8 +64,9 @@ describe('reusable agent roles and delegated work', () => {
       if (event.type === 'changed' || event.type === 'chatItems') { profiles.tick(); delivery?.tick() }
     }, projects, new AttachmentStore(path.join(root, 'attachments')))
     store = new AgentProfileStore(db)
+    deleted.mockClear()
     ready = []; disabled = []; usage = []
-    profiles = new AgentProfileService(store, chats, { profile: () => {}, call: () => delivery?.tick() }, undefined, undefined,
+    profiles = new AgentProfileService(store, chats, { profile: () => {}, deleted, call: () => delivery?.tick() }, undefined, undefined,
       { ready: () => ready, disabled: () => disabled, usage: () => usage })
     bindDelivery()
     chats.setSquadGuard((conversation, byUser) => profiles.guard(conversation, byUser))
@@ -82,6 +85,50 @@ describe('reusable agent roles and delegated work', () => {
     await delivery.close(); await profiles.close(); projects.close(); conversations.close(); tasks.close()
     rmSync(root, { recursive: true, force: true })
   })
+  it('deletes an archived profile and its memory while preserving the chat snapshot and releasing the name', async () => {
+    const caller = profiles.save({ name: 'Lead', agent: 'claude', callableProfiles: [reviewer.id] })
+    const chat = await chats.create('claude', [], false, { deferStart: true, profile: reviewer })
+    const memories = new AgentMemoryStore(path.join(root, 'antumi.db'))
+    try {
+      memories.add({ profileId: reviewer.id, project: null, text: 'Verify the evidence', origin: 'user', status: 'active', source: null })
+      memories.setEnabled(reviewer.id, false)
+      memories.dismiss(reviewer.id, 'Old proposal')
+      memories.saveNote({ conversationId: chat.id, providerSessionId: null, epoch: 0, builtAt: Date.now(), note: 'Old note' })
+
+      expect(() => profiles.delete(reviewer.id, () => [])).toThrow(expect.objectContaining({ reason: 'profile-delete-active' }))
+      profiles.archive(reviewer.id, true)
+      expect(profiles.deleteCheck(reviewer.id, () => [])).toEqual([])
+      expect(profiles.delete(reviewer.id, () => [])).toEqual([])
+      expect(profiles.delete(reviewer.id, () => [])).toEqual([])
+      expect(deleted.mock.calls).toEqual([[reviewer.id]])
+      expect(profiles.saved(reviewer.id)).toBeNull()
+      expect(profiles.saved(caller.id)?.callableProfiles).toEqual([])
+      expect(chats.get(chat.id).profile).toEqual(reviewer)
+      expect(memories.list(reviewer.id)).toEqual([])
+      expect(memories.settings(reviewer.id).enabled).toBe(true)
+      expect(memories.dismissed(reviewer.id)).toEqual([])
+      expect(memories.note(chat.id)).toBeNull()
+      expect(profiles.save({ name: 'reviewer', agent: 'claude' }).id).not.toBe(reviewer.id)
+    } finally {
+      memories.close()
+    }
+  })
+
+  it('rechecks named dependencies on delete and keeps an open delegation intact', async () => {
+    const delegation = await profiles.dispatch(parentId, reviewer.id, 'Review the patch')
+    profiles.archive(reviewer.id, true)
+    const routine = { kind: 'routine' as const, name: 'Daily review' }
+    expect(profiles.deleteCheck(reviewer.id, () => [])).toContainEqual({ kind: 'delegation', name: 'Review the patch' })
+    expect(profiles.delete(reviewer.id, () => [routine])).toContainEqual(routine)
+    expect(profiles.saved(reviewer.id)).not.toBeNull()
+    expect(deleted).not.toHaveBeenCalled()
+    await profiles.cancel(parentId, delegation.id)
+    expect(profiles.deleteCheck(reviewer.id, () => [])).toEqual([])
+    expect(profiles.delete(reviewer.id, () => [routine])).toEqual([routine])
+    expect(profiles.delete(reviewer.id, () => [])).toEqual([])
+    expect(store.call(delegation.id).profile).toEqual(reviewer)
+  })
+
   it('sets an agent that answers from chat platforms apart from the user\'s own work', () => {
     const helper = profiles.save({ name: 'Slack helper', agent: 'claude', capability: 'develop', audience: 'channels', skills: [{ repo: 'r', skill: 's' }], mcpServers: ['mine'], callableProfiles: [reviewer.id] })
     // Entry points do not destroy the configuration used when local use is enabled.

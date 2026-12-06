@@ -78,6 +78,22 @@ export class AgentProfileStore {
     this.write(profile)
     return profile
   }
+  delete(id: string): AgentProfile[] {
+    const changed = this.list().flatMap((profile) => profile.id !== id && profile.callableProfiles.includes(id)
+      ? [{ ...profile, callableProfiles: profile.callableProfiles.filter((target) => target !== id), updatedAt: this.now() }]
+      : [])
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM agent_profiles WHERE id = ?').run(id)
+      this.db.prepare('DELETE FROM agent_memories WHERE profile_id = ?').run(id)
+      this.db.prepare('DELETE FROM agent_memory_settings WHERE profile_id = ?').run(id)
+      this.db.prepare('DELETE FROM agent_memory_dismissed WHERE profile_id = ?').run(id)
+      this.db.prepare(`DELETE FROM agent_memory_notes WHERE conversation_id IN (
+        SELECT id FROM conversations WHERE json_extract(agent_profile, '$.id') = ?
+      )`).run(id)
+      changed.forEach((profile) => this.write(profile))
+    })
+    return changed
+  }
   calls(parentId?: string): AgentCall[] {
     const rows = parentId ? this.db.prepare('SELECT data FROM agent_calls WHERE parent_id = ? ORDER BY rowid').all(parentId)
       : this.db.prepare('SELECT data FROM agent_calls ORDER BY rowid').all()

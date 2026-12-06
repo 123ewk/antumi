@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { create } from 'zustand'
-import type { AgentProfileFields, AgentProfile } from '@antumi/protocol'
+import type { AgentProfileFields, AgentProfile, AgentProfileDeletionBlocker } from '@antumi/protocol'
 import { agentProfileTemplateSeed, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, selectSquad, useAgentGroupsSupported, useCore, useDiscussionPresetsSupported } from '../core-store'
 import { askConfirm } from '../confirm-dialog'
@@ -15,7 +15,7 @@ import { agentAvatarMotion } from '../avatar-motion'
 import { useJustFinished } from '../chat-motion'
 import { usePinnedAgentStatus } from '../pinned-agent-status'
 import { AgentAvatar } from './AgentAvatar'
-import { ArchiveIcon, ChannelPlatformIcon, CheckIcon, ChevronDownIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon } from './icons'
+import { ArchiveIcon, ChannelPlatformIcon, CheckIcon, ChevronDownIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderIcon, MoreIcon, PencilIcon, PinIcon, PlusIcon, RevertIcon, TrashIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { DiscussionPresetsView } from './DiscussionPresets'
 import { SquadsView } from './Squads'
@@ -91,6 +91,16 @@ function AgentCardFace({ profile }: { profile: AgentProfile }) {
   return <span className="squad-card-icon" data-avatar-motion={agentAvatarMotion(state, finished)}><AgentAvatar id={profile.id} /></span>
 }
 
+async function showDeletionBlockers(blockers: AgentProfileDeletionBlocker[]): Promise<void> {
+  const lines = blockers.map(({ kind, name }) => `• ${t(`AgentProfiles.deleteBlocker.${kind}`)} · ${name}`)
+  await askConfirm({
+    title: t('AgentProfiles.deleteBlocked'),
+    message: [t('AgentProfiles.deleteBlockedDescription'), '', ...lines].join('\n'),
+    confirm: t('AgentProfiles.deleteBlockedClose'),
+    cancel: false
+  })
+}
+
 function ProfilesView() {
   const installed = useInstalledAgents()
   const profiles = useCore((state) => state.agentProfiles)
@@ -98,6 +108,7 @@ function ProfilesView() {
   const pinned = usePreferences((state) => state.pinnedAgentIds)
   const channels = useChannels()
   const homes = useAgentHomeSupported()
+  const canDelete = useCore((state) => state.rpc?.features.includes('agent-profile-deletion') ?? false)
   const [tab, setTab] = useState<'active' | 'archived'>('active')
   const tabsId = useId()
   const { view, templatesOpen, importOpen, profile, seed, template, editorKey, copyFrom, imported, section, groupFilter, newGroupId } = useProfileEditor()
@@ -167,6 +178,24 @@ function ProfilesView() {
     if (saved) useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))
     setBusy(false)
   }
+  const deleteProfile = async (item: AgentProfile) => {
+    setBusy(true)
+    try {
+      const blockers = await perform((rpc) => rpc.call('agentProfiles.deleteCheck', { id: item.id }))
+      if (!blockers) return
+      if (blockers.length) return await showDeletionBlockers(blockers)
+      if (!await askConfirm({
+        title: t('AgentProfiles.deleteQuestion', { name: item.name }),
+        message: t('AgentProfiles.deleteDescription'),
+        confirm: t('AgentProfiles.delete'),
+        danger: true
+      })) return
+      const remaining = await perform((rpc) => rpc.call('agentProfiles.delete', { id: item.id }))
+      if (remaining?.length) await showDeletionBlockers(remaining)
+    } finally {
+      setBusy(false)
+    }
+  }
   return <section className="worktrees-page agents-page agent-profiles-page" data-editing={editing || undefined} aria-label={t('AgentProfiles.roles')}>
     <AgentsPageHeader title={editing ? t(profile ? 'AgentProfiles.configure' : 'AgentProfiles.create') : t('AgentProfiles.roles')} back={editing ? { label: t('AgentProfiles.back'), onClick: leave } : undefined}
       actions={view === 'list' && <div className="agent-profiles-actions"><button type="button" className="button" onClick={openImport}><DocumentIcon />{t('AgentMarkdown.importButton')}</button><button type="button" className="button primary" onClick={create}><PlusIcon />{t('AgentProfiles.create')}</button></div>} />
@@ -218,9 +247,12 @@ function ProfilesView() {
     {cardMenu && <ContextMenu at={cardMenu.at} align="end" trigger={cardMenu.trigger} label={t('AgentProfiles.moreActions')} onClose={() => setCardMenu(null)}>
       {groupsSupported && <MenuItem label={t('AgentGroups.moveTo')} icon={<FolderIcon />} onSelect={() => { const { trigger, item } = cardMenu; setCardMenu(null); setMoving({ at: menuBelow(trigger), trigger, ids: [item.id], current: groupOf(item, groups), batch: false }) }} />}
       <MenuItem label={t('AgentMarkdown.exportButton')} icon={<DownloadIcon />} onSelect={() => { setCardMenu(null); downloadAgentProfileMarkdown(cardMenu.item) }} />
-      {cardMenu.item.archivedAt === null && <>
+      {cardMenu.item.archivedAt === null ? <>
         <div className="menu-separator" role="separator" />
         <MenuItem label={t('AgentProfiles.archive')} icon={<ArchiveIcon />} disabled={busy} onSelect={() => { setCardMenu(null); void archive(cardMenu.item) }} />
+      </> : canDelete && <>
+        <div className="menu-separator" role="separator" />
+        <MenuItem label={t('AgentProfiles.delete')} icon={<TrashIcon />} danger disabled={busy} onSelect={() => { setCardMenu(null); void deleteProfile(cardMenu.item) }} />
       </>}
     </ContextMenu>}
     {moving && <MoveToGroupMenu at={moving.at} trigger={moving.trigger} ids={moving.ids} current={moving.current} onClose={() => setMoving(null)} onMoved={moving.batch ? stopSelecting : undefined} />}

@@ -105,6 +105,11 @@ export class SquadCallService {
       return { squad, reason, permissionMode: reason ? null : mode, quotas }
     })
   }
+  openCallsUsingProfile(profileId: string, parents: ReadonlySet<string>): SquadCall[] {
+    return this.store.list().filter((call) => squadCallOpen(call) &&
+      (parents.has(call.parentId) || call.squad.members.some((member) => member.profileId === profileId)))
+  }
+
   list(id: string, read = false): SquadCall[] {
     this.chats.get(id)
     if (read) for (const call of this.store.list(id)) if (call.deliveredVersion < call.version) this.patch(call.id, { deliveredVersion: call.version })

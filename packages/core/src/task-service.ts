@@ -372,6 +372,7 @@ export class TaskService {
   setWorkspaceStarts(starts: (taskId: string) => ReadonlyMap<string, string>): void { this.workspaceStarts = starts }
   async createLinkedTask(fields: Pick<Task, 'title' | 'details' | 'repos' | 'agent' | 'squadId' | 'profileId'> & { images?: string[]; source?: Task['source']; sourceSnapshot?: Task['sourceSnapshot']; launch?: Task['launch']; dependsOn?: string[] }, link: TaskCreationLink): Promise<Task> {
     const images = await this.resolveImages((fields.images ?? []).map((id) => ({ id, name: 'image' })))
+    if (fields.profileId) this.taking(fields.profileId)
     const existing = link.investigationId ? this.store.taskForInvestigation(link.investigationId) : null
     const dependsOn = fields.dependsOn && this.resolveIds(fields.dependsOn)
     const task = existing?.sourceInvestigationOnly

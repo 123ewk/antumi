@@ -104,6 +104,12 @@ export const DelegationTarget = z.object({
   modelProvider: ModelProviderId.nullable().optional()
 })
 export type DelegationTarget = z.infer<typeof DelegationTarget>
+export const AgentProfileDeletionBlocker = z.object({
+  kind: z.enum(['conversation', 'delegation', 'task', 'team', 'routine', 'source', 'discussionPreset', 'channel']),
+  name: z.string()
+})
+export type AgentProfileDeletionBlocker = z.infer<typeof AgentProfileDeletionBlocker>
+
 export const DirectAgentCall = z.object({
   agent: AgentKind,
   modelProvider: ModelProviderId.nullable().optional(),

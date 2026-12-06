@@ -113,6 +113,7 @@ export class AgentMemoryService {
     const profileId = this.profileOf(conversation)
     if (!profileId) return null
     const { project, defaultScope } = await this.place(conversation)
+    if (this.profileOf(conversation) !== profileId) return null
     return { profileId, project, defaultScope, epoch: this.store.settings(profileId).epoch }
   }
 
@@ -482,6 +483,7 @@ export class AgentMemoryService {
   // into use here, rewritten by the user or written again where the write is vouched for, does so
   // without the name: nobody was shown what it would have removed.
   private write(profileId: string, entry: Entry, replacing: AgentMemory | null): MemoryWrite {
+    this.profile(profileId)
     const all = this.store.list(profileId)
     const held = replacing !== null && entry.status === 'pending' && replacing.status === 'active' ? replacing : null
     const target = held ? null : replacing

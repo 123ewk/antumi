@@ -34,7 +34,7 @@ function ConfirmForm() {
         {option && <label className="confirm-dialog-option"><input type="checkbox" checked={ticked} onChange={(event) => setTicked(event.target.checked)} />{option.label}</label>}
       </div>
       <footer className="confirm-dialog-footer">
-        <button type="button" className="button" onClick={() => answer(false)}>{cancel ?? t('ChatCommandSettings.cancel')}</button>
+        {cancel !== false && <button type="button" className="button" onClick={() => answer(false)}>{cancel ?? t('ChatCommandSettings.cancel')}</button>}
         <button ref={submit} type="submit" className={danger ? 'button danger' : 'button primary'}>{confirm}</button>
       </footer>
     </form>

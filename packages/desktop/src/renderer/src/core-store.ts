@@ -2051,6 +2051,15 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           if (!initialized) profileChanges.set(profile.id, profile)
           useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [profile.id]: profile } }))
         })
+        if (withPetContext && rpc.features.includes('agent-profile-deletion')) rpc.on('agentProfiles.deleted', ({ id }) => {
+          if (!initialized) profileChanges.set(id, null)
+          memoryListings.get(rpc)?.delete(id)
+          useCore.setState((state) => ({
+            agentProfiles: without(state.agentProfiles, id),
+            agentMemories: without(state.agentMemories, id),
+            agentMemoryProblems: without(state.agentMemoryProblems, id)
+          }))
+        })
         // Only that it changed: listed again where something has shown that agent's memory.
         if (full) rpc.on('agentMemories.changed', ({ profileId }) => {
           if (memoryListings.get(rpc)?.has(profileId)) void loadAgentMemories(rpc, profileId)

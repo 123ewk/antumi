@@ -322,6 +322,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'previous-running': t('labels.previousRunIsUnfinishedSkippingThisRun'),
   'previous-awaiting': t('labels.previousRunAwaitsYou'),
   'profile-not-found': t('labels.profileNotFound'),
+  'profile-delete-active': t('AgentProfiles.deleteActive'),
   'profile-archived': t('labels.profileArchivedForRoutine'),
   'profile-read-only': t('labels.profileReadOnly'),
   'profile-coordinator': t('labels.profileCoordinator'),

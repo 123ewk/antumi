@@ -104,6 +104,7 @@ export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<Rp
   'quota.alert',
   'agentCalls.changed',
   'agentProfiles.changed',
+  'agentProfiles.deleted',
   'taskCalls.changed',
   'todos.changed'
 ])

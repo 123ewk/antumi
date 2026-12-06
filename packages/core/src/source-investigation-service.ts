@@ -118,6 +118,10 @@ export class SourceInvestigationService {
   private readonly repairReplies = new Map<string, { ref: string; delivered: boolean; completed: boolean; draftId?: string }>()
   private startConfirmedRepair: ((id: string, draftId: string) => Promise<Task>) | undefined
 
+  configurationsUsingProfile(profileId: string): { provider: string; instance: string }[] {
+    return this.store.settings().filter((entry) => entry.config.profileId === profileId).map(({ provider, instance }) => ({ provider, instance }))
+  }
+
   setRepairStarter(start: (id: string, draftId: string) => Promise<Task>): void { this.startConfirmedRepair = start }
 
   beforeUserReply(id: string, text: string, ref: string, startsTurn = true): ((sent: boolean) => void) | undefined {
@@ -229,6 +233,10 @@ export class SourceInvestigationService {
     if (config.enabled) {
       if (!config.agent) throw new Rejection('invalid-params', '请选择中枢 Agent')
       await this.deps.validate(config)
+      if (config.profileId) {
+        const blocker = checkHubProfile(this.deps.hubProfile?.(config.profileId) ?? null)
+        if (blocker) throw new Rejection(blocker, HUB_UNFIT[blocker])
+      }
     }
     const cancelled = this.store.transaction(() => {
       this.store.saveSetting({ provider, instance, config, binding: previous?.binding ?? null, scope: previous?.scope ?? null,

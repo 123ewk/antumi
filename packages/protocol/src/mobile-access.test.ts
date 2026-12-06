@@ -68,10 +68,11 @@ describe('the phone allowlist', () => {
       expect(mobileMayCall(method, 'view'), method).toBe(false)
       expect(mobileMayCall(method, 'operate'), method).toBe(true)
     }
-    for (const method of ['agentProfiles.save', 'agentProfiles.archive', 'agentProfiles.resetHome', 'agentProfiles.available', 'agentMemories.save', 'agentMemories.configure', 'taskCalls.dispatch', 'taskCalls.cancel', 'routines.create', 'routines.update'] as const) {
+    for (const method of ['agentProfiles.save', 'agentProfiles.archive', 'agentProfiles.deleteCheck', 'agentProfiles.delete', 'agentProfiles.resetHome', 'agentProfiles.available', 'agentMemories.save', 'agentMemories.configure', 'taskCalls.dispatch', 'taskCalls.cancel', 'routines.create', 'routines.update'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
     expect(MOBILE_NOTIFICATIONS.has('agentProfiles.changed')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('agentProfiles.deleted')).toBe(true)
     expect(MOBILE_NOTIFICATIONS.has('taskCalls.changed')).toBe(true)
     for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.revoke', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)

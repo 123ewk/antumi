@@ -149,6 +149,7 @@ const taskNotices = new Map<string, TaskNotice[]>()
 let refreshId = 0
 // A refresh must leave any setting change received while its snapshot was in flight intact.
 let chatDefaultsRevision = 0
+let agentsRevision = 0
 let routeTarget: NotificationTarget | null = null
 let pushRevocation = 0
 let resolvingTarget: NotificationTarget | null = null
@@ -945,7 +946,13 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
   })
   if (welcome.features.includes('agent-mobile')) link.on('agentProfiles.changed', ({ profile }) => {
     if (connection !== link) return
+    agentsRevision++
     useSession.setState((state) => ({ agents: state.agents ? [...state.agents.filter((each) => each.id !== profile.id), profile] : state.agents }))
+  })
+  if (welcome.features.includes('agent-profile-deletion')) link.on('agentProfiles.deleted', ({ id }) => {
+    if (connection !== link) return
+    agentsRevision++
+    useSession.setState((state) => ({ agents: state.agents?.filter((each) => each.id !== id) ?? null }))
   })
   const hasDefaultMode = welcome.features.includes('default-permission-mode')
   const hasProjectColors = welcome.features.includes('project-colors')
@@ -1114,8 +1121,14 @@ export async function refresh(): Promise<void> {
 async function loadAgents(link: MobileConnection): Promise<void> {
   if (!link.welcome.features.includes('agent-mobile')) return
   try {
-    const agents = await link.call('agentProfiles.list', {})
-    if (connection === link) useSession.setState({ agents })
+    while (connection === link) {
+      const revision = agentsRevision
+      const agents = await link.call('agentProfiles.list', {})
+      if (connection !== link) return
+      if (revision !== agentsRevision) continue
+      useSession.setState({ agents })
+      return
+    }
   } catch {}
 }
 
