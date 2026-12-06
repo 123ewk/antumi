@@ -765,7 +765,7 @@ export class ZCodeAppServer implements ChatDriver {
       case 'interaction/requestPermission': return this.permission(rawId, params, at)
       case 'interaction/requestUserInput': return this.userInput(rawId, params, at)
       case 'session/requestRuntimePreferences':
-        this.owed.set(id, { id: rawId, result: { additionalDirectories: this.directories(), nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: false, askUserQuestionAutoResolutionEnabled: false } })
+        this.owed.set(id, { id: rawId, result: { additionalDirectories: this.directories(), nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: this.options.nativeMemory !== 'off', askUserQuestionAutoResolutionEnabled: false } })
         return
       default:
         // Its desktop's own services (account headers, the browser it drives): not Antumi's to give.

@@ -2037,12 +2037,9 @@ export class ConversationService {
     const { launch } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
     const agentStage = this.agentStage(id, stage)
-    // Running as an agent (a profile's, a squad's member or its leader, a chat platform's asker),
-    // it starts without its CLI's own memory, which is the user's; a conversation of the user's own
-    // keeps it.
     const pastedText = this.attachments.pastedTextDir(id)
     const referencePaths = [...current.referencePaths ?? [], ...(current.discussionId ? [pastedText] : [])]
-    const nativeMemory = locked || current.profile || current.squadRunId || this.squadLeader?.(current) ? { nativeMemory: 'off' as const } : {}
+    const nativeMemory = this.withoutNativeMemory(current) ? { nativeMemory: 'off' as const } : {}
     const agentLaunch: AgentLaunch = locked ? {
       ...(stage.backend ? { backend: stage.backend } : {}),
       instructions: channelPrompt(current.profile, locked.instructions?.(id), !current.channel || channelPlatform(current.channel.platform).features.tasks !== false),
@@ -2350,6 +2347,12 @@ export class ConversationService {
     return Boolean(profile && delegatesUnattended(profile))
   }
 
+  // Running as an agent (a profile's, a squad's member or its leader, a chat platform's asker), it
+  // starts without its CLI's own memory, which is the user's; a conversation of the user's own keeps it.
+  private withoutNativeMemory(conversation: Conversation): boolean {
+    return Boolean(isLocked(conversation) || conversation.profile || conversation.squadRunId || this.squadLeader?.(conversation))
+  }
+
   private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = []): ChatStage {
     const chosen = this.store.chatOptions(conversation.id)
     // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
@@ -2382,6 +2385,7 @@ export class ConversationService {
       options: {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(locked ? { lockdown: true } : {}),
+        ...(this.withoutNativeMemory(conversation) ? { nativeMemory: 'off' as const } : {}),
         instructions: locked ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(locked.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),

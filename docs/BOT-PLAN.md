@@ -868,7 +868,7 @@ Antumi 在放开时把这几条说一次，之后不再提示、不再拦截。
 | 只读 | CodeBuddy、Gemini、Hermes、MiniMax Code、Kimi、TRAE、WorkBuddy | 不能做只读能力的 Bot，巡视的只读运行也用不了 |
 | Antumi 管理的技能 | Antigravity、Codex、Gemini、Hermes、MiniMax Code、Kimi、TRAE、ZCode | Bot 上选的技能对它们不生效，它们只带自己 CLI 里的 |
 | 聊天平台锁死 | 除 Claude Code、Codex、Pi 之外的所有 | 没放开的 Bot 接聊天平台只能用这三款；放开之后不受此限 |
-| 关掉 CLI 自带的记忆 | 除 Claude Code、Codex、TRAE 之外的所有 | 这些 Bot 可能同时带着 CLI 自己攒的记忆，Antumi 管不到 |
+| 关掉 CLI 自带的记忆 | Gemini、Hermes、omp、Cursor、Kiro（描述符 `keepsOwnMemory`，2026-12-06 核对）；Kimi、Antigravity、MiniMax Code、DSH、CodeArts 未核对。能关的：Claude Code、Codex、TRAE、CodeBuddy、WorkBuddy、Qoder、ZCode；Pi、OpenCode 本身没有 | 这些 Bot 可能同时带着 CLI 自己攒的记忆，Antumi 管不到，编辑页在「外部智能体」旁说明 |
 | 续接会话时换掉旧指令 | Claude Code 实测不换（沿用会话最初的系统提示）；走 ACP 的和 ZCode 是把新指令再发一遍；Codex、Pi、omp 没验证 | 改人设后常驻会话靠下一条消息前面的说明知道新指令（第三期），旧的那份还留在会话历史里，改动大要重开常驻会话 |
 
 **按方案**，这十期做完也没有的：

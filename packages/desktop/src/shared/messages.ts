@@ -1090,6 +1090,7 @@ export const MESSAGES = {
   "AgentProfiles.expertise": {"zh": "擅长的工作与调用时机", "en": "Expertise and when to call"},
   "AgentProfiles.instructions": {"zh": "工作指令", "en": "Instructions"},
   "AgentProfiles.engine": {"zh": "外部智能体", "en": "External agent"},
+  "AgentProfiles.engineOwnMemory": {"zh": "{agent} 自己攒下的记忆在智能体运行时仍会带上，Antumi 关不掉；智能体的记忆以「记忆」里的为准。", "en": "{agent} brings the memory it keeps by itself into the agent’s runs, which Antumi cannot turn off; the agent’s own memory is what its Memory section holds."},
   "AgentProfiles.allowEdits": {"zh": "允许修改文件", "en": "Allow file edits"},
   "AgentProfiles.inWorktree": {"zh": "在独立 worktree 里做", "en": "Work in its own worktree"},
   "AgentProfiles.inWorktreeHint": {"zh": "从当前提交拉出分支，和主会话互不阻塞；做完要你或主会话合并。项目须已提交所有改动。", "en": "Branches from the current commit and runs beside this conversation; you or the main agent merge it afterwards. The project must have no uncommitted changes."},

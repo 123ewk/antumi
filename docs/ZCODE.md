@@ -44,7 +44,7 @@ ZCode Protocol 是它桌面端私有的协议，`@zcode/shared` 没有发布，A
 
 完整的模型列表只在 `session/resume` 的应答里。`session/read`、`session/subscribe` 和状态变更通知带的都是当前运行的那一个模型（ZCode 源码里写明 `modelAvailability: "current"`：完整目录属于应用状态，不随会话快照返回），协议里也没有单独读目录的方法。所以每个会话建立后 Antumi 都发一次 `session/resume`：冷恢复的会话靠它唤醒，刚新建的会话再 resume 一次只为读列表，ZCode 对进程里已有的会话直接返回快照，不重新激活。新建对话前的模型列表探测也是这样读的。
 
-ZCode 还会请求 `session/requestRuntimePreferences`（Antumi 回附加目录，关掉记忆和工具搜索）、官方 MCP 的鉴权头、浏览器等桌面端自己的服务，后者一律回「不支持」。
+ZCode 还会请求 `session/requestRuntimePreferences`（Antumi 回附加目录、关掉工具搜索；智能体运行时也关掉它的记忆，用户自己的会话保留）、官方 MCP 的鉴权头、浏览器等桌面端自己的服务，后者一律回「不支持」。
 
 日志里不记流式增量（`row.delta`，完成的行带全文）、遥测和启动进度，`session/resume` 应答里的历史消息也不记（模型和命令留下），所以从日志重放和实时得到同样的条目（`zcode-app-server.test.ts` 逐份 fixture 对比两者）。
 

@@ -358,9 +358,20 @@ describe('ZCode over its app-server', () => {
     receive(driver, { id: 'server-1', method: 'session/requestRuntimePreferences', params: { sessionId: 'sess_1', scope: 'runtime-materialization' } })
     receive(driver, { id: 'server-2', method: 'interaction/requestOfficialMcpAuthHeaders', params: {} })
     expect(driver.due()).toEqual([
-      { id: 'server-1', result: { additionalDirectories: ['/work/other', '/work/ref'], nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: false, askUserQuestionAutoResolutionEnabled: false } },
+      { id: 'server-1', result: { additionalDirectories: ['/work/other', '/work/ref'], nativeSearchEnhancementsEnabled: false, toolSearchMode: 'off', memoryEnabled: true, askUserQuestionAutoResolutionEnabled: false } },
       { id: 'server-2', error: { code: -32601, message: 'Antumi does not handle interaction/requestOfficialMcpAuthHeaders' } }
     ])
+  })
+
+  it('keeps its own memory in conversations of the user and turns it off for one running as an agent', () => {
+    const answer = (options: typeof OPTIONS) => {
+      const driver = new ZCodeAppServer('stage', options)
+      for (const frame of driver.due()) out(driver, frame)
+      receive(driver, { id: 'server-1', method: 'session/requestRuntimePreferences', params: { sessionId: 'sess_1', scope: 'runtime-materialization' } })
+      return driver.due().find((frame) => typeof frame === 'object' && frame !== null && 'id' in frame && frame.id === 'server-1')
+    }
+    expect(answer(OPTIONS)).toMatchObject({ result: { memoryEnabled: true } })
+    expect(answer({ ...OPTIONS, nativeMemory: 'off' })).toMatchObject({ result: { memoryEnabled: false } })
   })
 
   it('starts a plan-only stage in plan mode and offers nothing else', () => {
