@@ -8,6 +8,7 @@ import { codeartsBridgeCommand } from '../../codearts-bridge-command'
 import { codeartsCatalog, codeartsEnv, codeartsInstallation, detectCodearts, codeartsInstallers, requireCodearts } from './codearts-cli'
 import { codeartsConfig } from './codearts-config'
 import { codeartsDialect } from './codearts-dialect'
+import { codeartsMemoryEnv } from './codearts-memory'
 import { codeartsPluginReadyFile, writeCodeartsPlugin } from './codearts-permissions'
 
 // It loads its plugins as its server opens the session's folder, before it answers session/new.
@@ -43,7 +44,7 @@ export const codearts: AgentAdapter = {
     prepare: async (stage, _mcp, launch) => {
       const executable = await requireCodearts()
       const plugin = await writeCodeartsPlugin(stage, launch)
-      return { args: ['--codearts', executable], env: { OPENCODE_CONFIG_CONTENT: codeartsConfig(launch, plugin) } }
+      return { args: ['--codearts', executable], env: { OPENCODE_CONFIG_CONTENT: codeartsConfig(launch, plugin), ...await codeartsMemoryEnv(stage, launch) } }
     },
     // Without its plugin, Antumi's modes would be names only: the start fails rather than run so.
     ready: async (stage) => {
