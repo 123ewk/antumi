@@ -39,6 +39,12 @@ export function teamCallsWaitingOnUser<C extends Pick<SquadCall, 'state' | 'squa
     return member ? [{ call, conversationId, member }] : []
   }))
 }
+// Teams a conversation called that wait on the user with nothing to answer in place: paused, or
+// its leader stopped with no work out and nothing handed in. Only from a core that says who of a
+// team waits (waiting present): an older one's waiting team may well have a request open.
+export function teamCallsStopped<C extends Pick<SquadCall, 'state' | 'waiting'>>(calls: readonly C[]): C[] {
+  return calls.filter((call) => (call.state === 'awaiting' || call.state === 'paused') && call.waiting !== undefined && call.waiting.length === 0)
+}
 export const SQUAD_CALL_TOOLS = {
   list: 'antumi_team_list', dispatch: 'antumi_team_dispatch', status: 'antumi_team_status', cancel: 'antumi_team_cancel'
 } as const

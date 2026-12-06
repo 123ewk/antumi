@@ -11369,6 +11369,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .agent-requests-tab { height: 24px; padding: 0 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font: inherit; cursor: pointer; }
 .agent-requests-tab[aria-selected='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .agent-request-loading { margin: 0; font-size: var(--chat-font-small); }
+.agent-request-note { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); font-size: var(--chat-font-small); color: var(--text-muted); }
 .discussion-format { padding: 0 8px; border-radius: 999px; background: var(--accent-bg); color: var(--accent); font-size: 12px; }
 .discussion-member-chair[data-seat='lead'] { background: var(--accent-bg); color: var(--accent); }
 .discussion-verdict { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; padding: 0 8px; border-radius: 999px; font-size: var(--chat-font-small); font-weight: 500; }

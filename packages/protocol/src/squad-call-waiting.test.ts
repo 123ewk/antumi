@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Squad } from './squad'
-import { teamCallsWaitingOnUser, type SquadCall } from './squad-call'
+import { teamCallsStopped, teamCallsWaitingOnUser, type SquadCall } from './squad-call'
 
 const LEADER = '11111111-1111-4111-8111-111111111111'
 const DEV = '22222222-2222-4222-8222-222222222222'
@@ -18,5 +18,12 @@ describe('who of a team waits on the user', () => {
     expect(teamCallsWaitingOnUser([call('review', [{ conversationId: a, memberId: LEADER }])])).toEqual([])
     // From an older core, which says nothing of it.
     expect(teamCallsWaitingOnUser([call('awaiting')])).toEqual([])
+  })
+
+  it('finds a team waiting with nothing to answer in place, only where core says who waits', () => {
+    const a = '33333333-3333-4333-8333-333333333333'
+    const stopped = call('awaiting', [])
+    const paused = call('paused', [])
+    expect(teamCallsStopped([stopped, paused, call('awaiting', [{ conversationId: a, memberId: LEADER }]), call('running', []), call('awaiting')])).toEqual([stopped, paused])
   })
 })
