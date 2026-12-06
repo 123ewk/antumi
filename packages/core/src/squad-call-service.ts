@@ -27,8 +27,8 @@ export class SquadCallService {
   private readonly starting = new Set<string>()
   private scheduled = false
   private closed = false
-  // Who of each call's team was last said to wait on the user, so a change that leaves the call's
-  // state as it was is still told.
+  // Who of each open call's team was last said to wait on the user, so a change that leaves the
+  // call's state as it was is still told. None known reads as nobody: a restart re-tells nothing.
   private readonly told = new Map<string, string>()
   constructor(private readonly store: SquadCallStore, private readonly tasks: TaskService, private readonly squads: SquadService,
     private readonly chats: ConversationService, private readonly profiles: AgentProfileService, private readonly options: Options) {}
@@ -62,7 +62,8 @@ export class SquadCallService {
   // A call as clients read it, with who of its team waits on the user.
   private described(call: SquadCall): SquadCall {
     const waiting = this.waitingIn(call)
-    this.told.set(call.id, JSON.stringify(waiting))
+    if (squadCallOpen(call)) this.told.set(call.id, JSON.stringify(waiting))
+    else this.told.delete(call.id)
     return { ...call, waiting }
   }
   starts(taskId: string): ReadonlyMap<string, string> {
@@ -237,7 +238,7 @@ export class SquadCallService {
           const state = this.squads.awaiting(task.id) ? 'awaiting' : 'running'
           if (call.state !== state || call.runId !== run.id) this.patch(call.id, { state, runId: run.id, error: null })
           // Another of its team came to wait, or one went on, the call's state as it was.
-          else if (this.told.get(call.id) !== JSON.stringify(this.waitingIn(call))) this.options.changed(this.described(call))
+          else if ((this.told.get(call.id) ?? '[]') !== JSON.stringify(this.waitingIn(call))) this.options.changed(this.described(call))
         } else if (run.state === 'paused' && call.state !== 'paused') this.patch(call.id, { state: 'paused', runId: run.id })
         continue
       }
