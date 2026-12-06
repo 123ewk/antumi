@@ -5621,7 +5621,9 @@ export const MESSAGES = {
     "zh": "＋ 添加成员",
     "en": "＋ Add member"
   },
-  "DiscussionDraft.profilesComingSoon": {"zh": "功能预告：后续将可直接选择已定义好的智能体作为成员。", "en": "Coming soon: pick one of your saved agents as a member."},
+  "DiscussionDraft.profileUnavailable": {"zh": "智能体不可用", "en": "Agent unavailable"},
+  "DiscussionDraft.profileUnavailableNote": {"zh": "智能体「{name}」已不能参加群聊，请换一个或改为单独配置。", "en": "{name} can no longer join a group chat. Pick another agent or configure this member."},
+  "DiscussionDraft.nameFromAgent": {"zh": "名字随智能体", "en": "Named after the agent"},
   "DiscussionDraft.twoMembersAreNamedRenameOneSoThey": {
     "zh": "有两个成员都叫「{clash}」，改一个名字，好在消息里 @ 它。",
     "en": "Two members are named “{clash}”. Rename one so they can be @mentioned."

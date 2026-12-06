@@ -1148,6 +1148,10 @@ export function useDiscussionModelProvidersSupported(): boolean {
 }
 
 // Whether each member's permission mode is picked with it (DiscussionMemberFields.permissionMode).
+export function useDiscussionProfilesSupported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('discussion-profiles') ?? false)
+}
+
 export function useDiscussionMemberModesSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('discussion-member-modes') ?? false)
 }
