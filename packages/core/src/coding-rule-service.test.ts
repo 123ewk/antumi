@@ -8,7 +8,7 @@ import {
   type Conversation,
   type ConversationStage
 } from '@antumi/protocol'
-import { CodingRuleService, RULE_NOTE_FRESH_MS } from './coding-rule-service'
+import { CodingRuleService } from './coding-rule-service'
 import { CodingRuleStore } from './coding-rule-store'
 import { ConversationStore } from './conversation-store'
 import { TaskStore } from './task-store'
@@ -341,7 +341,7 @@ describe('CodingRuleStore and CodingRuleService', () => {
     }
   })
 
-  it('reuses the frozen rules text on warm resumes within 1 hour to protect prompt cache, and refreshes after 1 hour', async () => {
+  it('gives a resumed session the rules it began with, however long ago and whatever changed since', async () => {
     const { store } = await setup()
     let now = 10_000
     const service = new CodingRuleService(store, {
@@ -356,20 +356,70 @@ describe('CodingRuleStore and CodingRuleService', () => {
     const saved = await service.save({ name: 'Style', content: 'Version 1 rule text.' })
     const conversation = sampleConversation()
     const stage1 = sampleStage({ id: '22222222-2222-4222-8222-222222222211' })
-    const note1 = await service.prepareForStage(conversation, stage1, 0, false, false)
+    const note1 = await service.prepareForStage(conversation, stage1, 0, false)
     expect(note1).toContain('Version 1 rule text.')
 
-    // Edit the rule 10 minutes later and resume the same session -> frozen text stays byte-for-byte identical.
-    now += 10 * 60_000
+    // A day later, the rule edited: the session still holds what it was started with.
+    now += 24 * 60 * 60_000
     await service.save({ id: saved.id, name: 'Style', content: 'Version 2 rule text.' })
     const stage2 = sampleStage({ id: '22222222-2222-4222-8222-222222222212' })
-    const note2 = await service.prepareForStage(conversation, stage2, 0, false, true)
-    expect(note2).toBe(note1)
+    expect(await service.prepareForStage(conversation, stage2, 0, false, stage1.id)).toBe(note1)
+    expect(service.given(conversation.id, stage2.id)).toBe(note1)
+    const shown = await service.conversationSnapshots(conversation)
+    expect(shown.stages.map((each) => [each.stageId, each.stale])).toEqual([[stage1.id, true], [stage2.id, true]])
+    expect(shown.stages[1]?.applied[0]?.content).toBe('Version 1 rule text.')
 
-    // After 1 hour (provider prompt cache expired), resume refreshes to the edited rule text.
-    now += RULE_NOTE_FRESH_MS
+    // A new session takes the rules as they are now.
     const stage3 = sampleStage({ id: '22222222-2222-4222-8222-222222222213' })
-    const note3 = await service.prepareForStage(conversation, stage3, 0, false, true)
-    expect(note3).toContain('Version 2 rule text.')
+    expect(await service.prepareForStage(conversation, stage3, 0, false)).toContain('Version 2 rule text.')
+    expect((await service.conversationSnapshots(conversation)).stages.map((each) => each.stageId)).toEqual([stage1.id, stage2.id, stage3.id])
+  })
+
+  it('claims no rules for a resumed session that began without any', async () => {
+    const { store } = await setup()
+    const service = new CodingRuleService(store, {
+      changed: () => {},
+      snapshotsChanged: () => {},
+      resolveProject: async (folder) => folder,
+      discoverNative: async () => []
+    })
+    const conversation = sampleConversation()
+    // Started with the feature off, then turned on with a rule saved.
+    const stage1 = sampleStage({ id: '22222222-2222-4222-8222-222222222221' })
+    expect(await service.prepareForStage(conversation, stage1, 0, false)).toBeNull()
+    service.setEnabled(true)
+    await service.save({ name: 'Style', content: 'Rule text.' })
+
+    const stage2 = sampleStage({ id: '22222222-2222-4222-8222-222222222222' })
+    expect(await service.prepareForStage(conversation, stage2, 0, false, stage1.id)).toBeNull()
+    // Resumed with no stage known to have run the session.
+    const stage3 = sampleStage({ id: '22222222-2222-4222-8222-222222222223' })
+    expect(await service.prepareForStage(conversation, stage3, 0, false, null)).toBeNull()
+    expect(service.given(conversation.id, stage2.id)).toBeNull()
+    expect((await service.conversationSnapshots(conversation)).stages).toEqual([])
+  })
+
+  it('carries a stage\'s snapshot to its copy in a fork, which the fork\'s session goes on with', async () => {
+    const { store } = await setup()
+    const service = new CodingRuleService(store, {
+      changed: () => {},
+      snapshotsChanged: () => {},
+      resolveProject: async (folder) => folder,
+      discoverNative: async () => []
+    })
+    service.setEnabled(true)
+    await service.save({ name: 'Style', content: 'Rule text.' })
+    const source = sampleConversation()
+    const cut = sampleStage({ id: '22222222-2222-4222-8222-222222222231' })
+    const note = await service.prepareForStage(source, cut, 0, false)
+
+    const fork = sampleConversation({ id: '11111111-1111-4111-8111-111111111112' })
+    const copy = sampleStage({ id: '22222222-2222-4222-8222-222222222232', conversationId: fork.id })
+    service.copySnapshot({ conversationId: source.id, stageId: cut.id }, { conversationId: fork.id, stageId: copy.id })
+    const forked = sampleStage({ id: '22222222-2222-4222-8222-222222222233', conversationId: fork.id })
+    expect(await service.prepareForStage(fork, forked, 0, false, copy.id)).toBe(note)
+    expect((await service.conversationSnapshots(fork)).stages.map((each) => each.stageId)).toEqual([copy.id, forked.id])
+    // The source keeps its own.
+    expect((await service.conversationSnapshots(source)).stages.map((each) => each.stageId)).toEqual([cut.id])
   })
 })

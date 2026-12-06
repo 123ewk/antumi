@@ -48,10 +48,6 @@ async function defaultResolveProject(folder: string): Promise<string> {
 
 const stageKey = (conversationId: string, stageId: string) => `${conversationId}\0${stageId}`
 
-// Mirror AgentMemoryNotes: keep the exact frozen rules text across warm session resumes within
-// one hour so editing rules in Settings does not invalidate the provider's prompt prefix cache.
-export const RULE_NOTE_FRESH_MS = 60 * 60_000
-
 export class CodingRuleService {
   private enabled = false
   // Frozen rendered text per (conversationId, stageId), so launch and reconnect stay identical.
@@ -128,12 +124,17 @@ export class CodingRuleService {
   }
 
   // Prepares and freezes the rules snapshot for a starting stage. Zero overhead when disabled.
+  // resumedStageId: set where the stage goes on with a provider session an earlier stage ran (a
+  // resume or a native fork), naming that stage, or null where none is known. Such a session keeps
+  // the instructions it began with and takes none newer (Claude Code 2.1.310 and codex-cli 0.173,
+  // tried), so it goes on with the rules that stage was given, or with none: what the snapshot
+  // says is what the session holds. Rules changed since reach it in a new session.
   async prepareForStage(
     conversation: Conversation,
     stage: ConversationStage,
     fixedInstructionChars: number,
     hasMemory: boolean,
-    resume = false
+    resumedStageId?: string | null
   ): Promise<string | null> {
     const key = stageKey(conversation.id, stage.id)
     if (!this.enabled) {
@@ -146,21 +147,17 @@ export class CodingRuleService {
       return null
     }
     const budgetChars = codingRulesBudget(fixedInstructionChars, hasMemory)
-    if (resume) {
-      const prior = this.store.snapshots(conversation.id).at(-1)
-      if (
-        prior &&
-        prior.snapshot.agent === stage.agent &&
-        this.now() - prior.snapshot.builtAt < RULE_NOTE_FRESH_MS &&
-        prior.renderedNote.length <= budgetChars
-      ) {
-        const snapshot: StageRuleSnapshot = { ...prior.snapshot, stageId: stage.id }
-        this.store.saveSnapshot(snapshot, prior.renderedNote)
-        const note = prior.renderedNote || null
-        this.started.set(key, note)
-        this.deps.snapshotsChanged(conversation.id)
-        return note
+    if (resumedStageId !== undefined) {
+      const prior = resumedStageId ? this.store.snapshot(conversation.id, resumedStageId) : null
+      if (!prior || prior.snapshot.agent !== stage.agent || prior.renderedNote.length > budgetChars) {
+        this.started.set(key, null)
+        return null
       }
+      this.store.saveSnapshot({ ...prior.snapshot, stageId: stage.id }, prior.renderedNote)
+      const note = prior.renderedNote || null
+      this.started.set(key, note)
+      this.deps.snapshotsChanged(conversation.id)
+      return note
     }
     const rules = this.store.list()
     if (rules.length === 0) {
@@ -214,6 +211,12 @@ export class CodingRuleService {
     const note = stored?.renderedNote ? stored.renderedNote : null
     this.started.set(key, note)
     return note
+  }
+
+  // A fork's copied stage shows, and its session goes on with, what the source's stage was given.
+  copySnapshot(from: { conversationId: string; stageId: string }, to: { conversationId: string; stageId: string }): void {
+    const source = this.store.snapshot(from.conversationId, from.stageId)
+    if (source) this.store.saveSnapshot({ ...source.snapshot, conversationId: to.conversationId, stageId: to.stageId }, source.renderedNote)
   }
 
   dropConversation(conversationId: string): void {

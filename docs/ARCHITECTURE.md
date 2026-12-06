@@ -361,7 +361,7 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 「设置 → 编码规则」管理跨 Agent 共享的全局和项目级编码规范，默认关闭（`ChatSettings.codingRulesEnabled = false`），关闭时零开销、不触碰启动指令。Antumi 不修改任何项目仓库或 Agent 原生配置文件（如 `CLAUDE.md`、`AGENTS.md`、`GEMINI.md`），仅以只读方式探测并展示各 Agent 的原生规则文件，并支持将 Markdown、纯文本、`.docx`、HTML、JSON/YAML 或已探测的原生规则文件一键导入到平台规则库。
 
 - **存储与匹配**：规则持久化在 `coding_rules` 表，每条可按作用域（全局 / 项目，项目路径经 Git 主 checkout 归一化以兼容 worktree）、适用 Agent（全部或子集）、工作模式（全部 / 开发 / 只读）与冲突策略（`supplement` 与项目文件共存 / `override` 强约束）配置。新建会话页可在弹窗内按条勾选或临时启用规则（保存在 `conversations.coding_rule_ids`），不影响全局设置；已保存智能体可通过 `inheritCodingRules` 单独选择是否继承。
-- **注入、预算与缓存稳定**：按 `AgentDescriptor.instructionDelivery` 走既有 `roleInstructions` 通道（Claude/Pi/OMP 经系统指令追加，Codex 经 `developer_instructions`，其余 ACP 系经首条消息双轨注入且不污染聊天记录与导入）。规则排在启动指令最前面，按 `override → supplement`、`global → project` 与顺序确定性打包，硬预算 10,000 字且为智能体记忆预留 2,000 字（整条打包不截断，转义 `</antumi_rules>` 围栏）。每个阶段启动时冻结快照至 `conversation_rule_snapshots`；同一会话 1 小时内温续接（`resume`）沿用原冻结文本保护提示词前缀缓存，超时或新会话再按最新规则重算；编辑规则后旧快照仅标为「已变更」，不中断或破坏当前会话缓存。
+- **注入、预算与缓存稳定**：按 `AgentDescriptor.instructionDelivery` 走既有 `roleInstructions` 通道（Claude/Pi/OMP 经系统指令追加，Codex 经 `developer_instructions`，其余 ACP 系经首条消息双轨注入且不污染聊天记录与导入）。规则排在启动指令最前面，按 `override → supplement`、`global → project` 与顺序确定性打包，硬预算 10,000 字且为智能体记忆预留 2,000 字（整条打包不截断，转义 `</antumi_rules>` 围栏）。每个阶段启动时冻结快照至 `conversation_rule_snapshots`。续接原会话（`resume`）或原生分叉的阶段不重算，沿用那段会话开始时的快照，开始时没有规则的就一直没有：续接的会话只认它最初拿到的启动指令（Claude Code 2.1.310、codex-cli 0.173 实测，续接时换掉系统指令不生效），快照写的必须是它真正拿到的。编辑规则后旧快照标为「已变更」，新规则在新会话或换 Agent 开出的新会话里生效。
 - **隔离与可见性**：锁死的聊天平台会话、群聊和小助手默认隔离不注入；读取原生规则文件导入时按 `discoverNativeRuleFiles` 白名单与 `realpath` 严格校验（上限 512 KB）。会话顶部芯片、聊天流折叠行与检查器「规则」页签三层只读展示生效清单、跳过原因、注入原文与原生规则文件。协议通过 feature `coding-rules` 协商，`PROTOCOL_VERSION` 不变。
 
 ### 团队

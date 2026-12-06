@@ -88,7 +88,8 @@ type AgentMemoryHooks = {
   told?(conversationId: string, known: readonly KnownMemory[]): void
 }
 type CodingRulesHooks = {
-  prepareForStage(conversation: Conversation, stage: ConversationStage, fixedInstructionChars: number, hasMemory: boolean, resume?: boolean): Promise<string | null>
+  prepareForStage(conversation: Conversation, stage: ConversationStage, fixedInstructionChars: number, hasMemory: boolean, resumedStageId?: string | null): Promise<string | null>
+  copySnapshot(from: { conversationId: string; stageId: string }, to: { conversationId: string; stageId: string }): void
   given(conversationId: string, stageId?: string | null): string | null
   dropConversation(conversationId: string): void
 }
@@ -1585,6 +1586,7 @@ export class ConversationService {
     for (const stage of stages.slice(0, index + 1)) {
       const copyId = randomUUID()
       this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null)
+      this.codingRules?.copySnapshot({ conversationId: sourceId, stageId: stage.id }, { conversationId: id, stageId: copyId })
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
       const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
@@ -2040,7 +2042,11 @@ export class ConversationService {
     if (!locked) {
       const fixedChars = this.roleInstructions(current, agent, null, null).length
       const hasMemory = Boolean(this.agentMemory && current.profile && !current.discussionId)
-      await this.codingRules?.prepareForStage(current, stage, fixedChars, hasMemory, resume).catch((error: unknown) => {
+      // The stage whose session this one goes on with: the last that ran it, or for a fork that
+      // takes the source's session over, the copy of the stage it was cut at.
+      const earlier = resume ? this.store.stages(id).filter((each) => each.id !== stage.id) : []
+      const resumed = resume ? (earlier.findLast((each) => each.providerSessionId !== null && each.providerSessionId === stage.providerSessionId) ?? (forkAt ? earlier.at(-1) : undefined))?.id ?? null : undefined
+      await this.codingRules?.prepareForStage(current, stage, fixedChars, hasMemory, resumed).catch((error: unknown) => {
         console.warn('[antumi-core] coding rules preparation failed', { conversationId: id, stageId: stage.id, error: error instanceof Error ? error.message : String(error) })
         this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'coding-rules-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
       })

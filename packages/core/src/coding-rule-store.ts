@@ -221,7 +221,8 @@ export class CodingRuleStore {
 
   snapshots(conversationId: string): StoredStageRuleSnapshot[] {
     return this.db
-      .prepare(`${SNAPSHOT_SELECT} WHERE conversation_id = ? ORDER BY built_at, rowid`)
+      // As the stages started: one going on with an earlier stage's session keeps its build time.
+      .prepare(`${SNAPSHOT_SELECT} WHERE conversation_id = ? ORDER BY rowid`)
       .all(conversationId)
       .map(parseSnapshot)
   }
