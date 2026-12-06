@@ -760,6 +760,7 @@ const profiles = new AgentProfileService(new AgentProfileStore(paths.database), 
     // An archived agent's routines would only fail at their next occurrence.
     if (profile.archivedAt !== null) routines.pauseFor(profile.id)
     service.profileChanged(profile)
+    try { wechat?.agentChanged(profile) } catch { console.error('[antumi-core] WeChat remote could not process an agent change') }
   },
   groups: (groups) => server?.broadcast('agentGroups.changed', { groups }),
   call: (call) => {
@@ -1432,6 +1433,8 @@ wechat = new WechatRemoteService(wechatStore, {
   pendingRequest: (id, stage, request) => conversations.pendingRemoteRequest(id, stage, request),
   replyOf: (id, ref) => conversations.replyOf(id, ref),
   sentRef: (id, ref, since) => conversations.sentRef(id, ref, since),
+  profile: (id) => profiles.saved(id),
+  openHome: (id) => profiles.openHome(id),
   changed: (status) => server?.connections.forEach((connection) => {
     if (connection.watchingWechat) connection.notify('wechatRemote.changed', { status })
   })

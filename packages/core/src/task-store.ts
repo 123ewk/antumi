@@ -620,7 +620,10 @@ export const MIGRATIONS = [
      AND json_valid(p.data) AND json_extract(p.data, '$.permissions.channels') = 'open') THEN 'true' ELSE 'false' END))
    WHERE json_valid(data);`,
   // The saved agent a group chat member is (DiscussionMember.profileId).
-  `ALTER TABLE discussion_members ADD COLUMN profile_id TEXT;`
+  `ALTER TABLE discussion_members ADD COLUMN profile_id TEXT;`,
+  // Saved agents personal WeChat may talk to (WechatBinding.agents), and the one it talks to now.
+  `ALTER TABLE wechat_remote_binding ADD COLUMN agents TEXT NOT NULL DEFAULT '[]';
+   ALTER TABLE wechat_remote_binding ADD COLUMN agent TEXT;`
 ]
 
 
