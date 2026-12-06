@@ -194,8 +194,8 @@ export class RoutineService {
     this.announce()
   }
 
-  // Starts a run now, not waiting for the schedule, the quota or the agent's other runs; not
-  // while a run of it is still at work.
+  // Starts a run now, not waiting for the schedule, the quota or the agent's other runs, and while
+  // it is paused too, as the user asks for this one run; not while a run of it is still at work.
   async runNow(id: string): Promise<ScheduledRun> {
     const routine = this.found(id)
     this.checkProfile(routine)

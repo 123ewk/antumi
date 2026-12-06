@@ -311,6 +311,8 @@ export class ScheduleService {
 
   // Starts it now, not waiting for its time, its agent's quota or the agent's other runs: the user
   // may know better. Rejects with why it did not start.
+  // Started by hand: the user asked for this one run, so a routine paused since goes all the same.
+  private readonly byHand = new Set<string>()
   async runNow(id: string): Promise<ScheduledRun> {
     let run = this.waiting(id)
     if (this.autoRunBlocked(run)) throw new Rejection('dependencies-unfinished')
@@ -322,8 +324,13 @@ export class ScheduleService {
       }
     }
     if (!this.claim(run)) throw new Rejection('schedule-busy', 'this run is already starting')
-    const failure = await this.attempt(run)
-    if (failure) throw failure
+    this.byHand.add(run.id)
+    try {
+      const failure = await this.attempt(run)
+      if (failure) throw failure
+    } finally {
+      this.byHand.delete(run.id)
+    }
     return publicRun(this.found(id))
   }
 
@@ -706,7 +713,8 @@ export class ScheduleService {
   private async fireRoutine(run: Row, routineId: string, mode: UnattendedMode, bypass: true | undefined): Promise<string> {
     const routine = this.deps.routines.get(routineId)
     if (!routine) throw new Rejection('routine-not-found')
-    if (!routine.enabled) throw new Rejection('routine-paused')
+    // One left queued as the routine was paused does not go; one the user starts by hand does.
+    if (!routine.enabled && !this.byHand.has(run.id)) throw new Rejection('routine-paused')
     const previous = run.conversationId ? this.conversation(run.conversationId) : null
     // An edit can redirect an unsent retry. Check the old chat before moving the message.
     if (previous && this.deps.conversations.sentRef(previous.id, scheduleRef(run), run.createdAt, false, true)) {

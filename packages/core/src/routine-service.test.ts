@@ -256,6 +256,15 @@ describe('RoutineService', () => {
     expect(userTexts(first!.conversationId!)).toHaveLength(1)
   })
 
+  it('runs a paused routine once when the user starts it by hand, and leaves it paused', async () => {
+    const { routine } = dailySoon()
+    routines.update(routine.id, { enabled: false })
+    const run = await routines.runNow(routine.id)
+    expect(run).toMatchObject({ status: 'started', error: null })
+    expect(run.conversationId).not.toBeNull()
+    expect(routines.get(routine.id)?.enabled).toBe(false)
+  })
+
   it('recovers a start whose second message was already sent to the shared chat', async () => {
     const { routine, dueAt } = dailySoon()
     routines.update(routine.id, { conversationMode: 'reuse' })
