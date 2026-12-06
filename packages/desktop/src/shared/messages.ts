@@ -106,7 +106,7 @@ export const MESSAGES = {
   "AgentCoordinator.unattendedHint": { "zh": "没人看着时（定时任务、放开的接入）要在下面允许「没人看着时委派」，才派得出活。", "en": " Unattended (routines, open connections), it hands out work only if delegating unattended is allowed below." },
   "AgentCoordinator.confirm": { "zh": "把「{name}」改成只协调？它不再自己改代码，代码活派成任务交给别的智能体；这只靠说明，不锁权限。已交给它、还没开始的任务，开始时会报不可用，要改交给别的智能体。", "en": "Make “{name}” coordinate only? It stops changing code itself and hands code work to other agents as tasks; only its instructions hold it to this, not a locked mode. Tasks already given to it and not started will report it unavailable and need another agent." },
   "Squads.coordinatorMemberProfile": {"zh": "智能体「{name}」只协调，不能当团队成员，请更换智能体或改为自定义成员。", "en": "Agent {name} only coordinates and cannot be a team member. Choose another agent or switch to a custom member."},
-  "labels.profileReadOnly": {"zh": "只读分析的智能体不能执行任务，换一个能力是「开发测试」的。", "en": "An agent that only reads cannot carry out a task. Pick one whose capability is development and testing."},
+  "labels.profileReadOnly": {"zh": "只读的智能体不能执行任务，换一个能力是「可修改」的。", "en": "A read-only agent cannot carry out a task. Pick one that can edit."},
   "labels.profileManaged": {"zh": "这个任务交给了智能体：开始后不能改交给别人，也不能移交。", "en": "This task is given to an agent: once started it cannot be given to another or handed off."},
   "TaskExecutorPicker.unavailable": {"zh": " · 不能执行任务", "en": " · Cannot take tasks"},
   "TaskLaunchDialog.runsAsAgent": {"zh": "按「{name}」现在的配置执行：工作指令、工具和模型服务都是它的，没另选模型时也用它的模型。", "en": "Runs as “{name}” is set up now: its instructions, tools and model provider, and its model unless you pick one."},
@@ -161,7 +161,7 @@ export const MESSAGES = {
   "AgentWork.runFailed": {"zh": "失败", "en": "Failed"},
   "AgentWork.runInterrupted": {"zh": "被中断", "en": "Interrupted"},
   "labels.routineHomeUnsupported": {"zh": "还不能把定时任务发到智能体的常驻会话", "en": "A routine cannot be sent into an agent’s home conversation yet"},
-  "labels.routineHomeReadOnly": {"zh": "开发型智能体发到常驻会话的运行不能设成只读", "en": "A run sent into a developing agent’s home conversation cannot be read-only"},
+  "labels.routineHomeReadOnly": {"zh": "可修改的智能体发到常驻会话的运行不能设成只读", "en": "A run sent into the home conversation of an agent that can edit cannot be read-only"},
   "AgentHome.title": {"zh": "常驻会话", "en": "Home conversation"},
   "AgentHome.hint": { "zh": "找它就来这里，定时任务也能把运行发到这里。", "en": "Come here to talk to it; routines can post their runs here too." },
   "AgentHome.none": {"zh": "还没有常驻会话", "en": "No home conversation yet"},
@@ -1729,7 +1729,7 @@ export const MESSAGES = {
   "sidebar.conversationsUnread": { "zh": "会话 · {count} 个会话有未读回复", "en": "Chats · {count} unread {count, plural, one {chat} other {chats}}" },
   "squad.readOnlyUnsupported": { "zh": "团队中的队长或只读成员需要使用支持只读模式的外部智能体。请在团队设置中修改。", "en": "The team lead and read-only members need agents that support read-only mode. Update the team settings." },
   "squad.leaderReadOnly": { "zh": "队长必须是只读成员", "en": "The team lead must be a read-only member" },
-  "squad.developerRequired": { "zh": "至少需要一名开发成员", "en": "At least one developer is required" },
+  "squad.developerRequired": { "zh": "至少需要一名可修改的成员", "en": "At least one member who can edit is required" },
   "squad.memberDuplicate": { "zh": "成员标识和名称不能重复", "en": "Member IDs and names must be unique" },
   "SettingsPage.theme": { "zh": "主题", "en": "Theme" },
   "common.off": { "zh": "关闭", "en": "Off" },
@@ -10081,12 +10081,12 @@ export const MESSAGES = {
     "en": "Team lead · Read only"
   },
   "Squads.developmentTesting": {
-    "zh": "开发 / 测试",
-    "en": "Development / testing"
+    "zh": "可修改",
+    "en": "Can edit"
   },
   "Squads.readOnlyAnalysis": {
-    "zh": "只读分析",
-    "en": "Read-only analysis"
+    "zh": "只读",
+    "en": "Read only"
   },
   "Squads.developers": {
     "zh": "开发 {developers}",
@@ -10150,8 +10150,8 @@ export const MESSAGES = {
   },
   "Squads.teamMembers": {"zh": "团队成员", "en": "Team members"},
   "Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis": {
-    "zh": "开发和测试串行执行，只读分析可以并行。",
-    "en": "Development and testing run sequentially; read-only analysis can run in parallel."
+    "zh": "可修改的成员依次进行，只读的可以同时进行。",
+    "en": "Members who can edit take turns; read-only ones can run at once."
   },
   "Squads.instructionsForTheLeader": {
     "zh": "发给队长的指令",
@@ -10198,16 +10198,16 @@ export const MESSAGES = {
     "en": "Capability"
   },
   "Squads.readOnlyAnalysisReview": {
-    "zh": "只读分析 / 审查",
-    "en": "Read-only analysis / review"
+    "zh": "只读",
+    "en": "Read only"
   },
   "Squads.readAnalyzeAndReviewCodeWithoutEditingMultiple": {
-    "zh": "读代码、分析和审查，不改文件，可以几个并行",
-    "en": "Read, analyze, and review code without editing; multiple members can run in parallel"
+    "zh": "只看文件、分析和审查，不改任何东西，可以几个同时进行",
+    "en": "Looks, analyzes and reviews without changing anything; several can run at once"
   },
   "Squads.editCodeAndRunTestsSequentiallyWithOther": {
-    "zh": "改代码、跑测试，和其他开发成员依次进行",
-    "en": "Edit code and run tests, sequentially with other developers"
+    "zh": "能改文件、运行命令，和其他可修改的成员依次进行",
+    "en": "Can change files and run commands, one at a time with other members who can edit"
   },
   "Squads.roleDescription": {
     "zh": "职责说明{value1}",
@@ -10254,8 +10254,8 @@ export const MESSAGES = {
     "en": "What this team does; shown in the team list"
   },
   "Squads.atLeastOneDevelopmentTestingMemberDevelopersRun": {
-    "zh": "至少一名「开发 / 测试」成员。开发和测试串行执行，只读分析可以并行；点一行展开设置。",
-    "en": "At least one development / testing member. Developers run sequentially; read-only analysis can run in parallel. Click a row to configure."
+    "zh": "至少一名「可修改」成员。可修改的成员依次进行，只读的可以同时进行；点一行展开设置。",
+    "en": "At least one member who can edit. Those take turns; read-only ones can run at once. Click a row to configure."
   },
   "Squads.upToMembersIncludingTheLeader": {
     "zh": "最多 {MAX_MEMBERS} 人（含队长）",
@@ -12051,8 +12051,8 @@ export const MESSAGES = {
     "en": "Scheduling team tasks is not supported yet"
   },
   "labels.thisMemberCanOnlyReadTheWorkspaceAssign": {
-    "zh": "此成员只能读取工作区，请交给开发成员执行",
-    "en": "This member can only read the workspace. Assign execution to a developer"
+    "zh": "此成员是只读的，请交给可修改的成员执行",
+    "en": "This member is read-only. Assign the work to a member who can edit"
   },
   "labels.thisIssueHasAlreadyBeenImportedAsA": {
     "zh": "这个 issue 已经导入成任务了",
