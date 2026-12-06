@@ -44,10 +44,10 @@ export const codex: AgentAdapter = {
   // Its own skills under its home (.system holds the ones it ships), the Agent Skills folder, and an
   // administrator's (capability_locations.rs in Codex).
   globalSkillDirs: (env) => [path.join(codexDefaultHome(env), 'skills'), path.join(os.homedir(), '.agents', 'skills'), '/etc/codex/skills'],
+  // Not its rules folder: those say which commands run unasked, not how to write code.
   nativeRuleFiles: (env) => [
     { path: path.join(codexDefaultHome(env), 'AGENTS.md'), kind: 'AGENTS.md' },
-    { path: path.join(codexDefaultHome(env), 'AGENTS.override.md'), kind: 'AGENTS.override.md' },
-    { path: path.join(codexDefaultHome(env), 'rules'), kind: 'rules' }
+    { path: path.join(codexDefaultHome(env), 'AGENTS.override.md'), kind: 'AGENTS.override.md' }
   ],
   transcripts: codexTranscripts(),
   // At low effort, read-only, and not kept in its history. Its progress goes to stdout too, so the

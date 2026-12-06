@@ -19,23 +19,25 @@ describe('discoverNativeRuleFiles', () => {
     await mkdir(path.join(project, '.claude', 'rules'), { recursive: true })
     await mkdir(path.join(project, '.agents', 'rules'), { recursive: true })
     await mkdir(path.join(home, '.gemini'), { recursive: true })
-    await mkdir(path.join(home, '.codex', 'rules'), { recursive: true })
+    await mkdir(path.join(home, '.claude', 'rules'), { recursive: true })
     await writeFile(path.join(project, 'AGENTS.md'), '# Project agents\n')
     await writeFile(path.join(project, 'CLAUDE.md'), '@AGENTS.md\n')
     await writeFile(path.join(project, '.cursor', 'rules', 'frontend.mdc'), 'Use React\n')
     await writeFile(path.join(project, '.claude', 'rules', 'testing.md'), 'Run vitest\n')
     await writeFile(path.join(project, '.agents', 'rules', 'style.md'), 'Keep files small\n')
     const geminiGlobal = path.join(home, '.gemini', 'GEMINI.md')
-    const codexRulesDir = path.join(home, '.codex', 'rules')
+    const userRulesDir = path.join(home, '.claude', 'rules')
     await writeFile(geminiGlobal, '# Global Gemini rules\n')
-    await writeFile(path.join(codexRulesDir, 'default.rules'), 'allow("pnpm test")\n')
+    await writeFile(path.join(userRulesDir, 'style.md'), 'Keep diffs small\n')
+    // Codex's .rules files say which commands run unasked: not coding rules.
+    await writeFile(path.join(userRulesDir, 'default.rules'), 'allow("pnpm test")\n')
 
     const found = await discoverNativeRuleFiles([project], ['claude', 'codex', 'cursor', 'gemini', 'antigravity'], {
       homeDir: home,
       lookup: (agent) => (agent === 'gemini' || agent === 'antigravity')
         ? [{ path: geminiGlobal, kind: 'GEMINI.md' }]
-        : agent === 'codex'
-          ? [{ path: codexRulesDir, kind: 'rules' }]
+        : agent === 'claude'
+          ? [{ path: userRulesDir, kind: 'rules' }]
           : []
     })
 
@@ -45,7 +47,8 @@ describe('discoverNativeRuleFiles', () => {
     expect(displays).toContain('project:.cursor/rules/frontend.mdc')
     expect(displays).toContain('project:.claude/rules/testing.md')
     expect(displays).toContain('project:.agents/rules/style.md')
-    expect(displays).toContain('user:~/.codex/rules/default.rules')
+    expect(displays).toContain('user:~/.claude/rules/style.md')
+    expect(displays).not.toContain('user:~/.claude/rules/default.rules')
     const userGemini = found.find((each) => each.scope === 'user' && each.kind === 'GEMINI.md')
     expect(userGemini).toBeDefined()
     expect(userGemini?.displayPath).toBe('~/.gemini/GEMINI.md')

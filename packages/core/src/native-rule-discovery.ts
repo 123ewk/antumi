@@ -33,7 +33,7 @@ const PROJECT_RULE_DIRS: readonly { relative: string; kind: string; extensions: 
   { relative: path.join('.trae', 'rules'), kind: '.trae/rules', extensions: ['.md', '.mdc'], agents: ['trae'] }
 ]
 
-const USER_DIR_EXTENSIONS: readonly string[] = ['.md', '.mdc', '.rules']
+const USER_DIR_EXTENSIONS: readonly string[] = ['.md', '.mdc']
 const MAX_DIR_ENTRIES = 40
 const MAX_DIR_DEPTH = 1
 
