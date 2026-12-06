@@ -12,5 +12,5 @@
    itself a child of another of its rows steps in once more, its elbow from that row's mark. */
 .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row { padding-left: 43px; }
 .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row::after { left: 35px; }
-.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row { padding-left: 67px; }
-.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row::after { left: 53px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row { padding-left: 55px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .pinned-agent-items > .conversation-family-child > .conversation-row::after { left: 47px; width: 7px; }

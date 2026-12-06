@@ -807,6 +807,8 @@ body.stacked-panel-resizing * {
    left of the row's mark, so the root lines up with every other row; children step in one mark's
    width, the project's guide running past them unbroken and a short tick from it to each mark. */
 .conversation-family, .conversation-family-child, .pinned-agent-items > li { position: relative; --row-pad: 8px; }
+/* A child row is compact in either density: one line, its 16px mark at the top. */
+.conversation-family-child, .pinned-agent-items > li { --row-pad: 5px; }
 .conversation-list[data-density='compact'] :is(.conversation-family, .conversation-family-child, .pinned-agent-items > li) { --row-pad: 5px; }
 /* The keyboard's way to the fold; the mouse clicks the arrow after the age, which shows its focus. */
 .conversation-family-toggle { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; white-space: nowrap; }
@@ -817,7 +819,8 @@ body.stacked-panel-resizing * {
 .conversation-group[data-tree] :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row::after { content: ''; position: absolute; top: -1px; left: 19px; width: 7px; height: calc(var(--row-pad) + 11px); border-left: 1px solid var(--border-2); border-bottom: 1px solid var(--border-2); border-bottom-left-radius: 6px; pointer-events: none; }
 /* Standard density: the 28px mark spans both lines, centred, so the guide runs through its centre and
    breaks half a row from either edge. The heading's mark moves over to sit on the guide, its name
-   kept in line with the titles; children step in one 28px mark, the elbow meeting it halfway down. */
+   kept in line with the titles; children, compact in either density, step in one 28px mark, the elbow
+   from the guide meeting their 16px mark on the title line. */
 .conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-group-fold { padding-left: 18px; }
 .conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-group-mark { margin-right: 6px; }
 .conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-row::before {
@@ -827,8 +830,8 @@ body.stacked-panel-resizing * {
     linear-gradient(var(--border), var(--border)) bottom / 1px max(0px, calc(50% - 14px - var(--mark-clearance, 0px))) no-repeat;
 }
 .conversation-list[data-density='comfortable'] .conversation-group[data-tree] :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row { padding-left: 39px; }
-.conversation-list[data-density='comfortable'] .conversation-group[data-tree] :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row::before { background: linear-gradient(var(--border-2), var(--border-2)) bottom / 1px calc(50% + 7px) no-repeat; }
-.conversation-list[data-density='comfortable'] .conversation-group[data-tree] :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row::after { left: 25px; width: 13px; height: calc(50% + 1px); }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row::before { background: linear-gradient(var(--border-2), var(--border-2)) bottom / 1px calc(100% - var(--row-pad) - 4px) no-repeat; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row::after { left: 25px; width: 13px; }
 .conversation-relation, .conversation-family-chip { flex-shrink: 0; font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .conversation-family-chip { flex: 1 1 0; min-width: 2.5em; max-width: max-content; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border-radius: var(--radius-xs); background: var(--fill); line-height: 18px; }
 /* The age and, on a family's root, its fold right after it. */
@@ -1275,10 +1278,10 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 /* Compact: a row is its status, title and age on one line, with the context only once it nears full
    (the composer's warning level), where it is worth a glance; the rest waits in the details on
    hover. */
-.conversation-list[data-density='compact'] .conversation-row { padding-block: 5px; }
-.conversation-list[data-density='compact'] .conversation-row .task-row-meta { display: none; }
-.conversation-list[data-density='compact'] .conversation-trailing { grid-row: 1; flex-direction: row-reverse; align-items: center; justify-content: flex-start; gap: 8px; }
-.conversation-list[data-density='compact'] .conversation-trailing .chat-context[data-level='normal'] { display: none; }
+:is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) { padding-block: 5px; }
+:is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .task-row-meta { display: none; }
+:is(.conversation-list[data-density='compact'], :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .conversation-trailing { grid-row: 1; flex-direction: row-reverse; align-items: center; justify-content: flex-start; gap: 8px; }
+:is(.conversation-list[data-density='compact'], :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .conversation-trailing .chat-context[data-level='normal'] { display: none; }
 
 /* A conversation's details beside its row (ConversationPeek): read, never reached for. */
 .conversation-peek {
@@ -11204,13 +11207,13 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 /* Standard density: a 28px face spanning the row's lines (and a search snippet's), centred on them;
    logos and icons 18px in its middle, the ring just outside it. Every row has the column, so titles
    line up. Faces keep still here, the ring telling how they stand. */
-.conversation-list[data-density='comfortable'] .conversation-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
-.conversation-list[data-density='comfortable'] .conversation-row > :is(.agent-status-mark, .discussion-mark) { grid-row: 1 / span 3; align-self: center; width: 28px; height: 28px; margin-top: 0; }
-.conversation-list[data-density='comfortable'] .agent-status-mark > .agent-avatar { width: 28px; height: 28px; }
-.conversation-list[data-density='comfortable'] .agent-status-mark > :is(.agent-mark, .conversation-source-icon, svg),
-.conversation-list[data-density='comfortable'] :is(.conversation-source-icon, .discussion-mark) svg { width: 18px; height: 18px; }
-.conversation-list[data-density='comfortable'] .agent-status-ring { inset: -3px; }
-.conversation-list[data-density='comfortable'] .conversation-row:has(> .agent-status-mark:not([data-glyph='idle'])) { --mark-clearance: 3px; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) > :is(.agent-status-mark, .discussion-mark) { grid-row: 1 / span 3; align-self: center; width: 28px; height: 28px; margin-top: 0; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .agent-status-mark > .agent-avatar { width: 28px; height: 28px; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .agent-status-mark > :is(.agent-mark, .conversation-source-icon, svg),
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) :is(.conversation-source-icon, .discussion-mark) svg { width: 18px; height: 18px; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .agent-status-ring { inset: -3px; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *):has(> .agent-status-mark:not([data-glyph='idle'])) { --mark-clearance: 3px; }
 .conversation-row:has(> .agent-status-mark[data-glyph='awaiting']) { position: relative; isolation: isolate; }
 /* Behind the row's content and above its hover/selection fill, without moving either. */
 .conversation-row:has(> .agent-status-mark[data-glyph='awaiting'])::after {
