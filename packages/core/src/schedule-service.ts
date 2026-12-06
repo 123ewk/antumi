@@ -736,7 +736,7 @@ export class ScheduleService {
     }
     if (run.conversationId !== id) this.settle(run, { conversation_id: id })
     const ready = () => this.deps.conversations.continue(id, bypass)
-    await this.deps.conversations.runScheduled(id, target.text, target.images ?? [], mode, ready, scheduleRef(run), undefined, reuse)
+    await this.deps.conversations.runScheduled(id, target.text, target.images ?? [], mode, ready, scheduleRef(run), undefined, reuse, undefined, false, routine.title)
     return id
   }
 
@@ -778,7 +778,7 @@ export class ScheduleService {
     if (run.conversationId !== conversationId) this.settle(run, { conversation_id: conversationId })
     const ready = () => this.deps.conversations.continue(conversationId, bypass)
     await this.deps.conversations.runScheduled(conversationId, target.text, target.images ?? [], how.kind === 'allowed' ? how.mode : 'acceptEdits', ready, scheduleRef(run), undefined, reuse,
-      how.kind === 'waits' ? { permission, waits: true } : undefined, lookOnly)
+      how.kind === 'waits' ? { permission, waits: true } : undefined, lookOnly, routine.title)
     return conversationId
   }
 

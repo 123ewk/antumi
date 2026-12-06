@@ -2,6 +2,7 @@ import { withoutBranchSwitchNote } from './branch-switch'
 import { withoutDelegationWritingNote } from './delegation-writing'
 import { withoutWorkNote } from './handed-out-work'
 import { withoutMemoryUpdateNote } from './memory-update'
+import { parseScheduledRun, type ScheduledRunMessage } from './scheduled-run-note'
 
 // A saved agent's home conversation goes on in the session it has while the user edits the agent,
 // and a session taken up again may keep the instructions it began with (Claude Code restores the
@@ -72,7 +73,17 @@ export function withoutRenewedHomeNote(text: string): string {
   return trimmed.slice(trimmed.indexOf(RENEWED_END, RENEWED_PREFIX.length) + RENEWED_END.length).trimStart()
 }
 
+function withoutAgentNotes(text: string): string {
+  return withoutBranchSwitchNote(withoutRenewedHomeNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutMemoryUpdateNote(withoutWorkNote(text))))))
+}
+
 // A message as its sender wrote it, without the notes core put before it for its agent.
 export function withoutMessageNotes(text: string): string {
-  return withoutBranchSwitchNote(withoutRenewedHomeNote(withoutAgentUpdateNote(withoutDelegationWritingNote(withoutMemoryUpdateNote(withoutWorkNote(text))))))
+  const said = withoutAgentNotes(text)
+  return parseScheduledRun(said)?.text ?? said
+}
+
+// The scheduled run a message started, past the notes core put before it after.
+export function scheduledRunIn(text: string): ScheduledRunMessage | null {
+  return parseScheduledRun(withoutAgentNotes(text))
 }

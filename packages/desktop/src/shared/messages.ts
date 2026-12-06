@@ -4708,6 +4708,14 @@ export const MESSAGES = {
     "zh": "回合进行中插入的消息",
     "en": "Message inserted during the turn"
   },
+  "ConversationChat.routineRun": {
+    "zh": "定时任务 · {value1}",
+    "en": "Routine · {value1}"
+  },
+  "ConversationChat.scheduledRun": {
+    "zh": "定时运行",
+    "en": "Scheduled run"
+  },
   "ConversationChat.expandFullText": {
     "zh": "展开全文",
     "en": "Expand full text"

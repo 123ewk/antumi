@@ -14,6 +14,8 @@ import {
   todoToolName,
   MEMORY_NOTE_TOOL,
   untrustedSource,
+  UNATTENDED_NOTE,
+  UNATTENDED_WAITS_NOTE,
   type KnowledgeBase,
   type SnapshotImagePath,
   type Task,
@@ -346,12 +348,8 @@ export function knowledgeBaseNote(base: KnowledgeBase): string {
   return `用户的 ${obsidian ? 'Obsidian' : 'Markdown'} 知识库在 ${base.path}。仅在用户要求时写入；用户明确要求修改已有笔记时可以改，否则只新建或追加；不删除、不改名；${format}`
 }
 
-// What a scheduled run is told first: it starts with nobody there to answer.
-// For a run of an agent the user holds to a mode that asks: what it asks waits for them.
-export const UNATTENDED_WAITS_NOTE = '这是我预约的运行，我现在不一定在：需要我确认的操作照常提出，我回来后处理，不要为了绕开确认换一种做法；做完后运行相关的检查和测试，总结做了什么、还有什么没做。'
-// For a run asked to only look (a routine's 这次只读, a patrol): said after the note above, which it narrows.
-export const LOOK_ONLY_NOTE = '这次只看不改：只阅读、检查和汇报，可以运行不改动项目的命令，不要修改、新建或删除文件，也不要提交或运行会写入项目的命令；需要改的写进总结，由我决定。'
-export const UNATTENDED_NOTE = '这是我预约的无人值守运行，现在没有人能回答你：不要停下来等我确认，直接做下去；做完后运行相关的检查和测试，总结做了什么、还有什么没做。遇到必须由我决定的问题，写清楚问题和你的建议后停下。'
+// What a scheduled run is told first now lives in protocol, where clients fold it away.
+export { LOOK_ONLY_NOTE, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from '@antumi/protocol'
 
 // The opening request follows the selected mode; a saved plan comes along to be checked against
 // the current code. Only scheduled runs get the unattended instruction.

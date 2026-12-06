@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, agentMode, heldMode, nextOccurrence, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
+import { AgentProfile, agentMode, heldMode, nextOccurrence, scheduledRunMessage, type AgentKind, type AgentPermissions, type AgentUsage, type Conversation, type Routine, type RoutineFields, type RoutineProfileTarget, type UnattendedMode } from '@antumi/protocol'
 import { LOOK_ONLY_NOTE, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_DENIAL, UNATTENDED_QUESTION } from './unattended-answer'
 import { AttachmentStore } from './attachment-store'
@@ -196,7 +196,7 @@ describe('RoutineService', () => {
     const conversation = conversations.get(run!.id)
     expect(conversation).toMatchObject({ routineId: routine.id, titleLocked: true, agent: 'claude' })
     expect(conversation.title.startsWith('日报 · ')).toBe(true)
-    expect(userTexts(run!.id)).toEqual([`${UNATTENDED_NOTE}\n\n写今天的日报`])
+    expect(userTexts(run!.id)).toEqual([scheduledRunMessage(UNATTENDED_NOTE, '写今天的日报', '日报')])
     expect(routines.get(routine.id)).toMatchObject({ nextRunAt: dueAt + DAY, lastFiredAt: dueAt, unread: 1, lastRun: expect.objectContaining({ id: run!.id }) })
     expect(emitted.at(-1)?.[0]?.unread).toBe(1)
 
@@ -233,8 +233,8 @@ describe('RoutineService', () => {
     expect(conversations.get(first.conversationId!).sessionId).not.toBe(sessionId)
     expect(daemon.spawns.at(-1)?.args).toContain('--resume')
     expect(userTexts(first.conversationId!)).toEqual([
-      UNATTENDED_NOTE + '\n\n写今天的日报',
-      UNATTENDED_NOTE + '\n\n比较昨天的日报'
+      scheduledRunMessage(UNATTENDED_NOTE, '写今天的日报', '日报'),
+      scheduledRunMessage(UNATTENDED_NOTE, '比较昨天的日报', '日报')
     ])
   })
 
@@ -828,7 +828,7 @@ describe('RoutineService', () => {
       expect(conversations.get(run!.id)).toMatchObject({ routineId: routine.id, profile: { id: profile.id }, chatOptions: { permissionMode: 'bypass' } })
       expect(conversations.allowsBypass(run!.id)).toBe(true)
       expect(conversations.isUnattended(run!.id)).toBe(true)
-      expect(userTexts(run!.id)).toEqual([`${UNATTENDED_NOTE}\n\n看一圈`])
+      expect(userTexts(run!.id)).toEqual([scheduledRunMessage(UNATTENDED_NOTE, '看一圈', '巡视')])
       // Its instructions go with the start, as in any conversation of the agent's.
       expect(JSON.stringify(daemon.spawns.at(-1)!.args)).toContain('先看失败的检查')
       expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'allowed' })
@@ -847,7 +847,7 @@ describe('RoutineService', () => {
       const [run] = runs(routine.id)
       expect(modeOf()).toBe('acceptEdits')
       expect(conversations.allowsBypass(run!.id)).toBe(false)
-      expect(userTexts(run!.id)).toEqual([`${UNATTENDED_WAITS_NOTE}\n\n看一圈`])
+      expect(userTexts(run!.id)).toEqual([scheduledRunMessage(UNATTENDED_WAITS_NOTE, '看一圈', '巡视')])
       // Nothing is answered for them: the request stays open and the run is theirs to look at.
       const approval = conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval')
       if (approval?.kind !== 'approval') throw new Error('the agent asked nothing')
@@ -882,7 +882,7 @@ describe('RoutineService', () => {
         expect(conversations.get(run!.id), profile.name).toMatchObject({ profile: { id: profile.id }, chatOptions: { permissionMode: 'bypass' } })
         expect(conversations.get(run!.id).readOnlyByInstruction ?? false, profile.name).toBe(profile.capability === 'readOnly')
         expect(conversations.allowsBypass(run!.id)).toBe(true)
-        expect(userTexts(run!.id), profile.name).toEqual([`${UNATTENDED_NOTE}${LOOK_ONLY_NOTE}\n\n看一圈`])
+        expect(userTexts(run!.id), profile.name).toEqual([scheduledRunMessage(UNATTENDED_NOTE + LOOK_ONLY_NOTE, '看一圈', '巡视')])
         expect(conversations.chatPage(run!.id).items.find((item) => item.kind === 'approval'), profile.name).toMatchObject({ resolution: 'allowed' })
         daemon.emit(conversations.get(run!.id).sessionId!, { type: 'result', subtype: 'success', is_error: false, result: '看完了', duration_ms: 20 })
         await settle()
@@ -915,7 +915,7 @@ describe('RoutineService', () => {
         clock = dueAt
         await tick()
         const home = saved.get(profile.id)!.homeConversationId!
-        expect(userTexts(home)).toEqual([`${UNATTENDED_NOTE}${LOOK_ONLY_NOTE}\n\n看一圈`])
+        expect(userTexts(home)).toEqual([scheduledRunMessage(UNATTENDED_NOTE + LOOK_ONLY_NOTE, '看一圈', '只看')])
         expect(conversations.get(home).workspaceReadOnly ?? false).toBe(false)
       })
 
@@ -932,7 +932,7 @@ describe('RoutineService', () => {
         expect(conversations.get(home)).toMatchObject({ profile: { id: profile.id }, chatOptions: { permissionMode: 'bypass' } })
         expect(conversations.get(home).routineId ?? null).toBeNull()
         expect(conversations.isUnattended(home)).toBe(true)
-        expect(userTexts(home)).toEqual([`${UNATTENDED_NOTE}\n\n看一圈`])
+        expect(userTexts(home)).toEqual([scheduledRunMessage(UNATTENDED_NOTE, '看一圈', '晨报')])
 
         clock = dueAt + DAY
         await tick()
@@ -964,7 +964,7 @@ describe('RoutineService', () => {
         expect(runs(routine.id)[0]).toMatchObject({ finishedAt: null })
         daemon.emit(session, done)
         await vi.waitFor(() => expect(runs(routine.id)[0]).toMatchObject({ outcome: 'completed' }))
-        expect(userTexts(home.id)).toEqual(['先聊着', `${UNATTENDED_NOTE}\n\n看一圈`])
+        expect(userTexts(home.id)).toEqual(['先聊着', scheduledRunMessage(UNATTENDED_NOTE, '看一圈', '晨报')])
       })
 
       it('waits for the user there in the mode they hold the agent to, the run theirs to look at', async () => {
@@ -975,7 +975,7 @@ describe('RoutineService', () => {
         await tick()
         const home = saved.get(profile.id)!.homeConversationId!
         expect(modeOf()).toBe('acceptEdits')
-        expect(userTexts(home)).toEqual([`${UNATTENDED_WAITS_NOTE}\n\n看一圈`])
+        expect(userTexts(home)).toEqual([scheduledRunMessage(UNATTENDED_WAITS_NOTE, '看一圈', '晨报')])
         expect(conversations.chatPage(home).items.find((item) => item.kind === 'approval')).toMatchObject({ resolution: null })
         expect(runs(routine.id)[0]).toMatchObject({ status: 'started', conversationId: home, outcome: 'awaiting' })
         clock = dueAt + DAY

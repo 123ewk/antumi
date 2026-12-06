@@ -9359,7 +9359,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-queue .link-button { margin-left: 0; }
 /* Beside the send button while the agent works: the message goes in now rather than waiting. */
 .chat-steer-button { height: 24px; padding: 0 8px; font-size: 12px; }
-/* A message the user put into a running turn, as against one that started it. */
+/* A label on a message: put into a running turn rather than starting it, or sent by a routine. */
 .chat-user-steer {
   display: block;
   width: fit-content;
