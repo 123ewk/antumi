@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { t, tr } from '../i18n'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { agentSupportsReadOnly, forChannels, AgentKind, SquadFields, SquadMember, squadReadOnlyIssues, type Squad } from '@antumi/protocol'
+import { agentSupportsReadOnly, forChannels, AgentKind, MAX_SQUAD_MEMBERS, SquadFields, SquadMember, squadReadOnlyIssues, type Squad } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -22,7 +22,6 @@ import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 import { withGroupSections } from '../agent-groups'
 
-const MAX_MEMBERS = 5
 const LEADER_DUTY = () => t('Squads.readOnlyLeaderBreaksDownWorkAssignsMembers')
 
 // The squads live on a page of their own, opened from here like the routines; the sidebar keeps
@@ -377,8 +376,8 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
         <p className="muted squad-block-hint">{t('Squads.atLeastOneDevelopmentTestingMemberDevelopersRun')}</p>
         <ul className="squad-member-lines">{others.map(editor)}</ul>
-        <button type="button" className="link-button squad-add" disabled={busy || members.length >= MAX_MEMBERS} onClick={add}>
-          {members.length >= MAX_MEMBERS ? t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_MEMBERS }) : t('Squads.addMember')}
+        <button type="button" className="link-button squad-add" disabled={busy || members.length >= MAX_SQUAD_MEMBERS} onClick={add}>
+          {members.length >= MAX_SQUAD_MEMBERS ? t('Squads.upToMembersIncludingTheLeader', { MAX_MEMBERS: MAX_SQUAD_MEMBERS }) : t('Squads.addMember')}
         </button>
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>

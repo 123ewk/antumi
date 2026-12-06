@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import {
-  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, SquadFields, rpcMethods,
+  AgentProfileFields, ChatCommandFields, MANAGEMENT_EDIT_TOOLS, MANAGEMENT_READ_TOOLS, MANAGEMENT_TOOLS, MAX_SQUAD_MEMBERS, MIN_SQUAD_MEMBERS, SquadFields, rpcMethods,
   type Conversation, type RpcConnection, type RpcMethod, type RpcParams
 } from '@antumi/protocol'
 
@@ -95,7 +95,7 @@ const tools = [
     '列出已保存的团队配置，包含 ID、归档状态、队长、成员和职责；不包含团队运行记录。只读。',
     'squads.list', rpcMethods['squads.list'].params),
   tool(MANAGEMENT_TOOLS.squadCreate, 'squads',
-    '创建团队配置，不会启动任务。提供 2–5 名成员，成员 id 为各自唯一 UUID，leaderId 指向其中一名只读队长，至少一名成员 capability 为 develop。可用 profileId 引用已保存的智能体；先查询配置获取 ID。成功返回团队和 ID。',
+    `创建团队配置，不会启动任务。提供 ${MIN_SQUAD_MEMBERS}–${MAX_SQUAD_MEMBERS} 名成员，成员 id 为各自唯一 UUID，leaderId 指向其中一名只读队长，至少一名成员 capability 为 develop。可用 profileId 引用已保存的智能体；先查询配置获取 ID。成功返回团队和 ID。`,
     'squads.create', rpcMethods['squads.create'].params.strict()),
   editTool(MANAGEMENT_TOOLS.squadUpdate, 'squads',
     '修改已保存的团队配置。id 必填，只传要改的字段，未传的字段保持原值；members 整体替换，修改成员时传完整成员列表，并保持 leaderId 指向只读成员、至少一名 develop 成员。先查询团队获取 ID 和当前成员；正在运行的团队任务不受影响。成功返回修改后的团队。',
