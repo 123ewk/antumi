@@ -45,7 +45,7 @@ it('heads the list with the agents, each with its face, how it stands, and what 
   expect(html).toContain('agent-avatar')
   expect(html).toContain('data-glyph="running"')
   expect(html).toContain('运行中 · 检查改动')
-  expect(html).toContain('4 分钟前')
+  expect(html).toContain('>4m<')
   expect(html).toContain(`data-row="${conversation.id}"`)
   expect(html).toContain('aria-label="「代码审查」的会话"')
   expect(html).not.toContain('data-avatar-motion')
