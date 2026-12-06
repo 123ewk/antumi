@@ -24,6 +24,7 @@ import { AgentModelPicker } from './AgentModelPicker'
 import { ChatPicker } from './ChatPicker'
 import { modeLabel, modeOptions } from './ChatOptionsBar'
 import { ProviderPicker } from './ProviderPicker'
+import { AgentWechatAccess } from './AgentWechatAccess'
 import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
 import { GroupedChecklist } from './GroupedChecklist'
@@ -441,6 +442,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
             {home && <button type="button" className="button" onClick={() => void resetAgentHome(profile.id)}>{t('AgentHome.reset')}</button>}
             <button type="button" className="button" onClick={() => void openAgentHome(profile.id)}>{t('AgentHome.open')}</button>
           </div>}
+          {profile && <AgentWechatAccess profile={profile} />}
           <div className="squad-field">{named(t('AgentHome.projects'), t('AgentHome.projectsHint'))}<ProjectPicker projects={(fields.projectPaths ?? []).map((path) => ({ path, worktreePath: null }))} onChange={setProjects} locked={busy} /></div>
         </>}
       </section>
