@@ -13,7 +13,7 @@ import { AgentAvatar } from './AgentAvatar'
 import { createAgentProfile, openAgentProfile } from './AgentProfiles'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { ConversationGroupActivity } from './ConversationGroupActivity'
-import { ChevronDownIcon, PencilIcon, PinIcon, PlusIcon, RefreshIcon, SquadIcon } from './icons'
+import { AgentsIcon, ChevronDownIcon, PencilIcon, PinIcon, PlusIcon, RefreshIcon } from './icons'
 import './pinned-agent-section.css'
 
 // Its fold is kept beside the groups', whatever they are grouped by.
@@ -50,7 +50,7 @@ export function PinnedAgentSection({ agents, homes, searching, current, now, row
   return <section className="conversation-group pinned-agent-section" data-tree="" aria-label={t('AgentProfiles.title')}>
     <h3 className="conversation-group-title">
       <button type="button" className="conversation-group-fold" aria-expanded={!folded} onClick={toggle}>
-        <span className="conversation-group-mark"><SquadIcon /></span>
+        <span className="conversation-group-mark"><AgentsIcon /></span>
         <span className="conversation-group-label">{t('AgentProfiles.title')}</span>
         <span className="count">{agents.length}</span>
         {folded && <ConversationGroupActivity items={everything} />}

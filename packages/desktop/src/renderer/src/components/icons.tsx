@@ -717,6 +717,19 @@ export function RobotIcon() {
   )
 }
 
+// A round-headed robot: the user's saved agents (智能体), set apart from the installed agents' square one.
+export function AgentsIcon() {
+  return (
+    <svg {...stroked}>
+      <rect x="3.6" y="6.4" width="12.8" height="10" rx="5" />
+      <path d="M10 6.4V4.2M2.2 11v1.6M17.8 11v1.6" />
+      <circle cx="10" cy="3.4" r="1" />
+      <circle cx="7.7" cy="11" r="0.8" fill="currentColor" />
+      <circle cx="12.3" cy="11" r="0.8" fill="currentColor" />
+    </svg>
+  )
+}
+
 // A bolt: the skills an agent picks up.
 export function BoltIcon() {
   return (

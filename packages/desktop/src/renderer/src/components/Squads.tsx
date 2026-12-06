@@ -8,7 +8,7 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, resolveSquadRoster, saveSquad, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
 import { timeAgo } from '../conversation-state'
-import { AgentIcon, ChevronRightIcon, CopyIcon, PencilIcon, PlusIcon, SquadIcon } from './icons'
+import { AgentIcon, AgentsIcon, ChevronRightIcon, CopyIcon, PencilIcon, PlusIcon, SquadIcon } from './icons'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
 import { ProviderPicker } from './ProviderPicker'
@@ -45,7 +45,7 @@ export function SquadsEntry() {
         else if (presetsSupported) useCore.setState({ agentProfilesTab: 'discussions' })
       }}
     >
-      <SquadIcon />
+      {hubTitle ? <AgentsIcon /> : <SquadIcon />}
       <span className="sidebar-navigation-label">{t(hubTitle ? 'AgentProfiles.title' : 'ChatPlan.squad')}</span>
     </button>
   )
