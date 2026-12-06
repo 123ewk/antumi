@@ -38,7 +38,7 @@ import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import type { ModelProviderInput } from '@antumi/protocol'
+import type { Conversation, ModelProviderInput } from '@antumi/protocol'
 import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
@@ -2048,6 +2048,20 @@ describe('ConversationService', () => {
     expect(started.sessionId).not.toBeNull()
     expect(service.get(claude.id).sessionId).toBeNull()
     expect(service.get(codex.id).sessionId).not.toBeNull()
+  })
+
+  it('lets as many idle agents go as a limit lowered below what runs takes, in one start', async () => {
+    const idle: Conversation[] = []
+    for (const text of ['one', 'two', 'three']) {
+      const conversation = await service.create('claude', [])
+      await service.send(conversation.id, text)
+      await settle()
+      idle.push(conversation)
+    }
+    service.setCapacity({ maxConcurrentAgents: 2, agentConcurrency: { claude: 5 } }, () => {})
+    const started = await service.create('claude', [])
+    expect(started.sessionId).not.toBeNull()
+    expect(idle.map((each) => service.get(each.id).sessionId === null)).toEqual([true, true, false])
   })
 
   it('stops the chat idle longest of the same agent to start one past its limit', async () => {

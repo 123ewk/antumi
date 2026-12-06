@@ -564,34 +564,43 @@ export class ConversationService {
 
   private agentLimit(agent: AgentKind): number { return this.agentConcurrency[agent] ?? DEFAULT_AGENT_CONCURRENCY }
 
-  // What starting the agent takes: nothing (evict null), stopping the chat idle longest that frees
-  // the limit in the way, or null when no such chat is there. Only one of the same agent frees its
+  // What starting the agent takes: nothing (evict empty), stopping the chats idle longest that free
+  // the limits in the way, as many as that takes (a limit lowered below what runs leaves more than
+  // one over), or null when not enough such chats are there. Only one of the same agent frees its
   // own limit. Never one launching, nor one readied for a message on its way.
-  private room(agent: AgentKind, conversationId?: string | null): { evict: string | null } | null {
+  private room(agent: AgentKind, conversationId?: string | null): { evict: string[] } | null {
     const existing = conversationId ? this.store.get(conversationId) : null
-    if (existing?.sessionId && existing.agent === agent) return { evict: null }
+    if (existing?.sessionId && existing.agent === agent) return { evict: [] }
     const active = this.slots()
     // A handoff may replace this conversation's old process before starting the new agent.
     if (existing?.sessionId && conversationId) active.delete(conversationId)
-    const sameAgent = [...active.values()].filter((kind) => kind === agent).length >= this.agentLimit(agent)
-    if (active.size < this.maxConcurrentAgents && !sameAgent) return { evict: null }
-    const evict = this.chats.idleOldestFirst().find((id) => {
+    const sameAgentFull = () => [...active.values()].filter((kind) => kind === agent).length >= this.agentLimit(agent)
+    const idle = this.chats.idleOldestFirst().filter((id) => {
       const sessionId = this.store.get(id)?.sessionId
-      return id !== conversationId && active.has(id) && !this.launching.has(id) && !(sessionId && this.readied.has(sessionId)) &&
-        (!sameAgent || active.get(id) === agent)
+      return id !== conversationId && active.has(id) && !this.launching.has(id) && !(sessionId && this.readied.has(sessionId))
     })
-    return evict ? { evict } : null
+    const evict: string[] = []
+    while (active.size >= this.maxConcurrentAgents || sameAgentFull()) {
+      const sameAgent = sameAgentFull()
+      const next = idle.find((id) => active.has(id) && (!sameAgent || active.get(id) === agent))
+      if (!next) return null
+      active.delete(next)
+      evict.push(next)
+    }
+    return { evict }
   }
 
-  // Stops the chat room() picked, then checks the launch, already holding its slot, still fits.
-  private async evict(id: string, agent: AgentKind): Promise<void> {
-    this.evicting.add(id)
-    try {
-      await this.stop(id)
-    } catch (error) {
-      console.error('[antumi-core] stopping an idle chat agent to make room failed', error)
-    } finally {
-      this.evicting.delete(id)
+  // Stops the chats room() picked, then checks the launch, already holding its slot, still fits.
+  private async evict(ids: readonly string[], agent: AgentKind): Promise<void> {
+    for (const id of ids) {
+      this.evicting.add(id)
+      try {
+        await this.stop(id)
+      } catch (error) {
+        console.error('[antumi-core] stopping an idle chat agent to make room failed', error)
+      } finally {
+        this.evicting.delete(id)
+      }
     }
     const active = this.slots()
     if (active.size > this.maxConcurrentAgents || [...active.values()].filter((kind) => kind === agent).length > this.agentLimit(agent)) {
@@ -1817,7 +1826,7 @@ export class ConversationService {
     this.launching.set(id, { agent, opening: null, finished })
     try {
       this.changed(this.get(id))
-      if (room.evict) await this.evict(room.evict, agent)
+      if (room.evict.length) await this.evict(room.evict, agent)
       if (this.store.pendingLaunch(id)) {
         const listedAt = Date.now()
         await this.recoverPendingLaunch(id, (await this.daemon.request('list', {})).sessions, listedAt, true)
