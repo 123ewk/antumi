@@ -1,4 +1,4 @@
-import { hasMemoryChanges, memoryChanges, memoryToolName, type AgentMemory, type KnownMemory, type MemoryChanges } from '@antumi/protocol'
+import { hasMemoryChanges, memoryChanges, memoryToolName, type AgentMemory, type Conversation, type KnownMemory, type MemoryChanges } from '@antumi/protocol'
 import type { AgentMemoryService } from './agent-memory-service'
 import type { AgentMemoryNote } from './agent-memory-store'
 
@@ -82,12 +82,13 @@ export class AgentMemoryNotes {
   // (AgentMemoryService.remember). That session's transcript holds what it read for as long as it
   // is gone on with, so the epoch stays the one it first read at however often its note is built
   // again: only a new provider session starts from the memory as it is now.
-  async prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools = false): Promise<string | null> {
+  // conversation: as it launches, which a start naming another agent's profile saves only once it is up.
+  async prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools = false, conversation?: Conversation): Promise<string | null> {
     let same: AgentMemoryNote | null = null
     try {
       const frozen = this.memories.frozenNote(conversationId)
       same = frozen !== null && session.resume && session.providerSessionId !== null && frozen.providerSessionId === session.providerSessionId ? frozen : null
-      const memory = await this.memories.of(conversationId)
+      const memory = await this.memories.of(conversationId, conversation)
       if (!memory) return this.without(conversationId, same)
       const kept = same !== null && this.now() - same.builtAt < MEMORY_NOTE_FRESH_MS && same.note.length <= room
       const note = kept && same ? same.note : memoryNote(this.memories.inUse(memory), room, tools) ?? ''

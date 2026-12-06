@@ -109,8 +109,7 @@ export class AgentMemoryService {
 
   // Where git cannot say which repository its project is in, the conversation runs with what
   // applies everywhere alone: its project reads as none.
-  async of(conversationId: string): Promise<ConversationMemory | null> {
-    const conversation = this.deps.chats.get(conversationId)
+  async of(conversationId: string, conversation = this.deps.chats.get(conversationId)): Promise<ConversationMemory | null> {
     const profileId = this.profileOf(conversation)
     if (!profileId) return null
     const { project, defaultScope } = await this.place(conversation)

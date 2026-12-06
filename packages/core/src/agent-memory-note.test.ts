@@ -175,6 +175,17 @@ describe('the notes an agent starts with', () => {
     expect(told()).toBe([REVIEWER_ROLE, note].join('\n\n'))
   })
 
+  it('gives a task its agent\'s notes from the first start, and the new agent\'s once it is handed on', async () => {
+    const launch = { cwd: project, extraDirs: [], planOnly: false, session: 'new' as const }
+    await chats.startForTask({ id: 'task-1', title: 'Review', agent: 'claude' }, { ...launch, profile: reviewer })
+    expect(told()).toContain('(通用) 结论先行')
+    const writer = profiles.save({ name: 'Writer', agent: 'claude', capability: 'develop', instructions: '写代码。' })
+    await memories.save(writer.id, '先写测试', null)
+    await chats.startForTask({ id: 'task-1', title: 'Review', agent: 'claude' }, { ...launch, profile: writer })
+    expect(told()).toContain('(通用) 先写测试')
+    expect(told()).not.toContain('结论先行')
+  })
+
   it.each(['claude', 'codex'] as const)('gives %s none in a plain conversation, an agent called as it is or an inline member', async (agent) => {
     const plain = await opens(agent, chats.create(agent, [project]))
     // What a direct call runs as has an id too, made up for the call.

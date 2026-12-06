@@ -79,7 +79,8 @@ type AutomaticInvestigationHooks = { owns(id: string): boolean; takeover(id: str
 // agent has Antumi's tools to write to its memory with. given: what the conversation's process was
 // started with. named: the provider named the session it runs.
 type AgentMemoryHooks = {
-  prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools: boolean): Promise<string | null>
+  // conversation: as it launches, with the profile it is given though not saved with it yet.
+  prepare(conversationId: string, session: { providerSessionId: string | null; resume: boolean }, room: number, tools: boolean, conversation: Conversation): Promise<string | null>
   given(conversationId: string): string | null
   named(conversationId: string, providerSessionId: string): void
   // What changed in its memory since its session was given it, said with its next message.
@@ -2017,7 +2018,7 @@ export class ConversationService {
     // chat stage then say the same. Never for a chat platform's asker. Short of room after the
     // profile's own instructions, entries are left out; a memory that cannot be read keeps no agent
     // from starting.
-    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, agent, null).length - 2, Boolean(this.mcp) && !current.discussionId).catch((error: unknown) => {
+    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, agent, null).length - 2, Boolean(this.mcp) && !current.discussionId, current).catch((error: unknown) => {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'agent-memory-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     })
     const knowledgeBase = locked ? undefined : await this.stageKnowledgeBase(current, stage)
