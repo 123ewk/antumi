@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Squad } from '@antumi/protocol'
+import { teamCallsWaitingOnUser, type Squad, type SquadCall } from '@antumi/protocol'
 import { AgentMemoryService } from './agent-memory-service'
 import { AgentMemoryStore } from './agent-memory-store'
 import { AgentProfileService } from './agent-profile-service'
@@ -38,6 +38,7 @@ describe('a chat invoking a team', () => {
   let parentId: string
   let squad: Squad
   let exhausted: boolean
+  let told: SquadCall[]
   const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
   const commit = (cwd: string) => { git(cwd, 'add', '.'); git(cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'test') }
   const waitFor = async (check: () => boolean) => expect.poll(check, { timeout: 5000 }).toBe(true)
@@ -61,9 +62,9 @@ describe('a chat invoking a team', () => {
     taskService = new TaskService(tasks, projects, path.join(root, 'worktrees'), () => calls?.tick(), attachments, chats)
     squads = new SquadService(new SquadStore(db), taskService, chats, { squad: () => {}, run: () => calls?.tick() })
     profiles = new AgentProfileService(new AgentProfileStore(db), chats, { profile: () => {}, call: () => {} })
-    store = new SquadCallStore(db); exhausted = false
+    store = new SquadCallStore(db); exhausted = false; told = []
     calls = new SquadCallService(store, taskService, squads, chats, profiles, {
-      changed: () => {}, trust: async () => {}, disabled: () => [],
+      changed: (call) => told.push(call), trust: async () => {}, disabled: () => [],
       quota: () => ({ state: exhausted ? 'exhausted' : 'ok', window: null, stale: false })
     })
     squads.setProfiles((id) => profiles.get(id))
@@ -203,6 +204,33 @@ describe('a chat invoking a team', () => {
     await calls.reconcile()
     expect(squads.runs(call.taskId)[0]?.permissionMode).toBe('acceptEdits')
   })
+  it('says which conversation called the team, and who of the team waits on the user, as that changes', async () => {
+    const call = await dispatch()
+    await waitFor(() => store.get(call.id).state === 'running')
+    const leader = chats.get(squads.runs(call.taskId)[0]!.leaderConversationId!)
+    await squads.dispatch(leader.id, squad.members[1]!.id, 'Implement the feature', 'develop')
+    daemon.emit(leader.sessionId!, { type: 'result', subtype: 'success', is_error: false, result: 'delegated', terminal_reason: 'completed', duration_ms: 5 })
+    await waitFor(() => squads.runs(call.taskId)[0]?.works[0]?.state === 'running')
+    const developer = chats.get(squads.runs(call.taskId)[0]!.works[0]!.conversationId!)
+    expect(calls.handedOutBy(leader)).toBe(parentId)
+    expect(calls.handedOutBy(developer)).toBe(parentId)
+    expect(calls.handedOutBy(chats.get(parentId))).toBeNull()
+    expect(calls.ownerWaits(parentId)).toBe(false)
+    expect(calls.list(parentId)[0]?.waiting).toEqual([])
+
+    daemon.emit(developer.sessionId!, { type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'rm -rf build' }, tool_use_id: 'toolu_ask-1' } })
+    await waitFor(() => calls.ownerWaits(parentId))
+    const waiting = [{ conversationId: developer.id, memberId: squad.members[1]!.id }]
+    expect(calls.list(parentId)[0]?.waiting).toEqual(waiting)
+    await waitFor(() => JSON.stringify(told.at(-1)?.waiting) === JSON.stringify(waiting))
+    expect(teamCallsWaitingOnUser(calls.list(parentId)).map(({ conversationId, member }) => [conversationId, member.name])).toEqual([[developer.id, 'Developer']])
+
+    // The member goes on: nobody waits, and the clients are told so.
+    daemon.emit(developer.sessionId!, { type: 'result', subtype: 'success', is_error: false, result: 'done', terminal_reason: 'completed', duration_ms: 5 })
+    await waitFor(() => !calls.ownerWaits(parentId))
+    await waitFor(() => JSON.stringify(told.at(-1)?.waiting) === '[]')
+  })
+
   it('propagates newly authorized bypass mode from the calling conversation to a running team, its leader included', async () => {
     const parent = await chats.create('claude', [repo], true, { permissionMode: 'acceptEdits' })
     const call = await calls.dispatch(parent.id, squad.id, 'Implement feature', 'running-bypass')

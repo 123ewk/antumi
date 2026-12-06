@@ -715,7 +715,11 @@ const routines = new RoutineService(paths.database, {
   conversations,
   usage: standingUsage,
   profiles: { saved: (id) => profiles.saved(id), home: true },
-  handedOut: { by: (conversation) => taskCalls?.handedOutBy(conversation) ?? null, ownerWaits: (id) => taskCalls?.ownerWaits(id) ?? false },
+  // Work handed out as a board task or to a team: whose it is, and whether any of it waits on the user.
+  handedOut: {
+    by: (conversation) => taskCalls?.handedOutBy(conversation) ?? squadCalls?.handedOutBy(conversation) ?? null,
+    ownerWaits: (id) => (taskCalls?.ownerWaits(id) ?? false) || (squadCalls?.ownerWaits(id) ?? false)
+  },
   emit: (list) => {
     server?.broadcast('routines.changed', { routines: list })
     server?.broadcast('mobile.routinesChanged', { routines: list.map(routineSummary) })
@@ -873,7 +877,7 @@ channels = new ChannelService(channelStore, {
     const cleanPipe = info.features?.includes('clean-pipe') || await daemon.supports('spawnPipeClean')
     return { cleanPipe, pid: info.pid }
   },
-  handedOutBy: (conversation) => taskCalls?.handedOutBy(conversation) ?? null
+  handedOutBy: (conversation) => taskCalls?.handedOutBy(conversation) ?? squadCalls?.handedOutBy(conversation) ?? null
 })
 profiles.setChannelGuard((id) => channels?.openings(id) ?? [])
 conversations.setChannelTools({ mcp: (id) => antumiChannelMcpServer(paths.home, id), tools: (id) => channels?.toolNames(id) ?? CHANNEL_TOOL_NAMES, instructions: (id) => channels?.instructions(id) ?? null })

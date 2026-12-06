@@ -1,9 +1,10 @@
 import { t } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
-import type { AgentKind, ChatItem, Conversation, Discussion, DiscussionMember } from '@antumi/protocol'
+import { teamCallsWaitingOnUser, type AgentKind, type ChatItem, type Conversation, type Discussion, type DiscussionMember } from '@antumi/protocol'
 import type { AskedCall } from '../agent-requests'
 import { openAgentCall, useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { tasksWaitingOnYou, useTaskCalls } from '../task-calls'
+import { useTeamCalls } from '../team-calls'
 import { pathShortener } from '../chat-state'
 import { useWatchedChat } from '../chat-watch'
 import { loadConversation, selectConversation, selectTask, useCore } from '../core-store'
@@ -105,13 +106,18 @@ export function DelegationRequests({ conversation }: { conversation: Conversatio
   const supported = useAgentCallsSupported(conversation)
   const { calls } = useAgentCalls(supported ? conversation.id : null)
   const { calls: tasks } = useTaskCalls(supported ? conversation.id : null)
+  const { calls: teams } = useTeamCalls(supported ? conversation.id : null)
   const waiting = useMemo(() => [
     ...(calls ?? []).filter((call) => call.state === 'awaiting').map((call): Waiter => ({
       id: call.id, name: call.profile.name, agent: call.profile.agent, conversationId: call.conversationId, open: () => void openAgentCall(call), asked: call
     })),
     ...tasksWaitingOnYou(tasks ?? []).map((call): Waiter => ({
       id: call.id, name: t('HandedOutTasks.waiterName', { name: call.name, title: call.title }), agent: call.agent, conversationId: call.conversationId, open: () => selectTask(call.taskId)
+    })),
+    // A team's leader or member, on a core that says who of the team waits (team-call-waiting).
+    ...teamCallsWaitingOnUser(teams ?? []).map(({ call, conversationId, member }): Waiter => ({
+      id: `${call.id}:${conversationId}`, name: t('TeamCalls.waiterName', { name: member.name, team: call.squad.name }), agent: member.agent, conversationId, open: () => selectTask(call.taskId)
     }))
-  ], [calls, tasks])
+  ], [calls, tasks, teams])
   return <AgentRequests waiting={waiting} label={t('AgentRequests.delegationsLabel')} />
 }

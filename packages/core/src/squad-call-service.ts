@@ -27,11 +27,44 @@ export class SquadCallService {
   private readonly starting = new Set<string>()
   private scheduled = false
   private closed = false
+  // Who of each call's team was last said to wait on the user, so a change that leaves the call's
+  // state as it was is still told.
+  private readonly told = new Map<string, string>()
   constructor(private readonly store: SquadCallStore, private readonly tasks: TaskService, private readonly squads: SquadService,
     private readonly chats: ConversationService, private readonly profiles: AgentProfileService, private readonly options: Options) {}
   snapshot(taskId: string): Squad | null { return this.store.forTask(taskId)?.squad ?? null }
   // The conversation that handed the task to its team; null for a task no conversation did.
   callerOf(taskId: string): string | null { return this.store.forTask(taskId)?.parentId ?? null }
+  // The conversation whose team this one works in, its leader's or a member's; null for any other.
+  handedOutBy(conversation: Pick<Conversation, 'taskId' | 'squadRunId'>): string | null {
+    const taskId = conversation.squadRunId ? this.squads.runOf(conversation.squadRunId)?.taskId : conversation.taskId
+    return taskId ? this.callerOf(taskId) : null
+  }
+  // Whether a team the conversation called waits on the user: an approval or a question in its
+  // leader's or a member's conversation, as a delegated member's or a handed-out task's counts.
+  ownerWaits(callerId: string): boolean {
+    return this.store.list(callerId).some((call) => this.waitingIn(call).length > 0)
+  }
+  // The team's conversations that wait on the user now, by the member each is: its leader's, then
+  // its members' in the order their work began. None once the call is over.
+  private waitingIn(call: SquadCall): NonNullable<SquadCall['waiting']> {
+    if (!squadCallOpen(call)) return []
+    let run: SquadRun | undefined
+    try { run = this.squads.runs(call.taskId)[0] } catch { return [] }
+    if (!run || run.state === 'review' || run.state === 'cancelled') return []
+    const seats = [
+      ...(run.leaderConversationId ? [{ conversationId: run.leaderConversationId, memberId: call.squad.leaderId }] : []),
+      ...run.works.flatMap((work) => work.conversationId ? [{ conversationId: work.conversationId, memberId: work.memberId }] : [])
+    ]
+    const asking = (id: string) => { try { return this.chats.get(id).chat?.turn === 'awaiting' } catch { return false } }
+    return seats.filter((seat, index) => seats.findIndex((each) => each.conversationId === seat.conversationId) === index && asking(seat.conversationId))
+  }
+  // A call as clients read it, with who of its team waits on the user.
+  private described(call: SquadCall): SquadCall {
+    const waiting = this.waitingIn(call)
+    this.told.set(call.id, JSON.stringify(waiting))
+    return { ...call, waiting }
+  }
   starts(taskId: string): ReadonlyMap<string, string> {
     return new Map(this.store.forTask(taskId)?.sources.flatMap((source) => source.base ? [[source.path, source.base] as const] : []) ?? [])
   }
@@ -74,7 +107,7 @@ export class SquadCallService {
   list(id: string, read = false): SquadCall[] {
     this.chats.get(id)
     if (read) for (const call of this.store.list(id)) if (call.deliveredVersion < call.version) this.patch(call.id, { deliveredVersion: call.version })
-    return this.store.list(id)
+    return this.store.list(id).map((call) => this.described(call))
   }
   summary(id: string): { open: number; awaiting: number } {
     const calls = this.store.list(id).filter(squadCallOpen)
@@ -203,6 +236,8 @@ export class SquadCallService {
         } else if (run.state === 'running') {
           const state = this.squads.awaiting(task.id) ? 'awaiting' : 'running'
           if (call.state !== state || call.runId !== run.id) this.patch(call.id, { state, runId: run.id, error: null })
+          // Another of its team came to wait, or one went on, the call's state as it was.
+          else if (this.told.get(call.id) !== JSON.stringify(this.waitingIn(call))) this.options.changed(this.described(call))
         } else if (run.state === 'paused' && call.state !== 'paused') this.patch(call.id, { state: 'paused', runId: run.id })
         continue
       }
@@ -251,7 +286,7 @@ export class SquadCallService {
     void this.squads.setPermissionMode(run.id, mode, allowBypass).catch((error: unknown) => console.error('[antumi-core] following the calling conversation\'s mode failed', error))
   }
   private patch(id: string, fields: Partial<SquadCall>): SquadCall {
-    const call = this.store.patch(id, fields); this.options.changed(call); return call
+    const call = this.described(this.store.patch(id, fields)); this.options.changed(call); return call
   }
   private serially<T>(action: () => Promise<T>): Promise<T> {
     const next = this.chain.catch(() => {}).then(action); this.chain = next; return next

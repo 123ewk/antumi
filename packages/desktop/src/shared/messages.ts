@@ -299,6 +299,7 @@ export const MESSAGES = {
   "HandedOutTasks.sendBackLabel": {"zh": "打回的意见", "en": "Why it goes back"},
   "HandedOutTasks.sendBackPlaceholder": {"zh": "说一句要改什么，会发给任务的会话…", "en": "Say what to change; it goes to the task's conversation…"},
   "HandedOutTasks.waiterName": {"zh": "{name} · 任务「{title}」", "en": "{name} · task “{title}”"},
+  "TeamCalls.waiterName": {"zh": "{name} · 团队「{team}」", "en": "{name} · team “{team}”"},
   "DelegationDelivery.paused": {"zh": "结果回传已暂停", "en": "Result delivery paused"},
   "DelegationDelivery.uncertain": {"zh": "结果是否送达仍待确认，已暂停回传", "en": "Result delivery paused pending confirmation"},
   "DelegationDelivery.retry": {"zh": "重试回传", "en": "Retry delivery"},

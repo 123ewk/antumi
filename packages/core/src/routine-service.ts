@@ -57,8 +57,8 @@ export type RoutineDeps = {
   // The saved agents a routine may run, each as it is now; without them no routine runs one.
   // home: whether an agent has a home conversation a run can be sent into.
   profiles?: { saved(id: string): AgentProfile | null; home?: boolean }
-  // The tasks a conversation handed out: which one a task's conversation works for, and whether
-  // any of a conversation's waits on the user. A run waits on them as on its members.
+  // The tasks and teams a conversation handed out: which one a task's or a team's conversation
+  // works for, and whether any of a conversation's waits on the user. A run waits on them as on its members.
   handedOut?: { by(conversation: Conversation): string | null; ownerWaits(callerId: string): boolean }
   emit: (routines: Routine[]) => void
 }

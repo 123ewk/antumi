@@ -153,8 +153,8 @@ export type ChannelServiceOptions = {
   launch?: ChannelGatewayLauncher
   now?: () => number
   home?: string
-  // The conversation that handed out the task a conversation works on, null for any other: what
-  // its agent leaves for the owner is said in that one's thread, as a member's is.
+  // The conversation that handed out the task a conversation works on, or the team it works in,
+  // null for any other: what its agent leaves for the owner is said in that one's thread, as a member's is.
   handedOutBy?: (conversation: Conversation) => string | null
 }
 
