@@ -1988,6 +1988,21 @@ describe('ConversationService', () => {
     expect(service.get(codex.id).sessionId).toBe(codex.sessionId)
   })
 
+  it('allows an agent Antumi\'s own tools for the user, but a terminal command, a pull request or a skill install', async () => {
+    const chat = await service.create('claude', [])
+    const ask = (id: string, tool: string) => daemon.emit(chat.sessionId!, { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input: {}, tool_use_id: `toolu_${id}` } })
+    const answered = (id: string) => daemon.written(chat.sessionId!).some((frame) => JSON.stringify(frame).includes(`"request_id":"${id}"`) && JSON.stringify(frame).includes('"behavior":"allow"'))
+    ask('task', 'mcp__antumi__antumi_task_dispatch')
+    ask('page', 'mcp__antumi__browser_click')
+    await settle()
+    expect(answered('task')).toBe(true)
+    expect(answered('page')).toBe(true)
+    for (const [id, tool] of [['run', 'mcp__antumi__terminal_run'], ['pr', 'mcp__antumi__antumi_pull_request_create'], ['skill', 'mcp__antumi__antumi_skill_install'], ['other', 'mcp__github__create_issue']] as const) ask(id, tool)
+    await settle()
+    for (const id of ['run', 'pr', 'skill', 'other']) expect(answered(id), id).toBe(false)
+    expect(service.awaitsApproval(chat.id)).toBe(true)
+  })
+
   it('lets idle agents go for a start that finds no slot, the one idle longest first, never one awaiting the user', async () => {
     service.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 3 } }, () => {})
     const asking = await service.create('claude', [])

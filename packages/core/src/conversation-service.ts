@@ -32,6 +32,7 @@ import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
+import { antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
 import { commitAll, commitAndPush, pushBranch } from './project-commit'
@@ -363,6 +364,7 @@ export class ConversationService {
         this.answerAllowed(conversationId, items)
         this.carryOutPlans(conversationId, items)
         this.refuseForChannel(conversationId, items)
+        this.answerAntumiTools(conversationId, items)
         // After those: what they answered is not the user's. A question asked in passing waits on nobody.
         const left = items.flatMap((item) => (item.kind === 'approval' || (item.kind === 'question' && !item.async)) && item.resolution === null
           && !this.autoAnswered.has(`${conversationId}:${item.stageId}:${item.requestId}`) ? [{ requestId: item.requestId, kind: item.kind }] : [])
@@ -3419,6 +3421,20 @@ export class ConversationService {
     for (const item of items) {
       const answer = channelAnswer(item)
       if (!answer || (item.kind !== 'approval' && item.kind !== 'question')) continue
+      const key = `${conversationId}:${item.stageId}:${item.requestId}`
+      if (this.autoAnswered.has(key)) continue
+      this.autoAnswered.add(key)
+      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+    }
+  }
+
+  // An agent asking to use one of Antumi's own tools is answered for the user (antumiToolAnswer),
+  // last: a run nobody watches and a conversation locked for a chat platform have been answered by
+  // their own rules above, which this leaves as they are.
+  private answerAntumiTools(conversationId: string, items: readonly ChatItem[]): void {
+    for (const item of items) {
+      const answer = antumiToolAnswer(item)
+      if (!answer || item.kind !== 'approval') continue
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
