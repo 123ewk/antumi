@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { setLocale } from '../i18n'
-import { ChatModelMenu, filterPickerOptions, firstMatchingOption, matchesPickerSearch, PickerChoices, shouldSubmitPickerSearch, type ModelOption, type PickerOption } from './ChatPicker'
+import { ChatModelMenu, filterPickerOptions, firstMatchingOption, keepPickerSections, matchesPickerSearch, PickerChoices, shouldSubmitPickerSearch, type ModelOption, type PickerOption } from './ChatPicker'
 
 const opus: ModelOption = {
   value: 'anthropic/claude-opus-4-6',
@@ -159,6 +159,43 @@ describe('PickerChoices', () => {
     expect(html).toContain('placeholder="搜索分支"')
     expect(html).toContain('</div><div class="chat-picker-scroll" data-menu-scroll="">')
     expect(html).toContain('<p class="menu-note">没有匹配的分支</p>')
+  })
+
+  it('lists options under their section headings, each heading once, with or without search', () => {
+    const options: PickerOption[] = [
+      { value: 'a', label: 'Reviewer', section: '审查' },
+      { value: 'b', label: 'Explorer', section: '审查' },
+      { value: 'c', label: 'Tester', section: '验证' },
+      { value: 'd', label: 'Loose' }
+    ]
+    for (const search of [undefined, { label: '搜索', empty: '无' }]) {
+      const html = renderToStaticMarkup(createElement(PickerChoices, { heading: '智能体', options, value: null, search, onSelect: () => {} }))
+      expect(html.split('chat-picker-section').length - 1).toBe(2)
+      expect(html.indexOf('审查')).toBeLessThan(html.indexOf('Reviewer'))
+      expect(html.indexOf('Explorer')).toBeLessThan(html.indexOf('验证'))
+      expect(html.indexOf('验证')).toBeLessThan(html.indexOf('Tester'))
+    }
+  })
+})
+
+describe('keepPickerSections', () => {
+  it('keeps ranked matches under their sections, in the list\'s section order', () => {
+    const options: PickerOption[] = [
+      { value: 'a', label: 'Code reviewer', section: '审查' },
+      { value: 'b', label: 'Test', section: '验证' },
+      { value: 'c', label: 'Test reviewer', section: '审查' },
+      { value: 'd', label: 'Loose test' }
+    ]
+    // Ranked alone, the exact match from the second section would lead and split the first.
+    const ranked = filterPickerOptions(options, 'test')
+    expect(ranked.map((option) => option.value)).toEqual(['b', 'c', 'd'])
+    expect(keepPickerSections(ranked, options).map((option) => option.value)).toEqual(['c', 'b', 'd'])
+  })
+
+  it('leaves a list without sections in its ranked order', () => {
+    const options: PickerOption[] = [{ value: 'a', label: 'Auto (mini)' }, { value: 'mini', label: 'Mini' }]
+    const ranked = filterPickerOptions(options, 'mini')
+    expect(keepPickerSections(ranked, options)).toEqual(ranked)
   })
 })
 

@@ -61,7 +61,8 @@
 
 - 客户端 ↔ core：JSON-RPC 2.0 over WebSocket，只绑定 `127.0.0.1`，并要求 `core.json` 里的 token，因为任何网页都能连本机的 WebSocket。
 - core ↔ daemon：NDJSON over Unix socket（Windows 上是 named pipe）。只有连接被拒绝才说明 daemon 的 socket 已失效，超时或 EPERM 不能证明什么。
-- `packages/protocol` 是唯一的类型来源：RPC 方法和通知都先在这里定义 zod schema，再在 `core/src/rpc-handlers.ts` 实现。客户端和 core 可以是不同版本；增加可选字段是安全的，破坏性改动要提升 `PROTOCOL_VERSION`（daemon 线路是 `DAEMON_PROTOCOL_VERSION`）。当前 core RPC 协议版本为 18，daemon 协议版本为 3，浏览器宿主协议版本为 3。桌面端和 core 跨越 RPC 版本时应一起升级。
+- `packages/protocol` 是唯一的类型来源：RPC 方法和通知都先在这里定义 zod schema，再在 `core/src/rpc-handlers.ts` 实现。客户端和 core 可以是不同版本；增加可选字段是安全的，破坏性改动要提升 `PROTOCOL_VERSION`（daemon 线路是 `DAEMON_PROTOCOL_VERSION`）。当前 core RPC 协议版本为 20，daemon 协议版本为 3，浏览器宿主协议版本为 3。桌面端和 core 跨越 RPC 版本时应一起升级。
+- 给会话发消息分两步。`conversations.send` 只投给正在运行的 agent：会话停着时（用户停止，或空闲 30 分钟后被结束，`sessionId` 和 `chat` 为空）返回 `chat-not-running`。先调 `conversations.continue` 让 agent 就绪再发：agent 已在运行（回合进行中也算）时它原样返回，不重启也不打断；重新启动后 `sessionId` 换新，agent 自己的会话（stage 的 `providerSessionId`）接着用，上下文不丢。回合进行中发送要带 `queue: true`，否则返回 `chat-busy`，所以不知道会话状态的调用方固定用「`continue`，再 `send {queue: true}`」。任务的会话不能 `continue`（返回 `task-conversation`），用 `tasks.resumeChat`，已结束的任务会像在界面上继续它一样被重新打开。桌面端和手机端发送前都是这样做的。
 - 启动 Agent 用 argv 数组，prompt 前加 `--`，从不经过 shell。
 
 ### 手机端

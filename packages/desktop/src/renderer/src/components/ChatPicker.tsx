@@ -56,6 +56,14 @@ export function shouldSubmitPickerSearch(event: { key: string; isComposing?: boo
   return event.key === 'Enter' && !event.isComposing && event.keyCode !== 229
 }
 
+// Matches of a list under section headings stay under them, the sections in the list's order and
+// the ranking kept within each: ranked across sections, a heading would come up more than once.
+export function keepPickerSections<T extends Pick<PickerOption, 'section'>>(matches: readonly T[], options: readonly T[]): T[] {
+  if (!options.some((option) => option.section)) return [...matches]
+  const order = [...new Set(options.map((option) => option.section))]
+  return [...matches].sort((a, b) => order.indexOf(a.section) - order.indexOf(b.section))
+}
+
 // Enter in an empty search box must not blindly switch away from the current selection.
 export function firstMatchingOption<T extends Pick<PickerOption, 'disabled'>>(options: readonly T[], query: string): T | undefined {
   if (!query.trim()) return undefined
@@ -250,13 +258,12 @@ export function PickerChoices({ heading, options, value, search, onSelect }: {
   onSelect: (value: string) => void
 }) {
   const { query, scrollRef, onQuery } = usePickerSearch()
-  // Group headings only while nothing is searched: matches come ranked, not by group.
-  const items = (shown: readonly PickerOption[], sections: boolean) => shown.map((option, index) => <Fragment key={option.value}>
-    {sections && option.section && option.section !== shown[index - 1]?.section && <div className="chat-picker-heading chat-picker-section" role="presentation">{option.section}</div>}
+  const items = (shown: readonly PickerOption[]) => shown.map((option, index) => <Fragment key={option.value}>
+    {option.section && option.section !== shown[index - 1]?.section && <div className="chat-picker-heading chat-picker-section" role="presentation">{option.section}</div>}
     <PickerItem option={option} checked={option.value === value} onSelect={() => onSelect(option.value)} />
   </Fragment>)
-  if (!search) return <>{items(options, true)}</>
-  const shown = filterPickerOptions(options, query)
+  if (!search) return <>{items(options)}</>
+  const shown = keepPickerSections(filterPickerOptions(options, query), options)
   return (
     <>
       <PickerSearchHeader
@@ -270,7 +277,7 @@ export function PickerChoices({ heading, options, value, search, onSelect }: {
         }}
       />
       <div ref={scrollRef} className="chat-picker-scroll" data-menu-scroll="">
-        {items(shown, !query.trim())}
+        {items(shown)}
         {shown.length === 0 && <p className="menu-note">{search.empty}</p>}
       </div>
     </>

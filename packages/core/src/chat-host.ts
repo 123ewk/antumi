@@ -839,7 +839,7 @@ export class ChatHost {
 
   private running(conversationId: string): Live {
     const live = this.liveOf(conversationId)
-    if (!live?.attached) throw new Rejection('chat-not-running', 'no chat-mode agent is running here')
+    if (!live?.attached) throw new Rejection('chat-not-running', 'no agent is running here; conversations.continue (tasks.resumeChat for a task) starts it')
     return live
   }
 

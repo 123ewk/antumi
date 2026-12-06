@@ -772,6 +772,9 @@ export const rpcMethods = {
   // Puts a free conversation away, read-only, or takes it out again. Its agent must be idle, and is
   // let go. Needs conversation-archive.
   'conversations.setArchived': { params: ConversationRef.extend({ archived: z.boolean() }), result: Conversation },
+  // Readies a free conversation's agent for a message. A stopped one (by the user, or let go after
+  // sitting idle) starts again on its agent's session, under a new sessionId; one already up stays
+  // as it is, the turn it runs included. A task's conversation is readied with tasks.resumeChat.
   'conversations.continue': { params: ConversationRef.extend({ allowBypass: AllowBypass, skipProjectSetup: z.boolean().optional() }), result: Conversation },
   'conversations.handoff': {
     params: ConversationRef.extend({ agent: AgentKind, note: z.string().max(10000), stopRunning: z.boolean(), allowBypass: AllowBypass }).extend(HandoffOptions.shape),
@@ -809,7 +812,9 @@ export const rpcMethods = {
   // A message for the agent, text and/or images already uploaded (attachments.commit),
   // in the order they show. With queue, one sent while a turn runs waits its turn behind any
   // already waiting; with steer, it goes into the running turn (state.steerable says whether the
-  // agent takes that); with neither, the agent must be idle.
+  // agent takes that); with neither, the agent must be idle. The agent must be running either way:
+  // a stopped conversation is refused (chat-not-running) until conversations.continue has readied
+  // it, so a sender that cannot know the state calls that first, then sends with queue.
   'conversations.send': {
     params: ConversationRef.extend({
       text: z.string().trim().max(100000),
