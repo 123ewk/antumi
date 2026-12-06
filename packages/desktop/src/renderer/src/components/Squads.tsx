@@ -17,7 +17,6 @@ import { AgentModelPicker } from './AgentModelPicker'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { Segmented } from './SettingsControls'
-import { SidebarPinnedAgents } from './SidebarPinnedAgents'
 import { ListSearch } from './ListSearch'
 import { narrowList, searchNeedle } from '../list-search'
 
@@ -32,13 +31,10 @@ export function SquadsEntry() {
   const open = useCore((state) => state.section === 'squads' && !state.routinesOpen && !state.overviewOpen && !state.worktreesOpen)
   if (!supported && !profilesSupported) return null
   return (
-    <>
-      <button type="button" className="inbox-entry sidebar-squads" aria-current={open} aria-label={t(profilesSupported ? 'AgentProfiles.title' : 'ChatPlan.squad')} title={t(profilesSupported ? 'AgentProfiles.title' : 'ChatPlan.squad')} onClick={() => { selectSquad(null); if (profilesSupported) useCore.setState({ agentProfilesTab: 'profiles' }) }}>
-        <SquadIcon />
-        <span className="sidebar-navigation-label">{t(profilesSupported ? 'AgentProfiles.title' : 'ChatPlan.squad')}</span>
-      </button>
-      {profilesSupported && <SidebarPinnedAgents />}
-    </>
+    <button type="button" className="inbox-entry sidebar-squads" aria-current={open} aria-label={t(profilesSupported ? 'AgentProfiles.title' : 'ChatPlan.squad')} title={t(profilesSupported ? 'AgentProfiles.title' : 'ChatPlan.squad')} onClick={() => { selectSquad(null); if (profilesSupported) useCore.setState({ agentProfilesTab: 'profiles' }) }}>
+      <SquadIcon />
+      <span className="sidebar-navigation-label">{t(profilesSupported ? 'AgentProfiles.title' : 'ChatPlan.squad')}</span>
+    </button>
   )
 }
 

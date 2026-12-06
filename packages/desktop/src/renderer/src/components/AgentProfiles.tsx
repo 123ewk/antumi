@@ -47,6 +47,12 @@ export function editAgentProfile(seed: AgentProfileFields): void {
   useCore.setState({ agentProfilesTab: 'profiles' })
   useProfileEditor.setState({ editorKey: crypto.randomUUID(), view: 'editor', templatesOpen: false, importOpen: false, profile: null, seed, template: null, copyFrom: null, imported: null, section: undefined })
 }
+// As the page's own 新建智能体, from elsewhere: the agents page, with its templates to start from.
+export function createAgentProfile(): void {
+  selectSquad(null)
+  useCore.setState({ agentProfilesTab: 'profiles' })
+  useProfileEditor.setState({ templatesOpen: true, importOpen: false })
+}
 export function AgentsView() {
   const supported = useCore((state) => state.rpc?.features.includes('agent-profiles') ?? false)
   const squadsSupported = useCore((state) => state.rpc?.features.includes('squads') ?? false)

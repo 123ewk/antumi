@@ -23,6 +23,10 @@ import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_GROUPS, CONVERSATION_KINDS, CONVERSATION_SORTS, MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
 import { beginHandoff, ConversationContextMenu, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
 import { ConversationMark } from './ConversationStatus'
+import { PinnedAgentSection } from './PinnedAgentSection'
+import { arrangePinnedAgents } from '../pinned-agent-items'
+import { pinnedAgents } from '../pinned-agents'
+import { agentHome, useAgentHomeSupported } from '../agent-home'
 import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { ConversationPeek, DiscussionPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity } from '../work-activity'
@@ -354,10 +358,6 @@ export function ConversationList() {
     }) : [])
   ].filter((item) => itemShown(item, kinds))
   const byId = new Map(free.map((item) => [item.id, item]))
-  // Archived ones are out of the list unless asked for in the view menu, then in a group of their
-  // own at the end; a search finds them either way.
-  const all = free.filter((item) => !itemArchived(item))
-  const archivedAll = sortItems(free.filter(itemArchived), sortBy)
   const showArchived = usePreferences((p) => p.showArchivedConversations)
   const [archivedOpen, setArchivedOpen] = useState(true)
   // Null while the search box is closed. Groups left empty by a search drop out.
@@ -370,6 +370,22 @@ export function ConversationList() {
   const hits = messageHits.query === needle ? messageHits.hits : null
   const snippetOf = (item: ListItem) => hits?.get(itemConversation(item)?.id ?? '')?.snippet
   const found = (item: ListItem) => itemMatches(item, needle) || snippetOf(item) !== undefined
+  // Pinned agents head the list, each with all that runs as it; the groups hold the rest.
+  const profilesSupported = useCore((s) => s.rpc?.features.includes('agent-profiles') ?? false)
+  const pinnedIds = usePreferences((p) => p.pinnedAgentIds)
+  const profiles = useCore((s) => s.agentProfiles)
+  const homesSupported = useAgentHomeSupported()
+  const agents = profilesSupported ? pinnedAgents(pinnedIds, profiles) : []
+  const homes = new Map(agents.flatMap((profile) => {
+    const home = homesSupported ? agentHome(profile, conversations) : null
+    return home ? [[profile.id, home] as const] : []
+  }))
+  const arranged = arrangePinnedAgents(free, { agents, homes, sort: sortBy, kinds, showArchived, query: needle, found })
+  const agentRows = arranged.agents.flatMap((entry) => entry.items).filter((item) => !itemArchived(item))
+  // Archived ones are out of the list unless asked for in the view menu, then in a group of their
+  // own at the end; a search finds them either way.
+  const all = arranged.rest.filter((item) => !itemArchived(item))
+  const archivedAll = sortItems(arranged.rest.filter(itemArchived), sortBy)
   const visible = searching ? all.filter(found) : all
   const groups = arrangeItems(visible, groupBy, sortBy)
   const archived = searching ? archivedAll.filter(found) : showArchived ? archivedAll : []
@@ -424,7 +440,8 @@ export function ConversationList() {
   }
 
   // heading: what the group the row is listed under is named after (its primary project, its agent).
-  const conversationRow = (conversation: Conversation, heading: GroupBy) => {
+  // underAgent: listed under its pinned agent, whose name it need not carry.
+  const conversationRow = (conversation: Conversation, heading: GroupBy, underAgent = false) => {
     const hit = searching ? hits?.get(conversation.id) : undefined
     const snippet = hit?.snippet
     return <li key={conversation.id}>
@@ -432,7 +449,7 @@ export function ConversationList() {
         ? <div className="task-row conversation-row" data-renaming>
           <ConversationMark conversation={conversation} />
           <span className="conversation-row-title">
-            <ConversationIdentity profile={conversation.profile} />
+            {!underAgent && <ConversationIdentity profile={conversation.profile} />}
             <TitleEditor title={conversation.title} label={t('ConversationList.conversationTitle')} onSave={(title) => void renameConversation(conversation.id, title)} onDone={() => setRenamingId(null)} />
           </span>
           <span className="task-row-meta" data-source={Boolean(conversation.source || conversation.channel) || undefined}><ConversationMeta conversation={conversation} heading={heading} /></span>
@@ -457,7 +474,7 @@ export function ConversationList() {
         >
           <ConversationMark conversation={conversation} />
           <span className="conversation-row-title">
-            <ConversationIdentity profile={conversation.profile} />
+            {!underAgent && <ConversationIdentity profile={conversation.profile} />}
             <span className="task-row-title">{conversation.title}</span><SourceCommentBadge target={{ kind: 'conversation', id: conversation.id }} />
           </span>
           <span className="conversation-trailing">
@@ -540,9 +557,9 @@ export function ConversationList() {
     </li>
   }
 
-  const row = (item: ListItem, heading: GroupBy = 'none') => {
+  const row = (item: ListItem, heading: GroupBy = 'none', underAgent = false) => {
     switch (item.kind) {
-      case 'conversation': return conversationRow(item.conversation, heading)
+      case 'conversation': return conversationRow(item.conversation, heading, underAgent)
       case 'discussion': return discussionRow(item.discussion, heading)
       case 'task': return taskRow(item.task, item.conversation, heading)
     }
@@ -554,7 +571,7 @@ export function ConversationList() {
         <h2 className="sidebar-section-title">
           <span className="sidebar-section-icon"><ChatIcon /></span>
           <span>{t('sidebar.conversations')}</span>
-          <span className="count">{visible.length}</span>
+          <span className="count">{visible.length + agentRows.length}</span>
         </h2>
         <SidebarSearchToggle
           label={t('ConversationList.searchConversations')}
@@ -588,8 +605,9 @@ export function ConversationList() {
         </p>
       )}
       <div id="sidebar-conversations" className="sidebar-section-content">
-      {free.length === 0 ? <p className="task-list-empty">{kinds === 'discussions' ? t('ConversationList.noGroupChatsYet') : kinds === 'tasks' ? t('ConversationList.noStartedTasksYet') : t('ConversationList.noConversationsYetClickAtTheTopRight')}</p> :
-        visible.length === 0 && archived.length === 0 ? hits && <p className="task-list-empty">{tr('ConversationList.noConversationsMatch', { needle: needle })}</p> :
+      <PinnedAgentSection agents={arranged.agents} homes={homes} searching={searching} current={section === 'conversations' ? selected : null} now={now} item={(item) => row(item, 'none', true)} />
+      {arranged.agents.length > 0 && arranged.rest.length === 0 ? null : free.length === 0 ? <p className="task-list-empty">{kinds === 'discussions' ? t('ConversationList.noGroupChatsYet') : kinds === 'tasks' ? t('ConversationList.noStartedTasksYet') : t('ConversationList.noConversationsYetClickAtTheTopRight')}</p> :
+        visible.length === 0 && archived.length === 0 ? arranged.agents.length > 0 ? null : hits && <p className="task-list-empty">{tr('ConversationList.noConversationsMatch', { needle: needle })}</p> :
         groups.map((group) => {
           if (group.label === null) return <ul key={group.key}>{group.items.map((item) => row(item))}</ul>
           const mark = groupMark(group, groupBy)
@@ -662,7 +680,7 @@ export function ConversationList() {
       </div>
       {peekable && peeked && <ConversationPeek conversation={peeked} row={peekable.row} />}
       {peekable && peekedDiscussion && <DiscussionPeek discussion={peekedDiscussion} row={peekable.row} />}
-      {viewAt && <ViewMenu at={viewAt} trigger={viewButton.current} archived={archivedAll.length} kinds={kindChoices} onClose={closeView} />}
+      {viewAt && <ViewMenu at={viewAt} trigger={viewButton.current} archived={free.filter(itemArchived).length} kinds={kindChoices} onClose={closeView} />}
       {projectMenu && (
         <ProjectContextMenu
           path={projectMenu.path}

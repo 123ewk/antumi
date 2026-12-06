@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProfile, Conversation, Task, TaskCall } from '@antumi/protocol'
-import { pinnedAgentStatus } from './pinned-agent-status'
+import { pinnedAgentStatus, pinnedAgentSummary } from './pinned-agent-status'
 
 const id = '11111111-1111-4111-8111-111111111111'
 const other = '99999999-9999-4999-8999-999999999999'
@@ -45,5 +45,37 @@ describe('pinnedAgentStatus', () => {
     ['at work with something unread', { conversations: [running], routines: [routine(1)] }, { state: 'running', unread: true }]
   ])('%s', (_name, facts, status) => {
     expect(pinnedAgentStatus(id, { ...none, ...facts })).toEqual(status)
+  })
+})
+
+describe('pinnedAgentSummary', () => {
+  const text = (facts: Partial<Facts>) => pinnedAgentSummary(id, { ...none, ...facts }).text
+  const at = (n: number, fields: Record<string, unknown>) => chat({ updatedAt: n, ...fields })
+
+  it('says it is idle, and when anything of its last moved', () => {
+    expect(pinnedAgentSummary(id, none)).toEqual({ state: 'idle', unread: false, text: '空闲', latest: null })
+    expect(pinnedAgentSummary(id, { ...none, conversations: [at(5, {}), at(9, {})], tasks: { t1: task({ updatedAt: 7 }) } }).latest).toBe(9)
+  })
+
+  it('says what it works on: what its agent is doing, else the conversation, and how many where several', () => {
+    expect(text({ conversations: [at(2, { title: '分析 issue #212', chat: { turn: 'running' } })] })).toBe('运行中 · 分析 issue #212')
+    const home = at(3, { title: '助理', chat: { turn: 'running' } })
+    expect(text({ conversations: [home], home: home.id })).toBe('运行中')
+    expect(text({ conversations: [at(2, { title: '旧的', chat: { turn: 'running' } }), at(4, { title: '新的', chat: { turn: 'running' } })] })).toBe('2 处运行中 · 新的')
+  })
+
+  it('says what waits on the user: the one thing and what it asks, else how many, and the tasks back for review', () => {
+    expect(text({ conversations: [waiting] })).toBe('等待确认 · ls')
+    expect(text({ tasks: { t1: task({ awaitingInput: true }) } })).toBe('等你回答 · 修登录')
+    expect(text({ handedOut: [call({ state: 'awaiting' })] })).toBe('等待确认 · 修')
+    expect(text({ conversations: [waiting, running], tasks: { t1: task({ awaitingInput: true }) } })).toBe('2 处在等你')
+    const reviewed = { handedOut: [call({ state: 'review' }), call({ id: '66666666-6666-4666-8666-666666666666', state: 'review' })], tasks: { h1: task({ id: 'h1', status: 'review', profileId: null }) } }
+    expect(text(reviewed)).toBe('2 个任务待验收')
+    expect(text({ ...reviewed, conversations: [waiting] })).toBe('等待确认 · ls · 2 个任务待验收')
+  })
+
+  it('counts a task given to it once, by its chat, naming it by the task', () => {
+    const asking = chat({ title: 'chat', chat: { turn: 'idle', request: { kind: 'question', requestId: 'q', tool: null, title: '?', decisions: [], open: 1, async: true } } })
+    expect(text({ conversations: [asking], tasks: { t1: task({ awaitingInput: true, conversationId: asking.id }) } })).toBe('等你回答 · 修登录')
   })
 })
