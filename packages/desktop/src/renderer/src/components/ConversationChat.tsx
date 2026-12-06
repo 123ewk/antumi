@@ -6,7 +6,7 @@ import { TurnPerformance } from './TurnPerformance'
 import { addQuote } from '../chat-quotes'
 import { focusChatInput } from '../helper-conversations'
 import { Fragment, createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, CODEX_IMAGE_GENERATION, cursorProviderError, isBrowserTool, isPlanApproval, isPreviewTool, chatReferencesIn, parseHandoffMessage, toolImagePath, type AgentKind, type ChatItem, type Conversation, type ConversationStage } from '@antumi/protocol'
+import { agentDescriptor, CODEX_IMAGE_GENERATION, cursorProviderError, isBrowserTool, isLocked, isPlanApproval, isPreviewTool, chatReferencesIn, parseHandoffMessage, toolImagePath, type AgentKind, type ChatItem, type Conversation, type ConversationStage } from '@antumi/protocol'
 import { ChatBrowserTabs, firstBrowserCall, shouldOpenBrowser, useWatchBrowserTabs } from '../browser-state'
 import { ChatBrowserCard, ChatBrowserRun, ChatShotCard } from './ChatBrowserCard'
 import { chatBlocks, disclosuresOfTools, finalReplies, itemKey, pathShortener, prependChatPage, previousTodos, saidText, stageAgents, thoughtDurations, timeline, useChat, type ChatBlock, type TimelineEntry, type TurnAgent, type TurnFile } from '../chat-state'
@@ -1222,7 +1222,7 @@ export function ConversationChat({ conversation, surface, onHandoff, variant = '
       </div>
       <ProjectRunNotice conversationId={conversation.id} />
       <ChatDock compact={variant === 'compact'} conversation={conversation} state={state} pending={pending} tools={tools} finishedCalls={finishedCalls} onPrevious={previous} sent={sent} onJump={jump} onSendNow={followSentMessage} repairPermission={repair?.permission} waiting={<><TaskReviews conversation={conversation} /><DelegationRequests conversation={conversation} /></>} />
-      {variant !== 'compact' && <SelectionComment
+      {variant !== 'compact' && !isLocked(conversation) && <SelectionComment
         conversationId={id}
         container={list}
         region=".chat-assistant, .chat-user"

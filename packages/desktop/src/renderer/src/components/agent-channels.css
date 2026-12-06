@@ -85,3 +85,15 @@
 .agent-channel-run-choice[data-disabled] { cursor: default; opacity: 0.6; }
 /* An open connection stands out in its row: allowed people's words drive the agent there. */
 .agent-channel-chips span[data-open] { border-color: color-mix(in srgb, var(--warning) 40%, transparent); color: var(--warning); }
+.agent-channel-detail + .agent-channel-actions { padding-bottom: 12px; }
+
+/* A locked platform conversation read whole: the chat fills the dialog under its heading. */
+.modal.channel-conversation-dialog { width: min(960px, calc(100vw - 48px)); height: calc(100dvh - 48px); max-height: none; overflow: hidden; }
+.channel-conversation-dialog[open] { display: flex; flex-direction: column; }
+.channel-conversation-header { flex-shrink: 0; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.channel-conversation-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.channel-conversation-heading h2 { margin: 0; overflow: hidden; font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.channel-conversation-heading p { display: flex; align-items: center; gap: 4px; margin: 0; font-size: 12px; }
+.channel-conversation-header .modal-close svg { width: 16px; height: 16px; }
+.channel-conversation-dialog > .chat-view { min-height: 0; }
+.channel-conversation-dialog > .modal-error, .channel-conversation-dialog > .squad-block-hint { margin: 20px; }

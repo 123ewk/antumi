@@ -7,12 +7,13 @@ import {
 import { setChannels, useChannelFollowUpsSupported, useChannelOpenSupported, useChannelPlatformToolsSupported, useChannelReadiness, useChannels, useChannelsSupported, useChannelTaskCardsSupported, useChannelTaskProfileSupported, useChannelTaskReportsSupported, useChannelTasksSupported } from '../channels'
 import { askConfirm } from '../confirm-dialog'
 import { timeAgo } from '../conversation-state'
-import { perform, useCore } from '../core-store'
+import { perform, selectConversation, useCore } from '../core-store'
 import { t, useLocale } from '../i18n'
 import { agentLabel, channelBlockerText, channelProblemText } from '../labels'
 import { opensConnection } from '../agent-permission-fields'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { CopyButton } from './CopyButton'
+import { ChannelConversationDialog } from './ChannelConversationDialog'
 import { ChannelRequestDetail } from './ChannelRequestDetail'
 import { ChatPicker } from './ChatPicker'
 import { ChannelPlatformIcon, ChatIcon, CloseIcon, InfoIcon, PlusIcon } from './icons'
@@ -485,10 +486,24 @@ export function ChannelRequests({ channel }: { channel: Channel }) {
             {request.redacted && <span data-state="failed">{t('AgentChannels.redacted')}</span>}
           </span>
         </button>
-        {opened === request.id && <ChannelRequestDetail request={request} />}
+        {opened === request.id && <>
+          <ChannelRequestDetail request={request} />
+          {request.conversationId && <FullConversation conversationId={request.conversationId} />}
+        </>}
       </li>)}
     </ul>}
     {before !== null && <div className="agent-channel-actions"><button type="button" className="button small" onClick={() => void load(before)}>{t('AgentChannels.earlier')}</button></div>}
+  </div>
+}
+
+// Everything the agent did for the request, not just its answer: a conversation opened for the
+// asker is in the list and opens there; a locked one is read over this page.
+function FullConversation({ conversationId }: { conversationId: string }) {
+  const listed = useCore((s) => Boolean(s.conversations[conversationId]))
+  const [reading, setReading] = useState(false)
+  return <div className="agent-channel-actions">
+    <button type="button" className="button small" onClick={() => (listed ? selectConversation(conversationId) : setReading(true))}>{t('ChannelConversation.viewFull')}</button>
+    {reading && <ChannelConversationDialog conversationId={conversationId} onClose={() => setReading(false)} />}
   </div>
 }
 

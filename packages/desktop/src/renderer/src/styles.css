@@ -8321,6 +8321,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   padding: 8px max(16px, calc((100% - var(--chat-width)) / 2)) 4px;
 }
 
+/* Instead of the composer, where the chat is not the user's to speak in. */
+.chat-dock-note { margin: 0; padding: 4px 0 8px; font-size: var(--chat-font-small); text-align: center; }
+
 .chat-dock-header {
   display: flex;
   align-items: center;
