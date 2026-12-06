@@ -78,6 +78,7 @@ export * from './plugin-browser'
 export * from './channel-platforms'
 export * from './project-star'
 export * from './agent-profile'
+export * from './agent-group'
 export * from './agent-memory'
 export * from './pull-request'
 
