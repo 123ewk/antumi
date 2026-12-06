@@ -5819,6 +5819,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .support-share-status:not(:empty) { margin-top: 8px; }
 .support-share-status[data-error] { color: var(--danger); }
 .support-wechat-qr { display: block; height: auto; border-radius: var(--radius-sm); }
+.sponsor-dialog { width: min(480px, calc(100vw - 32px)); }
+.sponsor-dialog .modal-body { gap: 12px; padding: 22px; }
+.sponsor-description { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.5; }
+.sponsor-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.sponsor-codes figure { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 0; }
+.sponsor-codes img { display: block; width: 100%; max-width: 200px; aspect-ratio: 1; object-fit: contain; border-radius: var(--radius-sm); }
+.sponsor-codes figcaption { color: var(--text-muted); font-size: 12px; }
 
 .task-launch-dialog { width: min(420px, calc(100vw - 32px)); border-radius: var(--radius-lg); }
 .task-launch-dialog .modal-body { padding: 24px; gap: 16px; }
