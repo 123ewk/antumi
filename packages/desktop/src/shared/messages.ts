@@ -8447,8 +8447,8 @@ export const MESSAGES = {
     "en": "No routines yet. Click “New routine” to set recurring instructions and timing, or choose a template."
   },
   "RoutinesView.scheduledPermissions": {
-    "zh": "定时任务按计划运行，采用「{value1}」权限。{value2}",
-    "en": "Routines run on a schedule with “{value1}” permissions. {value2}"
+    "zh": "定时任务按计划运行，采用「{value1}」权限；交给智能体的按它自己的权限模式。{value2}",
+    "en": "Routines run on a schedule with “{value1}” permissions; those given to an agent use its own permission mode. {value2}"
   },
   "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe": {
     "zh": "电脑睡着时到点不会运行，醒来后只补最近错过的一次。{value1}",
