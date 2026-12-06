@@ -1,7 +1,7 @@
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { randomUUID } from 'node:crypto'
 import { adapterOf } from './agents'
-import { AGENT_CALL_NOT_STARTED, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
+import { AGENT_CALL_NOT_STARTED, AGENT_KINDS, ChatPermissionMode, agentCallOpen, agentDescriptor, agentGroupNameTaken, agentSupportsReadOnly, forChannels, allowsChannels, canDelegate, callerReadOnly, checkRedirectAgentCall, checkResumeAgentCall, type AgentCallRedirectBlocker, type AgentCallResumeCheck, agentReadiness, AgentCall, AgentProfile, quotaVerdict, type AgentCallWorkspace, type AgentCallWorktree, type AgentGroup, type AgentKind, type AgentProfileFields, type AgentUsage, type ChatItem, type Conversation, type DelegationQuota, type DelegationTarget, type DirectAgentCall, type Environment, type ModelProvider } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { AgentProfileStore } from './agent-profile-store'
 import { delegationScopeNote, overlapping, resolveDelegationScope, sameScope } from './delegation-scope'
@@ -79,7 +79,7 @@ export class AgentProfileService {
   // Cancelling the call calls the setup off through its controller.
   private readonly settingUp = new Map<string, AbortController>()
   constructor(private readonly store: AgentProfileStore, private readonly chats: Chats,
-    private readonly events: { profile: (profile: AgentProfile) => void; call: (call: AgentCall) => void },
+    private readonly events: { profile: (profile: AgentProfile) => void; call: (call: AgentCall) => void; groups?: (groups: AgentGroup[]) => void },
     private readonly stopTerminals: (id: string) => Promise<void> = async () => {},
     private readonly scopeAllowed: (conversation: Conversation) => boolean = () => true,
     private readonly sources: DelegationSources = NO_SOURCES) {}
@@ -101,7 +101,8 @@ export class AgentProfileService {
     if (forChannels(profile)) throw new Rejection('profile-for-channels', '这个智能体只在聊天平台上回答，不能用在会话、委派或团队里')
     return profile
   }
-  save(fields: AgentProfileFields, id?: string): AgentProfile {
+  // groupId: the group a new profile goes in; an existing one stays in its own.
+  save(fields: AgentProfileFields, id?: string, groupId?: string | null): AgentProfile {
     if (this.list().some((profile) => profile.id !== id && profile.name.toLocaleLowerCase() === fields.name.trim().toLocaleLowerCase())) throw new Rejection('profile-name-taken', '已有同名智能体')
     for (const target of fields.callableProfiles ?? []) {
       if (target === id) throw new Rejection('profile-self-call', '不能调用自己')
@@ -111,9 +112,30 @@ export class AgentProfileService {
     const channels = allowsChannels(fields)
     if (channels && !agentDescriptor(fields.agent).capabilities.lockdown) throw new Rejection('agent-no-lockdown', `${agentDescriptor(fields.agent).label} 不能接入聊天平台`)
     if (id && this.onChannel(id) && !channels) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')
-    const profile = this.store.save(fields.capability === 'develop' ? fields : { ...fields, delegationMode: null }, id)
+    if (!id && groupId) this.store.group(groupId)
+    const profile = this.store.save(fields.capability === 'develop' ? fields : { ...fields, delegationMode: null }, id, id ? undefined : groupId ?? null)
     this.events.profile(profile)
     return profile
+  }
+  // Groups are only for the user to find agents by: nothing else reads them.
+  groups(): AgentGroup[] { return this.store.groups() }
+  saveGroup(name: string, id?: string): AgentGroup {
+    if (agentGroupNameTaken(this.store.groups(), name, id)) throw new Rejection('agent-group-name-taken', '已有同名分组')
+    const group = this.store.saveGroup(name, id)
+    this.events.groups?.(this.store.groups())
+    return group
+  }
+  deleteGroup(id: string): void {
+    const ungrouped = this.store.deleteGroup(id)
+    this.events.groups?.(this.store.groups())
+    ungrouped.forEach((profile) => this.events.profile(profile))
+  }
+  // Archived profiles move too: archiving keeps an agent's group.
+  setGroup(ids: readonly string[], groupId: string | null): AgentProfile[] {
+    if (groupId) this.store.group(groupId)
+    const moved = this.store.setGroup(ids, groupId)
+    moved.forEach((profile) => this.events.profile(profile))
+    return ids.map((id) => this.store.get(id))
   }
   archive(id: string, archived: boolean): AgentProfile {
     if (archived && this.onChannel(id)) throw new Rejection('profile-has-channels', '先移除这个智能体的聊天平台接入')

@@ -590,7 +590,9 @@ export const MIGRATIONS = [
   // The mode a group chat member was made with; null for members made before (discussion-member-modes).
   `ALTER TABLE discussion_members ADD COLUMN permission_mode TEXT;`,
   // Reusable named group chat configurations (#257).
-  `CREATE TABLE IF NOT EXISTS discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`
+  `CREATE TABLE IF NOT EXISTS discussion_presets (id TEXT PRIMARY KEY, data TEXT NOT NULL);`,
+  // Groups saved agents are filed under (#278); a profile names its own in its data.
+  `CREATE TABLE agent_groups (id TEXT PRIMARY KEY, data TEXT NOT NULL);`
 ]
 
 

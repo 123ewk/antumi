@@ -737,6 +737,7 @@ const squads = new SquadService(new SquadStore(paths.database), service, convers
 }, (id) => terminals.stopForConversation(id))
 const profiles = new AgentProfileService(new AgentProfileStore(paths.database), conversations, {
   profile: (profile) => server?.broadcast('agentProfiles.changed', { profile }),
+  groups: (groups) => server?.broadcast('agentGroups.changed', { groups }),
   call: (call) => {
     server?.broadcast('agentCalls.changed', { call })
     conversations.refreshDelegation(call.parentId)
