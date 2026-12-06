@@ -815,6 +815,20 @@ body.stacked-panel-resizing * {
 .conversation-group[data-tree] .conversation-family-child > .conversation-row::before { background: linear-gradient(var(--border-2), var(--border-2)) bottom / 1px calc(100% - var(--row-pad) - 4px) no-repeat; }
 /* A rounded elbow from the guide to the child's mark, a shade stronger than the guide so the family reads as one. */
 .conversation-group[data-tree] .conversation-family-child > .conversation-row::after { content: ''; position: absolute; top: -1px; left: 19px; width: 7px; height: calc(var(--row-pad) + 11px); border-left: 1px solid var(--border-2); border-bottom: 1px solid var(--border-2); border-bottom-left-radius: 6px; pointer-events: none; }
+/* Standard density: the 28px mark spans both lines, centred, so the guide runs through its centre and
+   breaks half a row from either edge. The heading's mark moves over to sit on the guide, its name
+   kept in line with the titles; children step in one 28px mark, the elbow meeting it halfway down. */
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-group-fold { padding-left: 18px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-group-mark { margin-right: 6px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-row::before {
+  left: 25px;
+  background:
+    linear-gradient(var(--border), var(--border)) top / 1px max(0px, calc(50% - 14px - var(--mark-clearance, 0px))) no-repeat,
+    linear-gradient(var(--border), var(--border)) bottom / 1px max(0px, calc(50% - 14px - var(--mark-clearance, 0px))) no-repeat;
+}
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-family-child > .conversation-row { padding-left: 39px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-family-child > .conversation-row::before { background: linear-gradient(var(--border-2), var(--border-2)) bottom / 1px calc(50% + 7px) no-repeat; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-family-child > .conversation-row::after { left: 25px; width: 13px; height: calc(50% + 1px); }
 .conversation-relation, .conversation-family-chip { flex-shrink: 0; font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .conversation-family-chip { flex: 1 1 0; min-width: 2.5em; max-width: max-content; overflow: hidden; text-overflow: ellipsis; padding: 0 5px; border-radius: var(--radius-xs); background: var(--fill); line-height: 18px; }
 /* The age and, on a family's root, its fold right after it. */
@@ -836,6 +850,8 @@ body.stacked-panel-resizing * {
 .conversation-group-more-row { display: flex; }
 /* Show less beside show more: only as wide as its word. */
 .conversation-group-more[data-beside] { width: auto; flex-shrink: 0; padding-left: 12px; }
+.conversation-list[data-density='comfortable'] .conversation-group-more:not([data-beside]) { padding-left: 51px; }
+.conversation-list[data-density='comfortable'] .conversation-group[data-tree] .conversation-group-more:not([data-beside]) { padding-left: 50px; }
 /* Centered in the row's 16px icon column, on the title's first line, like a task's status icon. */
 /* The mark before a conversation's name: a ring when nothing is going on, a spinner while its agent
    works, a dot for what wants the user: amber and pulsing when it waits on them, red when it failed,
@@ -11168,8 +11184,8 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .agent-status-mark > .agent-avatar { width: 16px; height: 16px; }
 /* A saved agent's face (AgentAvatar); each place it stands in sets its size. */
 .agent-avatar { display: block; flex-shrink: 0; }
-/* A large face moves with how its agent stands (avatar-motion.ts), set only where it is 24px or
-   more. The hop plays once, when the attribute turns to done; a failed face keeps still. */
+/* A large face moves with how its agent stands (avatar-motion.ts), set only on the agent cards and
+   delegation cards. The hop plays once, when the attribute turns to done; a failed face keeps still. */
 [data-avatar-motion] > .agent-avatar { transform-origin: 50% 90%; }
 [data-avatar-motion='running'] > .agent-avatar { animation: avatar-sway 2.4s ease-in-out infinite; }
 [data-avatar-motion='awaiting'] > .agent-avatar { animation: avatar-tilt 2.8s ease-in-out infinite; }
@@ -11185,6 +11201,16 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .agent-status-mark[data-glyph='failed'] .agent-status-ring { border-color: var(--danger); }
 .agent-status-mark[data-glyph='awaiting'] .agent-status-ring { border-color: var(--warning); }
 .conversation-row:has(> .agent-status-mark:not([data-glyph='idle'])) { --mark-clearance: 4px; }
+/* Standard density: a 28px face spanning the row's lines (and a search snippet's), centred on them;
+   logos and icons 18px in its middle, the ring just outside it. Every row has the column, so titles
+   line up. Faces keep still here, the ring telling how they stand. */
+.conversation-list[data-density='comfortable'] .conversation-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.conversation-list[data-density='comfortable'] .conversation-row > :is(.agent-status-mark, .discussion-mark) { grid-row: 1 / span 3; align-self: center; width: 28px; height: 28px; margin-top: 0; }
+.conversation-list[data-density='comfortable'] .agent-status-mark > .agent-avatar { width: 28px; height: 28px; }
+.conversation-list[data-density='comfortable'] .agent-status-mark > :is(.agent-mark, .conversation-source-icon, svg),
+.conversation-list[data-density='comfortable'] :is(.conversation-source-icon, .discussion-mark) svg { width: 18px; height: 18px; }
+.conversation-list[data-density='comfortable'] .agent-status-ring { inset: -3px; }
+.conversation-list[data-density='comfortable'] .conversation-row:has(> .agent-status-mark:not([data-glyph='idle'])) { --mark-clearance: 3px; }
 .conversation-row:has(> .agent-status-mark[data-glyph='awaiting']) { position: relative; isolation: isolate; }
 /* Behind the row's content and above its hover/selection fill, without moving either. */
 .conversation-row:has(> .agent-status-mark[data-glyph='awaiting'])::after {

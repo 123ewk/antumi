@@ -3,7 +3,7 @@ import type { PinnedAgentState } from './pinned-agent-status'
 
 // How a large agent face moves (data-avatar-motion, keyframes in styles.css): swaying at work,
 // tilting its head while it waits on an answer, one hop as a run finishes before the user's eyes,
-// greyed and sunk once it failed. Only where the face is 24px or more; smaller, the rings speak.
+// greyed and sunk once it failed. Only on the agent cards and delegation cards; in the list, however large, the rings speak.
 export type AvatarMotion = 'running' | 'awaiting' | 'done' | 'failed'
 
 // An agent as a whole, as its pinned row rings it: that never draws a failure, so neither does

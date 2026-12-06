@@ -18,3 +18,9 @@
 .conversation-list .pinned-agent-items { position: relative; padding: 0 0 4px 26px; }
 .pinned-agent-items::before { content: ''; position: absolute; top: 0; bottom: 0; left: 19px; width: 1px; background: var(--border); pointer-events: none; }
 .conversation-group[data-tree] .pinned-agent-items .conversation-row::before { display: none; }
+/* Standard density: the fold centred on the agent's row (an absolute child of a grid sits in its cell),
+   its rows starting under the agent's name, the guide under the centre of its 28px face. */
+.conversation-list[data-density='comfortable'] .pinned-agent { display: grid; grid-template-columns: minmax(0, 1fr); }
+.conversation-list[data-density='comfortable'] .pinned-agent-fold { grid-area: 1 / 1 / 2 / 2; top: calc(50% - 10px); }
+.conversation-list[data-density='comfortable'] .pinned-agent-items { padding-left: 38px; }
+.conversation-list[data-density='comfortable'] .pinned-agent-items::before { left: 26px; }
