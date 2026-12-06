@@ -87,6 +87,12 @@ type AgentMemoryHooks = {
   changes?(conversationId: string): Promise<{ changes: MemoryChanges; known: KnownMemory[] } | null>
   told?(conversationId: string, known: readonly KnownMemory[]): void
 }
+type CodingRulesHooks = {
+  prepareForStage(conversation: Conversation, stage: ConversationStage, fixedInstructionChars: number, hasMemory: boolean, resumedStageId?: string | null): Promise<string | null>
+  copySnapshot(from: { conversationId: string; stageId: string }, to: { conversationId: string; stageId: string }): void
+  given(conversationId: string, stageId?: string | null): string | null
+  dropConversation(conversationId: string): void
+}
 // All a start's instructions may run to: they ride on the command line, which Windows holds to
 // 32,767 characters, and Codex takes them JSON-encoded, which grows them.
 const MAX_INSTRUCTION_CHARS = 24_000
@@ -270,6 +276,8 @@ export class ConversationService {
   setAutomaticInvestigation(hooks: AutomaticInvestigationHooks): void { this.automaticInvestigation = hooks }
   private agentMemory: AgentMemoryHooks | null = null
   setAgentMemory(hooks: AgentMemoryHooks): void { this.agentMemory = hooks }
+  private codingRules: CodingRulesHooks | null = null
+  setCodingRules(hooks: CodingRulesHooks): void { this.codingRules = hooks }
   // Whether the conversation is a squad's leader: the chat of a task given to a squad, where the
   // leader plans and then leads. Nothing on the conversation itself says so.
   private squadLeader: ((conversation: Conversation) => boolean) | null = null
@@ -821,6 +829,8 @@ export class ConversationService {
       modelProvider,
       ...(profile ? { profileId: profile.id } : {}),
       ...(account ? { account } : {}),
+      ...(conversation.codingRulesDisabled ? { codingRulesDisabled: true } : {}),
+      ...(conversation.codingRuleIds ? { codingRuleIds: [...conversation.codingRuleIds] } : {}),
       permissionMode: live ? state.permissionMode : next?.permissionMode ?? state?.permissionMode ?? null,
       model: providerChanged ? profile?.model ?? null : live ? state.model : next?.model ?? state?.model ?? null,
       effort: providerChanged ? profile?.effort ?? null : live ? state.effort : next?.effort ?? (next?.model && next.model !== state?.model ? null : state?.effort ?? null)
@@ -835,7 +845,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[] } = {},
     routine: { id: string; title: string } | null = null,
     id: string = randomUUID(),
     discussion: { id: string; title: string } | null = null,
@@ -925,6 +935,8 @@ export class ConversationService {
     if (start.profile) this.store.setProfile(id, start.profile, start.parentId ?? null, start.callId ?? null)
     if (start.readOnly || start.profile?.capability === 'readOnly' || locked) this.store.setWorkspaceReadOnly(id, true, !fenced && !locked)
     if (start.channel) this.store.setChannel(id, start.channel)
+    if (start.codingRulesDisabled) this.store.setCodingRulesDisabled(id, true)
+    if (start.codingRuleIds) this.store.setCodingRuleIds(id, start.codingRuleIds)
     // Named once, by who opened it: no agent is asked to title it.
     if (start.title) this.store.update(id, { title: start.title, titleLocked: true })
     if (start.referencePaths?.length) this.store.setReferencePaths(id, start.referencePaths)
@@ -1566,12 +1578,15 @@ export class ConversationService {
     if (source.profile) this.store.setProfile(id, source.profile)
     if (source.workspaceReadOnly) this.store.setWorkspaceReadOnly(id, true, source.readOnlyByInstruction)
     if (source.referencePaths?.length) this.store.setReferencePaths(id, source.referencePaths)
+    if (source.codingRulesDisabled) this.store.setCodingRulesDisabled(id, true)
+    if (source.codingRuleIds) this.store.setCodingRuleIds(id, source.codingRuleIds)
     this.store.update(id, { title: `${source.title} · 分支`, titleLocked: true })
     // The chat so far: every earlier stage whole, the cut stage up to the point, each as a stage
     // of the new conversation that has ended, with the messages those turns recorded.
     for (const stage of stages.slice(0, index + 1)) {
       const copyId = randomUUID()
       this.store.startStage(id, stage.agent, null, 0, copyId, stage.planOnly ?? false, stage.route ?? null, stage.account ?? null, stage.backend ?? null, stage.workspacePath ?? null)
+      this.codingRules?.copySnapshot({ conversationId: sourceId, stageId: stage.id }, { conversationId: id, stageId: copyId })
       const { records } = ChatLog.of(this.sessionsRoot, sourceId, stage.id).read()
       const last = stage.id === cutStage.id ? kept.at(-1) : undefined
       const cutAt = stage.id === cutStage.id ? (before ? before.at : last?.at ?? 0) : Infinity
@@ -2023,11 +2038,24 @@ export class ConversationService {
       this.store.deleteStage(stage.id)
       throw new Rejection('agent-no-lockdown', `${agentDescriptor(agent).label} cannot answer from a chat platform`)
     }
+    // Platform coding rules are prepared first and frozen per stage; failures never block launch.
+    if (!locked) {
+      const fixedChars = this.roleInstructions(current, agent, null, null).length
+      const hasMemory = Boolean(this.agentMemory && current.profile && !current.discussionId)
+      // The stage whose session this one goes on with: the last that ran it, or for a fork that
+      // takes the source's session over, the copy of the stage it was cut at.
+      const earlier = resume ? this.store.stages(id).filter((each) => each.id !== stage.id) : []
+      const resumed = resume ? (earlier.findLast((each) => each.providerSessionId !== null && each.providerSessionId === stage.providerSessionId) ?? (forkAt ? earlier.at(-1) : undefined))?.id ?? null : undefined
+      await this.codingRules?.prepareForStage(current, stage, fixedChars, hasMemory, resumed).catch((error: unknown) => {
+        console.warn('[antumi-core] coding rules preparation failed', { conversationId: id, stageId: stage.id, error: error instanceof Error ? error.message : String(error) })
+        this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'coding-rules-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
+      })
+    }
     // What its agent noted down in earlier runs, read before anything is built: the launch and the
     // chat stage then say the same. Never for a chat platform's asker. Short of room after the
     // profile's own instructions, entries are left out; a memory that cannot be read keeps no agent
     // from starting.
-    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, agent, null).length - 2, Boolean(this.mcp) && !current.discussionId, current).catch((error: unknown) => {
+    if (!locked) await this.agentMemory?.prepare(id, { providerSessionId: stage.providerSessionId, resume }, MAX_INSTRUCTION_CHARS - this.roleInstructions(current, agent, null, stage.id).length - 2, Boolean(this.mcp) && !current.discussionId, current).catch((error: unknown) => {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'agent-memory-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     })
     const knowledgeBase = locked ? undefined : await this.stageKnowledgeBase(current, stage)
@@ -2069,7 +2097,7 @@ export class ConversationService {
       ...(account?.env ? { account: { id: account.id, env: account.env } } : {})
     } : {
       ...(stage.backend ? { backend: stage.backend } : {}),
-      instructions: this.roleInstructions(current, agent),
+      instructions: this.roleInstructions(current, agent, undefined, stage.id),
       providerSessionId: stage.providerSessionId,
       resume,
       handoffPath: handoff?.path ?? null,
@@ -2317,11 +2345,18 @@ export class ConversationService {
   // session the fork made, which the stage then holds. knowledgeBase and userMcp: only at a start,
   // as its process was given them; a stage taken back keeps what its process started with.
   // memory: the note its agent's saved notes make, by default the one its process was started with.
-  private roleInstructions(conversation: Conversation, agent: AgentKind, memory: string | null = this.agentMemory?.given(conversation.id) ?? null): string {
+  private roleInstructions(
+    conversation: Conversation,
+    agent: AgentKind,
+    memory: string | null = this.agentMemory?.given(conversation.id) ?? null,
+    stageId: string | null = null
+  ): string {
     const profile = conversation.profile
     // By the name its model sees them under, which for some agents is no longer the tool's own.
     const tool = (name: string) => adapterOf(agent).mcpToolName?.(name) ?? name
-    const notes = [profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
+    // Platform rules come first (most static across turns/sessions for prompt cache stability).
+    const rules = stageId ? this.codingRules?.given(conversation.id, stageId) ?? null : null
+    const notes = [rules ?? '', profile ? `你是用户配置的智能体「${profile.name}」。\n${profile.instructions}` : '']
     const delegates = this.delegatesFrom(conversation)
     // Opened for a chat platform's asker (a locked one has channelPrompt instead): whom it answers there.
     if (conversation.channel && !isLocked(conversation)) {
@@ -2398,7 +2433,7 @@ export class ConversationService {
         ...(stage.backend ? { backend: stage.backend } : {}),
         ...(locked ? { lockdown: true } : {}),
         ...(this.withoutNativeMemory(conversation) ? { nativeMemory: 'off' as const } : {}),
-        instructions: locked ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(locked.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent),
+        instructions: locked ? channelPrompt(conversation.profile, this.channelTools?.instructions?.(conversation.id), channelPlatform(locked.platform).features.tasks !== false) : this.roleInstructions(conversation, stage.agent, undefined, stage.id),
         cwd: stage.workspacePath ?? conversation.workspacePath,
         ...(mcp ? { mcp: launch ? launch.mcp(mcp, this.agentStage(conversation.id, stage)) : mcp } : {}),
         extraDirs: [
@@ -3842,6 +3877,7 @@ export class ConversationService {
       // The folder goes too, unless it still holds the workspace Antumi made, which stays.
       await rmdir(directory).catch(() => {})
       await rm(this.attachments.pastedTextDir(id), { recursive: true, force: true }).catch(() => {})
+      this.codingRules?.dropConversation(id)
       this.store.delete(id)
       this.emit({ type: 'deleted', id })
       if (mentioned?.size) {
