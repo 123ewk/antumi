@@ -8,6 +8,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { openTodoCount, type Conversation, type FolderChanges } from '@antumi/protocol'
 import { pathShortener, usePlans } from '../chat-state'
 import { clearInspectorFile, setConversationInspectorOpen, setConversationInspectorTab, showConversationPlan, showInspectorFile, useCore } from '../core-store'
+import { createDiffFileNavigation, flattenInspectorChanges } from '../diff-file-navigation'
+import { changedFileIndex } from '../inspector-file'
+import { usePreferences } from '../preferences'
 import { ProjectGroups, ProjectRow, useProjectHeads } from './BranchStatus'
 import { ChatPlanView } from './ChatPlan'
 import { ChangedFiles, CommitList, fetchFolderChanges, FileDiffView, GIT_TABS, InspectorPanel, useFocusCount, type InspectorTab } from './Inspector'
@@ -96,9 +99,21 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
   useEffect(() => { setGitMaximized(false) }, [wanted, conversation.id])
 
   const selected = useCore((state) => state.inspectorFile?.kind === 'conversation' && state.inspectorFile.id === conversation.id ? state.inspectorFile : null)
+  const changedFilesView = usePreferences((state) => state.changedFilesView)
   const changes = useFolderChanges(conversation.id, conversation.updatedAt, refreshCount)
   const heads = useProjectHeads({ kind: 'conversation', id: conversation.id }, conversation.updatedAt, refreshCount)
   const fileCount = changes?.reduce((sum, folder) => sum + folder.files.length, 0) ?? 0
+  const visibleFolders = changes?.filter((folder) => folder.head !== null || folder.files.length > 0) ?? []
+  const orderedFiles = selected
+    ? flattenInspectorChanges(visibleFolders.map((folder) => ({ project: folder.path, files: folder.files })), changedFilesView)
+    : []
+  const diffNavigation = selected
+    ? createDiffFileNavigation(
+        orderedFiles,
+        changedFileIndex(orderedFiles, selected, selected.project),
+        (entry) => showInspectorFile('conversation', conversation.id, entry.project, entry.file)
+      )
+    : null
   return (
     <InspectorPanel
       label={t('ConversationInspector.conversationInspector')}
@@ -143,6 +158,7 @@ export function ConversationInspector({ conversation, widthRatio, onWidthRatioCh
             load={() => rpc.call('conversations.diff', { id: conversation.id, project: selected.project, file: selected.file })}
             onBack={clearInspectorFile}
             edit={selected.edit}
+            navigation={diffNavigation}
           />
         ) : (
           <ChangeList changes={changes} onOpen={(project, file) => showInspectorFile('conversation', conversation.id, project, file)} />
