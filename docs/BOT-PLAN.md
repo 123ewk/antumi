@@ -1,6 +1,6 @@
 # 智能体改造成 Bot：实施计划
 
-> 状态：第零到第十期已完成并真机验证过（2026-12-05，分支 `feat/bot`，已合入 main 的 035ff288）。第十一期（权限只靠提示词）是验证后加的，已完成。第十二期（群聊里选智能体）2026-12-06 定下，还没动手。各期的完成情况见每期末尾的「状态」。第九、十期（代理、只协调）是 2026-12-04 后加的。
+> 状态：第零到第十期已完成并真机验证过（2026-12-05，分支 `feat/bot`，已合入 main 的 035ff288）。第十一期（权限只靠提示词）是验证后加的，已完成。第十二期（群聊里选智能体）2026-12-06 定下，当天完成并真机验证。各期的完成情况见每期末尾的「状态」。第九、十期（代理、只协调）是 2026-12-04 后加的。
 
 把现有的自定义智能体原地扩成 Bot，不另起一套，也不迁移数据。**没开任何常驻能力的智能体和今天完全一样；开了常驻会话、例程或任务执行的，就是 Bot。**
 
@@ -794,6 +794,15 @@ permissions?: {
 - 旧 core：桌面端不显示「成员」选择。
 
 **不做。** 智能体页的「工作」里不列它参加过的群聊（群聊有自己的入口，「工作」列的都是交给它的活）。
+
+状态：已完成（2026-12-06），分支 `feat/bot`。先把 main（本地 `65474a87` 和 origin `015d87d4`）合进来（`e15776c0`、`7cb960cd`），迁移顺序是 main 的分组表在前、bot 的在后，合并之前的测试目录打不开。和上面的计划不同处，以实现为准：
+
+- **提交。** ① `e9280877` protocol 和 core ② `458c472f` 桌面端、文档和 CHANGELOG。
+- **纯函数**在 `protocol/src/discussion-profile.ts`：`checkDiscussionProfile`、`discussionMemberOf`、`repeatedDiscussionProfile`。群聊配置的成员存在 JSON 里，不用迁移；只有 `discussion_members.profile_id` 一条迁移。
+- **权限模式**：成员没选时 core 取 `AgentProfileService.heldMode`（用户给智能体设的，外部智能体没有那一档就往下落），都没有再按原来的「最少询问」；桌面端的模式选单同样从 `heldMode` 起。
+- **记忆只读**：`AgentMemoryService.readsOnly`。群聊成员的 `profileOf` 放开（读），`remember` / `forget` 以 `memory-read-only` 拒绝，自动整理跳过；MCP 服务器对群聊会话不给记忆工具（`mcp-server.ts` 里按 `discussionId` 判断，`conversationMemory` 本身照样返回范围），启动说明不带 `SAVING_NOTE`。
+- **桌面端**：`DiscussionProfilePicker`（新建群聊、群聊配置、中途添加三处共用），`memberAsJoining` / `memberProfileUnavailable`（`discussions.ts`），头像用 `DiscussionMemberMark`（群聊页的成员条和发言头像、列表行、预览、配置卡片、另存对话框）。
+- **验证。** `pnpm typecheck`、`pnpm test`（只有 main 带来的 `AgentModelPicker.test.ts` 一项不过：`65474a87` 的测试预期换模型时丢掉推理强度，组件保留了，main 上一样），`pnpm build`。真机（测试目录 `/tmp/antumi-botlive7`，Claude Code 接本地模拟 Anthropic 服务商）：两个智能体成员加一个单独配置的成员，客户端传的名字、外部智能体（codex）、模型都被智能体的盖掉，审查员按它设的「自动接受编辑」、开发员没设走默认；请求里各自只有自己的工作指令和记忆、有那句规则、没有「怎么记」，单独配置的成员都没有；只有两个智能体成员的 Claude 带 `autoMemoryEnabled: false`；直接问 MCP 服务器，群聊成员没有 `memory_save`，同一智能体的常驻会话有；从成员会话写记忆被 `memory-read-only` 拒绝。桌面端：群聊页、列表行显示头像，「同成员新群聊」预填智能体成员（只读的模型行、固定名字、模式），选单不列已归档的，归档后那一行标红。没测：中途添加成员的表单、群聊配置编辑页的样子、手机端（不改）。
 
 ## 权限和责任
 
