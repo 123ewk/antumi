@@ -27,6 +27,17 @@ Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture di
 - Only a refused connection proves a daemon socket is stale. A timeout or EPERM proves nothing.
 - Worktrees may hold the only copy of an agent's work. A worktree goes only when the user cleans it, or when it provably holds nothing: a planning checkout once its task runs, or one whose conversation was archived or whose task or conversation was deleted, once idle as long as the user allows, with no ignored file setup or a build would not make again. Either way it is removed without force, its branch kept, and never one with changes or a commit no ref contains.
 
+## Principles
+
+The full text is in [CONTRIBUTING.md](CONTRIBUTING.md), Design principles.
+
+- Never break what the user already has: don't write another program's data, database or config. Where writing is unavoidable it is opt-in, cleans up when turned off, and leaves nothing after uninstall.
+- A feature few people use is a plugin; core adds only a narrow, read-only extension point, else it is a setting off by default.
+- Nothing heavy and synchronous on core's main thread: `node:sqlite` is synchronous, so hashing or walking a large database goes to a child process or is deferred. Startup must not grow with history.
+- Cost scales with what changed, not with history. No polling; a feature that is off costs nothing.
+- Keep a change in proportion to the problem: one thing per PR. Thousands of lines of guards mean the approach is wrong.
+- Another program's private formats are read-only: never write or synthesize them, and fall back quietly when they change.
+
 ## Style
 
 - Keep comments brief and non-obvious (why, not how).
