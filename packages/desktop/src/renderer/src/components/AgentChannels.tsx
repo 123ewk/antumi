@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
   CHANNEL_DEFAULTS, CHANNEL_PLATFORMS, ChannelInput, MAX_OPEN_TURN_TIMEOUT_SEC, channelPlatform, checkChannelProfile, translatedText,
   type AgentKind, type Channel, type ChannelCredentialKey, type ChannelPlatform, type ChannelProfileBlocker, type ChannelRequest, type DocAccess, type DocLocation, type TaskCardReview
@@ -13,7 +13,6 @@ import { agentLabel, channelBlockerText, channelProblemText } from '../labels'
 import { opensConnection } from '../agent-permission-fields'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { CopyButton } from './CopyButton'
-import { ChannelConversationDialog } from './ChannelConversationDialog'
 import { ChannelRequestDetail } from './ChannelRequestDetail'
 import { ChatPicker } from './ChatPicker'
 import { ChannelPlatformIcon, ChatIcon, CloseIcon, InfoIcon, PlusIcon } from './icons'
@@ -21,6 +20,9 @@ import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
 import './agent-channels.css'
+
+// The whole chat, loaded when a question's conversation is opened: the agent page does without it.
+const ChannelConversationDialog = lazy(() => import('./ChannelConversationDialog').then((module) => ({ default: module.ChannelConversationDialog })))
 
 // An agent's channels on chat platforms, in its own page: where colleagues may ask it, who, and
 // what it reads to answer (docs/CHANNELS.md). The agent says who it is; this says where it is.
@@ -503,7 +505,7 @@ function FullConversation({ conversationId }: { conversationId: string }) {
   const [reading, setReading] = useState(false)
   return <div className="agent-channel-actions">
     <button type="button" className="button small" onClick={() => (listed ? selectConversation(conversationId) : setReading(true))}>{t('ChannelConversation.viewFull')}</button>
-    {reading && <ChannelConversationDialog conversationId={conversationId} onClose={() => setReading(false)} />}
+    {reading && <Suspense fallback={null}><ChannelConversationDialog conversationId={conversationId} onClose={() => setReading(false)} /></Suspense>}
   </div>
 }
 
