@@ -32,6 +32,15 @@ describe('itemAgent', () => {
     expect(itemAgent(task(4))).toBeNull()
     expect(itemAgent(group(5))).toBeNull()
   })
+
+  it('leaves a task given to a team to none, though its chat runs as the team\'s leader', () => {
+    const squad = id(900)
+    const teamTask = taskItem(Task.parse({
+      id: id(6), title: '团队任务', details: '', status: 'running', repos: [], dependsOn: [], agent: 'claude', squadId: squad, conversationId: id(506), createdAt: 6, updatedAt: 6
+    }), conversation(506, { profile: coord }))
+    expect(itemAgent(teamTask)).toBeNull()
+    expect(ids(arrangePinnedAgents([teamTask], options).rest)).toEqual([id(6)])
+  })
 })
 
 describe('arrangePinnedAgents', () => {

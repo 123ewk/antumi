@@ -5,10 +5,11 @@ import type { Preferences } from './preferences'
 type SortBy = Preferences['conversationSort']
 type Kinds = Preferences['conversationKinds']
 
-// The saved agent a row runs as: a conversation held as it, or a task given to it.
+// The saved agent a row runs as: a conversation held as it, or a task given to it. A task given to
+// a team is none's: its chat runs as the team's leader, which leads it and was not given it.
 export function itemAgent(item: ListItem): string | null {
   if (item.kind === 'discussion') return null
-  if (item.kind === 'task') return item.task.profileId ?? item.conversation.profile?.id ?? null
+  if (item.kind === 'task') return item.task.squadId ? null : item.task.profileId ?? item.conversation.profile?.id ?? null
   return item.conversation.profile?.id ?? null
 }
 
