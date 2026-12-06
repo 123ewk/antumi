@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentProfileFields } from '@antumi/protocol'
-import { channelBlocker, newlyAllowed, openChannelRun, opensConnection, withMemory, withMode, withUnattendedDelegation } from './agent-permission-fields'
+import { channelAgentChoices, channelBlocker, newlyAllowed, openChannelRun, opensConnection, withMemory, withMode, withUnattendedDelegation } from './agent-permission-fields'
 
 const developer: Pick<AgentProfileFields, 'capability' | 'delegationMode' | 'permissions'> = { capability: 'develop' }
 
@@ -60,6 +60,13 @@ describe('agent permission fields', () => {
     ['as a core that cannot open one', 'opencode', null, 'agent-no-lockdown']
   ] as const)('says what keeps an agent %s from chat platforms', (_name, agent, opens, blocker) => {
     expect(channelBlocker({ agent, capability: agent === 'hermes' ? 'readOnly' : 'develop' }, opens)).toBe(blocker)
+  })
+
+  it('offers every agent kind for a chat platform, each with what keeps it off', () => {
+    expect(channelAgentChoices(developer, ['cursor', 'opencode', 'claude'], [])).toEqual([
+      { agent: 'cursor', blocker: 'agent-no-lockdown' }, { agent: 'opencode', blocker: null }, { agent: 'claude', blocker: null }
+    ])
+    expect(channelAgentChoices(developer, ['cursor', 'mcode'], []).map((choice) => choice.agent)).toEqual(['cursor', 'mcode'])
   })
 
   it.each([

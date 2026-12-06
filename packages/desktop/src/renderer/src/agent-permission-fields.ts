@@ -36,6 +36,12 @@ export function channelBlocker(fields: Permitted & { agent: AgentKind }, opens: 
   return opens ? checkChannelConnections(fields, opens) : checkChannelProfile(fields, false)
 }
 
+// The agent kinds offered for an agent on chat platforms: all of them, each with what keeps it off,
+// so one that cannot be chosen is seen with its reason rather than missing from the list.
+export function channelAgentChoices(fields: Permitted, agents: readonly AgentKind[], opens: readonly boolean[] | null): { agent: AgentKind; blocker: ChannelProfileBlocker | null }[] {
+  return agents.map((agent) => ({ agent, blocker: channelBlocker({ ...fields, agent }, opens) }))
+}
+
 // How an agent runs on a connection the user opened, as core runs it (ChannelService.openRun), which
 // is how a routine's run of it goes (routineProfileRun):
 // - allowed: everything allowed, nobody asked; modeSet says whether the user chose that, since an
