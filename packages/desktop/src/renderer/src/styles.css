@@ -774,7 +774,8 @@ body.stacked-panel-resizing * {
 .conversation-group[data-tree] .count { font-size: 12px; color: var(--text-3); }
 .conversation-group[data-tree] .conversation-group-fold > svg { opacity: 0; transition: opacity 0.12s, transform 0.15s; }
 .conversation-group[data-tree] .conversation-group-title:hover .conversation-group-fold > svg { opacity: 1; }
-.conversation-group-mark { width: 16px; height: 16px; display: grid; place-items: center; flex-shrink: 0; }
+.conversation-group-mark { position: relative; width: 16px; height: 16px; display: grid; place-items: center; flex-shrink: 0; }
+.conversation-group-mark > .project-icon { position: absolute; }
 .conversation-group-title .conversation-group-mark svg { width: 16px; height: 16px; transition: none; }
 .conversation-group-mark .agent-mark { width: 14px; height: 14px; }
 .conversation-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5502,22 +5503,22 @@ div.inspector-empty > p { margin: 0 0 8px; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   flex-shrink: 0;
   font-family: var(--font);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 1;
   user-select: none;
 }
-.project-icon[data-wide] { font-size: 9px; letter-spacing: -0.02em; }
+.project-icon[data-wide] { font-size: 10px; letter-spacing: -0.02em; }
 .project-icon[data-style='folder'] { background: none; }
-.project-icon[data-style='folder'] svg { width: 16px; height: 16px; }
+.project-icon[data-style='folder'] svg { width: 100%; height: 100%; }
 .project-icon[data-image] { background: none; overflow: hidden; box-shadow: 0 0 0 0.5px var(--border); }
 .project-icon img { width: 100%; height: 100%; object-fit: contain; border-radius: var(--radius-xs); }
-.conversation-projects .project-icon { width: 13px; height: 13px; font-size: 8px; margin-right: 4px; vertical-align: 1px; }
-.conversation-projects .project-icon[data-wide] { font-size: 7px; }
+.conversation-projects .project-icon { width: 14px; height: 14px; font-size: 9px; margin-right: 4px; vertical-align: 1px; }
+.conversation-projects .project-icon[data-wide] { font-size: 8px; }
 .project-color-swatch {
   display: inline-block;
   width: 12px;
