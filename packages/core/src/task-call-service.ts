@@ -167,7 +167,7 @@ export class TaskCallService {
       const profile = this.profiles.available(id).find((each) => each.id === input.profileId)
       const saved = this.profiles.saved(input.profileId)
       if (!profile && saved && checkTaskProfile(saved) === 'profile-coordinator') throw new Rejection('profile-coordinator', `「${saved.name}」不能接任务：${PROFILE_UNFIT['profile-coordinator']}`)
-      if (!profile) throw new Rejection('task-call-forbidden', '此会话不能把任务交给这个智能体')
+      if (!profile) throw new Rejection('task-call-forbidden', this.unreachable(id, input.profileId, saved))
       const blocker = checkTaskProfile(this.profiles.saved(profile.id))
       if (blocker) throw new Rejection(blocker, `「${profile.name}」不能接任务：${PROFILE_UNFIT[blocker]}`)
       return { profile, name: profile.name, agent: profile.agent, model: profile.model ?? null, effort: profile.effort ?? null, modelProvider: profile.modelProvider ?? null }
@@ -177,6 +177,16 @@ export class TaskCallService {
     if (!ready) throw new Rejection('task-call-forbidden', '此会话不能把任务交给这个外部智能体')
     return { profile: null, name: agentDescriptor(input.agent).label, agent: input.agent, model: input.model ?? null, effort: input.effort ?? null,
       modelProvider: input.modelProvider !== undefined ? input.modelProvider : ready.modelProvider }
+  }
+
+  // Why a saved agent named for a task is not one this conversation may give it to, said so the
+  // agent asking can pick another: itself, or one it may not call, with those that would take it.
+  private unreachable(id: string, profileId: string, saved: AgentProfile | null): string {
+    const own = this.chats.get(id).profile?.id
+    const takers = this.profiles.available(id).filter((each) => checkTaskProfile(this.profiles.saved(each.id)) === null).map((each) => `「${each.name}」`)
+    const others = takers.length ? `能接任务的：${takers.join('、')}。` : '这个会话能调用的智能体里没有能接任务的（只读和只协调的不接看板任务），改成自己做，或请用户给它加一个能修改的智能体。'
+    if (profileId === own) return `不能把任务派给自己：自己的活直接做。${others}`
+    return `${saved ? `「${saved.name}」` : '这个智能体'}不在这个会话能调用的智能体里。${others}`
   }
 
   // The caller's projects the task works in: those named, or its writable ones. Each is a git

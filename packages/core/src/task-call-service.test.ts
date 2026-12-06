@@ -337,6 +337,19 @@ describe('a conversation handing a task out', () => {
     expect(taskService.get(call.taskId).repos[0]!.worktreePath).not.toBe(repo)
   })
 
+  it('says why an agent of its own is not one it may give a task to, and who would take it', async () => {
+    const reader = profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly' })
+    const maker = profiles.save({ name: 'Maker', agent: 'claude', capability: 'develop', callableProfiles: [reader.id] })
+    const builder = profiles.save({ name: 'Builder', agent: 'claude', capability: 'develop' })
+    const own = await chats.create('claude', [repo], false, { permissionMode: 'acceptEdits', profile: profiles.get(maker.id) })
+    const give = (profileId: string, ref: string) => calls.dispatch(own.id, { title: 't', brief: 'b', ref, profileId })
+    await expect(give(maker.id, 'self')).rejects.toMatchObject({ reason: 'task-call-forbidden', message: expect.stringContaining('不能把任务派给自己') })
+    await expect(give(builder.id, 'other')).rejects.toMatchObject({ reason: 'task-call-forbidden', message: expect.stringMatching(/「Builder」不在.*没有能接任务的/) })
+    profiles.save({ ...profiles.get(maker.id), callableProfiles: [reader.id, builder.id] }, maker.id)
+    const fresh = await chats.create('claude', [repo], false, { permissionMode: 'acceptEdits', profile: profiles.get(maker.id) })
+    await expect(calls.dispatch(fresh.id, { title: 't', brief: 'b', ref: 'self2', profileId: maker.id })).rejects.toMatchObject({ message: expect.stringContaining('能接任务的：「Builder」') })
+  })
+
   it('refuses what it may not hand out, saying why', async () => {
     const reader = profiles.save({ name: 'Reader', agent: 'claude', capability: 'readOnly' })
     await expect(dispatch({ agent: undefined, profileId: reader.id, ref: 'a' })).rejects.toMatchObject({ reason: 'profile-read-only', message: expect.stringContaining('Reader') })
