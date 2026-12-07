@@ -10,6 +10,7 @@ import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDial
 import { usePreferences } from './preferences'
 import { SquadsEntry, SquadsView } from './components/Squads'
 import { SquadWorkPanel } from './components/SquadWorkPanel'
+import { squadMemberModeSwitchable } from './components/ChatOptionsBar'
 
 vi.mock('./core-store', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./core-store')>()
@@ -343,5 +344,13 @@ describe('each developer in its own mode', () => {
     const launch = renderToStaticMarkup(createElement(SquadLaunchDialog, { task: pending, onSingle: () => {} }))
     expect(launch).toContain('aria-label="开发权限：')
     expect(launch).not.toContain('Cursor 逐项确认')
+  })
+
+  it('lets the mode of a running member\'s conversation be switched, unless it is a delegate or fenced to read', () => {
+    expect(squadMemberModeSwitchable({ squadRunId: run.id })).toBe(true)
+    expect(squadMemberModeSwitchable({ squadRunId: run.id, workspaceReadOnly: true, readOnlyByInstruction: true })).toBe(true)
+    expect(squadMemberModeSwitchable({ squadRunId: run.id, workspaceReadOnly: true })).toBe(false)
+    expect(squadMemberModeSwitchable({ squadRunId: null, parentConversationId: id(9) })).toBe(false)
+    expect(squadMemberModeSwitchable({})).toBe(false)
   })
 })

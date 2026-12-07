@@ -2479,10 +2479,20 @@ export class ConversationService {
   // Remembered for the conversation's next start once the stage took it: a model or effort here,
   // a permission mode when the stage reports it (see rememberMode). With no agent running, only
   // remembered, from what the last chat stage offered.
-  async setOption(id: string, option: ChatOption, value: string): Promise<void> {
+  // squadMember: a team member's mode, switched by the user for the rest of its run (SquadService.setMemberMode).
+  async setOption(id: string, option: ChatOption, value: string, squadMember = false): Promise<void> {
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     const conversation = this.get(id)
-    if (conversation.squadRunId || conversation.parentConversationId || readOnlyManaged(conversation)) throw new Rejection(conversation.profile ? 'profile-managed' : 'squad-managed', conversation.profile ? '本次运行沿用智能体配置' : '本次运行沿用团队配置')
+    const memberMode = squadMember && option === 'permissionMode' && Boolean(conversation.squadRunId)
+    if ((conversation.squadRunId && !memberMode) || conversation.parentConversationId || readOnlyManaged(conversation)) throw new Rejection(conversation.profile ? 'profile-managed' : 'squad-managed', conversation.profile ? '本次运行沿用智能体配置' : '本次运行沿用团队配置')
+    if (memberMode) {
+      const stage = this.store.activeStage(id)
+      const state = stage ? this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state') : undefined
+      const adapter = adapterOf(conversation.agent)
+      const allowed = state?.kind === 'state' && state.permissionModes.length ? state.permissionModes
+        : adapter.permissionModesFor?.(stage?.backend, Boolean(stage?.route)) ?? adapter.permissionModes
+      if (!allowed.includes(value)) throw new Rejection('chat-option-invalid', `${conversation.agent} offers no permission mode ${value}`)
+    }
     if (isHelper(conversation) && option === 'permissionMode' && !helperAllowsMode(value)) throw new Rejection('chat-option-invalid', '小助手不能只做规划')
     const { agent } = conversation
     if (isHelper(conversation) && this.chats.activity(id) === null && this.store.stages(id).length === 0) {

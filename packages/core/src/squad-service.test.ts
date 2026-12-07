@@ -620,6 +620,49 @@ describe('squad execution', () => {
       expect(current().memberModes).toEqual({ [id(2)]: 'ask', [id(3)]: 'bypass' })
     })
 
+    it('lets the user switch a member\'s mode in its conversation for the rest of the run, and nothing else', async () => {
+      await start()
+      const first = await dispatch(id(2))
+      await releaseLeader()
+      const conversationId = current().works.find((each) => each.id === first.id)!.conversationId!
+      // The model stays the team's, and nothing but the user's switch goes through.
+      await expect(chats.setOption(conversationId, 'model', 'haiku')).rejects.toMatchObject({ reason: 'squad-managed' })
+      await expect(chats.setOption(conversationId, 'permissionMode', 'acceptEdits')).rejects.toMatchObject({ reason: 'squad-managed' })
+      // Bypass only with leave, and only modes it works in.
+      await expect(squads.setMemberMode(conversationId, 'bypass')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(squads.setMemberMode(conversationId, 'plan')).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(squads.setMemberMode(leaderId(), 'acceptEdits')).rejects.toMatchObject({ reason: 'squad-managed' })
+
+      const run = await squads.setMemberMode(conversationId, 'acceptEdits')
+      expect(run.memberModes).toMatchObject({ [id(2)]: 'acceptEdits', [id(3)]: 'ask' })
+      expect(daemon.written(chats.get(conversationId).sessionId!).filter((frame) => JSON.stringify(frame).includes('set_permission_mode')))
+        .toEqual([expect.objectContaining({ request: expect.objectContaining({ subtype: 'set_permission_mode', mode: 'acceptEdits' }) })])
+      // The saved team is as it was.
+      expect(squads.list().find((each) => each.id === squad.id)?.members[1]?.permissionMode).toBeUndefined()
+
+      // Later work for the same member in this run starts in it.
+      complete(workSession(current().works.find((each) => each.id === first.id)!))
+      await waitFor(() => current().works.find((each) => each.id === first.id)?.delivered === true)
+      const second = await dispatch(id(2))
+      complete(chats.get(leaderId()).sessionId!, 'delegated again')
+      await waitFor(() => current().works.find((each) => each.id === second.id)?.state === 'running')
+      expect(chats.get(current().works.find((each) => each.id === second.id)!.conversationId!).chatOptions?.permissionMode).toBe('acceptEdits')
+
+      // An older client's switch of the whole team is the later word for a member without a mode of its own.
+      await squads.setPermissionMode(current().id, 'acceptEdits')
+      expect((await squads.setPermissionMode(current().id, 'ask')).memberModes).toEqual({ [id(2)]: 'ask', [id(3)]: 'ask' })
+    })
+
+    it('keeps a member\'s switch by hand when an older client switches the team, where it has a mode of its own', async () => {
+      await squads.update(squad.id, developers({ permissionMode: 'ask' }))
+      await start()
+      const work = await dispatch(id(2))
+      await releaseLeader()
+      await squads.setMemberMode(current().works.find((each) => each.id === work.id)!.conversationId!, 'acceptEdits')
+      expect((await squads.setPermissionMode(current().id, 'acceptEdits')).memberModes).toEqual({ [id(2)]: 'acceptEdits', [id(3)]: 'acceptEdits' })
+      expect((await squads.setPermissionMode(current().id, 'ask')).memberModes).toEqual({ [id(2)]: 'acceptEdits', [id(3)]: 'ask' })
+    })
+
     it('saves only a mode the developer\'s agent offers', async () => {
       await expect(squads.update(squad.id, developers({}, { agent: 'cursor', permissionMode: 'acceptEdits' }))).rejects.toMatchObject({ reason: 'chat-option-invalid' })
       await expect(squads.update(squad.id, developers({ permissionMode: 'plan' }))).rejects.toMatchObject({ reason: 'chat-option-invalid' })

@@ -10300,6 +10300,7 @@ export const MESSAGES = {
     "en": "Development permissions{value1}"
   },
   "Squads.followsAgent": { "zh": "跟随智能体（{mode}）", "en": "Follows the agent ({mode})" },
+  "ChatOptionsBar.squadMemberModeThisRun": { "zh": "只在这次团队运行里生效，不改团队设置", "en": "For this team run only; the team's settings stay as they are" },
   "Squads.capability_1905": {
     "zh": "能力",
     "en": "Capability"

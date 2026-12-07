@@ -106,7 +106,8 @@ export const SquadRun = z.object({
   // own in it.
   permissionMode: ChatPermissionMode,
   // What each develop member works in, by member id, settled when the run starts (feature
-  // squad-member-modes); absent from runs before, whose developers all work in permissionMode.
+  // squad-member-modes), and any member's the user switched in its conversation since (feature
+  // squad-member-mode-switch); absent from runs before, whose developers all work in permissionMode.
   memberModes: z.record(z.string(), ChatPermissionMode.catch('ask')).optional(),
   allowBypass: z.boolean(),
   summary: z.string().nullable(),
