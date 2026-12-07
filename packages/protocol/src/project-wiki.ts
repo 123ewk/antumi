@@ -550,7 +550,9 @@ export function classifyWikiError(error: unknown): { category: WikiErrorCategory
   return { category: 'model-failed', message: clean }
 }
 
-export type WikiValidationOutcome = { ok: true } | { ok: false; errors: string[] }
+export type WikiValidationOutcome =
+  | { ok: true; warnings: string[] }
+  | { ok: false; errors: string[]; warnings: string[] }
 
 const REQUIRED_SECTION_KEYS = ['1', '2', '3', '4'] as const
 
@@ -562,11 +564,12 @@ export function validateWikiBody(params: {
   requireTemplate?: boolean
 }): WikiValidationOutcome {
   const errors: string[] = []
+  const warnings: string[] = []
   const trimmed = params.body.trim()
   if (!trimmed) errors.push('文档正文不能为空')
-  const limit = wikiMaxCharsFor(params.density)
-  if (trimmed.length > limit) {
-    errors.push(`正文字数 ${trimmed.length} 超过当前档位上限 ${limit} 字`)
+  const target = wikiTargetCharsFor(params.density)
+  if (trimmed.length > target) {
+    warnings.push(`正文字数 ${trimmed.length} 超过当前档位建议篇幅 ${target} 字，可直接保留或点击「AI 精简优化」压缩`)
   }
   if (params.requireTemplate !== false) {
     const { sections } = parseWikiSections(trimmed)
@@ -583,7 +586,7 @@ export function validateWikiBody(params: {
       }
     }
   }
-  return errors.length === 0 ? { ok: true } : { ok: false, errors }
+  return errors.length === 0 ? { ok: true, warnings } : { ok: false, errors, warnings }
 }
 
 const WIKI_START_NOTE_PREFIX = '本项目配有本地项目 Wiki（通过 Antumi MCP 工具 wiki_index / wiki_read 按需查阅）。'

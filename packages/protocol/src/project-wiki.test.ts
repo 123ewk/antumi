@@ -97,7 +97,7 @@ describe('project-wiki protocol pure functions', () => {
       '## 4. 隐性约束与踩坑记录', '不能改旧迁移'
     ].join('\n\n')
     const existing = new Set(['packages/core/src/a.ts'])
-    expect(validateWikiBody({ body: validBody, density: 'compact', sources: ['packages/core/src/a.ts'], existingPaths: existing })).toEqual({ ok: true })
+    expect(validateWikiBody({ body: validBody, density: 'compact', sources: ['packages/core/src/a.ts'], existingPaths: existing })).toEqual({ ok: true, warnings: [] })
 
     const badPath = validateWikiBody({ body: validBody, density: 'compact', sources: ['packages/core/src/missing.ts'], existingPaths: existing })
     expect(badPath.ok).toBe(false)
@@ -105,7 +105,7 @@ describe('project-wiki protocol pure functions', () => {
     const missingSec = validateWikiBody({ body: '## 1. 职责与边界\n\n只有一节', density: 'compact', sources: [] })
     expect(missingSec.ok).toBe(false)
 
-    // Large multi-file module docs (> 2,500 chars) remain accepted so rich module details are not dropped.
+    // Large multi-file module docs (> 2,500 chars) are never rejected — they pass with an advisory length warning.
     const richBody = [
       '## 1. 职责与边界', '边界说明。'.repeat(180),
       '## 2. 关键文件表', '| packages/core/src/a.ts | 核心模块详细说明 |',
@@ -113,7 +113,10 @@ describe('project-wiki protocol pure functions', () => {
       '## 4. 隐性约束与踩坑记录', '踩坑说明。'.repeat(180)
     ].join('\n\n')
     expect(richBody.length).toBeGreaterThan(2_500)
-    expect(validateWikiBody({ body: richBody, density: 'compact', sources: ['packages/core/src/a.ts'], existingPaths: existing })).toEqual({ ok: true })
+    const richResult = validateWikiBody({ body: richBody, density: 'compact', sources: ['packages/core/src/a.ts'], existingPaths: existing })
+    expect(richResult.ok).toBe(true)
+    expect(richResult.warnings.length).toBeGreaterThan(0)
+    expect(richResult.warnings[0]).toContain('建议篇幅')
   })
 
   it('classifies maintenance failures clearly by root cause', () => {

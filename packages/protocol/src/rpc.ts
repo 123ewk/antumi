@@ -1565,7 +1565,7 @@ export const rpcMethods = {
   'wiki.acceptDraft': {
     params: z.object({
       draftId: z.string().uuid(),
-      editedMarkdown: z.string().max(40_000).optional(),
+      editedMarkdown: z.string().max(200_000).optional(),
       editedTitle: z.string().trim().min(1).max(120).optional(),
       editedSummary: z.string().trim().min(1).max(240).optional()
     }),
@@ -1576,6 +1576,9 @@ export const rpcMethods = {
     params: z.object({
       projectPath: z.string().trim().min(1).max(4096),
       pageId: WikiPageId.optional(),
+      draftId: z.string().uuid().optional(),
+      condense: z.boolean().optional(),
+      currentMarkdown: z.string().max(200_000).optional(),
       moduleDir: z.string().trim().min(1).max(500).optional(),
       files: z.array(z.string().trim().min(1)).max(30).optional()
     }),

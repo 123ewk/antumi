@@ -16070,5 +16070,11 @@ export const MESSAGES = {
   "ProjectWiki.lastErrorBadge": {"zh": "最近汇总失败", "en": "Last summary failed"},
   "ProjectWiki.lastErrorMeta": {"zh": "失败操作：{action} · 时间：{time}", "en": "Failed job: {action} · {time}"},
   "ProjectWiki.switchSummaryModel": {"zh": "去切换模型", "en": "Switch model"},
-  "ProjectWiki.dismissError": {"zh": "忽略提示", "en": "Dismiss"}
+  "ProjectWiki.dismissError": {"zh": "忽略提示", "en": "Dismiss"},
+  "ProjectWiki.charCountBadge": {"zh": "{count} 字", "en": "{count} chars"},
+  "ProjectWiki.lengthWarning": {"zh": "篇幅偏长：当前 {chars} 字（当前档位建议 ≤ {target} 字），仍可直接保留或采纳，也可让 AI 精简压缩以节省后续查阅 Token。", "en": "Long page: {chars} chars (recommended ≤ {target} for this mode). You can keep/accept it as-is, or let AI condense it to save read tokens."},
+  "ProjectWiki.aiOptimize": {"zh": "AI 精简优化", "en": "AI condense"},
+  "ProjectWiki.aiOptimizeTooltip": {"zh": "让汇总模型在保留关键文件路径、核心流程和踩坑约束的前提下重新精简篇幅", "en": "Ask the summary model to tighten prose while keeping all source paths, flows, and pitfalls"},
+  "ProjectWiki.aiOptimizing": {"zh": "AI 精简中…", "en": "Condensing…"},
+  "ProjectWiki.draftOptimizedNotice": {"zh": "AI 精简优化完成，已更新草稿内容。", "en": "AI condensation finished and updated the draft."}
 } as const

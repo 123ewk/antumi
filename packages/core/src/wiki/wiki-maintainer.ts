@@ -34,7 +34,7 @@ const ModelPatchResponse = z.object({
   summary: z.string().trim().min(1).max(240).optional(),
   sections: z.array(z.object({
     heading: z.string().trim().min(1).max(120),
-    content: z.string().trim().min(1).max(16_000)
+    content: z.string().trim().min(1).max(100_000)
   })).min(1).max(6)
 })
 
@@ -64,6 +64,10 @@ export type WikiMaintenanceRequest = {
   writePolicy: WikiWritePolicy
   modelChoice: WikiModelChoice
   maxPages: number
+  // When true, compresses an existing draft/page toward target density while preserving facts/paths.
+  condense?: boolean
+  replaceDraftId?: string
+  overrideBody?: string
 }
 
 export type WikiMaintenanceOutcome = {
@@ -178,6 +182,46 @@ function buildMaintenancePrompt(params: {
   ].filter(Boolean).join('\n\n')
 }
 
+function buildCondensePrompt(params: {
+  pageId: WikiPageId
+  density: WikiDensity
+  sourceBody: string
+  sources: readonly string[]
+  titleHint?: string
+}): string {
+  const targetChars = wikiTargetCharsFor(params.density)
+  const sectionSpec = params.density === 'illustrated'
+    ? [
+        '- `## 0. 背景与结构图`：1-2 句背景 + 精简 Mermaid 流程图（如有）。',
+        '- `## 1. 职责与边界`：短句要点写清负责与不负责什么。',
+        '- `## 2. 关键文件表`：Markdown 表格（相对路径 | 职责），保留所有重要真实源码路径。',
+        '- `## 3. 核心流程与状态流转`：5-8 步精炼主链路。',
+        '- `## 4. 隐性约束与踩坑记录`：保留全部关键坑点、联动约束与不可触碰边界。'
+      ].join('\n')
+    : [
+        '- `## 1. 职责与边界`：短句要点写清负责与不负责什么。',
+        '- `## 2. 关键文件表`：Markdown 表格（相对路径 | 职责），保留所有重要真实源码路径。',
+        '- `## 3. 核心流程与状态流转`：5-8 步精炼主链路。',
+        '- `## 4. 隐性约束与踩坑记录`：保留全部关键坑点、联动约束与不可触碰边界。'
+      ].join('\n')
+
+  return [
+    '重要硬约束：这是一次无工具的纯文本后台精简任务，严禁调用任何文件读取、搜索、命令或外部工具；请仅基于下方已有文档正文直接输出严格 JSON 对象，不要输出任何额外说明。',
+    '你是 Antumi 项目 Wiki 的精简优化器。请把下方篇幅偏长的 Wiki 正文提炼压缩，使其更紧凑易读、方便 AI 快速定位源码。',
+    `目标页面：${params.pageId}，当前正文字数：${params.sourceBody.length} 字，目标建议字数：约 ${targetChars} 字以内（档位：${params.density}）。`,
+    '精简原则：合并重复描述、去掉大段背景铺垫和逐行代码复述、改为高密度短句与表格；绝对不要丢失真实源码相对路径、关键状态流转和隐性踩坑边界，不得编造不存在的路径，不得包含密钥或令牌。',
+    '必须完整输出以下章节：',
+    sectionSpec,
+    '',
+    '输出必须是如下严格 JSON 对象：',
+    '{"title":"页面标题(≤40字)","summary":"一句话摘要(≤120字)","sections":[{"heading":"## 1. 职责与边界","content":"..."}]}',
+    '',
+    `允许引用的真实源码路径：${params.sources.join(', ')}`,
+    params.titleHint ? `建议标题：${params.titleHint}` : '',
+    `待精简的当前文档正文：\n${params.sourceBody}`
+  ].filter(Boolean).join('\n\n')
+}
+
 // Single-writer per-repo maintenance queue: 80% deterministic local code (locking, diff, reverse-index,
 // 3 free validations, atomic persistence) + 20% single stateless call to whichever model the user picked.
 export class WikiMaintainer {
@@ -259,24 +303,30 @@ export class WikiMaintainer {
 
       const existingBody = isPopulatedExisting ? await store.readPageBody(req.repoKey, targetPageId) : null
       const headCommit = await this.deps.gitHead(req.projectPath)
-      const diffSnippet = existingMeta?.lastVerifiedCommit
-        ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, verifiedSources)
-        : ''
-      const excerpts = (!diffSnippet || !existingBody)
-        ? await readSourceExcerpts(req.projectPath, verifiedSources)
-        : ''
-
-      const prompt = buildMaintenancePrompt({
-        pageId: targetPageId,
-        isNew: !isPopulatedExisting,
-        density: req.density,
-        existingBody,
-        sources: verifiedSources,
-        diffSnippet,
-        excerpts,
-        contextNote: req.contextNote,
-        titleHint: req.titleHint ?? existingMeta?.title
-      })
+      const condenseSource = req.condense ? (req.overrideBody ?? existingBody ?? '').trim() : ''
+      const prompt = req.condense && condenseSource
+        ? buildCondensePrompt({
+            pageId: targetPageId,
+            density: req.density,
+            sourceBody: condenseSource,
+            sources: verifiedSources,
+            titleHint: req.titleHint ?? existingMeta?.title
+          })
+        : buildMaintenancePrompt({
+            pageId: targetPageId,
+            isNew: !isPopulatedExisting,
+            density: req.density,
+            existingBody,
+            sources: verifiedSources,
+            diffSnippet: existingMeta?.lastVerifiedCommit
+              ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, verifiedSources)
+              : '',
+            excerpts: (!existingMeta?.lastVerifiedCommit || !existingBody)
+              ? await readSourceExcerpts(req.projectPath, verifiedSources)
+              : '',
+            contextNote: req.contextNote,
+            titleHint: req.titleHint ?? existingMeta?.title
+          })
 
       const reply = await this.deps.runModel(req.modelChoice, prompt)
       const rawJson = extractJsonObject(reply.text)
@@ -287,7 +337,12 @@ export class WikiMaintainer {
 
       let finalBody: string
       let changedSections: string[]
-      if (existingBody) {
+      if (req.condense) {
+        // Condense replaces the full set of sections with the tightened version rather than carrying over verbose old sections.
+        const patched = applyWikiSectionPatches('', parsed.data.sections)
+        finalBody = patched.body
+        changedSections = patched.changedSections
+      } else if (existingBody) {
         const patched = applyWikiSectionPatches(existingBody, parsed.data.sections)
         finalBody = patched.body
         changedSections = patched.changedSections
@@ -328,7 +383,17 @@ export class WikiMaintainer {
         req.origin === 'discussion'
 
       if (mustHoldForReview) {
-        const draft = store.createDraft({
+        const updated = req.replaceDraftId
+          ? store.updatePendingDraft(req.replaceDraftId, {
+              title,
+              summary,
+              proposedMarkdown: finalBody,
+              changedSections,
+              modelUsed: reply.model,
+              baseCommit: headCommit
+            })
+          : null
+        const draft = updated ?? store.createDraft({
           repoKey: req.repoKey,
           projectPath: req.projectPath,
           targetPageId,
@@ -346,6 +411,9 @@ export class WikiMaintainer {
           proposedMarkdown: finalBody,
           changedSections
         })
+        if (updated && req.condense) {
+          await store.appendLog(req.repoKey, 'condense-draft', `${targetPageId}（${condenseSource.length} → ${finalBody.length} 字）`).catch(() => {})
+        }
         store.setProjectError(req.repoKey, null)
         this.deps.onDraftsChanged(req.repoKey)
         this.deps.onChanged(req.repoKey)

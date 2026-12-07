@@ -15,7 +15,7 @@ import {
   resolveTargetWikiPage,
   stripWikiForAgent,
   validateWikiBody,
-  wikiMaxCharsFor,
+  wikiTargetCharsFor,
   type ChatItem,
   type Conversation,
   type WikiAccess,
@@ -727,6 +727,9 @@ export class ProjectWikiService {
   async refresh(params: {
     projectPath: string
     pageId?: WikiPageId
+    draftId?: string
+    condense?: boolean
+    currentMarkdown?: string
     moduleDir?: string
     files?: readonly string[]
   }): Promise<{ draftIds: string[]; updatedPageIds: WikiPageId[] }> {
@@ -734,6 +737,31 @@ export class ProjectWikiService {
     const cfg = this.effectiveConfig(project)
     const draftIds: string[] = []
     const updatedPageIds: WikiPageId[] = []
+
+    if (params.draftId) {
+      const draft = this.store.getDraft(params.draftId)
+      if (!draft || draft.repoKey !== repoKey) throw new Rejection('wiki-draft-not-found', '找不到该 Wiki 草稿')
+      if (draft.status !== 'pending') throw new Rejection('wiki-draft-settled', '该草稿已处理')
+      const out = await this.maintainer.enqueue({
+        repoKey,
+        projectPath,
+        targetPageId: draft.targetPageId,
+        files: draft.sources,
+        origin: 'manual',
+        sourceConversationId: draft.sourceConversationId,
+        tainted: draft.tainted,
+        titleHint: draft.title,
+        density: draft.density,
+        writePolicy: 'draft',
+        modelChoice: cfg.modelChoice,
+        maxPages: cfg.maxPages,
+        condense: params.condense ?? true,
+        replaceDraftId: draft.id,
+        overrideBody: params.currentMarkdown ?? draft.proposedMarkdown
+      })
+      if (out.draft) draftIds.push(out.draft.id)
+      return { draftIds, updatedPageIds }
+    }
 
     if (params.pageId) {
       const existing = this.store.getPage(repoKey, params.pageId)
@@ -750,7 +778,9 @@ export class ProjectWikiService {
         density: cfg.density,
         writePolicy: cfg.writePolicy,
         modelChoice: cfg.modelChoice,
-        maxPages: cfg.maxPages
+        maxPages: cfg.maxPages,
+        condense: params.condense,
+        overrideBody: params.currentMarkdown
       })
       if (out.draft) draftIds.push(out.draft.id)
       if (out.autoCommitted) updatedPageIds.push(out.targetPageId)
@@ -929,9 +959,9 @@ export class ProjectWikiService {
           issues.push({ pageId: entry.pageId, kind: 'missing-source', detail: `以下关联源码已不存在：${missing.join('、')}` })
         }
       }
-      const limit = wikiMaxCharsFor(entry.density)
+      const limit = wikiTargetCharsFor(entry.density)
       if (entry.charCount > limit) {
-        issues.push({ pageId: entry.pageId, kind: 'over-limit', detail: `当前 ${entry.charCount} 字，超过 ${entry.density} 档上限 ${limit} 字` })
+        issues.push({ pageId: entry.pageId, kind: 'over-limit', detail: `篇幅偏长：当前 ${entry.charCount} 字，超过 ${entry.density} 档建议篇幅 ${limit} 字（可使用 AI 精简优化）` })
       }
       const body = await this.store.readPageBody(repoKey, entry.pageId)
       if (body !== null) {

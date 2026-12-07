@@ -199,6 +199,9 @@ export async function rejectWikiDraft(draftId: string): Promise<boolean> {
 export async function refreshWikiProject(params: {
   projectPath: string
   pageId?: WikiPageId
+  draftId?: string
+  condense?: boolean
+  currentMarkdown?: string
   moduleDir?: string
   files?: string[]
 }): Promise<{ draftIds: string[]; updatedPageIds: WikiPageId[] } | null> {

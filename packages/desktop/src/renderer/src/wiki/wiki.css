@@ -198,6 +198,27 @@
   flex-shrink: 0;
 }
 
+.wiki-length-warn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  background: color-mix(in srgb, var(--warning) 8%, var(--fill));
+  color: var(--text);
+  font-size: var(--chat-font-small);
+  line-height: 1.45;
+}
+
+.wiki-length-warn-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--warning);
+}
+
 .wiki-panel-body {
   flex: 1;
   width: 100%;

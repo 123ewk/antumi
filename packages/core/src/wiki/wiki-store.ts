@@ -617,6 +617,33 @@ export class ProjectWikiStore {
     return saved
   }
 
+  updatePendingDraft(
+    id: string,
+    patch: {
+      title: string
+      summary: string
+      proposedMarkdown: string
+      changedSections: readonly string[]
+      modelUsed: string | null
+      baseCommit: string | null
+    }
+  ): WikiDraftType | null {
+    const res = this.open().prepare(`UPDATE wiki_drafts
+      SET title = ?, summary = ?, proposed_markdown = ?, changed_sections_json = ?, model_used = ?, base_commit = ?, created_at = ?
+      WHERE id = ? AND status = 'pending'`).run(
+      patch.title,
+      patch.summary,
+      patch.proposedMarkdown,
+      JSON.stringify(patch.changedSections),
+      patch.modelUsed,
+      patch.baseCommit,
+      this.now(),
+      id
+    )
+    if (res.changes === 0) return null
+    return this.getDraft(id)
+  }
+
   getDraft(id: string): WikiDraftType | null {
     const row = this.open().prepare(`SELECT id, repo_key AS repoKey, project_path AS projectPath,
       target_page_id AS targetPageId, action, origin, source_conversation_id AS sourceConversationId,

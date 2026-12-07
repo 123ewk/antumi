@@ -404,4 +404,59 @@ describe('ProjectWikiService end-to-end', () => {
       store2.close()
     }
   })
+
+  it('allows long drafts without rejecting and supports in-place AI condensation', async () => {
+    const conv = makeConversation(repoDir)
+    let callCount = 0
+    let lastPrompt = ''
+    const longContent = '详细业务流程与字段说明。'.repeat(260)
+    const svc = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        callCount++
+        lastPrompt = prompt
+        if (callCount === 1) {
+          return {
+            text: JSON.stringify({
+              title: '认证模块',
+              summary: '认证与登录流程',
+              sections: [
+                { heading: '## 1. 职责与边界', content: longContent },
+                { heading: '## 2. 关键文件表', content: '| 相对路径 | 职责 |\n|---|---|\n| src/auth/index.ts | 核心入口 |' },
+                { heading: '## 3. 核心流程与状态流转', content: '1. 校验输入\n2. 写入状态' },
+                { heading: '## 4. 隐性约束与踩坑记录', content: '保持单点定义。' }
+              ]
+            }),
+            model: 'test-model'
+          }
+        }
+        return { text: validModelJson('认证模块'), model: 'test-model' }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, density: 'compact', writePolicy: 'draft' })
+
+    const created = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth', files: ['src/auth/index.ts'] })
+    expect(created.draftIds).toHaveLength(1)
+    const draftId = created.draftIds[0]!
+    const draftBefore = (await svc.listDrafts({ projectPath: repoDir, status: 'pending' }))[0]!
+    expect(draftBefore.proposedMarkdown.length).toBeGreaterThan(2_400)
+
+    // Condense the same pending draft in-place without creating duplicate drafts.
+    const condensed = await svc.refresh({ projectPath: repoDir, draftId, condense: true })
+    expect(condensed.draftIds).toEqual([draftId])
+    expect(lastPrompt).toContain('精简优化器')
+    expect(lastPrompt).toContain('严禁调用任何文件读取、搜索、命令或外部工具')
+    const pendingAfter = await svc.listDrafts({ projectPath: repoDir, status: 'pending' })
+    expect(pendingAfter).toHaveLength(1)
+    expect(pendingAfter[0]!.id).toBe(draftId)
+    expect(pendingAfter[0]!.proposedMarkdown.length).toBeLessThan(draftBefore.proposedMarkdown.length)
+    svc.close()
+  })
 })

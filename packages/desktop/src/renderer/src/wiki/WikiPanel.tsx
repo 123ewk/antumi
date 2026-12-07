@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { WikiAutoMaintain, WikiCategory, WikiDensity, WikiDraft, WikiIndexEntry, WikiIndexResult, WikiLastError, WikiLintReport, WikiPageId, WikiReadResult, WikiStats, WikiWritePolicy } from '@antumi/protocol'
+import { wikiTargetCharsFor, type WikiAutoMaintain, type WikiCategory, type WikiDensity, type WikiDraft, type WikiIndexEntry, type WikiIndexResult, type WikiLastError, type WikiLintReport, type WikiPageId, type WikiReadResult, type WikiStats, type WikiWritePolicy } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { setWikiMaximized, showError, toggleWikiPanel, useCore, useFilesContextScope } from '../core-store'
 import { canPickFolder, canRevealFile, pickFolder, revealFile } from '../desktop-bridge'
@@ -104,6 +104,7 @@ export function WikiPanel() {
 
   // Draft editing map keyed by draft.id
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({})
+  const [optimizingDraftId, setOptimizingDraftId] = useState<string | null>(null)
 
   const loadIndex = useCallback(async () => {
     if (!activeProject?.enabled) {
@@ -212,7 +213,7 @@ export function WikiPanel() {
     }
   }
 
-  const triggerRefresh = async (opts?: { pageId?: WikiPageId; moduleDir?: string; files?: string[] }) => {
+  const triggerRefresh = async (opts?: { pageId?: WikiPageId; condense?: boolean; moduleDir?: string; files?: string[] }) => {
     if (!activeProject) return
     setBusy(true)
     setNotice(null)
@@ -229,6 +230,32 @@ export function WikiPanel() {
         setNotice(t('ProjectWiki.nothingStaleNotice'))
       }
     } finally {
+      setBusy(false)
+    }
+  }
+
+  const optimizeDraft = async (draft: WikiDraft, currentMarkdown: string) => {
+    if (!activeProject || busy || activeJob?.running) return
+    setBusy(true)
+    setOptimizingDraftId(draft.id)
+    setNotice(null)
+    try {
+      const res = await refreshWikiProject({
+        projectPath: activeProject.projectPath,
+        draftId: draft.id,
+        condense: true,
+        currentMarkdown
+      })
+      if (res && res.draftIds.length > 0) {
+        setDraftEdits((prev) => {
+          const next = { ...prev }
+          delete next[draft.id]
+          return next
+        })
+        setNotice(t('ProjectWiki.draftOptimizedNotice'))
+      }
+    } finally {
+      setOptimizingDraftId(null)
       setBusy(false)
     }
   }
@@ -606,6 +633,14 @@ export function WikiPanel() {
                             </span>
                           )}
                           <span className="wiki-pill">{t('ProjectWiki.readCount', { count: pageData.page.readCount })}</span>
+                          {pageData.page.status !== 'empty' && (
+                            <span
+                              className="wiki-pill mono"
+                              data-tone={pageData.markdown.trim().length > wikiTargetCharsFor(pageData.page.density) ? 'stale' : undefined}
+                            >
+                              {t('ProjectWiki.charCountBadge', { count: pageData.markdown.trim().length })}
+                            </span>
+                          )}
                         </div>
                         {pageData.page.sources.length > 0 && (() => {
                           const LIMIT = 6
@@ -634,6 +669,25 @@ export function WikiPanel() {
                       </div>
 
                       {pageData.staleWarning && <div className="wiki-stale-banner">{pageData.staleWarning}</div>}
+                      {!editing && pageData.page.status !== 'empty' && pageData.markdown.trim().length > wikiTargetCharsFor(pageData.page.density) && (
+                        <div className="wiki-length-warn" role="status">
+                          <span className="wiki-length-warn-text">
+                            {t('ProjectWiki.lengthWarning', {
+                              chars: pageData.markdown.trim().length,
+                              target: wikiTargetCharsFor(pageData.page.density)
+                            })}
+                          </span>
+                          <button
+                            type="button"
+                            className="wiki-btn-subtle"
+                            disabled={busy || activeJob?.running}
+                            data-tooltip={t('ProjectWiki.aiOptimizeTooltip')}
+                            onClick={() => void triggerRefresh({ pageId: pageData.page.pageId, condense: true })}
+                          >
+                            {t('ProjectWiki.aiOptimize')}
+                          </button>
+                        </div>
+                      )}
 
                       {editing ? (
                         <div className="wiki-editor-box">
@@ -677,10 +731,35 @@ export function WikiPanel() {
                             <span className="wiki-pill">{draft.action === 'create' ? t('ProjectWiki.actionCreate') : t('ProjectWiki.actionUpdate')}</span>
                             <span className="wiki-pill">{draft.origin}</span>
                             {draft.modelUsed && <span className="wiki-pill mono">{draft.modelUsed}</span>}
+                            <span
+                              className="wiki-pill mono"
+                              data-tone={edited.trim().length > wikiTargetCharsFor(draft.density) ? 'stale' : undefined}
+                            >
+                              {t('ProjectWiki.charCountBadge', { count: edited.trim().length })}
+                            </span>
                             {draft.tainted && <span className="wiki-pill" data-tone="stale">{t('ProjectWiki.taintedWarningBadge')}</span>}
                           </div>
                         </div>
                         {draft.tainted && <div className="wiki-stale-banner">{t('ProjectWiki.taintedReviewNote')}</div>}
+                        {edited.trim().length > wikiTargetCharsFor(draft.density) && (
+                          <div className="wiki-length-warn" role="status">
+                            <span className="wiki-length-warn-text">
+                              {t('ProjectWiki.lengthWarning', {
+                                chars: edited.trim().length,
+                                target: wikiTargetCharsFor(draft.density)
+                              })}
+                            </span>
+                            <button
+                              type="button"
+                              className="wiki-btn-subtle"
+                              disabled={busy || activeJob?.running}
+                              data-tooltip={t('ProjectWiki.aiOptimizeTooltip')}
+                              onClick={() => void optimizeDraft(draft, edited)}
+                            >
+                              {optimizingDraftId === draft.id ? t('ProjectWiki.aiOptimizing') : t('ProjectWiki.aiOptimize')}
+                            </button>
+                          </div>
+                        )}
                         {draft.changedSections.length > 0 && (
                           <div className="wiki-meta-row">{t('ProjectWiki.changedSections', { list: draft.changedSections.join('、') })}</div>
                         )}
@@ -718,6 +797,15 @@ export function WikiPanel() {
                             }}
                           >
                             {t('ProjectWiki.acceptDraft')}
+                          </button>
+                          <button
+                            type="button"
+                            className="wiki-btn-subtle"
+                            disabled={busy || activeJob?.running}
+                            data-tooltip={t('ProjectWiki.aiOptimizeTooltip')}
+                            onClick={() => void optimizeDraft(draft, edited)}
+                          >
+                            {optimizingDraftId === draft.id ? t('ProjectWiki.aiOptimizing') : t('ProjectWiki.aiOptimize')}
                           </button>
                           <button
                             type="button"
