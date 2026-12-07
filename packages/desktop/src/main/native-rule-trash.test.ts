@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -89,6 +89,38 @@ describe('trashNativeRuleFile', () => {
     expect(result).toEqual({ ok: true, path: agentsMd, displayPath: 'AGENTS.md' })
     expect(core.discoverNativeFiles).toHaveBeenCalledWith([projectDir])
     expect(trashItem).toHaveBeenCalledWith(agentsMd)
+  })
+
+  it('rejects a different rule path that resolves to the same file', async () => {
+    const root = await makeTempRoot()
+    const rules = path.join(root, '.claude', 'rules')
+    const original = path.join(rules, 'original')
+    const alias = path.join(rules, 'alias')
+    const file = path.join(original, 'rule.md')
+    await mkdir(original, { recursive: true })
+    await writeFile(file, '# Rules\n', 'utf8')
+    await symlink(original, alias, process.platform === 'win32' ? 'junction' : 'dir')
+
+    const trashItem = vi.fn(async () => {})
+    const core = fakeCore({
+      knownProjects: [root],
+      discover: () => [{
+        path: path.join(alias, 'rule.md'),
+        displayPath: '.claude/rules/alias/rule.md',
+        scope: 'project',
+        kind: '.claude/rules',
+        agents: ['claude'],
+        bytes: 8
+      }]
+    })
+
+    const result = await trashNativeRuleFile(
+      { path: file, projectPaths: [root] },
+      { isLocalBackend: () => true, connectCore: async () => core.lookup, trashItem }
+    )
+
+    expect(result).toEqual({ ok: false, reason: 'not-found' })
+    expect(trashItem).not.toHaveBeenCalled()
   })
 
   it('rejects forged projectPaths that are not known to core', async () => {

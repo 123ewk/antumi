@@ -127,7 +127,7 @@ export async function trashNativeRuleFile(
     return { ok: false, reason: 'core-unavailable' }
   }
 
-  let matched: NativeRuleFile | null = null
+  let matched: NativeRuleFile | undefined
   try {
     const targetReal = await realpath(requestedPath).catch(() => null)
     if (!targetReal) return { ok: false, reason: 'not-found' }
@@ -138,13 +138,10 @@ export async function trashNativeRuleFile(
     const verifiedProjects = await filterKnownProjects(projectPaths, known)
     const discovered = await core.discoverNativeFiles(verifiedProjects)
 
-    const targetKey = normalizeRuleProjectKey(targetReal)
-    for (const candidate of discovered) {
-      const candidateReal = await realpath(candidate.path).catch(() => null)
-      if (candidateReal && normalizeRuleProjectKey(candidateReal) === targetKey) {
-        matched = candidate
-        break
-      }
+    // Aliases of the same file can be different entries in the Trash.
+    matched = discovered.find((candidate) => candidate.path === requestedPath)
+    if (!matched || await realpath(matched.path).catch(() => null) !== targetReal) {
+      return { ok: false, reason: 'not-found' }
     }
   } catch (error) {
     return {
@@ -154,10 +151,6 @@ export async function trashNativeRuleFile(
     }
   } finally {
     core.close()
-  }
-
-  if (!matched) {
-    return { ok: false, reason: 'not-found' }
   }
 
   // Verify the authoritative path returned by core is a regular file or symlink (never a directory),
