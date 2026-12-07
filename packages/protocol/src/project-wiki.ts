@@ -418,7 +418,7 @@ export function renderWikiMarkdown(meta: Pick<WikiPageMeta, 'title' | 'summary' 
 export type WikiSection = { heading: string; key: string; content: string }
 
 function sectionKey(heading: string): string {
-  const numbered = /^##\s+(\d+)\./.exec(heading.trim())
+  const numbered = /^##\s+(\d+)(?:[.、:：)\]]|\s+)/.exec(heading.trim())
   if (numbered) return numbered[1]!
   return heading.trim().toLowerCase()
 }
@@ -471,6 +471,76 @@ export function applyWikiSectionPatches(
   if (parsed.preamble) parts.push(parsed.preamble)
   for (const sec of sections) parts.push(`${sec.heading}\n\n${sec.content}`)
   return { body: parts.join('\n\n').trim(), changedSections }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Ensures known source paths and basenames sit in standalone Markdown inline code spans (`path/to/file.ts`),
+// so ChatMarkdown renders them as clickable file links even if a model drops backticks or merges files in one span.
+export function ensureWikiFileCodeSpans(markdown: string, sources: readonly string[]): string {
+  if (!markdown || sources.length === 0) return markdown
+  const known = new Set<string>()
+  for (const raw of sources) {
+    const normalized = normalizeWikiRelPath(raw)
+    if (!normalized) continue
+    known.add(normalized)
+    const slash = normalized.lastIndexOf('/')
+    const base = slash >= 0 ? normalized.slice(slash + 1) : normalized
+    if (base.includes('.') && !base.startsWith('.')) known.add(base)
+  }
+  if (known.size === 0) return markdown
+
+  const tokens = [...known].sort((a, b) => b.length - a.length)
+  const barePattern = new RegExp(
+    `(?<![A-Za-z0-9_./\\\\-])(?:${tokens.map(escapeRegExp).join('|')})(?![A-Za-z0-9_/\\\\-]|\\.[A-Za-z0-9_])`,
+    'g'
+  )
+  const segmentPattern = /(`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\))/g
+  const rewritePlain = (plain: string): string => plain.replace(barePattern, (match) => `\`${match}\``)
+
+  const rewriteLine = (line: string): string => {
+    if (/^\s*#{1,6}\s+/.test(line)) return line
+    let out = ''
+    let lastIndex = 0
+    for (const match of line.matchAll(segmentPattern)) {
+      const idx = match.index ?? 0
+      if (idx > lastIndex) out += rewritePlain(line.slice(lastIndex, idx))
+      const seg = match[0]
+      if (seg.startsWith('`') && seg.endsWith('`')) {
+        const inner = seg.slice(1, -1)
+        if (inner.includes(' / ')) {
+          const parts = inner.split(/\s+\/\s+/)
+          if (parts.length > 1 && parts.every((part) => known.has(part.trim()))) {
+            out += parts.map((part) => `\`${part.trim()}\``).join(' / ')
+          } else {
+            out += seg
+          }
+        } else {
+          out += seg
+        }
+      } else {
+        out += seg
+      }
+      lastIndex = idx + seg.length
+    }
+    if (lastIndex < line.length) out += rewritePlain(line.slice(lastIndex))
+    return out
+  }
+
+  let inFence = false
+  return markdown
+    .split('\n')
+    .map((line) => {
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence
+        return line
+      }
+      if (inFence) return line
+      return rewriteLine(line)
+    })
+    .join('\n')
 }
 
 // 0-token stripping for AI consumption: drops human-only section 0 (background & Mermaid diagram)
@@ -541,7 +611,7 @@ export function classifyWikiError(error: unknown): { category: WikiErrorCategory
   }
 
   if (reason === 'wiki-invalid-output') {
-    const clean = raw.startsWith('【') ? raw : `【输出格式不符】${raw || '模型未按规定 JSON 章节格式输出，建议切换遵循 JSON 更稳定的模型。'}`
+    const clean = raw.startsWith('【') ? raw : `【输出格式不符】${raw || '模型未按规定的 Wiki 章节格式输出，建议重试或切换更稳定的汇总模型。'}`
     return { category: 'invalid-output', message: clean }
   }
 

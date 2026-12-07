@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { normalizeWikiRepoKey, wikiTargetCharsFor, type WikiAutoMaintain, type WikiCategory, type WikiDensity, type WikiDraft, type WikiIndexEntry, type WikiIndexResult, type WikiLastError, type WikiLintReport, type WikiPageId, type WikiReadResult, type WikiStats, type WikiWritePolicy } from '@antumi/protocol'
+import { ensureWikiFileCodeSpans, normalizeWikiRepoKey, wikiTargetCharsFor, type WikiAutoMaintain, type WikiCategory, type WikiDensity, type WikiDraft, type WikiIndexEntry, type WikiIndexResult, type WikiLastError, type WikiLintReport, type WikiPageId, type WikiReadResult, type WikiStats, type WikiWritePolicy } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { setWikiMaximized, showError, toggleWikiPanel, useCore, useWikiContextRoots } from '../core-store'
 import { canPickFolder, canRevealFile, pickFolder, revealFile } from '../desktop-bridge'
@@ -747,7 +747,7 @@ export function WikiPanel() {
                       ) : (
                         <div className="wiki-markdown-body">
                           <ChatRoots.Provider value={[activeProject.projectPath]}>
-                            <ChatMarkdown text={pageData.markdown} />
+                            <ChatMarkdown text={ensureWikiFileCodeSpans(pageData.markdown, pageData.page.sources)} />
                           </ChatRoots.Provider>
                         </div>
                       )}

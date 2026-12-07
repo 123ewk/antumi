@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Conversation, type Conversation as ConversationType, type WikiModelChoice } from '@antumi/protocol'
 import { ProjectWikiService } from './wiki-service'
+import { parseWikiModelReply } from './wiki-maintainer'
 import { ProjectWikiStore } from './wiki-store'
 
 function makeConversation(repoPath: string, overrides: Partial<ConversationType> = {}): ConversationType {
@@ -636,6 +637,260 @@ describe('ProjectWikiService end-to-end', () => {
     expect(aborted.updatedPageIds).toEqual([])
     expect(store.listPages((await svc.canonicalRepo(repoDir)).repoKey)).toEqual([])
     expect(store.listDrafts((await svc.canonicalRepo(repoDir)).repoKey)).toEqual([])
+    svc.close()
+  })
+
+  it('parses native Markdown, fenced Markdown with inner mermaid, fenced JSON with inner mermaid, repaired JSON, and oversized metadata', () => {
+    // 1. Native Markdown wrapped in ```markdown with conversational filler and inner ```mermaid block.
+    const mdReply = [
+      '好的，这是精简后的 Wiki 文档：',
+      '```markdown',
+      'TITLE: "扩展核心模块"',
+      `SUMMARY: ${'这是一段超过两百四十字的摘要说明'.repeat(25)}`,
+      '',
+      '## 0、背景与结构图',
+      '```mermaid',
+      'flowchart LR',
+      '  A["扩展页"] --> B["草稿合并"]',
+      '```',
+      '',
+      '## 1. 职责与边界',
+      '- 处理扩展端消息与 `sessionState && !sessionState.token` 校验。',
+      '',
+      '## 2：关键文件表',
+      '| 相对路径 | 职责 |',
+      '|---|---|',
+      '| src/auth/index.ts | 核心入口 |',
+      '',
+      '## 核心流程与状态流转',
+      '1. 读取快照 2. 提交合并',
+      '',
+      '## 4. 隐性约束与踩坑记录',
+      '- `AuthDialog` 捕获 `not found` 错误。',
+      '```',
+      '希望以上精简结果有帮助！'
+    ].join('\n')
+    const parsedMd = parseWikiModelReply(mdReply)
+    expect(parsedMd.ok).toBe(true)
+    if (parsedMd.ok) {
+      expect(parsedMd.format).toBe('markdown')
+      expect(parsedMd.title).toBe('扩展核心模块')
+      expect(parsedMd.summary?.length).toBeLessThanOrEqual(240)
+      expect(parsedMd.sections).toHaveLength(5)
+      expect(parsedMd.sections[0]!.heading).toBe('## 0. 背景与结构图')
+      expect(parsedMd.sections[0]!.content).toContain('```mermaid')
+      expect(parsedMd.sections[0]!.content).toContain('flowchart LR')
+      expect(parsedMd.sections[3]!.heading).toBe('## 3. 核心流程与状态流转')
+      expect(parsedMd.sections[4]!.content).not.toContain('希望以上精简结果有帮助')
+    }
+
+    // 2. JSON wrapped in ```json containing inner ```mermaid code block (previously truncated by non-greedy regex).
+    const fencedJsonWithMermaid = [
+      '```json',
+      JSON.stringify({
+        title: '图文认证模块',
+        summary: '含 Mermaid 流程图的 JSON 输出',
+        sections: [
+          { heading: '## 0. 背景与结构图', content: '```mermaid\nflowchart TD\n  A["输入"] --> B["输出"]\n```' },
+          { heading: '## 1. 职责与边界', content: '负责登录。' },
+          { heading: '## 2. 关键文件表', content: '| src/auth/index.ts | 入口 |' },
+          { heading: '## 3. 核心流程与状态流转', content: '1. 登录' },
+          { heading: '## 4. 隐性约束与踩坑记录', content: '无' }
+        ]
+      }, null, 2),
+      '```'
+    ].join('\n')
+    const parsedJson = parseWikiModelReply(fencedJsonWithMermaid)
+    expect(parsedJson.ok).toBe(true)
+    if (parsedJson.ok) {
+      expect(parsedJson.format).toBe('json')
+      expect(parsedJson.sections).toHaveLength(5)
+      expect(parsedJson.sections[0]!.content).toContain('flowchart TD')
+    }
+
+    // 3. JSON with minor LLM slips: trailing comma, unescaped newline inside string, and Windows backslash path.
+    const sloppyJson = [
+      '{',
+      '  "title": "容错测试",',
+      '  "sections": [',
+      '    { "heading": "1. 职责与边界", "content": "第一行',
+      '路径 D:\\repo\\src\\auth.ts", },',
+      '  ],',
+      '}'
+    ].join('\n')
+    const parsedSloppy = parseWikiModelReply(sloppyJson)
+    expect(parsedSloppy.ok).toBe(true)
+    if (parsedSloppy.ok) {
+      expect(parsedSloppy.sections[0]!.heading).toBe('## 1. 职责与边界')
+      expect(parsedSloppy.sections[0]!.content).toContain('src\\auth.ts')
+    }
+
+    // 4. Truncated JSON reports specific truncation sub-reason instead of generic error.
+    const truncated = parseWikiModelReply('```json\n{"title":"半截","sections":[{"heading":"## 1. 职责","content":"未闭合')
+    expect(truncated.ok).toBe(false)
+    if (!truncated.ok) {
+      expect(truncated.reason).toBe('json-truncated')
+      expect(truncated.detail).toContain('截断')
+    }
+  })
+
+  it('automatically retries once on bad format or missing sections and succeeds with native Markdown output', async () => {
+    const prompts: string[] = []
+    let attempt = 0
+    const svc = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        prompts.push(prompt)
+        attempt++
+        if (attempt === 1) {
+          // Attempt 1: pure conversational reply with no Wiki sections -> triggers 1 format-repair retry.
+          return { text: '好的，我先看一下这部分代码再给你总结。', model: 'gemini-4-hydrogen' }
+        }
+        // Attempt 2: clean native Markdown output.
+        return {
+          text: [
+            'TITLE: 认证模块',
+            'SUMMARY: 负责登录校验与令牌管理',
+            '',
+            '## 1. 职责与边界',
+            '- 只负责认证，不管权限配置。',
+            '',
+            '## 2. 关键文件表',
+            '| 相对路径 | 职责 |',
+            '|---|---|',
+            '| src/auth/index.ts | 登录入口 |',
+            '',
+            '## 3. 核心流程与状态流转',
+            '1. 接收凭据 2. 校验返回',
+            '',
+            '## 4. 隐性约束与踩坑记录',
+            '- 不要绕过统一校验。'
+          ].join('\n'),
+          model: 'gemini-4-hydrogen'
+        }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'fff6666',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {}
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, writePolicy: 'draft' })
+
+    const res = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(res.draftIds).toHaveLength(1)
+    expect(attempt).toBe(2)
+    expect(prompts[0]).toContain('直接输出纯 Markdown')
+    expect(prompts[1]).toContain('格式重试')
+    expect(prompts[1]).toContain('严禁调用任何文件读取、搜索、命令或外部工具')
+
+    const draft = (await svc.listDrafts({ projectPath: repoDir, status: 'pending' }))[0]!
+    expect(draft.title).toBe('认证模块')
+    expect(draft.summary).toBe('负责登录校验与令牌管理')
+    expect(draft.proposedMarkdown).toContain('## 1. 职责与边界')
+    expect(draft.proposedMarkdown).toContain('## 4. 隐性约束与踩坑记录')
+
+    // When both attempts fail format check, surface the specific categorized error.
+    let badCalls = 0
+    const svcFail = new ProjectWikiService(store, {
+      runModel: async () => {
+        badCalls++
+        return { text: '{"title":"截断","sections":[{"heading":"## 1. 职责","content":"半截内容', model: 'bad-model' }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'fff6666',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {}
+    })
+    svcFail.setEnabled(true)
+    await expect(svcFail.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })).rejects.toThrow(/截断/)
+    expect(badCalls).toBe(2)
+    expect(svcFail.listProjects()[0]?.lastError?.category).toBe('invalid-output')
+
+    svcFail.close()
+    svc.close()
+  })
+
+  it('dynamically distributes excerpt budget across >8 files and applies per-section concise quotas + compression targets', async () => {
+    await mkdir(path.join(repoDir, 'packages', 'shared'), { recursive: true })
+    const sharedFiles: string[] = []
+    for (let i = 1; i <= 16; i++) {
+      const name = `mod-${String(i).padStart(2, '0')}.ts`
+      const rel = `packages/shared/${name}`
+      sharedFiles.push(rel)
+      await writeFile(
+        path.join(repoDir, 'packages', 'shared', name),
+        `export const MARKER_${String(i).padStart(2, '0')} = ${i}\n${'// detail line\n'.repeat(250)}`,
+        'utf8'
+      )
+    }
+
+    const prompts: string[] = []
+    const verboseBody = [
+      '## 1. 职责与边界', '冗余背景说明。'.repeat(120),
+      '## 2. 关键文件表', '| packages/shared/mod-01.ts | 很长的重复说明 |'.repeat(40),
+      '## 3. 核心流程与状态流转', '重复流程说明。'.repeat(120),
+      '## 4. 隐性约束与踩坑记录', '核心约束说明。'.repeat(120)
+    ].join('\n\n')
+    const svc = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        prompts.push(prompt)
+        if (prompts.length === 1) {
+          return { text: `TITLE: 共享包\nSUMMARY: 跨端共享模块\n\n${verboseBody}`, model: 'test-model' }
+        }
+        // Return condensed Markdown WITHOUT backticks around filenames to prove ensureWikiFileCodeSpans restores clickable links.
+        return {
+          text: [
+            'TITLE: 共享包',
+            'SUMMARY: 跨端共享模块',
+            '',
+            '## 1. 职责与边界',
+            '- 负责共享契约。',
+            '',
+            '## 2. 关键文件表',
+            '| 相对路径 | 职责 |',
+            '|---|---|',
+            '| packages/shared/mod-01.ts / mod-02.ts | 核心入口与辅助 |',
+            '',
+            '## 3. 核心流程与状态流转',
+            '1. mod-01.ts → mod-02.ts',
+            '',
+            '## 4. 隐性约束与踩坑记录',
+            '- 改契约同步 mod-02.ts。'
+          ].join('\n'),
+          model: 'test-model'
+        }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'ggg7777',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {}
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, density: 'compact', writePolicy: 'draft' })
+
+    const created = await svc.refresh({ projectPath: repoDir, pageId: 'modules/packages-shared', files: sharedFiles })
+    expect(created.draftIds).toHaveLength(1)
+    // All 16 files (beyond the previous 8-file cap) are covered in excerpts while keeping prompt size bounded.
+    expect(prompts[0]).toContain('MARKER_01')
+    expect(prompts[0]).toContain('MARKER_16')
+    expect(prompts[0]).toContain('篇幅硬目标：正文控制在约 1600 字以内')
+    expect(prompts[0]).toContain('禁止跨章节重复')
+    expect(prompts[0]!.length).toBeLessThan(32_000)
+
+    // Condensing the verbose draft enforces explicit percentage drop + deletion checklist and keeps file links backticked.
+    const condensed = await svc.refresh({ projectPath: repoDir, draftId: created.draftIds[0]!, condense: true })
+    expect(prompts[1]).toContain('精简必删清单')
+    expect(prompts[1]).toContain('至少删减')
+    expect(prompts[1]).toContain('约 1600 字以内')
+    const condensedDraft = (await svc.listDrafts({ projectPath: repoDir, status: 'pending' })).find((d) => d.id === condensed.draftIds[0])
+    expect(condensedDraft?.proposedMarkdown).toContain('| `packages/shared/mod-01.ts` / `mod-02.ts` |')
+    expect(condensedDraft?.proposedMarkdown).toContain('1. `mod-01.ts` → `mod-02.ts`')
     svc.close()
   })
 })

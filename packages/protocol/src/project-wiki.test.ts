@@ -5,6 +5,7 @@ import {
   classifyWikiError,
   deriveDecisionPageId,
   deriveModulePageId,
+  ensureWikiFileCodeSpans,
   isWikiStartNoteParagraph,
   normalizeWikiRelPath,
   parseWikiFrontmatter,
@@ -69,6 +70,15 @@ describe('project-wiki protocol pure functions', () => {
     expect(patched.body).toContain('新边界说明')
     expect(patched.body).toContain('## 2. 关键文件表')
     expect(patched.body).toContain('## 3. 核心流程与状态流转')
+
+    // Chinese section punctuation (e.g. `## 1、...` or `## 2：...`) resolves to the same numbered section key.
+    const cnBody = [
+      '## 1、职责与边界', '边界说明',
+      '## 2：关键文件表', '| packages/core/src/a.ts | 核心 |',
+      '## 3 流程说明', '1. 启动',
+      '## 4) 隐性约束与踩坑记录', '无'
+    ].join('\n\n')
+    expect(validateWikiBody({ body: cnBody, density: 'compact', sources: ['packages/core/src/a.ts'], existingPaths: new Set(['packages/core/src/a.ts']) }).ok).toBe(true)
   })
 
   it('strips section 0 and mermaid blocks for AI consumption in illustrated mode', () => {
@@ -153,5 +163,38 @@ describe('project-wiki protocol pure functions', () => {
     expect(coldStart).toContain('wiki_propose')
     expect(coldStart).toContain('暂无需调用')
     expect(readOnly).not.toContain('wiki_propose')
+  })
+
+  it('wraps bare known source paths/basenames and splits grouped code spans without touching fenced blocks', () => {
+    const sources = ['apps/ext/src/main.tsx', 'apps/ext/src/AuthPage.tsx', 'apps/ext/src/Settings.tsx']
+    const raw = [
+      '## 2. 关键文件表',
+      '',
+      '| 相对路径 | 职责 |',
+      '|---|---|',
+      '| apps/ext/src/main.tsx | 入口 |',
+      '| `apps/ext/src/AuthPage.tsx / Settings.tsx` | 认证与设置 |',
+      '',
+      '## 3. 核心流程与状态流转',
+      '',
+      '1. AuthPage.tsx → main.tsx 登录。',
+      '2. 跳过已有链接 [Settings.tsx](apps/ext/src/Settings.tsx) 与外链 https://example.com/main.tsx。',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A["AuthPage.tsx"] --> B["main.tsx"]',
+      '```'
+    ].join('\n')
+
+    const linked = ensureWikiFileCodeSpans(raw, sources)
+    expect(linked).toContain('| `apps/ext/src/main.tsx` | 入口 |')
+    expect(linked).toContain('| `apps/ext/src/AuthPage.tsx` / `Settings.tsx` | 认证与设置 |')
+    expect(linked).toContain('1. `AuthPage.tsx` → `main.tsx` 登录。')
+    expect(linked).toContain('[Settings.tsx](apps/ext/src/Settings.tsx)')
+    expect(linked).toContain('https://example.com/main.tsx')
+    // Fenced mermaid code block stays untouched.
+    expect(linked).toContain('A["AuthPage.tsx"] --> B["main.tsx"]')
+    // Idempotent when applied again on render.
+    expect(ensureWikiFileCodeSpans(linked, sources)).toBe(linked)
   })
 })
