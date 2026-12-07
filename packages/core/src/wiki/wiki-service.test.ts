@@ -459,4 +459,92 @@ describe('ProjectWikiService end-to-end', () => {
     expect(pendingAfter[0]!.proposedMarkdown.length).toBeLessThan(draftBefore.proposedMarkdown.length)
     svc.close()
   })
+
+  it('incrementally syncs new directories and files with 0 tokens on cooldown, HEAD change, and lint without overwriting curated bodies', async () => {
+    await mkdir(path.join(repoDir, 'src', 'utils'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src', 'utils', 'format.ts'), 'export const fmt = () => ""\n', 'utf8')
+
+    let nowMs = 1_700_000_000_000
+    let currentHead = 'aaa1111'
+    let modelCalls = 0
+    const changedRepos: Array<string | null> = []
+
+    const svc = new ProjectWikiService(store, {
+      now: () => nowMs,
+      runModel: async () => {
+        modelCalls++
+        return { text: validModelJson(), model: 'test-model' }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => currentHead,
+      gitChangedFiles: async () => [],
+      changed: (repoKey) => changedRepos.push(repoKey),
+      draftsChanged: () => {},
+      jobChanged: () => {}
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true })
+
+    // Populate modules/src-auth so it has a curated body and status = 'fresh', while modules/src-utils stays 'empty'.
+    const curatedBody = '## 1. 职责与边界\n\nCURATED_AUTH_BODY_DO_NOT_OVERWRITE。\n\n## 2. 关键文件表\n\n| src/auth/index.ts | 入口 |\n\n## 3. 核心流程与状态流转\n\n1. 登录\n\n## 4. 隐性约束与踩坑记录\n\n无。'
+    await svc.savePageManual({
+      projectPath: repoDir,
+      pageId: 'modules/src-auth',
+      title: '认证模块',
+      summary: '登录与会话鉴权',
+      sources: ['src/auth/index.ts'],
+      markdown: curatedBody
+    })
+
+    // Add a brand-new module directory, a new file in the empty module, and a new file in the curated module.
+    await mkdir(path.join(repoDir, 'src', 'payments'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src', 'payments', 'checkout.ts'), 'export const pay = () => true\n', 'utf8')
+    await writeFile(path.join(repoDir, 'src', 'utils', 'parse.ts'), 'export const parse = () => ({})\n', 'utf8')
+    await writeFile(path.join(repoDir, 'src', 'auth', 'oauth.ts'), 'export const oauth = () => true\n', 'utf8')
+
+    // Within 10-minute cooldown and same HEAD -> index() fast-paths without rescanning.
+    const cachedIdx = await svc.index({ projectPath: repoDir })
+    expect(cachedIdx.entries.some((e) => e.pageId === 'modules/src-payments')).toBe(false)
+    expect(cachedIdx.entries.find((e) => e.pageId === 'modules/src-auth')?.sources).toEqual(['src/auth/index.ts'])
+    expect(modelCalls).toBe(0)
+
+    // After cooldown expires (> 10 min), index() runs 0-token additive sync across all 3 cases.
+    nowMs += 11 * 60_000
+    const syncedIdx = await svc.index({ projectPath: repoDir })
+    const payments = syncedIdx.entries.find((e) => e.pageId === 'modules/src-payments')
+    expect(payments?.status).toBe('empty')
+    expect(payments?.sources).toEqual(['src/payments/checkout.ts'])
+
+    const utils = syncedIdx.entries.find((e) => e.pageId === 'modules/src-utils')
+    expect(utils?.status).toBe('empty')
+    expect(utils?.sources).toEqual(expect.arrayContaining(['src/utils/format.ts', 'src/utils/parse.ts']))
+
+    const auth = syncedIdx.entries.find((e) => e.pageId === 'modules/src-auth')
+    expect(auth?.status).toBe('stale')
+    expect(auth?.sources).toEqual(['src/auth/index.ts', 'src/auth/oauth.ts'])
+
+    // Reading the curated page preserves its untouched Markdown body and keeps the stale warning.
+    const authRead = await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', recordRead: false })
+    expect(authRead.markdown).toContain('CURATED_AUTH_BODY_DO_NOT_OVERWRITE')
+    expect(authRead.page.status).toBe('stale')
+    expect(authRead.staleWarning).toContain('新增源码文件')
+
+    // When git HEAD changes inside cooldown, index() immediately rescans with 0 tokens.
+    await mkdir(path.join(repoDir, 'src', 'orders'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src', 'orders', 'cart.ts'), 'export const cart = []\n', 'utf8')
+    currentHead = 'bbb2222'
+    const headChangedIdx = await svc.index({ projectPath: repoDir })
+    expect(headChangedIdx.entries.some((e) => e.pageId === 'modules/src-orders' && e.status === 'empty')).toBe(true)
+
+    // lint() always forces a 0-token resync regardless of cooldown or unchanged HEAD.
+    await mkdir(path.join(repoDir, 'src', 'reporting'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src', 'reporting', 'report.ts'), 'export const report = () => null\n', 'utf8')
+    const lintReport = await svc.lint(repoDir)
+    expect(lintReport.addedPages).toBe(1)
+    expect(lintReport.addedFiles).toBe(1)
+    expect(lintReport.issues.some((i) => i.pageId === 'modules/src-auth' && i.kind === 'stale' && i.detail.includes('新增源码文件'))).toBe(true)
+    expect(modelCalls).toBe(0)
+    expect(changedRepos.length).toBeGreaterThan(0)
+    svc.close()
+  })
 })

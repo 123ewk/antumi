@@ -130,6 +130,9 @@ export function WikiPanel() {
     setEditing(false)
     setNotice(null)
     setLintReport(null)
+  }, [activeProject?.repoKey])
+
+  useEffect(() => {
     void loadIndex()
   }, [loadIndex, version])
 
@@ -287,7 +290,12 @@ export function WikiPanel() {
     setBusy(true)
     try {
       const report = await runWikiLint(activeProject.projectPath)
-      if (report) setLintReport(report)
+      if (report) {
+        setLintReport(report)
+        if (report.addedPages > 0 || report.addedFiles > 0) {
+          await loadIndex()
+        }
+      }
     } finally {
       setBusy(false)
     }
@@ -933,6 +941,11 @@ export function WikiPanel() {
                 {lintReport && (
                   <div className="wiki-card">
                     <strong>{t('ProjectWiki.lintResultTitle', { pages: lintReport.checkedPages, issues: lintReport.issues.length })}</strong>
+                    {(lintReport.addedPages > 0 || lintReport.addedFiles > 0) && (
+                      <span className="wiki-override-label">
+                        {t('ProjectWiki.lintSyncedSummary', { pages: lintReport.addedPages, files: lintReport.addedFiles })}
+                      </span>
+                    )}
                     {lintReport.issues.length === 0 ? (
                       <span className="wiki-override-label">{t('ProjectWiki.lintClean')}</span>
                     ) : (

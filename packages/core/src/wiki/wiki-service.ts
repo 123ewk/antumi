@@ -3,6 +3,8 @@ import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import {
+  WIKI_MAX_PAGES_DEFAULT,
+  WIKI_MAX_SOURCES_PER_PAGE,
   buildWikiStartNote,
   deriveDecisionPageId,
   deriveModulePageId,
@@ -46,8 +48,9 @@ import { WikiMaintainer, type WikiModelRunner } from './wiki-maintainer'
 import { ProjectWikiStore } from './wiki-store'
 
 const execFileAsync = promisify(execFile)
-const MAX_SKELETON_ENTRIES = 500
-const MAX_SKELETON_MODULES = 20
+const MAX_SKELETON_ENTRIES = 1_500
+const MAX_SKELETON_MODULES = WIKI_MAX_PAGES_DEFAULT
+const SKELETON_SYNC_COOLDOWN_MS = 10 * 60_000
 
 const SKIP_SCAN_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt',
@@ -91,14 +94,17 @@ async function defaultGitChangedFiles(projectPath: string, sinceCommit: string):
   }
 }
 
-async function scanDirectoryModules(projectPath: string): Promise<Array<{ dir: string; files: string[] }>> {
+async function scanDirectoryModules(
+  projectPath: string,
+  maxModules = MAX_SKELETON_MODULES
+): Promise<Array<{ dir: string; files: string[] }>> {
   const root = path.resolve(projectPath)
   const modules = new Map<string, string[]>()
   let visited = 0
 
   const addFile = (moduleDir: string, relFile: string) => {
     const list = modules.get(moduleDir) ?? []
-    if (list.length < 12) list.push(relFile)
+    if (list.length < WIKI_MAX_SOURCES_PER_PAGE && !list.includes(relFile)) list.push(relFile)
     modules.set(moduleDir, list)
   }
 
@@ -120,7 +126,7 @@ async function scanDirectoryModules(projectPath: string): Promise<Array<{ dir: s
 
   const topEntries = await readdir(root, { withFileTypes: true }).catch(() => [])
   for (const entry of topEntries) {
-    if (visited >= MAX_SKELETON_ENTRIES || modules.size >= MAX_SKELETON_MODULES) break
+    if (visited >= MAX_SKELETON_ENTRIES || modules.size >= maxModules) break
     if (entry.name.startsWith('.') || SKIP_SCAN_DIRS.has(entry.name)) continue
     visited++
     if (!entry.isDirectory()) continue
@@ -128,7 +134,7 @@ async function scanDirectoryModules(projectPath: string): Promise<Array<{ dir: s
     if (entry.name === 'packages' || entry.name === 'apps') {
       const children = await readdir(abs, { withFileTypes: true }).catch(() => [])
       for (const child of children) {
-        if (visited >= MAX_SKELETON_ENTRIES || modules.size >= MAX_SKELETON_MODULES) break
+        if (visited >= MAX_SKELETON_ENTRIES || modules.size >= maxModules) break
         if (!child.isDirectory() || child.name.startsWith('.') || SKIP_SCAN_DIRS.has(child.name)) continue
         const srcDir = path.join(abs, child.name, 'src')
         const hasSrc = (await stat(srcDir).catch(() => null))?.isDirectory() ?? false
@@ -139,7 +145,7 @@ async function scanDirectoryModules(projectPath: string): Promise<Array<{ dir: s
       const children = await readdir(abs, { withFileTypes: true }).catch(() => [])
       let hasSubDirs = false
       for (const child of children) {
-        if (visited >= MAX_SKELETON_ENTRIES || modules.size >= MAX_SKELETON_MODULES) break
+        if (visited >= MAX_SKELETON_ENTRIES || modules.size >= maxModules) break
         if (child.isDirectory() && !child.name.startsWith('.') && !SKIP_SCAN_DIRS.has(child.name)) {
           hasSubDirs = true
           const rel = `src/${child.name}`
@@ -154,7 +160,7 @@ async function scanDirectoryModules(projectPath: string): Promise<Array<{ dir: s
 
   return [...modules.entries()]
     .filter(([, files]) => files.length > 0)
-    .slice(0, MAX_SKELETON_MODULES)
+    .slice(0, maxModules)
     .map(([dir, files]) => ({ dir, files }))
 }
 
@@ -187,6 +193,8 @@ export class ProjectWikiService {
   private readonly repoKeyCache = new Map<string, { repoKey: string; canonicalPath: string }>()
   private readonly stageNotes = new Map<string, string | null>()
   private readonly lastProposedAt = new Map<string, number>()
+  private readonly lastSkeletonSync = new Map<string, { head: string | null; at: number }>()
+  private readonly syncInFlight = new Map<string, Promise<{ addedPages: number; addedFiles: number }>>()
 
   constructor(
     private readonly store: ProjectWikiStore,
@@ -217,6 +225,7 @@ export class ProjectWikiService {
     if (!next) {
       this.tracker.flushNow()
       this.diffCache.clear()
+      this.lastSkeletonSync.clear()
     }
   }
 
@@ -296,7 +305,8 @@ export class ProjectWikiService {
     const existing = this.store.listPages(repoKey)
     if (existing.length > 0) return
     const head = await this.gitHead(projectPath)
-    const modules = await scanDirectoryModules(projectPath)
+    const maxModules = this.store.globalSettings().maxPagesPerProject
+    const modules = await scanDirectoryModules(projectPath, maxModules)
     for (const mod of modules) {
       const pageId = deriveModulePageId(mod.dir)
       const body = renderEmptyModuleTemplate(mod.dir, mod.files, density)
@@ -314,6 +324,154 @@ export class ProjectWikiService {
     }
     await this.store.rebuildIndexFile(repoKey)
     await this.store.appendLog(repoKey, 'init-skeleton', `创建 ${modules.length} 个待整理模块骨架（0 Token）`)
+    this.lastSkeletonSync.set(repoKey, { head, at: this.now() })
+  }
+
+  // Event-driven 0-token incremental skeleton resync: runs on index/lint when HEAD changed,
+  // cooldown elapsed, or force=true. Additive only: never overwrites curated Markdown bodies.
+  async syncSkeleton(
+    repoKey: string,
+    projectPath: string,
+    options: { force?: boolean; headCommit?: string | null } = {}
+  ): Promise<{ addedPages: number; addedFiles: number }> {
+    const head = options.headCommit !== undefined ? options.headCommit : await this.gitHead(projectPath)
+    if (!options.force) {
+      const prev = this.lastSkeletonSync.get(repoKey)
+      if (prev && prev.head === head && this.now() - prev.at < SKELETON_SYNC_COOLDOWN_MS) {
+        return { addedPages: 0, addedFiles: 0 }
+      }
+    }
+    const running = this.syncInFlight.get(repoKey)
+    if (running) return running
+    const task = this.runSyncSkeleton(repoKey, projectPath, head).finally(() => {
+      if (this.syncInFlight.get(repoKey) === task) this.syncInFlight.delete(repoKey)
+    })
+    this.syncInFlight.set(repoKey, task)
+    return task
+  }
+
+  private async mergeModuleFilesIntoPage(
+    repoKey: string,
+    existing: WikiPageMeta,
+    moduleDir: string,
+    newFiles: readonly string[],
+    head: string | null
+  ): Promise<number> {
+    if (existing.status === 'empty') {
+      const room = Math.max(0, WIKI_MAX_SOURCES_PER_PAGE - existing.sources.length)
+      if (room === 0) return 0
+      const additions = newFiles.slice(0, room)
+      const mergedSources = [...existing.sources, ...additions]
+      const body = renderEmptyModuleTemplate(moduleDir, mergedSources, existing.density)
+      await this.store.savePage({
+        repoKey,
+        pageId: existing.pageId,
+        title: existing.title,
+        summary: `${existing.title} 模块（尚未整理，包含 ${mergedSources.length} 个核心文件）`,
+        sources: mergedSources,
+        lastVerifiedCommit: head ?? existing.lastVerifiedCommit,
+        density: existing.density,
+        status: 'empty',
+        body
+      })
+      return additions.length
+    }
+    return this.store.mergePageSources(repoKey, existing.pageId, newFiles, true)
+  }
+
+  private async runSyncSkeleton(
+    repoKey: string,
+    projectPath: string,
+    head: string | null
+  ): Promise<{ addedPages: number; addedFiles: number }> {
+    const project = this.store.getProject(repoKey)
+    if (!project?.enabled) return { addedPages: 0, addedFiles: 0 }
+    const cfg = this.effectiveConfig(project)
+    const modules = await scanDirectoryModules(projectPath, cfg.maxPages)
+    const existingPages = this.store.listPages(repoKey)
+    const byId = new Map<WikiPageId, WikiPageMeta>(existingPages.map((p) => [p.pageId, p]))
+    const reverse = this.store.reverseIndex(repoKey)
+
+    let pageCount = existingPages.length
+    let addedPages = 0
+    let addedFiles = 0
+
+    for (const mod of modules) {
+      const pageId = deriveModulePageId(mod.dir)
+      const existing = byId.get(pageId)
+
+      if (!existing) {
+        if (pageCount >= cfg.maxPages) continue
+        const resolved = resolveTargetWikiPage(mod.files, reverse, mod.dir)
+        if (resolved.action === 'update') {
+          const owner = byId.get(resolved.pageId)
+          if (owner && owner.status !== 'archived') {
+            const unowned = mod.files.filter((rel) => !reverse.has(rel))
+            if (unowned.length > 0) {
+              const merged = await this.mergeModuleFilesIntoPage(repoKey, owner, mod.dir, unowned, head)
+              if (merged > 0) {
+                addedFiles += merged
+                for (const rel of unowned.slice(0, merged)) reverse.set(rel, owner.pageId)
+                const refreshed = this.store.getPage(repoKey, owner.pageId)
+                if (refreshed) byId.set(owner.pageId, refreshed)
+              }
+            }
+          }
+          continue
+        }
+        const filesToTrack = mod.files.filter((rel) => !reverse.has(rel)).slice(0, WIKI_MAX_SOURCES_PER_PAGE)
+        if (filesToTrack.length === 0) continue
+        const body = renderEmptyModuleTemplate(mod.dir, filesToTrack, cfg.density)
+        const created = await this.store.savePage({
+          repoKey,
+          pageId,
+          title: mod.dir,
+          summary: `${mod.dir} 模块（尚未整理，包含 ${filesToTrack.length} 个核心文件）`,
+          sources: filesToTrack,
+          lastVerifiedCommit: head,
+          density: cfg.density,
+          status: 'empty',
+          body
+        })
+        byId.set(pageId, created)
+        for (const rel of filesToTrack) reverse.set(rel, pageId)
+        pageCount++
+        addedPages++
+        addedFiles += filesToTrack.length
+        continue
+      }
+
+      if (existing.status === 'archived') continue
+
+      const existingSet = new Set(existing.sources)
+      const newFiles = mod.files.filter((rel) => {
+        if (existingSet.has(rel)) return false
+        const owner = reverse.get(rel)
+        return !owner || owner === existing.pageId
+      })
+      if (newFiles.length === 0) continue
+
+      const merged = await this.mergeModuleFilesIntoPage(repoKey, existing, mod.dir, newFiles, head)
+      if (merged > 0) {
+        addedFiles += merged
+        for (const rel of newFiles.slice(0, merged)) reverse.set(rel, existing.pageId)
+        const refreshed = this.store.getPage(repoKey, existing.pageId)
+        if (refreshed) byId.set(existing.pageId, refreshed)
+      }
+    }
+
+    this.lastSkeletonSync.set(repoKey, { head, at: this.now() })
+
+    if (addedPages > 0 || addedFiles > 0) {
+      await this.store.rebuildIndexFile(repoKey)
+      await this.store.appendLog(
+        repoKey,
+        'sync-skeleton',
+        `0 Token 增量补扫：新增 ${addedPages} 个待整理模块，补充 ${addedFiles} 个源码文件`
+      )
+      this.deps.changed(repoKey)
+    }
+    return { addedPages, addedFiles }
   }
 
   // Fail-closed multi-agent access matrix:
@@ -439,8 +597,13 @@ export class ProjectWikiService {
     return sources.filter((src) => changedSet.has(src))
   }
 
-  private async hydrateEntries(repoKey: string, projectPath: string, pages: readonly WikiPageMeta[]): Promise<{ headCommit: string | null; entries: WikiIndexEntry[] }> {
-    const headCommit = await this.gitHead(projectPath)
+  private async hydrateEntries(
+    repoKey: string,
+    projectPath: string,
+    pages: readonly WikiPageMeta[],
+    knownHeadCommit?: string | null
+  ): Promise<{ headCommit: string | null; entries: WikiIndexEntry[] }> {
+    const headCommit = knownHeadCommit !== undefined ? knownHeadCommit : await this.gitHead(projectPath)
     const entries: WikiIndexEntry[] = []
     for (const page of pages) {
       if (page.status === 'empty' || page.status === 'archived') {
@@ -448,7 +611,9 @@ export class ProjectWikiService {
         continue
       }
       const changedSources = await this.changedSourcesSince(repoKey, projectPath, headCommit, page.lastVerifiedCommit, page.sources)
-      const status = changedSources.length > 0 ? 'stale' : 'fresh'
+      // Preserve an existing 'stale' mark (e.g. newly added uncommitted files found by syncSkeleton)
+      // until the page is explicitly refreshed or saved as 'fresh'.
+      const status = changedSources.length > 0 || page.status === 'stale' ? 'stale' : 'fresh'
       if (status !== page.status) this.store.updatePageStatus(repoKey, page.pageId, status)
       entries.push({ ...page, status, changedSources })
     }
@@ -457,8 +622,10 @@ export class ProjectWikiService {
 
   async index(params: { projectPath?: string; conversationId?: string }): Promise<WikiIndexResult> {
     const { repoKey, projectPath } = await this.resolveTargetRepo(params)
+    const head = await this.gitHead(projectPath)
+    await this.syncSkeleton(repoKey, projectPath, { headCommit: head })
     const pages = this.store.listPages(repoKey)
-    const { headCommit, entries } = await this.hydrateEntries(repoKey, projectPath, pages)
+    const { headCommit, entries } = await this.hydrateEntries(repoKey, projectPath, pages, head)
     return {
       repoKey,
       projectPath,
@@ -501,6 +668,8 @@ export class ProjectWikiService {
 
     const staleWarning = hydrated.changedSources.length > 0
       ? `注意：该页关联的 ${hydrated.changedSources.length} 个源码文件自上次核对后已有新提交（${hydrated.changedSources.slice(0, 6).join('、')}）。以下内容仅作参考，动手改代码前必须先读真实源码验证。`
+      : hydrated.status === 'stale'
+      ? '注意：该页关联目录已纳入新增源码文件，文档尚未按最新代码重新整理。以下内容仅作参考，动手改代码前必须先读真实源码验证。'
       : null
     const agentMarkdown = stripWikiForAgent(body, hydrated.density, params.includeIllustration === true)
     if (params.recordRead) {
@@ -811,7 +980,9 @@ export class ProjectWikiService {
     }
 
     // Refresh all stale pages in this project (capped at 5 per run to bound cost).
-    const { entries } = await this.hydrateEntries(repoKey, projectPath, this.store.listPages(repoKey))
+    const head = await this.gitHead(projectPath)
+    await this.syncSkeleton(repoKey, projectPath, { headCommit: head })
+    const { entries } = await this.hydrateEntries(repoKey, projectPath, this.store.listPages(repoKey), head)
     const stale = entries.filter((entry) => entry.status === 'stale').slice(0, 5)
     for (const entry of stale) {
       const out = await this.maintainer.enqueue({
@@ -938,14 +1109,22 @@ export class ProjectWikiService {
 
   async lint(projectPath: string): Promise<WikiLintReport> {
     const { repoKey, projectPath: canonical } = await this.resolveTargetRepo({ projectPath })
+    const head = await this.gitHead(canonical)
+    const synced = await this.syncSkeleton(repoKey, canonical, { force: true, headCommit: head })
     const pages = this.store.listPages(repoKey)
-    const { entries } = await this.hydrateEntries(repoKey, canonical, pages)
+    const { entries } = await this.hydrateEntries(repoKey, canonical, pages, head)
     const issues: WikiLintIssue[] = []
     const root = path.resolve(canonical)
     for (const entry of entries) {
       if (entry.status === 'empty') continue
       if (entry.status === 'stale') {
-        issues.push({ pageId: entry.pageId, kind: 'stale', detail: `关联源码有新提交：${entry.changedSources.slice(0, 5).join('、')}` })
+        issues.push({
+          pageId: entry.pageId,
+          kind: 'stale',
+          detail: entry.changedSources.length > 0
+            ? `关联源码有新提交：${entry.changedSources.slice(0, 5).join('、')}`
+            : '关联目录有新增源码文件，建议刷新本页以纳入最新内容'
+        })
       }
       if (entry.sources.length > 0) {
         const missing: string[] = []
@@ -971,8 +1150,18 @@ export class ProjectWikiService {
         }
       }
     }
-    await this.store.appendLog(repoKey, 'lint', `检查 ${entries.length} 页，发现 ${issues.length} 个问题`)
-    return { repoKey, checkedPages: entries.length, issues, checkedAt: this.now() }
+    const syncSuffix = synced.addedPages > 0 || synced.addedFiles > 0
+      ? `；0 Token 补扫新增 ${synced.addedPages} 个待整理模块、补充 ${synced.addedFiles} 个源码文件`
+      : ''
+    await this.store.appendLog(repoKey, 'lint', `检查 ${entries.length} 页，发现 ${issues.length} 个问题${syncSuffix}`)
+    return {
+      repoKey,
+      checkedPages: entries.length,
+      issues,
+      addedPages: synced.addedPages,
+      addedFiles: synced.addedFiles,
+      checkedAt: this.now()
+    }
   }
 
   async stats(projectPath: string): Promise<WikiStats> {
@@ -1023,6 +1212,7 @@ export class ProjectWikiService {
     const { repoKey } = await this.canonicalRepo(projectPath)
     await this.store.clearProject(repoKey)
     this.diffCache.clear()
+    this.lastSkeletonSync.delete(repoKey)
     this.deps.draftsChanged(repoKey)
     this.deps.changed(repoKey)
   }

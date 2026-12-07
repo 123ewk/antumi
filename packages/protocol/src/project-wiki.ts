@@ -231,6 +231,8 @@ export const WikiLintReport = z.object({
   repoKey: z.string(),
   checkedPages: z.number().int().nonnegative(),
   issues: z.array(WikiLintIssue),
+  addedPages: z.number().int().nonnegative().default(0),
+  addedFiles: z.number().int().nonnegative().default(0),
   checkedAt: z.number().int().nonnegative()
 })
 export type WikiLintReport = z.infer<typeof WikiLintReport>

@@ -6,6 +6,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import {
   DEFAULT_WIKI_GLOBAL_SETTINGS,
+  WIKI_MAX_SOURCES_PER_PAGE,
   WikiAutoMaintain,
   WikiCategory,
   WikiDensity,
@@ -498,7 +499,7 @@ export class ProjectWikiStore {
       : params.pageId.startsWith('decisions/')
       ? 'decisions'
       : 'modules'
-    const normalizedSources = [...new Set(params.sources.map(normalizeWikiRelPath).filter((item): item is string => item !== null))]
+    const normalizedSources = [...new Set(params.sources.map(normalizeWikiRelPath).filter((item): item is string => item !== null))].slice(0, WIKI_MAX_SOURCES_PER_PAGE)
     const updatedAt = this.now()
     const body = params.body.trim()
     const fullMarkdown = renderWikiMarkdown({
@@ -560,6 +561,57 @@ export class ProjectWikiStore {
 
   updatePageStatus(repoKey: string, pageId: WikiPageIdType, status: z.infer<typeof WikiPageStatus>): void {
     this.open().prepare('UPDATE wiki_pages SET status = ? WHERE repo_key = ? AND page_id = ?').run(status, repoKey, pageId)
+  }
+
+  // Appends newly discovered source files to an existing page without touching its curated Markdown body.
+  async mergePageSources(
+    repoKey: string,
+    pageId: WikiPageIdType,
+    newSources: readonly string[],
+    markStale: boolean
+  ): Promise<number> {
+    const existing = this.getPage(repoKey, pageId)
+    if (!existing) return 0
+    const body = await this.readPageBody(repoKey, pageId)
+    if (body === null) return 0
+
+    const seen = new Set(existing.sources)
+    const additions: string[] = []
+    for (const raw of newSources) {
+      const rel = normalizeWikiRelPath(raw)
+      if (!rel || seen.has(rel)) continue
+      if (existing.sources.length + additions.length >= WIKI_MAX_SOURCES_PER_PAGE) break
+      seen.add(rel)
+      additions.push(rel)
+    }
+    if (additions.length === 0) return 0
+
+    const mergedSources = [...existing.sources, ...additions]
+    const nextStatus = markStale && existing.status === 'fresh' ? 'stale' : existing.status
+    const updatedAt = this.now()
+    const fullMarkdown = renderWikiMarkdown({
+      title: existing.title,
+      summary: existing.summary,
+      sources: mergedSources,
+      lastVerifiedCommit: existing.lastVerifiedCommit,
+      density: existing.density,
+      updatedAt
+    }, body)
+    await writeAtomicText(this.pageFilePath(repoKey, pageId), fullMarkdown)
+
+    const db = this.open()
+    db.exec('BEGIN')
+    try {
+      db.prepare('UPDATE wiki_pages SET sources_json = ?, status = ?, updated_at = ? WHERE repo_key = ? AND page_id = ?')
+        .run(JSON.stringify(mergedSources), nextStatus, updatedAt, repoKey, pageId)
+      const insertSource = db.prepare('INSERT OR IGNORE INTO wiki_page_sources (repo_key, rel_path, page_id) VALUES (?, ?, ?)')
+      for (const rel of additions) insertSource.run(repoKey, rel, pageId)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    return additions.length
   }
 
   recordPageRead(repoKey: string, pageId: WikiPageIdType, conversationId: string | null, stale: boolean): void {

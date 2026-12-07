@@ -16024,7 +16024,7 @@ export const MESSAGES = {
   "ProjectWiki.captureActionDesc": {"zh": "把当前会话或群聊里讨论出的方案与踩坑整理成待审草稿", "en": "Turn findings from the current chat or discussion into a review draft"},
   "ProjectWiki.captureActionButton": {"zh": "沉淀结论", "en": "Capture"},
   "ProjectWiki.lintActionTitle": {"zh": "文档体检（Lint）", "en": "Wiki Lint check"},
-  "ProjectWiki.lintActionDesc": {"zh": "检查空页面、过时页面与失效源码路径，不消耗模型 Token", "en": "Scan for empty, stale, or broken source links with zero model tokens"},
+  "ProjectWiki.lintActionDesc": {"zh": "顺带补扫新增目录与源码文件，同时检查过时页面、超长篇幅与失效源码路径，不消耗模型 Token", "en": "Sync newly added directories and source files, and check for stale pages, long pages, or broken source links with zero model tokens"},
   "ProjectWiki.lintActionButton": {"zh": "开始体检", "en": "Run Lint"},
   "ProjectWiki.exportActionTitle": {"zh": "导出 Markdown", "en": "Export Markdown"},
   "ProjectWiki.exportActionDesc": {"zh": "将本项目全部 Wiki 文档复制到指定文件夹，不改动 Git 仓库", "en": "Copy all project Wiki Markdown files to a chosen folder without touching Git"},
@@ -16076,5 +16076,6 @@ export const MESSAGES = {
   "ProjectWiki.aiOptimize": {"zh": "AI 精简优化", "en": "AI condense"},
   "ProjectWiki.aiOptimizeTooltip": {"zh": "让汇总模型在保留关键文件路径、核心流程和踩坑约束的前提下重新精简篇幅", "en": "Ask the summary model to tighten prose while keeping all source paths, flows, and pitfalls"},
   "ProjectWiki.aiOptimizing": {"zh": "AI 精简中…", "en": "Condensing…"},
-  "ProjectWiki.draftOptimizedNotice": {"zh": "AI 精简优化完成，已更新草稿内容。", "en": "AI condensation finished and updated the draft."}
+  "ProjectWiki.draftOptimizedNotice": {"zh": "AI 精简优化完成，已更新草稿内容。", "en": "AI condensation finished and updated the draft."},
+  "ProjectWiki.lintSyncedSummary": {"zh": "本次 0 Token 补扫：新增 {pages} 个待整理模块，补充 {files} 个源码文件。", "en": "0-token sync added {pages} module skeleton(s) and {files} source file(s)."}
 } as const
