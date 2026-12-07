@@ -71,7 +71,7 @@ function taskSurface(task: Task, dependencies: readonly Task[], planOnly: boolea
     sendBlocker: blocker && reasonText(blocker, blocker),
     handoffPlan: !task.squadId && useCore.getState().rpc?.features.includes('squads') ? (item) => useCore.setState({ taskLaunchId: task.id, squadPlan: { stageId: item.stageId, requestId: item.requestId } }) : undefined,
     // The squad's own leader planned it: approving starts the squad on the plan, in the mode picked
-    // when planning began, the leader going on from there.
+    // when planning began (none where each developer has its own), the leader going on from there.
     squadStart: squad && task.status === 'pending' && planOnly && dependencies.every((dependency) => dependency.status === 'done')
       ? {
           name: squad.name,
@@ -80,7 +80,7 @@ function taskSurface(task: Task, dependencies: readonly Task[], planOnly: boolea
             setTaskStarting(task.id, true)
             try {
               const started = await perform((rpc) => rpc.call('squads.start', {
-                id: task.id, squadId: squad.id, permissionMode: task.launch.permissionMode ?? 'ask', allowBypass: true,
+                id: task.id, squadId: squad.id, ...(task.launch.permissionMode ? { permissionMode: task.launch.permissionMode } : {}), allowBypass: true,
                 plan: { stageId: item.stageId, requestId: item.requestId }
               }))
               if (started) showSquadRun(task.id)

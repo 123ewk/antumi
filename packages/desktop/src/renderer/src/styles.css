@@ -5882,6 +5882,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .task-launch-field { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 12px; }
 .task-launch-field > span { color: var(--text-muted); }
 .task-launch-field .input { width: 100%; min-width: 0; }
+.squad-launch-modes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .task-launch-description { margin: 0; font-size: 12px; line-height: 1.5; }
 .task-launch-dialog .modal-close svg { width: 16px; height: 16px; }
 

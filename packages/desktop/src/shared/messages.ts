@@ -10025,6 +10025,7 @@ export const MESSAGES = {
     "en": "Read-only member {name} uses {agent}, which does not support read-only mode. Change the agent or switch the member to development and testing in team settings."
   },
   "SquadLaunchDialog.editSquad": { "zh": "去修改团队", "en": "Edit team" },
+  "SquadLaunchDialog.memberMode": { "zh": "{name} {mode}", "en": "{name}: {mode}" },
   "SquadLaunchDialog.startDirectly": {
     "zh": "直接开始",
     "en": "Start directly"
@@ -10294,6 +10295,11 @@ export const MESSAGES = {
     "zh": "能力{value1}",
     "en": "Capability{value1}"
   },
+  "Squads.permissionMode": {
+    "zh": "开发权限{value1}",
+    "en": "Development permissions{value1}"
+  },
+  "Squads.followsAgent": { "zh": "跟随智能体（{mode}）", "en": "Follows the agent ({mode})" },
   "Squads.capability_1905": {
     "zh": "能力",
     "en": "Capability"
