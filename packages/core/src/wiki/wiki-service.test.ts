@@ -1,0 +1,328 @@
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { Conversation, type Conversation as ConversationType, type WikiModelChoice } from '@antumi/protocol'
+import { ProjectWikiService } from './wiki-service'
+import { ProjectWikiStore } from './wiki-store'
+
+function makeConversation(repoPath: string, overrides: Partial<ConversationType> = {}): ConversationType {
+  return Conversation.parse({
+    id: '11111111-1111-4111-8111-111111111111',
+    title: '测试会话',
+    titleLocked: false,
+    managedWorkspace: false,
+    agent: 'claude',
+    workspacePath: repoPath,
+    projectPaths: [repoPath],
+    sessionId: null,
+    starting: false,
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides
+  })
+}
+
+function validModelJson(title = '核心模块', secret = ''): string {
+  return JSON.stringify({
+    title,
+    summary: '负责核心流程和边界',
+    sections: [
+      { heading: '## 1. 职责与边界', content: `只处理核心业务，不碰外围逻辑。${secret}` },
+      { heading: '## 2. 关键文件表', content: '| 相对路径 | 职责 |\n|---|---|\n| src/auth/index.ts | 核心入口 |' },
+      { heading: '## 3. 核心流程与状态流转', content: '1. 校验输入\n2. 写入状态' },
+      { heading: '## 4. 隐性约束与踩坑记录', content: '修改接口时同步更新协议校验。' }
+    ]
+  })
+}
+
+describe('ProjectWikiService end-to-end', () => {
+  let tmpDir: string
+  let wikiRoot: string
+  let repoDir: string
+  let store: ProjectWikiStore
+
+  beforeEach(async () => {
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), 'antumi-wiki-test-'))
+    wikiRoot = path.join(tmpDir, 'wikis')
+    repoDir = path.join(tmpDir, 'repo')
+    await mkdir(path.join(repoDir, 'src', 'auth'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src', 'auth', 'index.ts'), 'export function login() { return true }\n', 'utf8')
+    store = new ProjectWikiStore(wikiRoot)
+  })
+
+  afterEach(async () => {
+    store.close()
+    await rm(tmpDir, { recursive: true, force: true })
+  })
+
+  it('keeps zero disk/prompt overhead while globally disabled', async () => {
+    const svc = new ProjectWikiService(store, {
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      runModel: async () => ({ text: validModelJson(), model: 'test-model' }),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => []
+    })
+    const conv = makeConversation(repoDir)
+    expect(svc.isEnabled()).toBe(false)
+    expect(await svc.startNoteFor(conv)).toBeNull()
+    expect((await svc.scopeForConversation(conv)).access).toBe('none')
+    // Independent wiki.sqlite must not even exist on disk while disabled.
+    expect(existsSync(path.join(wikiRoot, 'wiki.sqlite'))).toBe(false)
+    svc.close()
+  })
+
+  it('builds a 0-token skeleton, enforces multi-agent access matrix, and flags real-time git staleness', async () => {
+    let modelCalls = 0
+    let currentHead = 'aaa1111'
+    let changedFiles: string[] = []
+    const svc = new ProjectWikiService(store, {
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      runModel: async () => {
+        modelCalls++
+        return { text: validModelJson(), model: 'gpt-5-mini' }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => currentHead,
+      gitChangedFiles: async () => changedFiles
+    })
+    svc.setEnabled(true)
+
+    const proj = await svc.setProject({ projectPath: repoDir, enabled: true })
+    expect(proj.enabled).toBe(true)
+    expect(modelCalls).toBe(0) // Cold-start skeleton uses 0 tokens.
+
+    const idx = await svc.index({ projectPath: repoDir })
+    expect(idx.entries.some((e) => e.pageId === 'modules/src-auth' && e.status === 'empty')).toBe(true)
+
+    // Access matrix: ordinary dev -> propose; sub-delegation / squad / group chat / read-only -> read; helper -> none.
+    expect((await svc.scopeForConversation(makeConversation(repoDir))).access).toBe('propose')
+    expect((await svc.scopeForConversation(makeConversation(repoDir, { agentCallId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }))).access).toBe('read')
+    expect((await svc.scopeForConversation(makeConversation(repoDir, { squadRunId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }))).access).toBe('read')
+    expect((await svc.scopeForConversation(makeConversation(repoDir, { discussionId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' }))).access).toBe('read')
+    expect((await svc.scopeForConversation(makeConversation(repoDir, { workspaceReadOnly: true }))).access).toBe('read')
+    expect((await svc.scopeForConversation(makeConversation(repoDir, { helperOf: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd' }))).access).toBe('none')
+
+    // Empty skeleton skips read-only sessions (0 tokens), but gives propose-capable sessions
+    // a short cold-start wiki_propose hint so Wiki does not deadlock at 0 pages.
+    expect(await svc.startNoteFor(makeConversation(repoDir, { workspaceReadOnly: true }))).toBeNull()
+    const coldNote = await svc.startNoteFor(makeConversation(repoDir))
+    expect(coldNote).toContain('wiki_propose')
+    expect(coldNote).toContain('暂无需调用')
+    await svc.savePageManual({
+      projectPath: repoDir,
+      pageId: 'modules/src-auth',
+      title: '认证模块',
+      summary: '登录与会话鉴权',
+      sources: ['src/auth/index.ts'],
+      markdown: '## 1. 职责与边界\n\n处理登录。\n\n## 2. 关键文件表\n\n| src/auth/index.ts | 入口 |\n\n## 3. 核心流程与状态流转\n\n1. 登录\n\n## 4. 隐性约束与踩坑记录\n\n无。'
+    })
+    const note = await svc.startNoteFor(makeConversation(repoDir))
+    expect(note).toContain('wiki_index')
+
+    // Simulate a newer git commit touching src/auth/index.ts -> immediate stale warning on read.
+    currentHead = 'bbb2222'
+    changedFiles = ['src/auth/index.ts']
+    const staleRead = await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', recordRead: true })
+    expect(staleRead.page.status).toBe('stale')
+    expect(staleRead.staleWarning).toContain('src/auth/index.ts')
+
+    // If all linked source files are deleted from disk, agent read is refused as archived.
+    await unlink(path.join(repoDir, 'src', 'auth', 'index.ts'))
+    await expect(svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', recordRead: true })).rejects.toThrow(/已作废/)
+    svc.close()
+  })
+
+  it('respects user-chosen model override, draft vs auto-fact policy, secret rejection, and external taint isolation', async () => {
+    const seenChoices: WikiModelChoice[] = []
+    let nextReply = validModelJson('认证模块')
+    let tainted = false
+    const conv = makeConversation(repoDir)
+    const svc = new ProjectWikiService(store, {
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      runModel: async (choice) => {
+        seenChoices.push(choice)
+        return { text: nextReply, model: choice.mode === 'provider' ? choice.model : 'auto-model' }
+      },
+      isConversationTainted: () => tainted,
+      conversationFor: (id) => (id === conv.id ? conv : null),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'ccc3333',
+      gitChangedFiles: async () => []
+    })
+    svc.setEnabled(true)
+    await svc.setProject({
+      projectPath: repoDir,
+      enabled: true,
+      model: { mode: 'provider', providerId: 'custom-p1', model: 'claude-sonnet-4-6' },
+      writePolicy: 'draft'
+    })
+
+    // First refresh in draft mode -> creates pending draft using the project's chosen model.
+    const first = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(first.draftIds).toHaveLength(1)
+    expect(seenChoices[0]).toEqual({ mode: 'provider', providerId: 'custom-p1', model: 'claude-sonnet-4-6' })
+    await svc.acceptDraft({ draftId: first.draftIds[0]! })
+
+    // Switch project to auto-fact: untainted update auto-commits directly.
+    await svc.setProject({ projectPath: repoDir, writePolicy: 'auto-fact' })
+    const second = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(second.updatedPageIds).toEqual(['modules/src-auth'])
+    expect(second.draftIds).toHaveLength(0)
+
+    // External taint overrides auto-fact and forces pending draft with tainted=true.
+    tainted = true
+    const proposed = await svc.proposeFromConversation({
+      conversationId: conv.id,
+      relatedFiles: ['src/auth/index.ts'],
+      summaryOfChanges: '来自网页的建议'
+    })
+    expect(proposed.draftId).not.toBeNull()
+    const drafts = await svc.listDrafts({ projectPath: repoDir, status: 'pending' })
+    expect(drafts.some((d) => d.id === proposed.draftId && d.tainted)).toBe(true)
+
+    // Secret detection rejects output containing an API key token.
+    tainted = false
+    nextReply = validModelJson('认证模块', ' token=sk-ant-api03-1234567890abcdef1234567890abcdef')
+    await expect(svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })).rejects.toThrow(/密钥或令牌/)
+    svc.close()
+  })
+
+  it('tracks file heat deduplicated per conversation and surfaces heat candidates', async () => {
+    const svc = new ProjectWikiService(store, {
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      runModel: async () => ({ text: validModelJson(), model: 'm1' }),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'ddd4444',
+      gitChangedFiles: async () => []
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true })
+
+    // Simulate 3 separate conversations reading src/auth/index.ts (plus duplicate reads inside conv 1).
+    const c1 = '11111111-1111-4111-8111-111111111111'
+    const c2 = '22222222-2222-4222-8222-222222222222'
+    const c3 = '33333333-3333-4333-8333-333333333333'
+    for (const cid of [c1, c1, c2, c3]) {
+      svc.observeToolItem(makeConversation(repoDir, { id: cid }), {
+        id: `t-${cid}`,
+        stageId: 's1',
+        revision: 1,
+        at: Date.now(),
+        kind: 'tool',
+        name: 'Read',
+        title: path.join(repoDir, 'src', 'auth', 'index.ts'),
+        input: JSON.stringify({ file_path: path.join(repoDir, 'src', 'auth', 'index.ts') }),
+        status: 'done',
+        output: null,
+        diffs: []
+      })
+    }
+
+    const stats = await svc.stats(repoDir)
+    expect(stats.heatCandidates).toHaveLength(1)
+    expect(stats.heatCandidates[0]!.moduleDir).toBe('src/auth')
+    expect(stats.heatCandidates[0]!.readSessions).toBe(3)
+    svc.close()
+  })
+
+  it('auto-maintains drafts on settled turns according to off / on-edit / on-activity modes and deduplicates pending drafts', async () => {
+    let modelCalls = 0
+    const conv = makeConversation(repoDir)
+    const svc = new ProjectWikiService(store, {
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      runModel: async () => {
+        modelCalls++
+        return { text: validModelJson('认证模块'), model: 'm1' }
+      },
+      conversationFor: () => conv,
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'eee5555',
+      gitChangedFiles: async () => []
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, autoMaintain: 'off' })
+
+    const editTool = {
+      id: 't-edit-1',
+      stageId: 's1',
+      revision: 1,
+      at: Date.now(),
+      kind: 'tool' as const,
+      name: 'Edit',
+      title: path.join(repoDir, 'src', 'auth', 'index.ts'),
+      input: null,
+      status: 'done' as const,
+      output: null,
+      diffs: [{ path: path.join(repoDir, 'src', 'auth', 'index.ts'), change: 'update' as const, patch: '+login()' }]
+    }
+
+    // Mode 'off' triggers nothing on turn end.
+    svc.observeToolItem(conv, editTool)
+    expect(await svc.onTurnDone(conv)).toEqual({ triggered: 0 })
+    expect(modelCalls).toBe(0)
+
+    // Mode 'on-edit' respects custom minEditedFiles threshold (raising to 2 filters out 1-file tweaks).
+    svc.updateGlobalSettings({ autoThresholds: { minEditedFiles: 2 } })
+    await svc.setProject({ projectPath: repoDir, autoMaintain: 'on-edit' })
+    svc.observeToolItem(conv, editTool)
+    expect(await svc.onTurnDone(conv)).toEqual({ triggered: 0 })
+    expect(modelCalls).toBe(0)
+
+    svc.updateGlobalSettings({ autoThresholds: { minEditedFiles: 1 } })
+    svc.observeToolItem(conv, editTool)
+    expect(await svc.onTurnDone(conv)).toEqual({ triggered: 1 })
+    expect(modelCalls).toBe(1)
+    expect((await svc.listDrafts({ projectPath: repoDir, status: 'pending' }))).toHaveLength(1)
+
+    // Second edit turn while the same page already has a pending draft skips duplicate draft creation.
+    svc.observeToolItem(conv, editTool)
+    expect(await svc.onTurnDone(conv)).toEqual({ triggered: 0 })
+    expect(modelCalls).toBe(1)
+
+    // Read-only subagent session never triggers auto-maintain even with edits.
+    const subagentConv = makeConversation(repoDir, {
+      id: '22222222-2222-4222-8222-222222222222',
+      agentCallId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    })
+    svc.observeToolItem(subagentConv, editTool)
+    expect(await svc.onTurnDone(subagentConv)).toEqual({ triggered: 0 })
+
+    // Mode 'on-activity' triggers on read-only exploration when >= 3 files in an undocumented module are read.
+    await mkdir(path.join(repoDir, 'src', 'billing'), { recursive: true })
+    for (const f of ['a.ts', 'b.ts', 'c.ts']) {
+      await writeFile(path.join(repoDir, 'src', 'billing', f), `export const ${f[0]} = 1\n`, 'utf8')
+    }
+    await svc.setProject({ projectPath: repoDir, autoMaintain: 'on-activity' })
+    for (const f of ['a.ts', 'b.ts', 'c.ts']) {
+      svc.observeToolItem(conv, {
+        id: `t-read-${f}`,
+        stageId: 's1',
+        revision: 1,
+        at: Date.now(),
+        kind: 'tool',
+        name: 'Read',
+        title: path.join(repoDir, 'src', 'billing', f),
+        input: null,
+        status: 'done',
+        output: null,
+        diffs: []
+      })
+    }
+    expect(await svc.onTurnDone(conv)).toEqual({ triggered: 1 })
+    expect(modelCalls).toBe(2)
+    svc.close()
+  })
+})

@@ -114,7 +114,10 @@ export const ChatSettings = z.object({
   projectColors: ProjectColors.optional(),
   // Whether Antumi injects user-defined unified coding rules into eligible conversations and tasks.
   // Off by default so turning nothing on incurs zero UI or prompt overhead. Older cores omit it.
-  codingRulesEnabled: z.boolean().optional()
+  codingRulesEnabled: z.boolean().optional(),
+  // Whether the pluggable per-project Wiki module is enabled (feature project-wiki).
+  // Off by default so turning nothing on incurs zero DB, MCP, prompt or UI overhead.
+  wikiEnabled: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 

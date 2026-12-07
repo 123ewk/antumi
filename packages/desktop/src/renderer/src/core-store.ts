@@ -1,6 +1,7 @@
 import type { AgentProfile, AutoInvestigationRun, WorkbuddyPlugin, WorkFailureNotice } from '@antumi/protocol'
 import type { SearchCategory } from './search-palette'
 import { mergeCliStatuses } from './agent-cli-state'
+import { handleWikiChanged, handleWikiDraftsChanged, handleWikiJobChanged, resetWikiStore, syncWikiFromCore } from './wiki/wiki-store'
 import { getLocale, t } from './i18n'
 import { accountsSupported, activeAccount, forChannels, isHelper, sourceRunStop, usageAccount, type AccountCredits, type AccountKey, type AgentAccounts } from '@antumi/protocol'
 import { useEffect, useMemo, useState } from 'react'
@@ -273,6 +274,8 @@ export type CoreState = {
   portsMaximized: boolean
   filesPanelOpen: boolean
   filesMaximized: boolean
+  wikiPanelOpen: boolean
+  wikiMaximized: boolean
   // Folders the user picked in the files panel over what they look at, while they still look at it
   // (the context it was picked in); null to follow it.
   filesFolders: { scope: FileScope; context: string } | null
@@ -407,6 +410,8 @@ export const useCore = create<CoreState>()(() => ({
   portsMaximized: false,
   filesPanelOpen: false,
   filesMaximized: false,
+  wikiPanelOpen: false,
+  wikiMaximized: false,
   filesFolders: null,
   search: null,
   browserPanelOpen: false,
@@ -573,7 +578,7 @@ export function showSourceUpdates(target: SourceUpdateTarget): void {
     : { conversationInspectorOpen: true, conversationInspectorTab: 'source' })
 }
 
-type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
+type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized' | 'wikiPanelOpen' | 'wikiMaximized'>
 
 // The browser, terminal and ports panels as the dock's order says, which is what decides: those in
 // it are open, and a maximized one stays so only while it is, and only if asked to.
@@ -586,16 +591,18 @@ function utilityPanels(s: CoreState, order: UtilityPanelKind[], keepMaximized: b
     portsPanelOpen: open('ports'),
     filesPanelOpen: open('files'),
     gitPanelOpen: open('git'),
+    wikiPanelOpen: open('wiki'),
     browserMaximized: keepMaximized && s.browserMaximized && open('browser'),
     terminalMaximized: keepMaximized && s.terminalMaximized && open('terminal'),
     portsMaximized: keepMaximized && s.portsMaximized && open('ports'),
     filesMaximized: keepMaximized && s.filesMaximized && open('files'),
-    gitMaximized: keepMaximized && s.gitMaximized && open('git')
+    gitMaximized: keepMaximized && s.gitMaximized && open('git'),
+    wikiMaximized: keepMaximized && s.wikiMaximized && open('wiki')
   }
 }
 
 function openPanels(s: CoreState): UtilityPanelsOpen {
-  return { browser: s.browserPanelOpen, terminal: s.terminalPanelOpen, ports: s.portsPanelOpen, files: s.filesPanelOpen, git: s.gitPanelOpen }
+  return { browser: s.browserPanelOpen, terminal: s.terminalPanelOpen, ports: s.portsPanelOpen, files: s.filesPanelOpen, git: s.gitPanelOpen, wiki: s.wikiPanelOpen }
 }
 
 // One panel brought up: below what is open, the top one going past two, and no other left
@@ -730,7 +737,7 @@ export function togglePortsPanel(): void {
 }
 
 export function setPortsMaximized(maximized: boolean): void {
-  useCore.setState({ portsMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, browserMaximized: false, filesMaximized: false } : {}) })
+  useCore.setState({ portsMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, browserMaximized: false, filesMaximized: false, wikiMaximized: false } : {}) })
 }
 
 // The list updates when core says so, through terminalCommands.changed.
@@ -812,7 +819,7 @@ export function readNativeCodingRuleFile(
 }
 
 export function setTerminalMaximized(maximized: boolean): void {
-  useCore.setState({ terminalMaximized: maximized, ...(maximized ? { gitMaximized: false, browserMaximized: false, portsMaximized: false, filesMaximized: false } : {}) })
+  useCore.setState({ terminalMaximized: maximized, ...(maximized ? { gitMaximized: false, browserMaximized: false, portsMaximized: false, filesMaximized: false, wikiMaximized: false } : {}) })
 }
 
 export function toggleBrowserPanel(): void {
@@ -824,11 +831,23 @@ export function toggleBrowserPanel(): void {
 }
 
 export function setBrowserMaximized(maximized: boolean): void {
-  useCore.setState({ browserMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, portsMaximized: false, filesMaximized: false } : {}) })
+  useCore.setState({ browserMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, portsMaximized: false, filesMaximized: false, wikiMaximized: false } : {}) })
 }
 
 export function setFilesMaximized(maximized: boolean): void {
-  useCore.setState({ filesMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, portsMaximized: false, browserMaximized: false } : {}) })
+  useCore.setState({ filesMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, portsMaximized: false, browserMaximized: false, wikiMaximized: false } : {}) })
+}
+
+export function setWikiMaximized(maximized: boolean): void {
+  useCore.setState({ wikiMaximized: maximized, ...(maximized ? { gitMaximized: false, terminalMaximized: false, portsMaximized: false, browserMaximized: false, filesMaximized: false } : {}) })
+}
+
+export function showWikiPanel(): void {
+  useCore.setState((s) => shownUtilityPanel(s, 'wiki'))
+}
+
+export function toggleWikiPanel(): void {
+  useCore.setState((s) => (s.wikiPanelOpen ? hiddenUtilityPanel(s, 'wiki') : shownUtilityPanel(s, 'wiki')))
 }
 
 export function toggleFilesPanel(): void {
@@ -1387,7 +1406,7 @@ export function toggleGitPanel(): void {
 }
 
 export function setGitMaximized(maximized: boolean): void {
-  useCore.setState({ gitMaximized: maximized, ...(maximized ? { terminalMaximized: false, portsMaximized: false, browserMaximized: false, filesMaximized: false } : {}) })
+  useCore.setState({ gitMaximized: maximized, ...(maximized ? { terminalMaximized: false, portsMaximized: false, browserMaximized: false, filesMaximized: false, wikiMaximized: false } : {}) })
 }
 
 export function setGitLocation(project: string, workspace: string): void {
@@ -2264,7 +2283,17 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full) rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         if (full) rpc.on('system.chatSettingsChanged', ({ settings }) => {
           changedChatSettings = settings
-          if (initialized) useCore.setState({ chatSettings: settings })
+          if (initialized) {
+            const wasWikiOn = Boolean(useCore.getState().chatSettings?.wikiEnabled)
+            const isWikiOn = Boolean(settings.wikiEnabled)
+            useCore.setState((s) => ({
+              chatSettings: settings,
+              ...(!isWikiOn && s.wikiPanelOpen ? hiddenUtilityPanel(s, 'wiki') : {})
+            }))
+            if (rpc.features.includes('project-wiki') && wasWikiOn !== isWikiOn) {
+              void syncWikiFromCore(rpc, isWikiOn)
+            }
+          }
         })
         if (full) rpc.on('system.agentCliChanged', ({ status }) => useCore.setState((s) => ({ agentCli: mergeCliStatuses(s.agentCli, [status]) })))
         if (full) rpc.on('system.environmentChanged', ({ environment }) => useCore.setState({ environment }))
@@ -2313,6 +2342,11 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           rpc.on('codingRules.snapshotsChanged', ({ conversationId }) => {
             if (ruleSnapshotListings.get(rpc)?.has(conversationId)) void loadConversationRuleSnapshots(rpc, conversationId)
           })
+        }
+        if (full && rpc.features.includes('project-wiki')) {
+          rpc.on('wiki.changed', () => handleWikiChanged(rpc))
+          rpc.on('wiki.draftsChanged', () => handleWikiDraftsChanged(rpc))
+          rpc.on('wiki.jobChanged', (state) => handleWikiJobChanged(state))
         }
         if (full) rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))
         if (full) rpc.on('mcpServers.changed', ({ servers }) => useCore.setState({ mcpServers: servers }))
@@ -2445,6 +2479,9 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           ...(s.section === 'plugin' && !rpc.features.includes('plugin-pages') ? { section: 'conversations' as const, pluginPage: null } : {})
         }))
         initialized = true
+        if (full && rpc.features.includes('project-wiki') && (changedChatSettings ?? chatSettings)?.wikiEnabled) {
+          void syncWikiFromCore(rpc, true)
+        }
         taskChanges.clear()
         conversationChanges.clear()
         await rpc.closed
@@ -2458,6 +2495,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
       }
       // A sign-in belongs to the connection that started it; core has dropped it.
       useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, chatSettings: null, codingRules: [], conversationRuleSnapshots: {} })
+      resetWikiStore()
       await sleep(RETRY_MS)
     }
   })()

@@ -1,0 +1,351 @@
+import { execFile } from 'node:child_process'
+import { readFile, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { promisify } from 'node:util'
+import { z } from 'zod'
+import {
+  applyWikiSectionPatches,
+  normalizeWikiRelPath,
+  parseWikiSections,
+  resolveTargetWikiPage,
+  validateWikiBody,
+  wikiMaxCharsFor,
+  type WikiDensity,
+  type WikiDraft,
+  type WikiDraftOrigin,
+  type WikiJobState,
+  type WikiModelChoice,
+  type WikiPageId,
+  type WikiWritePolicy
+} from '@antumi/protocol'
+import { redact } from '../channel-output'
+import { Rejection } from '../rejection'
+import type { ProjectWikiStore } from './wiki-store'
+
+const execFileAsync = promisify(execFile)
+const MAX_DIFF_CHARS = 12_000
+const MAX_FILE_EXCERPT_CHARS = 3_000
+const MAX_SOURCE_EXCERPTS = 6
+
+const ModelPatchResponse = z.object({
+  title: z.string().trim().min(1).max(120).optional(),
+  summary: z.string().trim().min(1).max(240).optional(),
+  sections: z.array(z.object({
+    heading: z.string().trim().min(1).max(120),
+    content: z.string().trim().min(1).max(4_000)
+  })).min(1).max(6)
+})
+
+export type WikiModelRunner = (choice: WikiModelChoice, prompt: string) => Promise<{ text: string; model: string | null }>
+
+export type WikiMaintainerDeps = {
+  store: ProjectWikiStore
+  runModel: WikiModelRunner
+  onJobChanged: (state: WikiJobState) => void
+  onChanged: (repoKey: string) => void
+  onDraftsChanged: (repoKey: string) => void
+  gitHead: (projectPath: string) => Promise<string | null>
+  now?: () => number
+}
+
+export type WikiMaintenanceRequest = {
+  repoKey: string
+  projectPath: string
+  targetPageId?: WikiPageId
+  files: readonly string[]
+  origin: WikiDraftOrigin
+  sourceConversationId: string | null
+  tainted: boolean
+  contextNote?: string
+  titleHint?: string
+  density: WikiDensity
+  writePolicy: WikiWritePolicy
+  modelChoice: WikiModelChoice
+  maxPages: number
+}
+
+export type WikiMaintenanceOutcome = {
+  targetPageId: WikiPageId
+  draft: WikiDraft | null
+  autoCommitted: boolean
+}
+
+function extractJsonObject(raw: string): unknown {
+  const trimmed = raw.trim()
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed)
+  const candidate = fenced ? fenced[1]!.trim() : trimmed
+  const first = candidate.indexOf('{')
+  const last = candidate.lastIndexOf('}')
+  if (first === -1 || last === -1 || last <= first) return null
+  try {
+    return JSON.parse(candidate.slice(first, last + 1))
+  } catch {
+    return null
+  }
+}
+
+async function existingRepoPaths(projectPath: string, relPaths: readonly string[]): Promise<Set<string>> {
+  const found = new Set<string>()
+  const root = path.resolve(projectPath)
+  for (const raw of relPaths) {
+    const rel = normalizeWikiRelPath(raw)
+    if (!rel) continue
+    const target = path.resolve(root, rel)
+    const relative = path.relative(root, target)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) continue
+    const info = await stat(target).catch(() => null)
+    if (info?.isFile()) found.add(rel)
+  }
+  return found
+}
+
+async function readGitDiffSnippet(projectPath: string, baseCommit: string | null, relPaths: readonly string[]): Promise<string> {
+  if (!baseCommit || relPaths.length === 0) return ''
+  try {
+    const { stdout } = await execFileAsync(
+      'git',
+      ['diff', '--unified=2', `${baseCommit}..HEAD`, '--', ...relPaths.slice(0, 12)],
+      { cwd: projectPath, timeout: 10_000, maxBuffer: 512 * 1024, windowsHide: true }
+    )
+    return stdout.length > MAX_DIFF_CHARS ? `${stdout.slice(0, MAX_DIFF_CHARS)}\n...(diff truncated)` : stdout
+  } catch {
+    return ''
+  }
+}
+
+async function readSourceExcerpts(projectPath: string, relPaths: readonly string[]): Promise<string> {
+  const parts: string[] = []
+  const root = path.resolve(projectPath)
+  for (const rel of relPaths.slice(0, MAX_SOURCE_EXCERPTS)) {
+    const target = path.resolve(root, rel)
+    const relative = path.relative(root, target)
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) continue
+    const raw = await readFile(target, 'utf8').catch(() => null)
+    if (!raw) continue
+    const clipped = raw.length > MAX_FILE_EXCERPT_CHARS ? `${raw.slice(0, MAX_FILE_EXCERPT_CHARS)}\n...(file truncated)` : raw
+    parts.push(`### ${rel}\n\`\`\`\n${clipped}\n\`\`\``)
+  }
+  return parts.join('\n\n')
+}
+
+function buildMaintenancePrompt(params: {
+  pageId: WikiPageId
+  isNew: boolean
+  density: WikiDensity
+  existingBody: string | null
+  sources: readonly string[]
+  diffSnippet: string
+  excerpts: string
+  contextNote?: string
+  titleHint?: string
+}): string {
+  const maxChars = wikiMaxCharsFor(params.density)
+  const sectionSpec = params.density === 'illustrated'
+    ? [
+        '- `## 0. 背景与结构图`：简短背景 + 1 张合法 Mermaid 流程图（节点文字用双引号包裹，不用 HTML 标签和 \\n 转义）。',
+        '- `## 1. 职责与边界`：写清负责什么、明确不负责什么。',
+        '- `## 2. 关键文件表`：Markdown 表格（相对路径 | 职责），只能列已知真实存在的源码路径。',
+        '- `## 3. 核心流程与状态流转`：5-10 步精简链路。',
+        '- `## 4. 隐性约束与踩坑记录`：改这里必须联动改哪里、历史权衡与踩坑边界。'
+      ].join('\n')
+    : [
+        '- `## 1. 职责与边界`：短句写清负责什么、明确不负责什么。',
+        '- `## 2. 关键文件表`：Markdown 表格（相对路径 | 职责），只能列已知真实存在的源码路径。',
+        '- `## 3. 核心流程与状态流转`：5-10 步精简链路。',
+        '- `## 4. 隐性约束与踩坑记录`：改这里必须联动改哪里、历史权衡与踩坑边界。'
+      ].join('\n')
+
+  return [
+    '你是 Antumi 项目 Wiki 的增量维护器。请基于真实代码材料输出严格 JSON，不要输出多余说明。',
+    `目标页面：${params.pageId}（${params.isNew ? '新建' : '局部更新已有页面'}），档位：${params.density}，正文总字数硬上限 ${maxChars} 字。`,
+    '写作要求：用大白话、短句、表格直接讲事实，不用比喻，不复述逐行代码，不编造不存在的文件路径，不包含任何密钥或令牌。',
+    '章节规范：',
+    sectionSpec,
+    '',
+    '输出必须是如下 JSON 对象（更新已有页时只需在 sections 里给出需要修改的章节；新建页需给出全部必填章节）：',
+    '{"title":"页面标题(≤40字)","summary":"一句话摘要(≤120字)","sections":[{"heading":"## 1. 职责与边界","content":"..."}]}',
+    '',
+    `允许引用的真实源码路径：${params.sources.join(', ')}`,
+    params.titleHint ? `建议标题：${params.titleHint}` : '',
+    params.contextNote ? `补充背景（来自任务/讨论定稿）：\n${params.contextNote}` : '',
+    params.existingBody ? `当前旧页面正文：\n${params.existingBody}` : '',
+    params.diffSnippet ? `近期代码改动 (git diff)：\n${params.diffSnippet}` : '',
+    params.excerpts ? `关键源码摘录：\n${params.excerpts}` : ''
+  ].filter(Boolean).join('\n\n')
+}
+
+// Single-writer per-repo maintenance queue: 80% deterministic local code (locking, diff, reverse-index,
+// 3 free validations, atomic persistence) + 20% single stateless call to whichever model the user picked.
+export class WikiMaintainer {
+  private readonly chains = new Map<string, Promise<unknown>>()
+  private readonly states = new Map<string, WikiJobState>()
+  private readonly now: () => number
+
+  constructor(private readonly deps: WikiMaintainerDeps) {
+    this.now = deps.now ?? Date.now
+  }
+
+  jobState(repoKey: string): WikiJobState {
+    return this.states.get(repoKey) ?? { repoKey, running: false, action: null, startedAt: null, lastError: null }
+  }
+
+  enqueue(req: WikiMaintenanceRequest): Promise<WikiMaintenanceOutcome> {
+    const prev = this.chains.get(req.repoKey) ?? Promise.resolve()
+    const next = prev.catch(() => {}).then(() => this.execute(req))
+    this.chains.set(req.repoKey, next)
+    return next
+  }
+
+  private setState(state: WikiJobState): void {
+    this.states.set(state.repoKey, state)
+    this.deps.onJobChanged(state)
+  }
+
+  private async execute(req: WikiMaintenanceRequest): Promise<WikiMaintenanceOutcome> {
+    const startedAt = this.now()
+    this.setState({ repoKey: req.repoKey, running: true, action: `${req.origin}:${req.targetPageId ?? 'auto'}`, startedAt, lastError: null })
+    try {
+      const store = this.deps.store
+      const existingPages = store.listPages(req.repoKey)
+      const reverse = store.reverseIndex(req.repoKey)
+      const normalizedInput = [...new Set(req.files.map(normalizeWikiRelPath).filter((item): item is string => item !== null))]
+
+      // Deduplicate against reverse index unless caller explicitly targeted an existing page or decision page.
+      let targetPageId: WikiPageId
+      let existingMeta = req.targetPageId ? store.getPage(req.repoKey, req.targetPageId) : null
+      if (req.targetPageId) {
+        targetPageId = req.targetPageId
+      } else {
+        const resolved = resolveTargetWikiPage(normalizedInput, reverse)
+        targetPageId = resolved.action === 'update' ? resolved.pageId : resolved.suggestedPageId
+        existingMeta = store.getPage(req.repoKey, targetPageId)
+      }
+
+      const isPopulatedExisting = existingMeta !== null && existingMeta.status !== 'empty'
+      if (!existingMeta && existingPages.length >= req.maxPages) {
+        throw new Rejection('wiki-page-limit', `该项目 Wiki 已达到 ${req.maxPages} 页上限，请优先更新或合并已有页面`)
+      }
+
+      const candidateSources = [...new Set([...(existingMeta?.sources ?? []), ...normalizedInput])]
+      const verifiedSet = await existingRepoPaths(req.projectPath, candidateSources)
+      const verifiedSources = [...verifiedSet].slice(0, 30)
+      if (verifiedSources.length === 0 && !targetPageId.startsWith('decisions/')) {
+        throw new Rejection('wiki-no-valid-sources', '未在项目中找到真实存在的关联源码文件，已取消生成')
+      }
+
+      const existingBody = isPopulatedExisting ? await store.readPageBody(req.repoKey, targetPageId) : null
+      const headCommit = await this.deps.gitHead(req.projectPath)
+      const diffSnippet = existingMeta?.lastVerifiedCommit
+        ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, verifiedSources)
+        : ''
+      const excerpts = (!diffSnippet || !existingBody)
+        ? await readSourceExcerpts(req.projectPath, verifiedSources)
+        : ''
+
+      const prompt = buildMaintenancePrompt({
+        pageId: targetPageId,
+        isNew: !isPopulatedExisting,
+        density: req.density,
+        existingBody,
+        sources: verifiedSources,
+        diffSnippet,
+        excerpts,
+        contextNote: req.contextNote,
+        titleHint: req.titleHint ?? existingMeta?.title
+      })
+
+      const reply = await this.deps.runModel(req.modelChoice, prompt)
+      const rawJson = extractJsonObject(reply.text)
+      const parsed = ModelPatchResponse.safeParse(rawJson)
+      if (!parsed.success) {
+        throw new Rejection('wiki-invalid-output', '汇总模型未按规定 JSON 章节格式输出，已取消写入')
+      }
+
+      let finalBody: string
+      let changedSections: string[]
+      if (existingBody) {
+        const patched = applyWikiSectionPatches(existingBody, parsed.data.sections)
+        finalBody = patched.body
+        changedSections = patched.changedSections
+      } else {
+        const patched = applyWikiSectionPatches('', parsed.data.sections)
+        finalBody = patched.body
+        changedSections = patched.changedSections
+      }
+
+      // 3 free deterministic local checks (0 token):
+      // 1. Secret check (redact)  2. 4-section template & char cap  3. Real path existence.
+      if (redact(finalBody).redacted) {
+        throw new Rejection('wiki-secret-detected', '生成内容包含疑似密钥或令牌，已拒绝落盘')
+      }
+      const validation = validateWikiBody({
+        body: finalBody,
+        density: req.density,
+        sources: verifiedSources,
+        existingPaths: verifiedSet,
+        requireTemplate: true
+      })
+      if (!validation.ok) {
+        throw new Rejection('wiki-validation-failed', `质检未通过：${validation.errors.join('；')}`)
+      }
+      // Also confirm parsed sections did not lose existing structure.
+      if (parseWikiSections(finalBody).sections.length < 4) {
+        throw new Rejection('wiki-validation-failed', '生成的 Wiki 缺少必需的 4 个基础章节')
+      }
+
+      const title = parsed.data.title ?? existingMeta?.title ?? req.titleHint ?? targetPageId
+      const summary = parsed.data.summary ?? existingMeta?.summary ?? `${title} 模块说明`
+      const isDecision = targetPageId.startsWith('decisions/')
+      const mustHoldForReview =
+        req.writePolicy === 'draft' ||
+        !isPopulatedExisting ||
+        isDecision ||
+        req.tainted ||
+        req.origin === 'discussion'
+
+      if (mustHoldForReview) {
+        const draft = store.createDraft({
+          repoKey: req.repoKey,
+          projectPath: req.projectPath,
+          targetPageId,
+          action: isPopulatedExisting ? 'update' : 'create',
+          origin: req.origin,
+          sourceConversationId: req.sourceConversationId,
+          tainted: req.tainted,
+          modelUsed: reply.model,
+          density: req.density,
+          title,
+          summary,
+          sources: verifiedSources,
+          baseCommit: headCommit,
+          previousMarkdown: existingBody,
+          proposedMarkdown: finalBody,
+          changedSections
+        })
+        this.deps.onDraftsChanged(req.repoKey)
+        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null })
+        return { targetPageId, draft, autoCommitted: false }
+      }
+
+      await store.savePage({
+        repoKey: req.repoKey,
+        pageId: targetPageId,
+        title,
+        summary,
+        sources: verifiedSources,
+        lastVerifiedCommit: headCommit,
+        density: req.density,
+        status: 'fresh',
+        body: finalBody,
+        logAction: `auto-update(${req.origin})`
+      })
+      this.deps.onChanged(req.repoKey)
+      this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null })
+      return { targetPageId, draft: null, autoCommitted: true }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: message })
+      throw error
+    }
+  }
+}

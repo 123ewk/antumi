@@ -1,0 +1,156 @@
+import {
+  AGENT_KINDS,
+  agentReadiness,
+  providerEndpoint,
+  providerRouteKey,
+  type AgentKind,
+  type Environment,
+  type ModelProvider,
+  type WikiModelChoice
+} from '@antumi/protocol'
+import { adapterOf } from '../agents'
+import type { DanmakuRoutes } from '../danmaku-route'
+import type { QuickProvider, QuickRequests } from '../quick-request'
+import { Rejection } from '../rejection'
+import type { WikiModelRunner } from './wiki-maintainer'
+
+const WIKI_TIMEOUT_MS = 90_000
+const WIKI_MAX_TOKENS = 4_096
+
+export function availableWikiSummaryAgents(disabledAgents: readonly AgentKind[]): AgentKind[] {
+  return AGENT_KINDS.filter((agent) => {
+    if (disabledAgents.includes(agent)) return false
+    const adapter = adapterOf(agent)
+    return Boolean(adapter.quick || adapter.driverQuick)
+  })
+}
+
+function buildDirectProviderCall(
+  resolved: { provider: ModelProvider; apiKey: string },
+  preferredModel?: string
+): { agent: AgentKind; request: QuickProvider } | null {
+  const { provider, apiKey } = resolved
+  const candidates: AgentKind[] = [...provider.agents, ...AGENT_KINDS]
+  const seen = new Set<AgentKind>()
+  for (const agent of candidates) {
+    if (seen.has(agent)) continue
+    seen.add(agent)
+    const endpoint = providerEndpoint(provider, agent)
+    if (!endpoint) continue
+    const model = preferredModel || provider.smallModel || provider.models[0]?.id
+    if (!model) continue
+    const routeKey = providerRouteKey(provider.id, endpoint)
+    return {
+      agent,
+      request: {
+        endpoint,
+        apiKey,
+        model,
+        routeKey,
+        ...(provider.headers && Object.keys(provider.headers).length > 0 ? { headers: provider.headers } : {})
+      }
+    }
+  }
+  return null
+}
+
+export type WikiModelRunnerDeps = {
+  quick: QuickRequests
+  routes: DanmakuRoutes
+  environment: () => Pick<Environment, 'checks' | 'detectedAgents'> | null
+  disabledAgents: () => readonly AgentKind[]
+  providers: () => readonly ModelProvider[]
+  resolveProvider: (id: string) => { provider: ModelProvider; apiKey: string } | null
+  smallJobModel: (agent: AgentKind) => string | undefined
+}
+
+// Resilient Wiki summary model runner:
+// - explicit provider: calls the provider HTTP API directly (even if smallJobs is off for titles/danmaku)
+// - explicit agent: requires adapter.quick or adapter.driverQuick, with a clear Chinese hint otherwise
+// - auto: prefers DanmakuRoutes (signed-in quick agents -> providers), then falls back to any keyed
+//   provider directly and finally any ready driverQuick agent (such as Antigravity).
+export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunner {
+  return async (choice: WikiModelChoice, prompt: string) => {
+    if (choice.mode === 'provider') {
+      const resolved = deps.resolveProvider(choice.providerId)
+      if (!resolved) {
+        throw new Rejection('model-provider-unavailable', '所选模型服务商不存在或未配置 API Key，请在「设置 → 项目 Wiki」重新选择汇总模型。')
+      }
+      const direct = buildDirectProviderCall(resolved, choice.model)
+      if (!direct) {
+        throw new Rejection('model-provider-agent-unsupported', `服务商「${resolved.provider.name}」未配置可用模型或接口地址，请检查该服务商设置。`)
+      }
+      return deps.quick.ask(direct.agent, prompt, direct.request.model, undefined, direct.request, {
+        ownLane: true,
+        timeoutMs: WIKI_TIMEOUT_MS,
+        maxTokens: WIKI_MAX_TOKENS
+      })
+    }
+
+    if (choice.mode === 'agent') {
+      const adapter = adapterOf(choice.agent)
+      if (!adapter.quick && !adapter.driverQuick) {
+        const supported = availableWikiSummaryAgents(deps.disabledAgents()).join(' / ')
+        throw new Rejection(
+          'quick-unsupported',
+          `${choice.agent} 暂不支持后台单次汇总请求；请在「设置 → 项目 Wiki」把汇总模型切换为「自动选择」、任意已配置 API Key 的模型服务商，或支持单次请求的 Agent（${supported || '无'}）。`
+        )
+      }
+      const model = choice.model ?? deps.smallJobModel(choice.agent)
+      return deps.quick.ask(choice.agent, prompt, model, undefined, undefined, {
+        ownLane: true,
+        timeoutMs: WIKI_TIMEOUT_MS,
+        maxTokens: WIKI_MAX_TOKENS,
+        allowDriver: true
+      })
+    }
+
+    // Auto mode: 1) DanmakuRoutes auto (signed-in quick agent -> keyed provider with smallJobs)
+    try {
+      const route = deps.routes.resolve({})
+      return await deps.quick.ask(route.agent, prompt, route.model, undefined, route.provider?.request, {
+        ownLane: true,
+        timeoutMs: WIKI_TIMEOUT_MS,
+        maxTokens: WIKI_MAX_TOKENS
+      })
+    } catch {
+      // Fall through to direct providers and ready driverQuick agents below.
+    }
+
+    // 2) Direct keyed ModelProvider fallback (works even when provider smallJobs is set to 'agent')
+    for (const provider of deps.providers()) {
+      if (!provider.hasKey) continue
+      const resolved = deps.resolveProvider(provider.id)
+      if (!resolved) continue
+      const direct = buildDirectProviderCall(resolved)
+      if (!direct) continue
+      return deps.quick.ask(direct.agent, prompt, direct.request.model, undefined, direct.request, {
+        ownLane: true,
+        timeoutMs: WIKI_TIMEOUT_MS,
+        maxTokens: WIKI_MAX_TOKENS
+      })
+    }
+
+    // 3) Ready driverQuick agent fallback (e.g. Antigravity)
+    const disabled = deps.disabledAgents()
+    const env = deps.environment()
+    const providers = deps.providers()
+    for (const agent of AGENT_KINDS) {
+      if (disabled.includes(agent)) continue
+      if (!adapterOf(agent).driverQuick) continue
+      const readiness = agentReadiness(agent, env, disabled, providers)
+      if (readiness.state !== 'ready' && readiness.state !== 'authorize-on-use' && readiness.state !== 'unknown-auth') continue
+      return deps.quick.ask(agent, prompt, deps.smallJobModel(agent), undefined, undefined, {
+        ownLane: true,
+        timeoutMs: WIKI_TIMEOUT_MS,
+        maxTokens: WIKI_MAX_TOKENS,
+        allowDriver: true
+      })
+    }
+
+    throw new Rejection(
+      'quick-unsupported',
+      '没有可用于项目 Wiki 汇总的模型：请在「设置 → 模型提供商」配置带 API Key 的服务商，或登录支持后台单次请求的 Agent（Claude Code / Codex / Cursor / TRAE / Antigravity）。'
+    )
+  }
+}

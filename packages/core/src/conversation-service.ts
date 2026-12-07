@@ -95,6 +95,14 @@ type CodingRulesHooks = {
   given(conversationId: string, stageId?: string | null): string | null
   dropConversation(conversationId: string): void
 }
+type ProjectWikiHooks = {
+  isEnabled(): boolean
+  prepareStartNote(conversation: Conversation, stageId: string): Promise<string | null>
+  givenStartNote(conversationId: string, stageId?: string | null): string | null
+  observeToolItem(conversation: Conversation, item: Extract<ChatItem, { kind: 'tool' }>): void
+  onTurnDone(conversation: Conversation): Promise<unknown>
+  dropConversation(conversationId: string): void
+}
 // All a start's instructions may run to: they ride on the command line, which Windows holds to
 // 32,767 characters, and Codex takes them JSON-encoded, which grows them.
 const MAX_INSTRUCTION_CHARS = 24_000
@@ -283,6 +291,8 @@ export class ConversationService {
   setAgentMemory(hooks: AgentMemoryHooks): void { this.agentMemory = hooks }
   private codingRules: CodingRulesHooks | null = null
   setCodingRules(hooks: CodingRulesHooks): void { this.codingRules = hooks }
+  private projectWiki: ProjectWikiHooks | null = null
+  setProjectWiki(hooks: ProjectWikiHooks): void { this.projectWiki = hooks }
   // Whether the conversation is a squad's leader: the chat of a task given to a squad, where the
   // leader plans and then leads. Nothing on the conversation itself says so.
   private squadLeader: ((conversation: Conversation) => boolean) | null = null
@@ -359,7 +369,20 @@ export class ConversationService {
     this.worktreesRoot = worktreesRoot === null ? null : worktreeRoots(worktreesRoot)
     this.titles = new ConversationTitles(store, (conversation) => this.changed(conversation))
     this.chats = new ChatHost(daemon, sessionsRoot, attachments, {
-      settled: (stage, items) => this.titles.observe(stage.conversationId, items),
+      settled: (stage, items) => {
+        this.titles.observe(stage.conversationId, items)
+        if (this.projectWiki?.isEnabled() && items.some((item) => item.kind === 'turn' && item.state === 'completed')) {
+          const conv = this.store.get(stage.conversationId)
+          if (conv) {
+            void this.projectWiki.onTurnDone(conv).catch((error: unknown) => {
+              console.warn('[antumi-core] wiki turn-end maintenance failed', {
+                conversationId: stage.conversationId,
+                error: error instanceof Error ? error.message : String(error)
+              })
+            })
+          }
+        }
+      },
       turnFailed: (stage, turn) => {
         const conversation = this.store.get(stage.conversationId)
         if (!conversation?.sessionId || this.stopping.has(conversation.sessionId) || !this.hasOwnFailureNotice(conversation)) return
@@ -372,6 +395,18 @@ export class ConversationService {
         this.rememberCatalog(conversationId, items)
         this.rememberContext(conversationId, items)
         this.settleAsks(items)
+        if (this.projectWiki?.isEnabled()) {
+          try {
+            const conv = this.store.get(conversationId)
+            if (conv) {
+              for (const item of items) {
+                if (item.kind === 'tool' && item.status === 'done') this.projectWiki.observeToolItem(conv, item)
+              }
+            }
+          } catch (error) {
+            console.warn('[antumi-core] wiki tool observation failed', { conversationId, error: error instanceof Error ? error.message : String(error) })
+          }
+        }
         this.emit({ type: 'chatItems', conversationId, items })
         this.answerOpenChannel(conversationId, items)
         this.answerUnattended(conversationId, items)
@@ -2066,6 +2101,11 @@ export class ConversationService {
         console.warn('[antumi-core] coding rules preparation failed', { conversationId: id, stageId: stage.id, error: error instanceof Error ? error.message : String(error) })
         this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'coding-rules-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
       })
+      if (this.projectWiki?.isEnabled()) {
+        await this.projectWiki.prepareStartNote(current, stage.id).catch((error: unknown) => {
+          console.warn('[antumi-core] project wiki start note failed', { conversationId: id, stageId: stage.id, error: error instanceof Error ? error.message : String(error) })
+        })
+      }
     }
     // What its agent noted down in earlier runs, read before anything is built: the launch and the
     // chat stage then say the same. Never for a chat platform's asker. Short of room after the
@@ -2423,6 +2463,8 @@ export class ConversationService {
       notes.push(handedOutNote(tool, this.handsOutTasks))
     }
     if (conversation.agentCallId || (conversation.taskId && this.handedOutTask?.(conversation))) notes.push(askCallerNote(tool))
+    const wikiNote = stageId ? this.projectWiki?.givenStartNote(conversation.id, stageId) ?? null : null
+    if (wikiNote) notes.push(wikiNote)
     if (memory) notes.push(memory)
     return notes.filter(Boolean).join('\n\n')
   }
@@ -3951,6 +3993,7 @@ export class ConversationService {
       await rmdir(directory).catch(() => {})
       await rm(this.attachments.pastedTextDir(id), { recursive: true, force: true }).catch(() => {})
       this.codingRules?.dropConversation(id)
+      this.projectWiki?.dropConversation(id)
       this.store.delete(id)
       this.emit({ type: 'deleted', id })
       if (mentioned?.size) {

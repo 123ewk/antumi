@@ -107,6 +107,8 @@ export function App() {
   const portsMaximized = useCore((s) => s.portsMaximized)
   const filesPanelOpen = useCore((s) => s.filesPanelOpen)
   const filesMaximized = useCore((s) => s.filesMaximized)
+  const wikiPanelOpen = useCore((s) => s.wikiPanelOpen)
+  const wikiMaximized = useCore((s) => s.wikiMaximized)
   const search = useCore((s) => s.search)
   const utilityPanelOrder = useCore((s) => s.utilityPanelOrder)
   const menuCollapsed = usePreferences((s) => s.sidebarMenuCollapsed)
@@ -120,7 +122,9 @@ export function App() {
           ? 'files'
           : gitPanelOpen && gitMaximized
             ? 'git'
-            : undefined
+            : wikiPanelOpen && wikiMaximized
+              ? 'wiki'
+              : undefined
 
   // With the menu collapsed to icons, the title bar, the icons and the status bar frame the pages,
   // which sit on a card below the title bar.
@@ -215,9 +219,9 @@ export function App() {
           </>
         )}
         <PluginPageStack open={!settingsOpen && !overviewOpen && !inboxOpen && !worktreesOpen && !routinesOpen && section === 'plugin' ? pluginPage : null} />
-        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen) && (
+        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen || wikiPanelOpen) && (
           <UtilityPanelDock
-            open={{ browser: browserPanelOpen, terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen, git: gitPanelOpen }}
+            open={{ browser: browserPanelOpen, terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen, git: gitPanelOpen, wiki: wikiPanelOpen }}
             maximized={maximizedUtility}
             order={utilityPanelOrder}
           />
