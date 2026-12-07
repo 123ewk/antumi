@@ -108,3 +108,14 @@ it('says beside the repair picker which mode the agent is set to', () => {
   }))
   expect(html).toContain('「执行员」设为：逐项确认')
 })
+
+describe('a team member at work', () => {
+  const member: Conversation = { ...conversation, agent: 'claude', sessionId: 'session', squadRunId: '33333333-3333-4333-8333-333333333333' }
+  const working = { ...state, permissionMode: 'acceptEdits', permissionModes: ['ask', 'acceptEdits', 'bypass'], models: [model], model: model.id }
+
+  it('shows only its mode in the steer box', () => {
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: member, state: working, permissionOnly: true }))
+    expect(html).toContain('aria-label="权限模式：自动接受编辑"')
+    expect(html).not.toContain('GLM Flash')
+  })
+})

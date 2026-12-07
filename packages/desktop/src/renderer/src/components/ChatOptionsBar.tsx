@@ -11,7 +11,7 @@ import { AccountPicker } from './AccountPicker'
 import { ChatModelPicker, ChatPicker, modelMeta, type PickerOption } from './ChatPicker'
 import { ContextUsage } from './ContextUsage'
 
-type StateItem = Extract<ChatItem, { kind: 'state' }>
+export type StateItem = Extract<ChatItem, { kind: 'state' }>
 // note: which mode the agent the draft goes to is set to, shown beside the picker.
 export type RepairPermission = { value: string | null; options: readonly PickerOption[]; note?: string; disabled: boolean; onChange: (value: string) => void }
 
@@ -121,7 +121,8 @@ export function squadMemberModeSwitchable(conversation: Pick<Conversation, 'squa
 // the model and effort change between turns, the mode at any time. With no agent running, the
 // choices are for the next start, from what the last stage offered: as chosen since, or as that
 // stage left them. Imported histories get their choices from the agent until first resumed.
-export function ChatOptionsBar({ conversation, state, compact = false, repairPermission }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission }) {
+// permissionOnly: just the mode, for a team member at work, whose composer is the steer box.
+export function ChatOptionsBar({ conversation, state, compact = false, repairPermission, permissionOnly = false }: { conversation: Conversation; state: StateItem | null; compact?: boolean; repairPermission?: RepairPermission; permissionOnly?: boolean }) {
   const { id, agent, chatOptions: next } = conversation
   // One of an agent that only reads, told so rather than fenced, is the user's to switch.
   const managed = Boolean(conversation.squadRunId || conversation.parentConversationId) || (conversation.readOnlyByInstruction ? readOnlyManaged(conversation) : Boolean(conversation.workspaceReadOnly))
@@ -189,6 +190,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       {switchingPermission && (
         <span className="chat-suggestion-hint" role="status">{t('ChatOptionsBar.switchingPermission')}</span>
       )}
+      {!permissionOnly && <>
       {providerSwitchable && <ProviderPicker agent={agent} value={conversation.modelProvider ?? null} hideWhenLocalOnly remember={false}
         disabled={switchingProvider || switchingPermission || !idle || Boolean(conversation.starting)}
         onChange={(modelProvider) => { void (async () => {
@@ -219,6 +221,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
         />
       )}
       {!compact && state?.context && <ContextUsage context={state.context} />}
+      </>}
     </>
   )
 }
