@@ -3,6 +3,7 @@ import {
   applyWikiSectionPatches,
   buildWikiStartNote,
   classifyWikiError,
+  deriveDecisionPageId,
   deriveModulePageId,
   isWikiStartNoteParagraph,
   normalizeWikiRelPath,
@@ -25,6 +26,11 @@ describe('project-wiki protocol pure functions', () => {
 
   it('derives deterministic module page IDs and prevents duplicate pages via reverse index', () => {
     expect(deriveModulePageId('packages/core/src/wiki')).toBe('modules/packages-core-src-wiki')
+    // Non-ASCII (e.g. Chinese) folder & decision names get deterministic hash suffixes so distinct folders never collide.
+    expect(deriveModulePageId('src/订单')).not.toBe(deriveModulePageId('src/支付'))
+    expect(deriveModulePageId('订单模块')).not.toBe(deriveModulePageId('支付模块'))
+    expect(deriveModulePageId('src/订单')).toBe(deriveModulePageId('src/订单'))
+    expect(deriveDecisionPageId('API 鉴权决策')).not.toBe(deriveDecisionPageId('API 限流决策'))
     const reverse = new Map<string, WikiPageId>([
       ['packages/core/src/a.ts', 'modules/core-auth'],
       ['packages/core/src/b.ts', 'modules/core-auth']
@@ -126,6 +132,8 @@ describe('project-wiki protocol pure functions', () => {
     expect(toolErr.message).toContain('【模型尝试调工具被中止】')
     expect(toolErr.message).toContain('read_file')
     expect(classifyWikiError(new Error('request timed out after 120000ms')).category).toBe('timeout')
+    expect(classifyWikiError(new Error('120 秒内没有回应')).category).toBe('timeout')
+    expect(classifyWikiError(new Error('the agent took too long')).category).toBe('timeout')
     expect(classifyWikiError(Object.assign(new Error('bad json'), { reason: 'wiki-invalid-output' })).category).toBe('invalid-output')
     expect(classifyWikiError(Object.assign(new Error('secret'), { reason: 'wiki-secret-detected' })).category).toBe('secret-blocked')
     expect(classifyWikiError(Object.assign(new Error('missing section'), { reason: 'wiki-validation-failed' })).category).toBe('validation-failed')

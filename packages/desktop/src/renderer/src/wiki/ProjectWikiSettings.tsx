@@ -245,11 +245,8 @@ export function ProjectWikiSettings() {
                   const config = findWikiProject(projects, projectPath)
                   const isOn = config?.enabled ?? false
                   const expanded = expandedKey === projectPath
-                  const thresholds = settings.autoThresholds
-  const showEditThresholds = settings.defaultAutoMaintain !== 'off' || projects.some((p) => p.enabled && p.autoMaintain !== null && p.autoMaintain !== 'off')
-  const showActivityThresholds = settings.defaultAutoMaintain === 'on-activity' || projects.some((p) => p.enabled && p.autoMaintain === 'on-activity')
 
-  return (
+                  return (
                     <div key={projectPath} className="wiki-settings-project-card">
                       <div className="wiki-settings-project-row">
                         <ProjectIcon path={projectPath} />

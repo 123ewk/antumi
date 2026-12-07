@@ -116,7 +116,8 @@ const WIKI_MIGRATIONS: readonly string[] = [
   );
   CREATE INDEX IF NOT EXISTS idx_wiki_telemetry_repo ON wiki_telemetry (repo_key, at);`,
   `ALTER TABLE wiki_projects ADD COLUMN auto_maintain TEXT;`,
-  `ALTER TABLE wiki_projects ADD COLUMN last_error_json TEXT;`
+  `ALTER TABLE wiki_projects ADD COLUMN last_error_json TEXT;`,
+  `ALTER TABLE wiki_pages ADD COLUMN unverified_sources_json TEXT;`
 ]
 
 const ProjectRow = z.object({
@@ -517,8 +518,8 @@ export class ProjectWikiStore {
     try {
       db.prepare(`INSERT INTO wiki_pages (
           repo_key, page_id, category, title, summary, sources_json, last_verified_commit,
-          density, status, char_count, read_count, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+          density, status, char_count, read_count, unverified_sources_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
         ON CONFLICT(repo_key, page_id) DO UPDATE SET
           category = excluded.category,
           title = excluded.title,
@@ -528,6 +529,7 @@ export class ProjectWikiStore {
           density = excluded.density,
           status = excluded.status,
           char_count = excluded.char_count,
+          unverified_sources_json = NULL,
           updated_at = excluded.updated_at`).run(
         params.repoKey,
         params.pageId,
@@ -563,6 +565,56 @@ export class ProjectWikiStore {
     this.open().prepare('UPDATE wiki_pages SET status = ? WHERE repo_key = ? AND page_id = ?').run(status, repoKey, pageId)
   }
 
+  unverifiedSources(repoKey: string, pageId: WikiPageIdType): string[] {
+    const row = this.open()
+      .prepare('SELECT unverified_sources_json AS unverifiedJson FROM wiki_pages WHERE repo_key = ? AND page_id = ?')
+      .get(repoKey, pageId)
+    const raw = typeof row === 'object' && row !== null && 'unverifiedJson' in row && typeof row.unverifiedJson === 'string'
+      ? row.unverifiedJson
+      : null
+    return parseJsonSafe(raw, z.array(z.string()), [])
+  }
+
+  setUnverifiedSources(repoKey: string, pageId: WikiPageIdType, sources: readonly string[]): void {
+    const normalized = [...new Set(sources.map(normalizeWikiRelPath).filter((item): item is string => item !== null))]
+    this.open()
+      .prepare('UPDATE wiki_pages SET unverified_sources_json = ? WHERE repo_key = ? AND page_id = ?')
+      .run(normalized.length > 0 ? JSON.stringify(normalized) : null, repoKey, pageId)
+  }
+
+  async archivePage(repoKey: string, pageId: WikiPageIdType): Promise<void> {
+    const db = this.open()
+    db.exec('BEGIN')
+    try {
+      db.prepare('UPDATE wiki_pages SET status = ?, unverified_sources_json = NULL, updated_at = ? WHERE repo_key = ? AND page_id = ?')
+        .run('archived', this.now(), repoKey, pageId)
+      db.prepare('DELETE FROM wiki_page_sources WHERE repo_key = ? AND page_id = ?').run(repoKey, pageId)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    await this.rebuildIndexFile(repoKey)
+  }
+
+  async deletePage(repoKey: string, pageId: WikiPageIdType): Promise<boolean> {
+    const existing = this.getPage(repoKey, pageId)
+    if (!existing) return false
+    const db = this.open()
+    db.exec('BEGIN')
+    try {
+      db.prepare('DELETE FROM wiki_pages WHERE repo_key = ? AND page_id = ?').run(repoKey, pageId)
+      db.prepare('DELETE FROM wiki_page_sources WHERE repo_key = ? AND page_id = ?').run(repoKey, pageId)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+    await unlink(this.pageFilePath(repoKey, pageId)).catch(() => {})
+    await this.rebuildIndexFile(repoKey)
+    return true
+  }
+
   // Appends newly discovered source files to an existing page without touching its curated Markdown body.
   async mergePageSources(
     repoKey: string,
@@ -587,6 +639,9 @@ export class ProjectWikiStore {
     if (additions.length === 0) return 0
 
     const mergedSources = [...existing.sources, ...additions]
+    const nextUnverified = markStale
+      ? [...new Set([...this.unverifiedSources(repoKey, pageId), ...additions])]
+      : this.unverifiedSources(repoKey, pageId)
     const nextStatus = markStale && existing.status === 'fresh' ? 'stale' : existing.status
     const updatedAt = this.now()
     const fullMarkdown = renderWikiMarkdown({
@@ -602,8 +657,15 @@ export class ProjectWikiStore {
     const db = this.open()
     db.exec('BEGIN')
     try {
-      db.prepare('UPDATE wiki_pages SET sources_json = ?, status = ?, updated_at = ? WHERE repo_key = ? AND page_id = ?')
-        .run(JSON.stringify(mergedSources), nextStatus, updatedAt, repoKey, pageId)
+      db.prepare('UPDATE wiki_pages SET sources_json = ?, status = ?, unverified_sources_json = ?, updated_at = ? WHERE repo_key = ? AND page_id = ?')
+        .run(
+          JSON.stringify(mergedSources),
+          nextStatus,
+          nextUnverified.length > 0 ? JSON.stringify(nextUnverified) : null,
+          updatedAt,
+          repoKey,
+          pageId
+        )
       const insertSource = db.prepare('INSERT OR IGNORE INTO wiki_page_sources (repo_key, rel_path, page_id) VALUES (?, ?, ?)')
       for (const rel of additions) insertSource.run(repoKey, rel, pageId)
       db.exec('COMMIT')
@@ -888,7 +950,7 @@ export class ProjectWikiStore {
       db.prepare('DELETE FROM wiki_drafts WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_file_hits WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_telemetry WHERE repo_key = ?').run(repoKey)
-      db.prepare('UPDATE wiki_projects SET enabled = 0, updated_at = ? WHERE repo_key = ?').run(this.now(), repoKey)
+      db.prepare('UPDATE wiki_projects SET enabled = 0, last_error_json = NULL, updated_at = ? WHERE repo_key = ?').run(this.now(), repoKey)
       db.exec('COMMIT')
     } catch (error) {
       db.exec('ROLLBACK')

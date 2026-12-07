@@ -105,33 +105,51 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
       })
     }
 
-    // Auto mode: 1) DanmakuRoutes auto (signed-in quick agent -> keyed provider with smallJobs)
+    // Auto mode: try routes in priority order, deduplicating providers and preserving real call errors
+    // so transient network/quota/timeout errors are never misreported as 'model unsupported'.
+    const triedProviderIds = new Set<string>()
+    let lastError: unknown = null
+
+    // 1) DanmakuRoutes auto (signed-in quick agent -> keyed provider with smallJobs)
+    let autoRoute: ReturnType<DanmakuRoutes['resolve']> | null = null
     try {
-      const route = deps.routes.resolve({})
-      return await deps.quick.ask(route.agent, prompt, route.model, undefined, route.provider?.request, {
-        ownLane: true,
-        timeoutMs: WIKI_TIMEOUT_MS,
-        maxTokens: WIKI_MAX_TOKENS
-      })
+      autoRoute = deps.routes.resolve({})
     } catch {
-      // Fall through to direct providers and ready driverQuick agents below.
+      autoRoute = null
+    }
+    if (autoRoute) {
+      if (autoRoute.provider?.id) triedProviderIds.add(autoRoute.provider.id)
+      try {
+        return await deps.quick.ask(autoRoute.agent, prompt, autoRoute.model, undefined, autoRoute.provider?.request, {
+          ownLane: true,
+          timeoutMs: WIKI_TIMEOUT_MS,
+          maxTokens: WIKI_MAX_TOKENS
+        })
+      } catch (error) {
+        lastError = error
+      }
     }
 
-    // 2) Direct keyed ModelProvider fallback (works even when provider smallJobs is set to 'agent')
+    // 2) Direct keyed ModelProvider fallback (skips providers already attempted in step 1, continues on failure)
     for (const provider of deps.providers()) {
-      if (!provider.hasKey) continue
+      if (!provider.hasKey || triedProviderIds.has(provider.id)) continue
       const resolved = deps.resolveProvider(provider.id)
       if (!resolved) continue
       const direct = buildDirectProviderCall(resolved)
       if (!direct) continue
-      return deps.quick.ask(direct.agent, prompt, direct.request.model, undefined, direct.request, {
-        ownLane: true,
-        timeoutMs: WIKI_TIMEOUT_MS,
-        maxTokens: WIKI_MAX_TOKENS
-      })
+      triedProviderIds.add(provider.id)
+      try {
+        return await deps.quick.ask(direct.agent, prompt, direct.request.model, undefined, direct.request, {
+          ownLane: true,
+          timeoutMs: WIKI_TIMEOUT_MS,
+          maxTokens: WIKI_MAX_TOKENS
+        })
+      } catch (error) {
+        lastError = error
+      }
     }
 
-    // 3) Ready driverQuick agent fallback (e.g. Antigravity)
+    // 3) Ready driverQuick agent fallback (e.g. Antigravity), continuing across ready agents on failure
     const disabled = deps.disabledAgents()
     const env = deps.environment()
     const providers = deps.providers()
@@ -140,12 +158,20 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
       if (!adapterOf(agent).driverQuick) continue
       const readiness = agentReadiness(agent, env, disabled, providers)
       if (readiness.state !== 'ready' && readiness.state !== 'authorize-on-use' && readiness.state !== 'unknown-auth') continue
-      return deps.quick.ask(agent, prompt, deps.smallJobModel(agent), undefined, undefined, {
-        ownLane: true,
-        timeoutMs: WIKI_TIMEOUT_MS,
-        maxTokens: WIKI_MAX_TOKENS,
-        allowDriver: true
-      })
+      try {
+        return await deps.quick.ask(agent, prompt, deps.smallJobModel(agent), undefined, undefined, {
+          ownLane: true,
+          timeoutMs: WIKI_TIMEOUT_MS,
+          maxTokens: WIKI_MAX_TOKENS,
+          allowDriver: true
+        })
+      } catch (error) {
+        lastError = error
+      }
+    }
+
+    if (lastError !== null) {
+      throw lastError
     }
 
     throw new Rejection(

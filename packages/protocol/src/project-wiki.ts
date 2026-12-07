@@ -60,9 +60,6 @@ export const WIKI_MAX_READS_PER_TURN = 3
 // Soft target lengths suggested to the summary model (not hard rejections).
 export const WIKI_COMPACT_TARGET_CHARS = 2_400
 export const WIKI_ILLUSTRATED_TARGET_CHARS = 4_000
-// Generous safety ceilings to prevent runaway/corrupted output while allowing rich multi-file modules.
-export const WIKI_COMPACT_MAX_CHARS = 24_000
-export const WIKI_ILLUSTRATED_MAX_CHARS = 32_000
 export const WIKI_HEAT_SESSION_THRESHOLD = 3
 export const WIKI_HEAT_SCORE_THRESHOLD = 5
 
@@ -149,7 +146,8 @@ export const WikiPageMeta = z.object({
 export type WikiPageMeta = z.infer<typeof WikiPageMeta>
 
 export const WikiIndexEntry = WikiPageMeta.extend({
-  changedSources: z.array(z.string()).default([])
+  changedSources: z.array(z.string()).default([]),
+  unverifiedSources: z.array(z.string()).default([])
 })
 export type WikiIndexEntry = z.infer<typeof WikiIndexEntry>
 
@@ -268,24 +266,39 @@ export function normalizeWikiRelPath(raw: string): string | null {
   return parts.join('/')
 }
 
+// Deterministic 8-hex FNV-1a hash used to disambiguate non-ASCII (e.g. Chinese) folder or decision names.
+function shortStableHash(input: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
 export function deriveModulePageId(relDir: string): WikiPageId {
   const cleaned = relDir.trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  const hasNonAscii = /[^\x20-\x7e]/.test(cleaned)
   const rawSlug = (cleaned || 'root')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 72)
-  const slug = rawSlug && /^[a-z0-9]/.test(rawSlug) ? rawSlug : 'module-root'
+    .slice(0, hasNonAscii ? 60 : 72)
+  const base = rawSlug && /^[a-z0-9]/.test(rawSlug) ? rawSlug : (hasNonAscii ? 'module' : 'module-root')
+  const slug = hasNonAscii ? `${base}-${shortStableHash(cleaned)}` : base
   return `modules/${slug}`
 }
 
 export function deriveDecisionPageId(title: string, fallback = 'decision'): WikiPageId {
-  const ascii = title
+  const trimmed = title.trim()
+  const hasNonAscii = /[^\x20-\x7e]/.test(trimmed)
+  const ascii = trimmed
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 60)
-  const slug = ascii && /^[a-z0-9]/.test(ascii) ? ascii : fallback
+    .slice(0, hasNonAscii ? 50 : 60)
+  const base = ascii && /^[a-z0-9]/.test(ascii) ? ascii : fallback
+  const slug = hasNonAscii && trimmed ? `${base}-${shortStableHash(trimmed)}` : base
   return `decisions/${slug}`
 }
 
@@ -478,10 +491,6 @@ export function stripWikiForAgent(body: string, density: WikiDensity, includeIll
   return parts.join('\n\n').trim()
 }
 
-export function wikiMaxCharsFor(density: WikiDensity): number {
-  return density === 'illustrated' ? WIKI_ILLUSTRATED_MAX_CHARS : WIKI_COMPACT_MAX_CHARS
-}
-
 export function wikiTargetCharsFor(density: WikiDensity): number {
   return density === 'illustrated' ? WIKI_ILLUSTRATED_TARGET_CHARS : WIKI_COMPACT_TARGET_CHARS
 }
@@ -521,7 +530,9 @@ export function classifyWikiError(error: unknown): { category: WikiErrorCategory
     reason === 'quick-timeout' ||
     lower.includes('timed out') ||
     lower.includes('timeout') ||
-    lower.includes('etimedout')
+    lower.includes('etimedout') ||
+    lower.includes('took too long') ||
+    raw.includes('秒内没有回应')
   ) {
     return {
       category: 'timeout',

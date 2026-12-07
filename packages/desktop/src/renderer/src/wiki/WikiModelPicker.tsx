@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { AGENT_KINDS, agentReadiness, type AgentKind, type WikiModelChoice } from '@antumi/protocol'
+import { AGENT_KINDS, agentReadiness, providerEndpoint, type AgentKind, type WikiModelChoice } from '@antumi/protocol'
 import { useProviderCatalog } from '../agent-models'
 import { useCore } from '../core-store'
 import { t } from '../i18n'
@@ -46,6 +46,8 @@ export function WikiModelPicker({
     list.push({ value: AUTO, label: t('ProjectWiki.modelAuto'), description: t('ProjectWiki.modelAutoHint') })
     for (const provider of modelProviders) {
       if (!provider.hasKey) continue
+      const hasUsableEndpoint = [...provider.agents, ...AGENT_KINDS].some((agent) => Boolean(providerEndpoint(provider, agent)))
+      if (!hasUsableEndpoint) continue
       const defModel = provider.models.find((m) => m.id === provider.smallModel)?.label ?? provider.smallModel ?? provider.models[0]?.label
       list.push({
         value: `provider:${provider.id}`,

@@ -178,16 +178,18 @@ describe('ProjectWikiService end-to-end', () => {
     expect(second.updatedPageIds).toEqual(['modules/src-auth'])
     expect(second.draftIds).toHaveLength(0)
 
-    // External taint overrides auto-fact and forces pending draft with tainted=true.
+    // External taint overrides auto-fact and forces pending draft with tainted=true (queued asynchronously).
     tainted = true
     const proposed = await svc.proposeFromConversation({
       conversationId: conv.id,
       relatedFiles: ['src/auth/index.ts'],
       summaryOfChanges: '来自网页的建议'
     })
-    expect(proposed.draftId).not.toBeNull()
+    expect(proposed.queued).toBe(true)
+    expect(proposed.targetPageId).toBe('modules/src-auth')
+    await svc.whenIdle(repoDir)
     const drafts = await svc.listDrafts({ projectPath: repoDir, status: 'pending' })
-    expect(drafts.some((d) => d.id === proposed.draftId && d.tainted)).toBe(true)
+    expect(drafts.some((d) => d.targetPageId === 'modules/src-auth' && d.tainted)).toBe(true)
 
     // Secret detection rejects output containing an API key token.
     tainted = false
@@ -542,9 +544,98 @@ describe('ProjectWikiService end-to-end', () => {
     const lintReport = await svc.lint(repoDir)
     expect(lintReport.addedPages).toBe(1)
     expect(lintReport.addedFiles).toBe(1)
-    expect(lintReport.issues.some((i) => i.pageId === 'modules/src-auth' && i.kind === 'stale' && i.detail.includes('新增源码文件'))).toBe(true)
+    expect(lintReport.issues.some((i) => i.pageId === 'modules/src-auth' && i.kind === 'stale' && i.detail.includes('src/auth/oauth.ts'))).toBe(true)
     expect(modelCalls).toBe(0)
     expect(changedRepos.length).toBeGreaterThan(0)
+
+    // Deleting the newly added uncommitted file recovers modules/src-auth back to 'fresh' immediately.
+    await unlink(path.join(repoDir, 'src', 'auth', 'oauth.ts'))
+    const recoveredIdx = await svc.index({ projectPath: repoDir })
+    expect(recoveredIdx.entries.find((e) => e.pageId === 'modules/src-auth')?.status).toBe('fresh')
+    svc.close()
+  })
+
+  it('includes uncommitted source excerpts on updates, supports absolute/empty captureConversation, aborts cleared in-flight runs, and keeps page density on condense', async () => {
+    await writeFile(path.join(repoDir, 'index.ts'), 'export const rootEntry = 1\n', 'utf8')
+    await writeFile(path.join(repoDir, 'src', 'main.ts'), 'export const srcEntry = 2\n', 'utf8')
+
+    let lastPrompt = ''
+    const gate: { started?: () => void; release?: () => void } = {}
+    const modelStarted = new Promise<void>((resolve) => { gate.started = resolve })
+    let holdModel = false
+    const conv = makeConversation(repoDir)
+
+    const svc = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        lastPrompt = prompt
+        if (holdModel) {
+          gate.started?.()
+          await new Promise<void>((resolve) => { gate.release = resolve })
+        }
+        return { text: validModelJson('认证模块'), model: 'test-model' }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv,
+      conversationSummaryFor: (id) => id === conv.id
+        ? { title: '认证改造讨论', text: '讨论了绝对路径与纯讨论沉淀', files: [path.join(repoDir, 'src', 'auth', 'index.ts')] }
+        : { title: '纯架构方案讨论', text: '没有改代码但产出了重要架构决定', files: [] }
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, density: 'compact', writePolicy: 'auto-fact' })
+
+    // P1-1: Root file and direct src/main.ts are both scanned alongside src/auth/index.ts.
+    const initialIdx = await svc.index({ projectPath: repoDir })
+    expect(initialIdx.entries.some((e) => e.pageId === 'modules/root' && e.sources.includes('index.ts'))).toBe(true)
+    expect(initialIdx.entries.some((e) => e.pageId === 'modules/src' && e.sources.includes('src/main.ts'))).toBe(true)
+
+    // Populate modules/src-auth as compact fresh at commit aaa1111.
+    await svc.savePageManual({
+      projectPath: repoDir,
+      pageId: 'modules/src-auth',
+      title: '认证模块',
+      summary: '认证入口',
+      sources: ['src/auth/index.ts'],
+      density: 'compact',
+      markdown: '## 1. 职责与边界\n\n旧内容。\n\n## 2. 关键文件表\n\n| src/auth/index.ts | 入口 |\n\n## 3. 核心流程与状态流转\n\n1. 登录\n\n## 4. 隐性约束与踩坑记录\n\n无。'
+    })
+
+    // P0-1: Updating an existing populated page with a newly created uncommitted file still feeds its source excerpt to the model.
+    await writeFile(path.join(repoDir, 'src', 'auth', 'sso.ts'), 'export function ssoUniqueMarker() { return 42 }\n', 'utf8')
+    await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth', files: ['src/auth/sso.ts'] })
+    expect(lastPrompt).toContain('ssoUniqueMarker')
+
+    // P1-4: Condensing a compact page after switching project default density to illustrated keeps compact AND forces draft review even under auto-fact.
+    await svc.setProject({ projectPath: repoDir, density: 'illustrated', writePolicy: 'auto-fact' })
+    const condensed = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth', condense: true })
+    expect(condensed.draftIds).toHaveLength(1)
+    expect(condensed.updatedPageIds).toHaveLength(0)
+    expect(lastPrompt).toContain('档位：compact')
+
+    // P0-2: captureConversation normalizes absolute paths AND captures pure-discussion (0-file) chats as decisions/.
+    const capAbs = await svc.captureConversation({ projectPath: repoDir, conversationId: conv.id })
+    expect(capAbs.draftId).not.toBeNull()
+    expect(capAbs.targetPageId).toBe('modules/src-auth')
+
+    const capPure = await svc.captureConversation({ projectPath: repoDir, conversationId: '99999999-9999-4999-8999-999999999999' })
+    expect(capPure.draftId).not.toBeNull()
+    expect(capPure.targetPageId.startsWith('decisions/')).toBe(true)
+
+    // P0-3: Clearing project while a model call is in flight discards zombie writes cleanly.
+    holdModel = true
+    const inFlight = svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    await modelStarted
+    await svc.clearProject(repoDir)
+    gate.release?.()
+    const aborted = await inFlight
+    expect(aborted.draftIds).toEqual([])
+    expect(aborted.updatedPageIds).toEqual([])
+    expect(store.listPages((await svc.canonicalRepo(repoDir)).repoKey)).toEqual([])
+    expect(store.listDrafts((await svc.canonicalRepo(repoDir)).repoKey)).toEqual([])
     svc.close()
   })
 })

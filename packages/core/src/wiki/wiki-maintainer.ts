@@ -47,6 +47,8 @@ export type WikiMaintainerDeps = {
   onChanged: (repoKey: string) => void
   onDraftsChanged: (repoKey: string) => void
   gitHead: (projectPath: string) => Promise<string | null>
+  epochOf?: (repoKey: string) => number
+  isStillActive?: (repoKey: string, epoch: number) => boolean
   now?: () => number
 }
 
@@ -68,6 +70,8 @@ export type WikiMaintenanceRequest = {
   condense?: boolean
   replaceDraftId?: string
   overrideBody?: string
+  // When true, skips execution inside the single-writer queue if targetPageId already has a pending draft.
+  skipIfPendingDraft?: boolean
 }
 
 export type WikiMaintenanceOutcome = {
@@ -90,11 +94,20 @@ function extractJsonObject(raw: string): unknown {
   }
 }
 
+function toRepoRelativeOrNull(raw: string, rootDir: string): string | null {
+  const direct = normalizeWikiRelPath(raw)
+  if (direct) return direct
+  const trimmed = raw.trim()
+  if (!trimmed || !path.isAbsolute(trimmed)) return null
+  const rel = path.relative(path.resolve(rootDir), path.resolve(trimmed))
+  return normalizeWikiRelPath(rel)
+}
+
 async function existingRepoPaths(projectPath: string, relPaths: readonly string[]): Promise<Set<string>> {
   const found = new Set<string>()
   const root = path.resolve(projectPath)
   for (const raw of relPaths) {
-    const rel = normalizeWikiRelPath(raw)
+    const rel = toRepoRelativeOrNull(raw, root)
     if (!rel) continue
     const target = path.resolve(root, rel)
     const relative = path.relative(root, target)
@@ -105,12 +118,14 @@ async function existingRepoPaths(projectPath: string, relPaths: readonly string[
   return found
 }
 
+// Diffs baseCommit directly against the working tree (not baseCommit..HEAD) so both committed
+// and newly edited uncommitted files are visible to the summary model.
 async function readGitDiffSnippet(projectPath: string, baseCommit: string | null, relPaths: readonly string[]): Promise<string> {
   if (!baseCommit || relPaths.length === 0) return ''
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['diff', '--unified=2', `${baseCommit}..HEAD`, '--', ...relPaths.slice(0, 12)],
+      ['-c', 'core.quotepath=false', '--no-optional-locks', 'diff', '--unified=2', baseCommit, '--', ...relPaths.slice(0, 12)],
       { cwd: projectPath, timeout: 10_000, maxBuffer: 512 * 1024, windowsHide: true }
     )
     return stdout.length > MAX_DIFF_CHARS ? `${stdout.slice(0, MAX_DIFF_CHARS)}\n...(diff truncated)` : stdout
@@ -258,10 +273,16 @@ export class WikiMaintainer {
   }
 
   enqueue(req: WikiMaintenanceRequest): Promise<WikiMaintenanceOutcome> {
+    const epoch = this.deps.epochOf?.(req.repoKey) ?? 0
     const prev = this.chains.get(req.repoKey) ?? Promise.resolve()
-    const next = prev.catch(() => {}).then(() => this.execute(req))
+    const next = prev.catch(() => {}).then(() => this.execute(req, epoch))
     this.chains.set(req.repoKey, next)
     return next
+  }
+
+  async whenIdle(repoKey: string): Promise<void> {
+    const pending = this.chains.get(repoKey)
+    if (pending) await pending.catch(() => {})
   }
 
   private setState(state: WikiJobState): void {
@@ -269,14 +290,25 @@ export class WikiMaintainer {
     this.deps.onJobChanged(state)
   }
 
-  private async execute(req: WikiMaintenanceRequest): Promise<WikiMaintenanceOutcome> {
+  private isCancelled(repoKey: string, epoch: number): boolean {
+    if (!this.deps.isStillActive) return false
+    return !this.deps.isStillActive(repoKey, epoch)
+  }
+
+  private async execute(req: WikiMaintenanceRequest, epoch: number): Promise<WikiMaintenanceOutcome> {
+    if (this.isCancelled(req.repoKey, epoch)) {
+      return { targetPageId: req.targetPageId ?? 'modules/root', draft: null, autoCommitted: false }
+    }
     const startedAt = this.now()
     this.setState({ repoKey: req.repoKey, running: true, action: `${req.origin}:${req.targetPageId ?? 'auto'}`, startedAt, lastError: null })
     try {
       const store = this.deps.store
       const existingPages = store.listPages(req.repoKey)
+      const activePageCount = existingPages.filter((p) => p.status !== 'archived').length
       const reverse = store.reverseIndex(req.repoKey)
-      const normalizedInput = [...new Set(req.files.map(normalizeWikiRelPath).filter((item): item is string => item !== null))]
+      const normalizedInput = [
+        ...new Set(req.files.map((raw) => toRepoRelativeOrNull(raw, req.projectPath)).filter((item): item is string => item !== null))
+      ]
 
       // Deduplicate against reverse index unless caller explicitly targeted an existing page or decision page.
       let targetPageId: WikiPageId
@@ -289,12 +321,27 @@ export class WikiMaintainer {
         existingMeta = store.getPage(req.repoKey, targetPageId)
       }
 
-      const isPopulatedExisting = existingMeta !== null && existingMeta.status !== 'empty'
-      if (!existingMeta && existingPages.length >= req.maxPages) {
+      const isPopulatedExisting = existingMeta !== null && existingMeta.status !== 'empty' && existingMeta.status !== 'archived'
+      const willDraft =
+        req.writePolicy === 'draft' ||
+        !isPopulatedExisting ||
+        targetPageId.startsWith('decisions/') ||
+        req.tainted ||
+        req.origin === 'discussion'
+      if (req.skipIfPendingDraft && willDraft) {
+        const alreadyPending = store.listDrafts(req.repoKey, 'pending').some((d) => d.targetPageId === targetPageId)
+        if (alreadyPending) {
+          this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+          return { targetPageId, draft: null, autoCommitted: false }
+        }
+      }
+
+      if ((!existingMeta || existingMeta.status === 'archived') && activePageCount >= req.maxPages) {
         throw new Rejection('wiki-page-limit', `该项目 Wiki 已达到 ${req.maxPages} 页上限，请优先更新或合并已有页面`)
       }
 
-      const candidateSources = [...new Set([...(existingMeta?.sources ?? []), ...normalizedInput])]
+      // Put newly edited/added files first so slice(0, 12) / slice(0, 8) never drops fresh changes.
+      const candidateSources = [...new Set([...normalizedInput, ...(existingMeta?.sources ?? [])])]
       const verifiedSet = await existingRepoPaths(req.projectPath, candidateSources)
       const verifiedSources = [...verifiedSet].slice(0, 30)
       if (verifiedSources.length === 0 && !targetPageId.startsWith('decisions/')) {
@@ -304,6 +351,30 @@ export class WikiMaintainer {
       const existingBody = isPopulatedExisting ? await store.readPageBody(req.repoKey, targetPageId) : null
       const headCommit = await this.deps.gitHead(req.projectPath)
       const condenseSource = req.condense ? (req.overrideBody ?? existingBody ?? '').trim() : ''
+
+      let diffSnippet = ''
+      let excerpts = ''
+      if (!req.condense || !condenseSource) {
+        diffSnippet = existingMeta?.lastVerifiedCommit
+          ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, verifiedSources)
+          : ''
+        const unverifiedInput = normalizedInput.filter((rel) => verifiedSet.has(rel))
+        const pendingUnverified = store.unverifiedSources(req.repoKey, targetPageId).filter((rel) => verifiedSet.has(rel))
+        const newlyAddedNotInDiff = [...new Set([...unverifiedInput, ...pendingUnverified])]
+          .filter((rel) => !diffSnippet.includes(rel))
+
+        if (!existingMeta?.lastVerifiedCommit || !existingBody) {
+          excerpts = await readSourceExcerpts(req.projectPath, verifiedSources)
+        } else if (!diffSnippet.trim()) {
+          // Existing page updated with untracked/uncommitted files or no git diff: read touched files directly.
+          const targets = newlyAddedNotInDiff.length > 0 ? newlyAddedNotInDiff : verifiedSources
+          excerpts = await readSourceExcerpts(req.projectPath, targets)
+        } else if (newlyAddedNotInDiff.length > 0) {
+          // Mixed case: tracked files have git diff AND new untracked files also need excerpts.
+          excerpts = await readSourceExcerpts(req.projectPath, newlyAddedNotInDiff)
+        }
+      }
+
       const prompt = req.condense && condenseSource
         ? buildCondensePrompt({
             pageId: targetPageId,
@@ -318,17 +389,22 @@ export class WikiMaintainer {
             density: req.density,
             existingBody,
             sources: verifiedSources,
-            diffSnippet: existingMeta?.lastVerifiedCommit
-              ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, verifiedSources)
-              : '',
-            excerpts: (!existingMeta?.lastVerifiedCommit || !existingBody)
-              ? await readSourceExcerpts(req.projectPath, verifiedSources)
-              : '',
+            diffSnippet,
+            excerpts,
             contextNote: req.contextNote,
             titleHint: req.titleHint ?? existingMeta?.title
           })
 
+      if (this.isCancelled(req.repoKey, epoch)) {
+        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+        return { targetPageId, draft: null, autoCommitted: false }
+      }
       const reply = await this.deps.runModel(req.modelChoice, prompt)
+      // Abort cleanly if the project was cleared or Wiki was disabled while the model was running.
+      if (this.isCancelled(req.repoKey, epoch)) {
+        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+        return { targetPageId, draft: null, autoCommitted: false }
+      }
       const rawJson = extractJsonObject(reply.text)
       const parsed = ModelPatchResponse.safeParse(rawJson)
       if (!parsed.success) {
@@ -383,6 +459,10 @@ export class WikiMaintainer {
         req.origin === 'discussion'
 
       if (mustHoldForReview) {
+        if (this.isCancelled(req.repoKey, epoch)) {
+          this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+          return { targetPageId, draft: null, autoCommitted: false }
+        }
         const updated = req.replaceDraftId
           ? store.updatePendingDraft(req.replaceDraftId, {
               title,
@@ -416,11 +496,14 @@ export class WikiMaintainer {
         }
         store.setProjectError(req.repoKey, null)
         this.deps.onDraftsChanged(req.repoKey)
-        this.deps.onChanged(req.repoKey)
         this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
         return { targetPageId, draft, autoCommitted: false }
       }
 
+      if (this.isCancelled(req.repoKey, epoch)) {
+        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+        return { targetPageId, draft: null, autoCommitted: false }
+      }
       await store.savePage({
         repoKey: req.repoKey,
         pageId: targetPageId,
@@ -438,6 +521,10 @@ export class WikiMaintainer {
       this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
       return { targetPageId, draft: null, autoCommitted: true }
     } catch (error) {
+      if (this.isCancelled(req.repoKey, epoch)) {
+        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+        return { targetPageId: req.targetPageId ?? 'modules/root', draft: null, autoCommitted: false }
+      }
       const classified = classifyWikiError(error)
       const action = `${req.origin}:${req.targetPageId ?? 'auto'}`
       const detail: WikiLastError = {

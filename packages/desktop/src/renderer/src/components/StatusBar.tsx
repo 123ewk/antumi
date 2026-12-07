@@ -1,6 +1,6 @@
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, toggleWikiPanel, useAwakeSupported, useFilesContextScope, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWorktreesSupported, type ConnectionState } from '../core-store'
+import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, toggleWikiPanel, useAwakeSupported, useFilesContextScope, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWikiContextRoots, useWorktreesSupported, type ConnectionState } from '../core-store'
 import { findWikiProject, useWikiEnabled, useWikiStore } from '../wiki/wiki-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
@@ -323,10 +323,10 @@ type TooltipSide = 'top-end' | undefined
 function WikiButton({ side }: { side?: TooltipSide }) {
   const enabled = useWikiEnabled()
   const open = useCore((s) => s.wikiPanelOpen)
-  const scope = useFilesContextScope()
+  const roots = useWikiContextRoots()
   const activeProject = useWikiStore((s) => {
-    if (!enabled || !scope) return null
-    for (const root of scope.roots) {
+    if (!enabled || roots.length === 0) return null
+    for (const root of roots) {
       const match = findWikiProject(s.projects, root)
       if (match?.enabled) return match
     }

@@ -20,6 +20,19 @@ const READ_TOOL_NAMES = new Set([
   'ViewFile'
 ])
 
+const EDIT_TOOL_NAMES = new Set([
+  'Edit',
+  'Write',
+  'write_to_file',
+  'replace_file_content',
+  'multi_replace_file_content',
+  'edit_file',
+  'write_file',
+  'fileChange',
+  'FileChange',
+  'apply_patch'
+])
+
 const IGNORED_SEGMENTS = new Set([
   'node_modules',
   '.git',
@@ -82,7 +95,11 @@ function extractPathFromToolInput(input: string | null, title: string): string |
       const parsed: unknown = JSON.parse(input)
       if (typeof parsed === 'object' && parsed !== null) {
         for (const [key, val] of Object.entries(parsed)) {
-          if ((key === 'file_path' || key === 'path' || key === 'filePath' || key === 'AbsolutePath' || key === 'target_file') && typeof val === 'string' && val.trim()) {
+          if (
+            (key === 'file_path' || key === 'path' || key === 'Path' || key === 'filePath' || key === 'filepath' || key === 'AbsolutePath' || key === 'absolute_path' || key === 'target_file' || key === 'TargetFile' || key === 'targetFile') &&
+            typeof val === 'string' &&
+            val.trim()
+          ) {
             return val.trim()
           }
         }
@@ -145,6 +162,16 @@ export class WikiFileTracker {
       for (const diff of params.item.diffs) {
         const rel = toRepoRelative(diff.path, params.roots)
         if (!rel) continue
+        this.recordTurnFile(params.conversationId, params.repoKey, rel, 'edit')
+        if (this.markOnce(this.seenEdits, params.conversationId, `${params.repoKey}\0${rel}`)) {
+          this.enqueue(params.repoKey, rel, 0, 1)
+          touched = true
+        }
+      }
+    } else if (EDIT_TOOL_NAMES.has(params.item.name)) {
+      const raw = extractPathFromToolInput(params.item.input, params.item.title)
+      const rel = raw ? toRepoRelative(raw, params.roots) : null
+      if (rel) {
         this.recordTurnFile(params.conversationId, params.repoKey, rel, 'edit')
         if (this.markOnce(this.seenEdits, params.conversationId, `${params.repoKey}\0${rel}`)) {
           this.enqueue(params.repoKey, rel, 0, 1)

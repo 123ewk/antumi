@@ -81,55 +81,67 @@ export function wikiToolsOverCore(
 
   const run = async (kind: WikiToolKind, raw: Record<string, unknown>): Promise<ToolResult> => {
     try {
-      const refusal = await withCore((rpc) => turnedOff(rpc, 'wikiEnabled'))
-      if (refusal) return okResult(refusal)
-      if (kind === 'index') {
-        const res = await withCore((rpc) => rpc.call('wiki.index', { conversationId }))
-        const active = res.entries.filter((entry) => entry.status !== 'archived')
-        if (active.length === 0) return okResult('当前项目 Wiki 暂无可查阅页面，请直接阅读源码。')
-        const lines = active.map((entry) => {
-          const staleMark = entry.changedSources.length > 0 ? ` [stale:${entry.changedSources.length} files changed]` : ` [${entry.status}]`
-          return `- ${entry.pageId}${staleMark} — ${entry.title}：${entry.summary}`
-        })
-        return okResult(`项目 Wiki 目录（HEAD: ${res.headCommit ?? 'unknown'}，共 ${active.length} 页）：\n${lines.join('\n')}`)
-      }
-      if (kind === 'read') {
-        const parsed = ReadArgs.safeParse(raw)
-        if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
-        const now = Date.now()
-        if (now - burstStart > 30_000) { burstStart = now; burstReads = 0 }
-        if (burstReads >= WIKI_MAX_READS_PER_TURN) {
-          return okResult(`本轮已达到项目 Wiki 查阅上限（${WIKI_MAX_READS_PER_TURN} 页），请直接阅读真实源码继续任务。`)
+      return await withCore(async (rpc) => {
+        const refusal = await turnedOff(rpc, 'wikiEnabled')
+        if (refusal) return okResult(refusal)
+        if (kind === 'index') {
+          const res = await rpc.call('wiki.index', { conversationId })
+          const populated = res.entries.filter((entry) => entry.status !== 'empty' && entry.status !== 'archived')
+          const emptyCount = res.entries.filter((entry) => entry.status === 'empty').length
+          if (populated.length === 0) {
+            return okResult(emptyCount > 0
+              ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码，完成重要模块改动后可通过 wiki_propose 补充首批文档。`
+              : '当前项目 Wiki 暂无可查阅页面，请直接阅读源码。')
+          }
+          const lines = populated.map((entry) => {
+            const staleMark = entry.changedSources.length > 0
+              ? ` [stale:${entry.changedSources.length} files changed]`
+              : entry.unverifiedSources.length > 0
+              ? ` [stale:${entry.unverifiedSources.length} new files]`
+              : ` [${entry.status}]`
+            return `- ${entry.pageId}${staleMark} — ${entry.title}：${entry.summary}`
+          })
+          const footer = emptyCount > 0 ? `\n（另有 ${emptyCount} 个未整理模块骨架未列出，按需可通过 wiki_propose 补充）` : ''
+          return okResult(`项目 Wiki 目录（HEAD: ${res.headCommit ?? 'unknown'}，已整理 ${populated.length} 页）：\n${lines.join('\n')}${footer}`)
         }
-        burstReads++
-        const res = await withCore((rpc) => rpc.call('wiki.readPage', {
+        if (kind === 'read') {
+          const parsed = ReadArgs.safeParse(raw)
+          if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
+          const now = Date.now()
+          if (now - burstStart > 30_000) { burstStart = now; burstReads = 0 }
+          if (burstReads >= WIKI_MAX_READS_PER_TURN) {
+            return okResult(`本轮已达到项目 Wiki 查阅上限（${WIKI_MAX_READS_PER_TURN} 页），请直接阅读真实源码继续任务。`)
+          }
+          const res = await rpc.call('wiki.readPage', {
+            conversationId,
+            pageId: parsed.data.pageId,
+            includeIllustration: parsed.data.includeIllustration ?? false,
+            recordRead: true
+          })
+          burstReads++
+          const header = [
+            `# ${res.page.title} (${res.page.pageId})`,
+            res.page.sources.length > 0 ? `关联源码：${res.page.sources.join(', ')}` : '',
+            res.staleWarning ? `\n⚠️ ${res.staleWarning}\n` : ''
+          ].filter(Boolean).join('\n')
+          return okResult(`${header}\n\n${res.agentMarkdown}`)
+        }
+        if (access !== 'propose') {
+          return errResult('当前会话仅允许只读查阅项目 Wiki，不允许提交更新草稿。')
+        }
+        const parsed = ProposeArgs.safeParse(raw)
+        if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
+        const out = await rpc.call('wiki.propose', {
           conversationId,
-          pageId: parsed.data.pageId,
-          includeIllustration: parsed.data.includeIllustration ?? false,
-          recordRead: true
-        }))
-        const header = [
-          `# ${res.page.title} (${res.page.pageId})`,
-          res.page.sources.length > 0 ? `关联源码：${res.page.sources.join(', ')}` : '',
-          res.staleWarning ? `\n⚠️ ${res.staleWarning}\n` : ''
-        ].filter(Boolean).join('\n')
-        return okResult(`${header}\n\n${res.agentMarkdown}`)
-      }
-      if (access !== 'propose') {
-        return errResult('当前会话仅允许只读查阅项目 Wiki，不允许提交更新草稿。')
-      }
-      const parsed = ProposeArgs.safeParse(raw)
-      if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
-      const out = await withCore((rpc) => rpc.call('wiki.propose', {
-        conversationId,
-        ...(parsed.data.targetPageId ? { targetPageId: parsed.data.targetPageId } : {}),
-        relatedFiles: parsed.data.relatedFiles,
-        summaryOfChanges: parsed.data.summaryOfChanges,
-        ...(parsed.data.notes ? { notes: parsed.data.notes } : {})
-      }))
-      return okResult(out.draftId
-        ? `已提交项目 Wiki 更新草稿（页面：${out.targetPageId}，草稿 ID：${out.draftId}），等待用户在项目 Wiki 面板中审核。`
-        : `已完成项目 Wiki 增量同步（页面：${out.targetPageId}）。`)
+          ...(parsed.data.targetPageId ? { targetPageId: parsed.data.targetPageId } : {}),
+          relatedFiles: parsed.data.relatedFiles,
+          summaryOfChanges: parsed.data.summaryOfChanges,
+          ...(parsed.data.notes ? { notes: parsed.data.notes } : {})
+        })
+        return okResult(out.draftId
+          ? `已提交项目 Wiki 更新草稿（页面：${out.targetPageId}，草稿 ID：${out.draftId}），等待用户在项目 Wiki 面板中审核。`
+          : `已将项目 Wiki 更新任务加入后台维护队列（目标页面：${out.targetPageId}），整理完成后将在项目 Wiki 面板中呈现。`)
+      })
     } catch (error) {
       return errResult(`Wiki 操作失败：${error instanceof Error ? error.message : String(error)}`)
     }

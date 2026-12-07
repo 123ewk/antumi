@@ -29,12 +29,15 @@ type WikiStoreState = {
   jobs: Record<string, WikiJobState>
   // Selected project inside the dock WikiPanel; null follows the active conversation/task project.
   pickedProjectPath: string | null
-  // Monotonic counter bumped on core notifications to ignore stale responses and trigger view reloads.
+  // Global version bumped when global settings or all projects change.
   version: number
-  draftsVersion: number
+  // Per-repo counters so background updates in project B never reload project A's panel.
+  repoVersions: Record<string, number>
+  repoDraftsVersions: Record<string, number>
 }
 
 const rpcVersions = new WeakMap<RpcConnection, number>()
+const syncInFlightByRpc = new WeakMap<RpcConnection, Promise<void>>()
 
 export const useWikiStore = create<WikiStoreState>(() => ({
   settings: DEFAULT_WIKI_GLOBAL_SETTINGS,
@@ -44,7 +47,8 @@ export const useWikiStore = create<WikiStoreState>(() => ({
   jobs: {},
   pickedProjectPath: null,
   version: 0,
-  draftsVersion: 0
+  repoVersions: {},
+  repoDraftsVersions: {}
 }))
 
 export function useWikiSupported(): boolean {
@@ -70,50 +74,68 @@ export function resetWikiStore(): void {
     availableAgents: [],
     loaded: false,
     jobs: {},
+    pickedProjectPath: null,
     version: 0,
-    draftsVersion: 0
+    repoVersions: {},
+    repoDraftsVersions: {}
   })
 }
 
-export async function syncWikiFromCore(rpc: RpcConnection, enabled: boolean): Promise<void> {
+export async function syncWikiFromCore(rpc: RpcConnection, enabled: boolean, changedRepoKey?: string | null): Promise<void> {
   if (!rpc.features.includes('project-wiki')) return
   if (!enabled) {
-    useWikiStore.setState({ projects: [], availableAgents: [], loaded: false, jobs: {} })
+    useWikiStore.setState({ projects: [], availableAgents: [], loaded: false, jobs: {}, pickedProjectPath: null })
     return
   }
+  const existing = syncInFlightByRpc.get(rpc)
+  if (existing && changedRepoKey !== undefined) {
+    await existing
+  }
   const expected = rpcVersions.get(rpc) ?? 0
+  const task = (async () => {
+    try {
+      const [settings, projects, availableAgents] = await Promise.all([
+        rpc.call('wiki.settings', {}),
+        rpc.call('wiki.listProjects', {}),
+        rpc.call('wiki.availableAgents', {}).catch((): AgentKind[] => [])
+      ])
+      if (useCore.getState().rpc !== rpc) return
+      if ((rpcVersions.get(rpc) ?? 0) !== expected) return
+      useWikiStore.setState((s) => ({
+        settings,
+        projects,
+        availableAgents,
+        loaded: true,
+        ...(changedRepoKey === null || changedRepoKey === undefined
+          ? { version: s.version + 1 }
+          : { repoVersions: { ...s.repoVersions, [changedRepoKey]: (s.repoVersions[changedRepoKey] ?? 0) + 1 } })
+      }))
+    } catch {
+      // Non-critical startup sync; settings or panel will retry on open.
+    }
+  })()
+  syncInFlightByRpc.set(rpc, task)
   try {
-    const [settings, projects, availableAgents] = await Promise.all([
-      rpc.call('wiki.settings', {}),
-      rpc.call('wiki.listProjects', {}),
-      rpc.call('wiki.availableAgents', {}).catch((): AgentKind[] => [])
-    ])
-    if (useCore.getState().rpc !== rpc) return
-    if ((rpcVersions.get(rpc) ?? 0) !== expected) return
-    useWikiStore.setState((s) => ({
-      settings,
-      projects,
-      availableAgents,
-      loaded: true,
-      version: s.version + 1
-    }))
-  } catch {
-    // Non-critical startup sync; settings or panel will retry on open.
+    await task
+  } finally {
+    if (syncInFlightByRpc.get(rpc) === task) syncInFlightByRpc.delete(rpc)
   }
 }
 
-export function handleWikiChanged(rpc: RpcConnection): void {
+export function handleWikiChanged(rpc: RpcConnection, repoKey: string | null = null): void {
   rpcVersions.set(rpc, (rpcVersions.get(rpc) ?? 0) + 1)
   const enabled = useCore.getState().chatSettings?.wikiEnabled ?? false
   if (!enabled) return
-  void syncWikiFromCore(rpc, true)
+  void syncWikiFromCore(rpc, true, repoKey)
 }
 
-export function handleWikiDraftsChanged(rpc: RpcConnection): void {
+export function handleWikiDraftsChanged(rpc: RpcConnection, repoKey: string): void {
   rpcVersions.set(rpc, (rpcVersions.get(rpc) ?? 0) + 1)
-  useWikiStore.setState((s) => ({ draftsVersion: s.draftsVersion + 1 }))
+  useWikiStore.setState((s) => ({
+    repoDraftsVersions: { ...s.repoDraftsVersions, [repoKey]: (s.repoDraftsVersions[repoKey] ?? 0) + 1 }
+  }))
   const enabled = useCore.getState().chatSettings?.wikiEnabled ?? false
-  if (enabled) void syncWikiFromCore(rpc, true)
+  if (enabled) void syncWikiFromCore(rpc, true, repoKey)
 }
 
 export function handleWikiJobChanged(state: WikiJobState): void {
@@ -152,10 +174,22 @@ export async function setWikiProjectConfig(input: {
   if (saved) {
     useWikiStore.setState((s) => {
       const rest = s.projects.filter((each) => each.repoKey !== saved.repoKey)
-      return { projects: [saved, ...rest], loaded: true, version: s.version + 1 }
+      return {
+        projects: [saved, ...rest],
+        loaded: true,
+        repoVersions: { ...s.repoVersions, [saved.repoKey]: (s.repoVersions[saved.repoKey] ?? 0) + 1 }
+      }
     })
   }
   return saved ?? null
+}
+
+export async function fetchWikiJobState(projectPath: string): Promise<WikiJobState | null> {
+  const state = await perform((rpc) => rpc.call('wiki.jobState', { projectPath }))
+  if (state) {
+    useWikiStore.setState((s) => ({ jobs: { ...s.jobs, [state.repoKey]: state } }))
+  }
+  return state ?? null
 }
 
 export async function fetchWikiIndex(projectPath: string): Promise<WikiIndexResult | null> {

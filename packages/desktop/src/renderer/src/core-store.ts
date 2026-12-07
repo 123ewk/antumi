@@ -899,6 +899,39 @@ export function useFilesContextScope(): FileScope | null {
   return useScope((s) => filesContext(s).scope)
 }
 
+// Resolves canonical project roots for Project Wiki (prefers main repository paths over Worktree
+// checkouts so Worktree conversations and tasks match their main repo's Wiki settings and badges).
+export function wikiContextRoots(s: CoreState): string[] {
+  if (s.settingsOpen || s.overviewOpen || s.inboxOpen || s.worktreesOpen || s.routinesOpen || s.section === 'plugin') return []
+  const roots: string[] = []
+  const push = (p: string | null | undefined) => {
+    if (p && !roots.includes(p)) roots.push(p)
+  }
+  if (s.section === 'discussions') {
+    const discussion = s.selectedDiscussionId ? s.discussions[s.selectedDiscussionId] : undefined
+    for (const p of discussion?.projectPaths ?? []) push(p)
+    return roots
+  }
+  if (s.section === 'conversations') {
+    const conversation = s.selectedConversationId ? s.conversations[s.selectedConversationId] : undefined
+    if (!conversation) return roots
+    push(conversation.projectGroupPath)
+    for (const p of conversation.projectPaths) push(p)
+    return roots
+  }
+  const task = s.selectedId ? s.tasks[s.selectedId] : undefined
+  const conversation = task?.conversationId ? s.conversations[task.conversationId] : undefined
+  push(conversation?.projectGroupPath)
+  for (const repo of task?.repos ?? []) push(repo.path)
+  for (const p of conversation?.projectPaths ?? []) push(p)
+  return roots
+}
+
+export function useWikiContextRoots(): string[] {
+  const joined = useCore((s) => wikiContextRoots(s).join('\0'))
+  return useMemo(() => (joined ? joined.split('\0') : []), [joined])
+}
+
 export function openSearch(category: SearchCategory = 'all'): void {
   useCore.setState({ search: category })
 }
@@ -2344,8 +2377,8 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
         }
         if (full && rpc.features.includes('project-wiki')) {
-          rpc.on('wiki.changed', () => handleWikiChanged(rpc))
-          rpc.on('wiki.draftsChanged', () => handleWikiDraftsChanged(rpc))
+          rpc.on('wiki.changed', ({ repoKey }) => handleWikiChanged(rpc, repoKey))
+          rpc.on('wiki.draftsChanged', ({ repoKey }) => handleWikiDraftsChanged(rpc, repoKey))
           rpc.on('wiki.jobChanged', (state) => handleWikiJobChanged(state))
         }
         if (full) rpc.on('skills.changed', ({ repos }) => useCore.setState({ skillRepos: repos }))

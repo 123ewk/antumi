@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import path from 'node:path'
 import type { AgentProxyService } from './agent-proxy'
 import { CcSwitchImport } from './cc-switch-import'
 import type { SquadCallService } from './squad-call-service'
@@ -411,11 +412,27 @@ export function createRpcHandlers(
       try {
         const conv = conversations.get(conversationId)
         const page = conversations.chatPage(conversationId, undefined, 80)
+        const roots = [conv.workspacePath, conv.projectGroupPath, ...conv.projectPaths].filter((p): p is string => Boolean(p))
         const files = new Set<string>()
         const snippets: string[] = []
         for (const item of page.items) {
           if (item.kind === 'tool') {
-            for (const diff of item.diffs) files.add(diff.path)
+            for (const diff of item.diffs) {
+              if (!path.isAbsolute(diff.path)) {
+                files.add(diff.path)
+                continue
+              }
+              const resolved = path.resolve(diff.path)
+              let matchedRel: string | null = null
+              for (const root of roots) {
+                const rel = path.relative(path.resolve(root), resolved)
+                if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+                  matchedRel = rel.replace(/\\/g, '/')
+                  break
+                }
+              }
+              files.add(matchedRel ?? diff.path)
+            }
           } else if (item.kind === 'assistant' && !item.streaming && item.text.trim()) {
             snippets.push(item.text.trim().slice(0, 1200))
           }

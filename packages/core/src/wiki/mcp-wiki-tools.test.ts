@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { RpcConnection } from '@antumi/protocol'
+import { antumiReadTools } from '../agent-command'
 import { wikiToolsOverCore } from './mcp-wiki-tools'
 
 function mockCore(overrides: { wikiEnabled?: boolean } = {}) {
@@ -94,5 +95,64 @@ describe('mcp-wiki-tools', () => {
     const fourth = await read.run({ pageId: 'modules/core-auth' })
     expect(fourth.content[0]!.text).toContain('上限')
     expect(getReadCalls()).toBe(3)
+  })
+
+  it('includes wiki_index and wiki_read in antumiReadTools and omits empty skeletons from wiki_index', async () => {
+    for (const todos of [true, false]) {
+      expect(antumiReadTools(todos)).toEqual(expect.arrayContaining(['wiki_index', 'wiki_read']))
+      expect(antumiReadTools(todos)).not.toContain('wiki_propose')
+    }
+
+    let failNextRead = true
+    let withCoreCalls = 0
+    const call = async (method: string) => {
+      if (method === 'system.chatSettings') return { wikiEnabled: true }
+      if (method === 'wiki.index') {
+        return {
+          repoKey: '/repo',
+          projectPath: '/repo',
+          storageDir: '/home/wikis/abc',
+          headCommit: 'aaa1111',
+          entries: [
+            { repoKey: '/repo', pageId: 'modules/populated', category: 'modules', title: '核心', summary: '已整理', sources: ['src/a.ts'], lastVerifiedCommit: 'aaa1111', density: 'compact', status: 'fresh', charCount: 100, readCount: 0, updatedAt: 1, changedSources: [], unverifiedSources: [] },
+            { repoKey: '/repo', pageId: 'modules/empty-one', category: 'modules', title: '空模块', summary: '尚未整理', sources: ['src/b.ts'], lastVerifiedCommit: 'aaa1111', density: 'compact', status: 'empty', charCount: 10, readCount: 0, updatedAt: 1, changedSources: [], unverifiedSources: [] }
+          ]
+        }
+      }
+      if (method === 'wiki.readPage') {
+        if (failNextRead) {
+          failNextRead = false
+          throw new Error('找不到 Wiki 页面')
+        }
+        return {
+          page: { repoKey: '/repo', pageId: 'modules/populated', category: 'modules', title: '核心', summary: '已整理', sources: ['src/a.ts'], lastVerifiedCommit: 'aaa1111', density: 'compact', status: 'fresh', charCount: 100, readCount: 1, updatedAt: 1, changedSources: [], unverifiedSources: [] },
+          markdown: '## 1. 职责与边界\n\nOK',
+          agentMarkdown: '## 1. 职责与边界\n\nOK',
+          staleWarning: null
+        }
+      }
+      throw new Error(`unexpected ${method}`)
+    }
+    const withCore = async <T>(action: (rpc: RpcConnection) => Promise<T>): Promise<T> => {
+      withCoreCalls++
+      return action({ call } as unknown as RpcConnection)
+    }
+    const tools = wikiToolsOverCore(withCore, 'conv-1', 'read')
+    const indexTool = tools.find((t) => t.spec.name === 'wiki_index')!
+    const indexRes = await indexTool.run({})
+    expect(indexRes.content[0]!.text).toContain('modules/populated')
+    expect(indexRes.content[0]!.text).not.toContain('modules/empty-one')
+    expect(indexRes.content[0]!.text).toContain('另有 1 个未整理模块骨架')
+    expect(withCoreCalls).toBe(1) // turnedOff + wiki.index share one withCore connection
+
+    // Failed read must not consume the 3-read quota.
+    const readTool = tools.find((t) => t.spec.name === 'wiki_read')!
+    const failed = await readTool.run({ pageId: 'modules/missing' })
+    expect(failed.isError).toBe(true)
+    for (let i = 0; i < 3; i++) {
+      const ok = await readTool.run({ pageId: 'modules/populated' })
+      expect(ok.isError).toBe(false)
+      expect(ok.content[0]!.text).toContain('OK')
+    }
   })
 })

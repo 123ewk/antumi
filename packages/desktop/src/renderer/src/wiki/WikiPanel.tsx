@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { wikiTargetCharsFor, type WikiAutoMaintain, type WikiCategory, type WikiDensity, type WikiDraft, type WikiIndexEntry, type WikiIndexResult, type WikiLastError, type WikiLintReport, type WikiPageId, type WikiReadResult, type WikiStats, type WikiWritePolicy } from '@antumi/protocol'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { normalizeWikiRepoKey, wikiTargetCharsFor, type WikiAutoMaintain, type WikiCategory, type WikiDensity, type WikiDraft, type WikiIndexEntry, type WikiIndexResult, type WikiLastError, type WikiLintReport, type WikiPageId, type WikiReadResult, type WikiStats, type WikiWritePolicy } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
-import { setWikiMaximized, showError, toggleWikiPanel, useCore, useFilesContextScope } from '../core-store'
+import { setWikiMaximized, showError, toggleWikiPanel, useCore, useWikiContextRoots } from '../core-store'
 import { canPickFolder, canRevealFile, pickFolder, revealFile } from '../desktop-bridge'
 import { t } from '../i18n'
 import { ChatMarkdown, ChatRoots } from '../components/ChatMarkdown'
@@ -17,6 +17,7 @@ import {
   exportWikiProject,
   fetchWikiDrafts,
   fetchWikiIndex,
+  fetchWikiJobState,
   fetchWikiPage,
   fetchWikiStats,
   findWikiProject,
@@ -50,24 +51,33 @@ export function WikiPanel() {
   const maximized = useCore((s) => s.wikiMaximized)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
   const selectedDiscussionId = useCore((s) => s.selectedDiscussionId)
-  const contextScope = useFilesContextScope()
+  const contextRoots = useWikiContextRoots()
   const settings = useWikiStore((s) => s.settings)
   const projects = useWikiStore((s) => s.projects)
   const pickedProjectPath = useWikiStore((s) => s.pickedProjectPath)
-  const version = useWikiStore((s) => s.version)
-  const draftsVersion = useWikiStore((s) => s.draftsVersion)
+  const globalVersion = useWikiStore((s) => s.version)
   const jobs = useWikiStore((s) => s.jobs)
 
   const enabledProjects = useMemo(() => projects.filter((each) => each.enabled), [projects])
-  const contextPrimary = contextScope?.roots[0] ?? null
+  const contextPrimary = contextRoots[0] ?? null
   const activeProject = useMemo(() => {
     if (pickedProjectPath) return findWikiProject(projects, pickedProjectPath)
-    const fromContext = findWikiProject(enabledProjects, contextPrimary)
-    if (fromContext) return fromContext
+    for (const root of contextRoots) {
+      const match = findWikiProject(enabledProjects, root)
+      if (match) return match
+    }
     return enabledProjects[0] ?? null
-  }, [contextPrimary, enabledProjects, pickedProjectPath, projects])
+  }, [contextRoots, enabledProjects, pickedProjectPath, projects])
+
+  const activeRepoKey = activeProject?.repoKey ?? null
+  const repoVersion = useWikiStore((s) => (activeRepoKey ? (s.repoVersions[activeRepoKey] ?? 0) : 0))
+  const draftsVersion = useWikiStore((s) => (activeRepoKey ? (s.repoDraftsVersions[activeRepoKey] ?? 0) : 0))
+  const version = globalVersion + repoVersion
 
   const activeProjectPath = activeProject?.projectPath ?? pickedProjectPath ?? contextPrimary
+  const activeRepoKeyRef = useRef<string | null>(activeRepoKey)
+  activeRepoKeyRef.current = activeRepoKey
+  const indexReqRef = useRef(0)
   const activeJob = activeProject ? jobs[activeProject.repoKey] ?? null : null
   const displayError: WikiLastError | null = useMemo(() => {
     if (activeJob?.running) return null
@@ -107,12 +117,15 @@ export function WikiPanel() {
   const [optimizingDraftId, setOptimizingDraftId] = useState<string | null>(null)
 
   const loadIndex = useCallback(async () => {
+    const reqId = ++indexReqRef.current
+    const targetRepoKey = activeProject?.repoKey ?? null
     if (!activeProject?.enabled) {
       setIndexData(null)
       setPageData(null)
       return
     }
     const found = await fetchWikiIndex(activeProject.projectPath)
+    if (reqId !== indexReqRef.current || activeRepoKeyRef.current !== targetRepoKey) return
     setIndexData(found)
     if (found && found.entries.length > 0) {
       setSelectedPageId((prev) => {
@@ -130,7 +143,16 @@ export function WikiPanel() {
     setEditing(false)
     setNotice(null)
     setLintReport(null)
-  }, [activeProject?.repoKey])
+    setSelectedPageId(INDEX_VIEW)
+    setPageData(null)
+    setIndexData(null)
+    setDrafts([])
+    setStats(null)
+    setSourcesExpanded(false)
+    if (activeProject?.enabled) {
+      void fetchWikiJobState(activeProject.projectPath)
+    }
+  }, [activeProject?.repoKey, activeProject?.enabled, activeProject?.projectPath])
 
   useEffect(() => {
     void loadIndex()
@@ -138,12 +160,16 @@ export function WikiPanel() {
 
   useEffect(() => {
     if (!activeProject?.enabled || !selectedPageId || selectedPageId === INDEX_VIEW) { setPageData(null); return }
+    // Wait until indexData belongs to the current project and actually contains selectedPageId.
+    if (!indexData || indexData.repoKey !== activeProject.repoKey || !indexData.entries.some((e) => e.pageId === selectedPageId)) {
+      return
+    }
     let current = true
     void fetchWikiPage(activeProject.projectPath, selectedPageId).then((res) => {
       if (current) setPageData(res)
     })
     return () => { current = false }
-  }, [activeProject, selectedPageId, version])
+  }, [activeProject, indexData, selectedPageId, version])
 
   useEffect(() => {
     if (!activeProject?.enabled) { setDrafts([]); return }
@@ -165,11 +191,13 @@ export function WikiPanel() {
 
   const projectOptions = useMemo<PickerOption[]>(() => {
     const list: PickerOption[] = []
-    if (contextPrimary && findWikiProject(enabledProjects, contextPrimary)) {
-      list.push({ value: FOLLOW, label: projectName(contextPrimary), description: t('FilesPanel.followsWhatYouLookAt'), icon: <FolderIcon /> })
+    const contextMatch = contextPrimary ? findWikiProject(enabledProjects, contextPrimary) : null
+    if (contextPrimary && contextMatch) {
+      list.push({ value: FOLLOW, label: projectName(contextMatch.projectPath), description: t('FilesPanel.followsWhatYouLookAt'), icon: <FolderIcon /> })
     }
+    const contextKey = contextMatch?.repoKey ?? (contextPrimary ? normalizeWikiRepoKey(contextPrimary) : null)
     for (const p of enabledProjects) {
-      if (contextPrimary && p.projectPath === contextPrimary) continue
+      if (contextKey && p.repoKey === contextKey) continue
       list.push({ value: p.projectPath, label: projectName(p.projectPath), description: p.projectPath, icon: <FolderIcon /> })
     }
     return list
@@ -239,23 +267,30 @@ export function WikiPanel() {
 
   const optimizeDraft = async (draft: WikiDraft, currentMarkdown: string) => {
     if (!activeProject || busy || activeJob?.running) return
+    const targetRepoKey = activeProject.repoKey
+    const targetProjectPath = activeProject.projectPath
     setBusy(true)
     setOptimizingDraftId(draft.id)
     setNotice(null)
     try {
       const res = await refreshWikiProject({
-        projectPath: activeProject.projectPath,
+        projectPath: targetProjectPath,
         draftId: draft.id,
         condense: true,
         currentMarkdown
       })
-      if (res && res.draftIds.length > 0) {
-        setDraftEdits((prev) => {
-          const next = { ...prev }
-          delete next[draft.id]
-          return next
-        })
-        setNotice(t('ProjectWiki.draftOptimizedNotice'))
+      if (res && res.draftIds.length > 0 && activeRepoKeyRef.current === targetRepoKey) {
+        // Reload drafts BEFORE clearing local edit overrides so the textarea never flashes old text.
+        const fresh = await fetchWikiDrafts(targetProjectPath)
+        if (activeRepoKeyRef.current === targetRepoKey) {
+          setDrafts(fresh)
+          setDraftEdits((prev) => {
+            const next = { ...prev }
+            delete next[draft.id]
+            return next
+          })
+          setNotice(t('ProjectWiki.draftOptimizedNotice'))
+        }
       }
     } finally {
       setOptimizingDraftId(null)
@@ -287,14 +322,13 @@ export function WikiPanel() {
 
   const triggerLint = async () => {
     if (!activeProject) return
+    const targetRepoKey = activeProject.repoKey
     setBusy(true)
     try {
       const report = await runWikiLint(activeProject.projectPath)
-      if (report) {
+      if (report && activeRepoKeyRef.current === targetRepoKey) {
         setLintReport(report)
-        if (report.addedPages > 0 || report.addedFiles > 0) {
-          await loadIndex()
-        }
+        await loadIndex()
       }
     } finally {
       setBusy(false)
@@ -448,7 +482,7 @@ export function WikiPanel() {
             </button>
           </div>
 
-          {(activeJob?.running || displayError || notice) && (
+          {(activeJob?.running || displayError) && (
             <div className="wiki-panel-job-bar" data-error={Boolean(displayError) || undefined} role="status">
               {activeJob?.running ? (
                 <span>{t('ProjectWiki.jobRunning', { action: activeJob.action ?? '' })}</span>
@@ -478,9 +512,12 @@ export function WikiPanel() {
                     </button>
                   </div>
                 </>
-              ) : (
-                <span>{notice}</span>
-              )}
+              ) : null}
+            </div>
+          )}
+          {notice && (
+            <div className="wiki-panel-job-bar" role="status">
+              <span>{notice}</span>
             </div>
           )}
 
@@ -774,6 +811,7 @@ export function WikiPanel() {
                         <textarea
                           className="wiki-textarea"
                           spellCheck={false}
+                          readOnly={optimizingDraftId === draft.id}
                           value={edited}
                           onChange={(e) => setDraftEdits((prev) => ({ ...prev, [draft.id]: e.target.value }))}
                         />
