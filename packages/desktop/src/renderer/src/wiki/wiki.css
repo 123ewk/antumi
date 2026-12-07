@@ -148,11 +148,19 @@
   outline: 2px solid var(--focus);
 }
 
+.wiki-pill[data-tone='danger'] {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+
 .wiki-panel-job-bar {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--fill);
   font-size: var(--chat-font-small);
@@ -162,6 +170,32 @@
 
 .wiki-panel-job-bar[data-error='true'] {
   color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 6%, var(--fill));
+}
+
+.wiki-job-error-body {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.wiki-job-error-text {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.wiki-job-error-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.wiki-job-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .wiki-panel-body {

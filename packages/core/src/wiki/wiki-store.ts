@@ -13,6 +13,7 @@ import {
   WikiDraftOrigin,
   WikiDraftStatus,
   WikiGlobalSettings,
+  WikiLastError,
   WikiModelChoice,
   WikiPageId,
   WikiPageMeta,
@@ -28,6 +29,7 @@ import {
   type WikiDensity as WikiDensityType,
   type WikiDraft as WikiDraftType,
   type WikiGlobalSettings as WikiGlobalSettingsType,
+  type WikiLastError as WikiLastErrorType,
   type WikiModelChoice as WikiModelChoiceType,
   type WikiPageId as WikiPageIdType,
   type WikiPageMeta as WikiPageMetaType,
@@ -112,7 +114,8 @@ const WIKI_MIGRATIONS: readonly string[] = [
     at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_wiki_telemetry_repo ON wiki_telemetry (repo_key, at);`,
-  `ALTER TABLE wiki_projects ADD COLUMN auto_maintain TEXT;`
+  `ALTER TABLE wiki_projects ADD COLUMN auto_maintain TEXT;`,
+  `ALTER TABLE wiki_projects ADD COLUMN last_error_json TEXT;`
 ]
 
 const ProjectRow = z.object({
@@ -123,6 +126,7 @@ const ProjectRow = z.object({
   density: z.string().nullable(),
   writePolicy: z.string().nullable(),
   autoMaintain: z.string().nullable().optional(),
+  lastErrorJson: z.string().nullable().optional(),
   updatedAt: z.number()
 })
 
@@ -321,7 +325,8 @@ export class ProjectWikiStore {
   listProjects(): WikiProjectSettingsType[] {
     const db = this.open()
     const rows = db.prepare(`SELECT repo_key AS repoKey, project_path AS projectPath, enabled,
-      model_json AS modelJson, density, write_policy AS writePolicy, auto_maintain AS autoMaintain, updated_at AS updatedAt
+      model_json AS modelJson, density, write_policy AS writePolicy, auto_maintain AS autoMaintain,
+      last_error_json AS lastErrorJson, updated_at AS updatedAt
       FROM wiki_projects ORDER BY updated_at DESC`).all()
     return rows.map((row) => this.hydrateProject(db, ProjectRow.parse(row)))
   }
@@ -329,9 +334,16 @@ export class ProjectWikiStore {
   getProject(repoKey: string): WikiProjectSettingsType | null {
     const db = this.open()
     const row = db.prepare(`SELECT repo_key AS repoKey, project_path AS projectPath, enabled,
-      model_json AS modelJson, density, write_policy AS writePolicy, auto_maintain AS autoMaintain, updated_at AS updatedAt
+      model_json AS modelJson, density, write_policy AS writePolicy, auto_maintain AS autoMaintain,
+      last_error_json AS lastErrorJson, updated_at AS updatedAt
       FROM wiki_projects WHERE repo_key = ?`).get(repoKey)
     return row ? this.hydrateProject(db, ProjectRow.parse(row)) : null
+  }
+
+  setProjectError(repoKey: string, error: WikiLastErrorType | null): void {
+    const db = this.open()
+    db.prepare(`UPDATE wiki_projects SET last_error_json = ? WHERE repo_key = ?`)
+      .run(error ? JSON.stringify(error) : null, repoKey)
   }
 
   upsertProject(input: {
@@ -392,6 +404,7 @@ export class ProjectWikiStore {
     const density = raw.density ? parseJsonSafe(JSON.stringify(raw.density), WikiDensity.nullable(), null) : null
     const writePolicy = raw.writePolicy ? parseJsonSafe(JSON.stringify(raw.writePolicy), WikiWritePolicy.nullable(), null) : null
     const autoMaintain = raw.autoMaintain ? parseJsonSafe(JSON.stringify(raw.autoMaintain), WikiAutoMaintain.nullable(), null) : null
+    const lastError = raw.lastErrorJson ? parseJsonSafe(raw.lastErrorJson, WikiLastError.nullable(), null) : null
     return WikiProjectSettings.parse({
       repoKey: raw.repoKey,
       projectPath: raw.projectPath,
@@ -404,6 +417,7 @@ export class ProjectWikiStore {
       freshCount: num(counts, 'fresh'),
       staleCount: num(counts, 'stale'),
       pendingDraftCount: num(draftRow, 'pending'),
+      lastError,
       updatedAt: raw.updatedAt
     })
   }

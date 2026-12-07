@@ -146,6 +146,7 @@ export async function setWikiProjectConfig(input: {
   density?: WikiDensity | null
   writePolicy?: WikiWritePolicy | null
   autoMaintain?: WikiAutoMaintain | null
+  clearError?: boolean
 }): Promise<WikiProjectSettings | null> {
   const saved = await perform((rpc) => rpc.call('wiki.setProject', input))
   if (saved) {

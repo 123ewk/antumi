@@ -5,15 +5,17 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import {
   applyWikiSectionPatches,
+  classifyWikiError,
   normalizeWikiRelPath,
   parseWikiSections,
   resolveTargetWikiPage,
   validateWikiBody,
-  wikiMaxCharsFor,
+  wikiTargetCharsFor,
   type WikiDensity,
   type WikiDraft,
   type WikiDraftOrigin,
   type WikiJobState,
+  type WikiLastError,
   type WikiModelChoice,
   type WikiPageId,
   type WikiWritePolicy
@@ -23,16 +25,16 @@ import { Rejection } from '../rejection'
 import type { ProjectWikiStore } from './wiki-store'
 
 const execFileAsync = promisify(execFile)
-const MAX_DIFF_CHARS = 12_000
-const MAX_FILE_EXCERPT_CHARS = 3_000
-const MAX_SOURCE_EXCERPTS = 6
+const MAX_DIFF_CHARS = 16_000
+const MAX_FILE_EXCERPT_CHARS = 4_500
+const MAX_SOURCE_EXCERPTS = 8
 
 const ModelPatchResponse = z.object({
   title: z.string().trim().min(1).max(120).optional(),
   summary: z.string().trim().min(1).max(240).optional(),
   sections: z.array(z.object({
     heading: z.string().trim().min(1).max(120),
-    content: z.string().trim().min(1).max(4_000)
+    content: z.string().trim().min(1).max(16_000)
   })).min(1).max(6)
 })
 
@@ -139,7 +141,7 @@ function buildMaintenancePrompt(params: {
   contextNote?: string
   titleHint?: string
 }): string {
-  const maxChars = wikiMaxCharsFor(params.density)
+  const targetChars = wikiTargetCharsFor(params.density)
   const sectionSpec = params.density === 'illustrated'
     ? [
         '- `## 0. 背景与结构图`：简短背景 + 1 张合法 Mermaid 流程图（节点文字用双引号包裹，不用 HTML 标签和 \\n 转义）。',
@@ -156,8 +158,10 @@ function buildMaintenancePrompt(params: {
       ].join('\n')
 
   return [
-    '你是 Antumi 项目 Wiki 的增量维护器。请基于真实代码材料输出严格 JSON，不要输出多余说明。',
-    `目标页面：${params.pageId}（${params.isNew ? '新建' : '局部更新已有页面'}），档位：${params.density}，正文总字数硬上限 ${maxChars} 字。`,
+    '重要硬约束：这是一次无工具的纯文本后台汇总请求，严禁调用任何文件读取、搜索、命令或外部工具（即使下方源码摘录有截断，也绝对不要再读文件）；请仅基于已提供的代码摘录和上下文，直接输出严格 JSON 对象，不要输出任何额外说明。',
+    '你是 Antumi 项目 Wiki 的增量维护器。请基于真实代码材料输出严格 JSON。',
+    `目标页面：${params.pageId}（${params.isNew ? '新建' : '局部更新已有页面'}），档位：${params.density}。`,
+    `篇幅建议：信息高密度表达（建议约 ${targetChars} 字以内；若模块文件较多，优先把关键文件职责、核心流程与隐性约束写清楚，不要为了凑短而遗漏重要细节）。`,
     '写作要求：用大白话、短句、表格直接讲事实，不用比喻，不复述逐行代码，不编造不存在的文件路径，不包含任何密钥或令牌。',
     '章节规范：',
     sectionSpec,
@@ -186,7 +190,27 @@ export class WikiMaintainer {
   }
 
   jobState(repoKey: string): WikiJobState {
-    return this.states.get(repoKey) ?? { repoKey, running: false, action: null, startedAt: null, lastError: null }
+    const live = this.states.get(repoKey)
+    if (live) return live
+    const persisted = this.deps.store.getProject(repoKey)?.lastError ?? null
+    return {
+      repoKey,
+      running: false,
+      action: null,
+      startedAt: null,
+      lastError: persisted?.message ?? null,
+      lastErrorDetail: persisted
+    }
+  }
+
+  clearError(repoKey: string): void {
+    this.deps.store.setProjectError(repoKey, null)
+    const prev = this.states.get(repoKey)
+    if (prev && !prev.running) {
+      this.setState({ ...prev, lastError: null, lastErrorDetail: null })
+    } else if (!prev) {
+      this.deps.onJobChanged({ repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+    }
   }
 
   enqueue(req: WikiMaintenanceRequest): Promise<WikiMaintenanceOutcome> {
@@ -322,8 +346,10 @@ export class WikiMaintainer {
           proposedMarkdown: finalBody,
           changedSections
         })
+        store.setProjectError(req.repoKey, null)
         this.deps.onDraftsChanged(req.repoKey)
-        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null })
+        this.deps.onChanged(req.repoKey)
+        this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
         return { targetPageId, draft, autoCommitted: false }
       }
 
@@ -339,13 +365,36 @@ export class WikiMaintainer {
         body: finalBody,
         logAction: `auto-update(${req.origin})`
       })
+      store.setProjectError(req.repoKey, null)
       this.deps.onChanged(req.repoKey)
-      this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null })
+      this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
       return { targetPageId, draft: null, autoCommitted: true }
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: message })
-      throw error
+      const classified = classifyWikiError(error)
+      const action = `${req.origin}:${req.targetPageId ?? 'auto'}`
+      const detail: WikiLastError = {
+        category: classified.category,
+        message: classified.message,
+        action,
+        at: this.now()
+      }
+      try {
+        this.deps.store.setProjectError(req.repoKey, detail)
+      } catch {
+        // Ignore persistence errors when reporting maintenance failure.
+      }
+      await this.deps.store.appendLog(req.repoKey, `failed(${req.origin})`, `${req.targetPageId ?? 'auto'} — ${classified.message}`).catch(() => {})
+      this.setState({
+        repoKey: req.repoKey,
+        running: false,
+        action: null,
+        startedAt: null,
+        lastError: classified.message,
+        lastErrorDetail: detail
+      })
+      this.deps.onChanged(req.repoKey)
+      const reason = error instanceof Rejection ? error.reason : 'wiki-maintenance-failed'
+      throw new Rejection(reason, classified.message)
     }
   }
 }

@@ -57,10 +57,34 @@ export const wikiToolName = (kind: WikiToolKind): `wiki_${WikiToolKind}` => `wik
 export const WIKI_MAX_PAGES_DEFAULT = 40
 export const WIKI_MAX_SOURCES_PER_PAGE = 30
 export const WIKI_MAX_READS_PER_TURN = 3
-export const WIKI_COMPACT_MAX_CHARS = 1_800
-export const WIKI_ILLUSTRATED_MAX_CHARS = 3_200
+// Soft target lengths suggested to the summary model (not hard rejections).
+export const WIKI_COMPACT_TARGET_CHARS = 2_400
+export const WIKI_ILLUSTRATED_TARGET_CHARS = 4_000
+// Generous safety ceilings to prevent runaway/corrupted output while allowing rich multi-file modules.
+export const WIKI_COMPACT_MAX_CHARS = 24_000
+export const WIKI_ILLUSTRATED_MAX_CHARS = 32_000
 export const WIKI_HEAT_SESSION_THRESHOLD = 3
 export const WIKI_HEAT_SCORE_THRESHOLD = 5
+
+export const WIKI_ERROR_CATEGORIES = [
+  'model-unsupported',
+  'tool-blocked',
+  'timeout',
+  'invalid-output',
+  'secret-blocked',
+  'validation-failed',
+  'model-failed'
+] as const
+export const WikiErrorCategory = z.enum(WIKI_ERROR_CATEGORIES)
+export type WikiErrorCategory = z.infer<typeof WikiErrorCategory>
+
+export const WikiLastError = z.object({
+  category: WikiErrorCategory,
+  message: z.string(),
+  action: z.string().nullable().default(null),
+  at: z.number().int().nonnegative()
+})
+export type WikiLastError = z.infer<typeof WikiLastError>
 
 export const WikiPageId = z.string().regex(/^(modules|flows|decisions)\/[a-z0-9][a-z0-9-]{0,79}$/)
 export type WikiPageId = z.infer<typeof WikiPageId>
@@ -103,6 +127,7 @@ export const WikiProjectSettings = z.object({
   freshCount: z.number().int().nonnegative().default(0),
   staleCount: z.number().int().nonnegative().default(0),
   pendingDraftCount: z.number().int().nonnegative().default(0),
+  lastError: WikiLastError.nullable().default(null),
   updatedAt: z.number().int().nonnegative()
 })
 export type WikiProjectSettings = z.infer<typeof WikiProjectSettings>
@@ -215,7 +240,8 @@ export const WikiJobState = z.object({
   running: z.boolean(),
   action: z.string().nullable(),
   startedAt: z.number().int().nonnegative().nullable(),
-  lastError: z.string().nullable()
+  lastError: z.string().nullable(),
+  lastErrorDetail: WikiLastError.nullable().optional()
 })
 export type WikiJobState = z.infer<typeof WikiJobState>
 
@@ -452,6 +478,76 @@ export function stripWikiForAgent(body: string, density: WikiDensity, includeIll
 
 export function wikiMaxCharsFor(density: WikiDensity): number {
   return density === 'illustrated' ? WIKI_ILLUSTRATED_MAX_CHARS : WIKI_COMPACT_MAX_CHARS
+}
+
+export function wikiTargetCharsFor(density: WikiDensity): number {
+  return density === 'illustrated' ? WIKI_ILLUSTRATED_TARGET_CHARS : WIKI_COMPACT_TARGET_CHARS
+}
+
+// Classifies any Wiki maintenance failure into a clear category so users immediately see whether
+// the issue is model incompatibility, tool invocation during driverQuick, timeout, bad JSON, etc.
+export function classifyWikiError(error: unknown): { category: WikiErrorCategory; message: string } {
+  const reason = typeof error === 'object' && error !== null && 'reason' in error && typeof error.reason === 'string'
+    ? error.reason
+    : ''
+  const raw = (error instanceof Error ? error.message : String(error ?? '')).trim()
+  const lower = `${reason} ${raw}`.toLowerCase()
+
+  if (
+    reason === 'quick-unsupported' ||
+    reason === 'model-provider-unavailable' ||
+    reason === 'model-provider-agent-unsupported' ||
+    lower.includes('takes no one-off requests') ||
+    lower.includes('暂不支持后台单次汇总') ||
+    lower.includes('没有可用于项目 wiki 汇总的模型')
+  ) {
+    const clean = raw.startsWith('【') ? raw : `【模型不支持】${raw || '所选模型不支持后台单次汇总，请切换到直连模型服务商或支持单次请求的 Agent。'}`
+    return { category: 'model-unsupported', message: clean }
+  }
+
+  if (lower.includes('called a tool')) {
+    const toolMatch = /called a tool:\s*([^\n]+)/i.exec(raw)
+    const tool = toolMatch?.[1]?.trim()
+    const detail = tool ? `（尝试调用 ${tool}）` : ''
+    return {
+      category: 'tool-blocked',
+      message: `【模型尝试调工具被中止】所选 Agent 在无工具后台汇总时尝试调用外部工具${detail}而被中止；建议重试或在「设置」中改选直连模型服务商。`
+    }
+  }
+
+  if (
+    reason === 'quick-timeout' ||
+    lower.includes('timed out') ||
+    lower.includes('timeout') ||
+    lower.includes('etimedout')
+  ) {
+    return {
+      category: 'timeout',
+      message: `【请求超时】汇总模型长时间未返回结果${raw ? `（${raw}）` : ''}；建议换响应更快的模型后重试。`
+    }
+  }
+
+  if (reason === 'wiki-invalid-output') {
+    const clean = raw.startsWith('【') ? raw : `【输出格式不符】${raw || '模型未按规定 JSON 章节格式输出，建议切换遵循 JSON 更稳定的模型。'}`
+    return { category: 'invalid-output', message: clean }
+  }
+
+  if (reason === 'wiki-secret-detected') {
+    const clean = raw.startsWith('【') ? raw : `【敏感信息拦截】${raw || '生成内容包含疑似密钥或令牌，已拒绝落盘。'}`
+    return { category: 'secret-blocked', message: clean }
+  }
+
+  if (
+    reason === 'wiki-validation-failed' ||
+    reason === 'wiki-no-valid-sources' ||
+    reason === 'wiki-page-limit'
+  ) {
+    const clean = raw.startsWith('【') ? raw : `【质检未通过】${raw}`
+    return { category: 'validation-failed', message: clean }
+  }
+
+  const clean = raw.startsWith('【') ? raw : `【模型调用失败】${raw || '后台汇总请求异常，请检查模型配置或网络状态。'}`
+  return { category: 'model-failed', message: clean }
 }
 
 export type WikiValidationOutcome = { ok: true } | { ok: false; errors: string[] }

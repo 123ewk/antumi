@@ -265,6 +265,11 @@ export function ProjectWikiSettings() {
                                 })}
                               </span>
                             )}
+                            {config && isOn && config.lastError && (
+                              <span className="wiki-pill" data-tone="danger" title={config.lastError.message}>
+                                {t('ProjectWiki.lastErrorBadge')}
+                              </span>
+                            )}
                           </span>
                           <span className="wiki-settings-project-path mono" title={projectPath}>{projectPath}</span>
                         </div>

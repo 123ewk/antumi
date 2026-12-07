@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   applyWikiSectionPatches,
   buildWikiStartNote,
+  classifyWikiError,
   deriveModulePageId,
   isWikiStartNoteParagraph,
   normalizeWikiRelPath,
@@ -103,6 +104,29 @@ describe('project-wiki protocol pure functions', () => {
 
     const missingSec = validateWikiBody({ body: '## 1. 职责与边界\n\n只有一节', density: 'compact', sources: [] })
     expect(missingSec.ok).toBe(false)
+
+    // Large multi-file module docs (> 2,500 chars) remain accepted so rich module details are not dropped.
+    const richBody = [
+      '## 1. 职责与边界', '边界说明。'.repeat(180),
+      '## 2. 关键文件表', '| packages/core/src/a.ts | 核心模块详细说明 |',
+      '## 3. 核心流程与状态流转', '流程步骤。'.repeat(180),
+      '## 4. 隐性约束与踩坑记录', '踩坑说明。'.repeat(180)
+    ].join('\n\n')
+    expect(richBody.length).toBeGreaterThan(2_500)
+    expect(validateWikiBody({ body: richBody, density: 'compact', sources: ['packages/core/src/a.ts'], existingPaths: existing })).toEqual({ ok: true })
+  })
+
+  it('classifies maintenance failures clearly by root cause', () => {
+    expect(classifyWikiError(Object.assign(new Error('workbuddy takes no one-off requests'), { reason: 'quick-unsupported' })).category).toBe('model-unsupported')
+    const toolErr = classifyWikiError(new Error('the agent called a tool: read_file'))
+    expect(toolErr.category).toBe('tool-blocked')
+    expect(toolErr.message).toContain('【模型尝试调工具被中止】')
+    expect(toolErr.message).toContain('read_file')
+    expect(classifyWikiError(new Error('request timed out after 120000ms')).category).toBe('timeout')
+    expect(classifyWikiError(Object.assign(new Error('bad json'), { reason: 'wiki-invalid-output' })).category).toBe('invalid-output')
+    expect(classifyWikiError(Object.assign(new Error('secret'), { reason: 'wiki-secret-detected' })).category).toBe('secret-blocked')
+    expect(classifyWikiError(Object.assign(new Error('missing section'), { reason: 'wiki-validation-failed' })).category).toBe('validation-failed')
+    expect(classifyWikiError(new Error('HTTP 429 rate limited')).category).toBe('model-failed')
   })
 
   it('identifies fixed wiki start note paragraphs cleanly', () => {

@@ -267,10 +267,14 @@ export class ProjectWikiService {
     density?: WikiDensity | null
     writePolicy?: WikiWritePolicy | null
     autoMaintain?: WikiAutoMaintain | null
+    clearError?: boolean
   }): Promise<WikiProjectSettings> {
     this.requireEnabled()
     const { repoKey, canonicalPath } = await this.canonicalRepo(input.projectPath)
     const prev = this.store.getProject(repoKey)
+    if (input.clearError) {
+      this.maintainer.clearError(repoKey)
+    }
     const saved = this.store.upsertProject({
       repoKey,
       projectPath: canonicalPath,

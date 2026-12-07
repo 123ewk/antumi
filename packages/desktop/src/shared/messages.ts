@@ -16066,5 +16066,9 @@ export const MESSAGES = {
   "ProjectWiki.indexViewCount": {"zh": "共 {count} 页可用", "en": "{count} active pages"},
   "ProjectWiki.indexViewRawToggle": {"zh": "查看 AI 调 wiki_index 收到的原文", "en": "View raw wiki_index text sent to AI"},
   "ProjectWiki.indexViewEmpty": {"zh": "当前项目 Wiki 暂无可查阅页面。", "en": "No active Wiki pages yet."},
-  "ProjectWiki.changedFilesBadge": {"zh": "{count} 个源码文件有变动", "en": "{count} source file(s) changed"}
+  "ProjectWiki.changedFilesBadge": {"zh": "{count} 个源码文件有变动", "en": "{count} source file(s) changed"},
+  "ProjectWiki.lastErrorBadge": {"zh": "最近汇总失败", "en": "Last summary failed"},
+  "ProjectWiki.lastErrorMeta": {"zh": "失败操作：{action} · 时间：{time}", "en": "Failed job: {action} · {time}"},
+  "ProjectWiki.switchSummaryModel": {"zh": "去切换模型", "en": "Switch model"},
+  "ProjectWiki.dismissError": {"zh": "忽略提示", "en": "Dismiss"}
 } as const

@@ -1510,7 +1510,8 @@ export const rpcMethods = {
       model: WikiModelChoice.nullable().optional(),
       density: WikiDensity.nullable().optional(),
       writePolicy: WikiWritePolicy.nullable().optional(),
-      autoMaintain: WikiAutoMaintain.nullable().optional()
+      autoMaintain: WikiAutoMaintain.nullable().optional(),
+      clearError: z.boolean().optional()
     }),
     result: WikiProjectSettings
   },

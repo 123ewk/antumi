@@ -325,4 +325,83 @@ describe('ProjectWikiService end-to-end', () => {
     expect(modelCalls).toBe(2)
     svc.close()
   })
+
+  it('forbids tool calls in maintenance prompts and persists categorized errors across restarts', async () => {
+    let receivedPrompt = ''
+    let shouldFail = true
+    const conv = makeConversation(repoDir)
+    const svc1 = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        receivedPrompt = prompt
+        if (shouldFail) throw new Error('the agent called a tool: view_file')
+        return { text: validModelJson('认证模块'), model: 'test-model' }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv
+    })
+    svc1.setEnabled(true)
+    await svc1.setProject({ projectPath: repoDir, enabled: true, autoMaintain: 'on-edit' })
+
+    const editTool = {
+      id: 't-edit-err',
+      stageId: 's1',
+      revision: 1,
+      at: Date.now(),
+      kind: 'tool' as const,
+      name: 'Edit',
+      title: path.join(repoDir, 'src', 'auth', 'index.ts'),
+      input: null,
+      status: 'done' as const,
+      output: null,
+      diffs: [{ path: path.join(repoDir, 'src', 'auth', 'index.ts'), change: 'update' as const, patch: '+login()' }]
+    }
+
+    svc1.observeToolItem(conv, editTool)
+    expect(await svc1.onTurnDone(conv)).toEqual({ triggered: 0 })
+    expect(receivedPrompt).toContain('严禁调用任何文件读取、搜索、命令或外部工具')
+
+    const failedProject = svc1.listProjects()[0]
+    expect(failedProject?.lastError?.category).toBe('tool-blocked')
+    expect(failedProject?.lastError?.message).toContain('【模型尝试调工具被中止】')
+    expect(failedProject?.lastError?.message).toContain('view_file')
+    svc1.close()
+    store.close()
+
+    // Reopen fresh store/service to confirm the persisted error survives restarts and clears via clearError.
+    const store2 = new ProjectWikiStore(wikiRoot)
+    const svc2 = new ProjectWikiService(store2, {
+      runModel: async () => ({ text: validModelJson('认证模块'), model: 'test-model' }),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv
+    })
+    svc2.setEnabled(true)
+    try {
+      const persistedJob = await svc2.jobState(repoDir)
+      expect(persistedJob.lastErrorDetail?.category).toBe('tool-blocked')
+      expect(persistedJob.lastError).toContain('【模型尝试调工具被中止】')
+
+      const cleared = await svc2.setProject({ projectPath: repoDir, clearError: true })
+      expect(cleared.lastError).toBeNull()
+      expect((await svc2.jobState(repoDir)).lastError).toBeNull()
+
+      // Successful run also leaves lastError null.
+      shouldFail = false
+      svc2.observeToolItem(conv, editTool)
+      expect(await svc2.onTurnDone(conv)).toEqual({ triggered: 1 })
+      expect(svc2.listProjects()[0]?.lastError).toBeNull()
+    } finally {
+      svc2.close()
+      store2.close()
+    }
+  })
 })

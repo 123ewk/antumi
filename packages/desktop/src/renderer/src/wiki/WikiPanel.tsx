@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import type { WikiAutoMaintain, WikiCategory, WikiDensity, WikiDraft, WikiIndexEntry, WikiIndexResult, WikiLintReport, WikiPageId, WikiReadResult, WikiStats, WikiWritePolicy } from '@antumi/protocol'
+import type { WikiAutoMaintain, WikiCategory, WikiDensity, WikiDraft, WikiIndexEntry, WikiIndexResult, WikiLastError, WikiLintReport, WikiPageId, WikiReadResult, WikiStats, WikiWritePolicy } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { setWikiMaximized, showError, toggleWikiPanel, useCore, useFilesContextScope } from '../core-store'
 import { canPickFolder, canRevealFile, pickFolder, revealFile } from '../desktop-bridge'
@@ -69,6 +69,21 @@ export function WikiPanel() {
 
   const activeProjectPath = activeProject?.projectPath ?? pickedProjectPath ?? contextPrimary
   const activeJob = activeProject ? jobs[activeProject.repoKey] ?? null : null
+  const displayError: WikiLastError | null = useMemo(() => {
+    if (activeJob?.running) return null
+    if (activeJob?.lastErrorDetail) return activeJob.lastErrorDetail
+    if (activeJob?.lastError) {
+      return { category: 'model-failed', message: activeJob.lastError, action: activeJob.action, at: Date.now() }
+    }
+    return activeProject?.lastError ?? null
+  }, [activeJob, activeProject])
+  const errorSuggestsModelSwitch = displayError !== null && (
+    displayError.category === 'model-unsupported' ||
+    displayError.category === 'tool-blocked' ||
+    displayError.category === 'timeout' ||
+    displayError.category === 'invalid-output' ||
+    displayError.category === 'model-failed'
+  )
 
   const [tab, setTab] = useState<WikiTab>('docs')
   const [indexData, setIndexData] = useState<WikiIndexResult | null>(null)
@@ -398,13 +413,39 @@ export function WikiPanel() {
             </button>
           </div>
 
-          {(activeJob?.running || activeJob?.lastError || notice) && (
-            <div className="wiki-panel-job-bar" data-error={Boolean(activeJob?.lastError && !activeJob.running) || undefined}>
-              {activeJob?.running
-                ? t('ProjectWiki.jobRunning', { action: activeJob.action ?? '' })
-                : activeJob?.lastError
-                ? activeJob.lastError
-                : notice}
+          {(activeJob?.running || displayError || notice) && (
+            <div className="wiki-panel-job-bar" data-error={Boolean(displayError) || undefined} role="status">
+              {activeJob?.running ? (
+                <span>{t('ProjectWiki.jobRunning', { action: activeJob.action ?? '' })}</span>
+              ) : displayError ? (
+                <>
+                  <div className="wiki-job-error-body">
+                    <span className="wiki-job-error-text">{displayError.message}</span>
+                    <span className="wiki-job-error-meta">
+                      {t('ProjectWiki.lastErrorMeta', {
+                        action: displayError.action ?? 'auto',
+                        time: new Date(displayError.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                      })}
+                    </span>
+                  </div>
+                  <div className="wiki-job-error-actions">
+                    {errorSuggestsModelSwitch && tab !== 'settings' && (
+                      <button type="button" className="wiki-btn-subtle" onClick={() => setTab('settings')}>
+                        {t('ProjectWiki.switchSummaryModel')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="wiki-btn-subtle"
+                      onClick={() => void setWikiProjectConfig({ projectPath: activeProject.projectPath, clearError: true })}
+                    >
+                      {t('ProjectWiki.dismissError')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <span>{notice}</span>
+              )}
             </div>
           )}
 

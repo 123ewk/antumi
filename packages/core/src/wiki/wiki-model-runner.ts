@@ -14,8 +14,8 @@ import type { QuickProvider, QuickRequests } from '../quick-request'
 import { Rejection } from '../rejection'
 import type { WikiModelRunner } from './wiki-maintainer'
 
-const WIKI_TIMEOUT_MS = 90_000
-const WIKI_MAX_TOKENS = 4_096
+const WIKI_TIMEOUT_MS = 120_000
+const WIKI_MAX_TOKENS = 8_192
 
 export function availableWikiSummaryAgents(disabledAgents: readonly AgentKind[]): AgentKind[] {
   return AGENT_KINDS.filter((agent) => {
