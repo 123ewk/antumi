@@ -63,6 +63,14 @@ describe('models before an imported session resumes', () => {
     expect(html).not.toContain('GLM Flash')
     expect(useAgentCatalog).toHaveBeenCalledWith('zcode', false, null, undefined)
   })
+
+  it('labels the selected default effort in the model picker', () => {
+    const html = renderToStaticMarkup(createElement(ChatOptionsBar, {
+      conversation: { ...conversation, agent: 'dsh', sessionId: 'running' },
+      state: { ...state, model: model.id, models: [{ ...model, efforts: ['default', 'high'] }], effort: 'default' }
+    }))
+    expect(html).toContain('class="chat-picker-suffix"> · 默认</span>')
+  })
 })
 
 describe('switchesProvider', () => {

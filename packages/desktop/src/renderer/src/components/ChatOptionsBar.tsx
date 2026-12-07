@@ -83,6 +83,7 @@ export function nextStartModes(agent: AgentKind, stateModes: readonly string[], 
 }
 
 const EFFORT_LABEL: Record<string, string> = localized(() => ({
+  default: t('ChatOptionsBar.defaultEffort'),
   none: t('ChatOptionsBar.none'),
   minimal: t('ChatOptionsBar.minimal'),
   low: t('ChatOptionsBar.low'),

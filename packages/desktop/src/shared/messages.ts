@@ -3441,6 +3441,10 @@ export const MESSAGES = {
     "zh": "你发过的消息",
     "en": "Your sent messages"
   },
+  "ChatOptionsBar.defaultEffort": {
+    "zh": "默认",
+    "en": "Default"
+  },
   "ChatOptionsBar.none": {
     "zh": "无",
     "en": "None"
