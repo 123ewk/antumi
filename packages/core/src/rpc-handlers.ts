@@ -1051,6 +1051,7 @@ export function createRpcHandlers(
     'tasks.diff': ({ id, repo, file }) => service.diff(id, repo, file),
     'conversations.list': ({ includeTasks, includeSquads, includeDelegates }) => conversations.list(includeTasks, includeSquads, includeDelegates),
     'conversations.get': ({ id }) => conversations.get(id),
+    'conversations.startReport': ({ id }) => conversations.startReport(id),
     'conversations.configuration': ({ id }) => conversations.configuration(id),
     'conversations.ownsProcess': async ({ id, pid }, connection) => {
       if (connection.channelTools && !ownsChannelTools(connection, id)) throw new Rejection('channel-tools-only', 'only a channel conversation\'s own tools may ask this')

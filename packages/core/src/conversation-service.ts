@@ -13,10 +13,12 @@ import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NO
 import { channelPrompt, openChannelNote } from './channel-prompt'
 import type { RunMeasure } from './agent-run-store'
 import type { AttachmentStore } from './attachment-store'
-import { isLiteralSlashPrompt, NO_FILES_TO_REWIND, WHOLE_SESSION_FORK, type ChatAnswer, type StageMessage } from './chat-driver'
+import { isLiteralSlashPrompt, NO_FILES_TO_REWIND, WHOLE_SESSION_FORK, type ChatAnswer, type ChatStageOptions, type StageMessage } from './chat-driver'
 import { catalogOf, probeChatCatalog, probeChatCommands } from './chat-catalog'
 import { ChatHost, type ChatStage } from './chat-host'
 import { ChatLog, type LoggedRecord } from './chat-log'
+import { ChatStartReports, type ChatStartSnapshot } from './chat-start-report'
+import packageJson from '../package.json' with { type: 'json' }
 import { chatDeliveryStatus, chatSendAttempt } from './chat-delivery-status'
 import type { Transcript } from './agent-transcripts'
 import type { SessionHost } from './daemon-client'
@@ -139,6 +141,9 @@ export type TaskChatLaunch = TaskLaunchOptions & {
 // somewhere else than its last stage did.
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
 type StageLaunch = { byUser?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
+// What a chat start had got to when it failed: the command built, the environment set, and when
+// the process was asked for.
+type StartAttempt = { command: { command: string; args: readonly string[] }; env: Record<string, string> | null; unsetEnv: readonly string[]; spawnedAt: number | null; preferred: ChatStageOptions['preferred']; backend: string | null }
 type GitPreparation = <T>(dirs: readonly string[], run: () => Promise<T>, options: { requireIdle: boolean; exceptConversationId?: string; switchTo?: string }) => Promise<T>
 // The provider session another conversation's stage ran, taken over through the turn `at` names;
 // neither null means a session the agent can fork, else the fork starts afresh.
@@ -479,6 +484,15 @@ export class ConversationService {
   private accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>> | null = null
   setModelProviders(providers: ModelProviderStore): void { this.providers = providers }
   setAccounts(accounts: Pick<AgentAccountStore, 'launch' | 'activeOf' | 'exists'> & Partial<Pick<AgentAccountStore, 'home'>>): void { this.accounts = accounts }
+  // Where the agent's CLI was found and its version, for the report of a failed start.
+  private agentCli: ((agent: AgentKind) => { path: string | null; version: string | null } | null) | null = null
+  setAgentCli(find: (agent: AgentKind) => { path: string | null; version: string | null } | null): void { this.agentCli = find }
+  private readonly startReports = new ChatStartReports()
+  // The latest failed start of a conversation, redacted, for the user to paste into a bug report.
+  startReport(id: string): { text: string } | null {
+    const text = this.startReports.get(id)
+    return text === null ? null : { text }
+  }
   private profileFor: ((id: string) => AgentProfile | null) | null = null
   setProfiles(resolve: (id: string) => AgentProfile | null): void { this.profileFor = resolve }
 
@@ -1828,6 +1842,8 @@ export class ConversationService {
   }
 
   private async start(id: string, agent: AgentKind, note: string, handoff: boolean, launch: StageLaunch = {}): Promise<Conversation> {
+    // A report is of the latest start: one refused before its launch leaves none.
+    this.startReports.clear(id)
     this.squadGuard?.(this.get(id), launch.byUser ?? false)
     if (this.configurationChanges.has(id) && !launch.providerSwitch) throw new Rejection('chat-busy')
     if (this.launching.has(id) || this.retiring.has(id)) throw new Rejection('conversation-running')
@@ -2126,6 +2142,8 @@ export class ConversationService {
     }
     const command = adapterOf(agent).command(agentLaunch)
     const launched: StageRef = { sessionsRoot: this.sessionsRoot, conversationId: id, stageId: stage.id }
+    // How far the launch got, for the report should it fail.
+    const attempt: StartAttempt = { command, env: null, unsetEnv: [], spawnedAt: null, preferred: options.preferred, backend: stage.backend ?? null }
     let sessionId: string
     this.preparing.add(stage.id)
     try {
@@ -2145,6 +2163,8 @@ export class ConversationService {
       const proxy = applyActiveAgentProxy(agent, env, unsetEnv, Boolean(locked))
       env = proxy.env
       unsetEnv = proxy.unsetEnv
+      attempt.env = env
+      attempt.unsetEnv = unsetEnv
       this.wire?.record(id, stage.id, [{ dir: 'spawn', text: JSON.stringify({ command: command.command, args: command.args, cwd: current.workspacePath }) }])
       if (unsetEnv.length && !(await this.daemon.request('info', {})).features?.includes('unset-env')) {
         ({ env, unsetEnv } = blankProxyUnset({ env, unsetEnv }))
@@ -2154,12 +2174,14 @@ export class ConversationService {
       const spawned = await agentCliAccess.use(agent, () => {
         beforeStart?.()
         this.store.markLaunchPending(stage.id, Date.now())
+        attempt.spawnedAt = Date.now()
         return this.daemon.request(locked ? 'spawnPipeClean' : 'spawnPipe', { agent, command: command.command, args: command.args, cwd: current.workspacePath, env: { ...env, [PROCESS_OWNER_ENV]: processOwner({ kind: 'conversation', id, stageId: stage.id }) }, ...(unsetEnv.length ? { unsetEnv } : {}) })
       })
       sessionId = spawned.sessionId
       this.launches.set(sessionId, { ...launched, at: Date.now() })
       this.preparing.delete(stage.id)
     } catch (error) {
+      this.recordStartFailure(id, agent, error, attempt, null)
       // What the launch wrote goes, unless the daemon may have started the process all the same
       // (its answer lost with the connection): then the sweep after reconnecting weighs it.
       if (!(error instanceof Rejection && error.reason === 'daemon-unavailable') || !this.store.pendingLaunch(id)) {
@@ -2208,6 +2230,8 @@ export class ConversationService {
         await this.chats.send(id, message, handoff.images ?? [], false, false, handoff.ref, chatReferencesFor(handoff.note, message, handoff.references))
       }
     } catch (error) {
+      // Taken now: the stage is torn down below.
+      const snapshot = this.chats.startSnapshot(error, sessionId)
       if (current.autoInvestigationId && handoff?.ref && this.sourceDeliveryReceipt(id, handoff.ref, 'uncertain')) throw error
       const retryFailure = checkingReady && !recoveryFailure && recovery && error instanceof Rejection && error.reason === recovery.reason ? error : undefined
       try {
@@ -2219,6 +2243,7 @@ export class ConversationService {
         await this.stopFailedLaunch(stage, sessionId).catch((failure: unknown) => this.failedLaunchRecovery(id, failure))
       }
       if (opening.stop && await opening.stop.then(() => true, () => false)) throw new Rejection('chat-start-cancelled', '智能体启动已取消')
+      this.recordStartFailure(id, agent, error, attempt, snapshot)
       if (!retryFailure || this.store.stage(stage.id) || this.store.pendingLaunch(id) || this.store.get(id)?.sessionId) throw error
       retry = retryFailure
     } finally {
@@ -2231,8 +2256,29 @@ export class ConversationService {
     // Only move queued messages after startup can no longer delete the new stage on rollback.
     const previous = this.store.stages(id).filter((candidate) => candidate.id !== stage.id).at(-1)
     if (previous) this.chats.restoreQueue(id, this.chatStage(current, previous))
+    this.startReports.clear(id)
     // Announced again now that the agent can take a message: clients learn it is idle.
     return this.changed(this.store.touch(id))
+  }
+
+  private recordStartFailure(id: string, agent: AgentKind, error: unknown, attempt: StartAttempt, snapshot: ChatStartSnapshot | null): void {
+    if (error instanceof Rejection && error.reason === 'chat-start-cancelled') return
+    this.startReports.record(id, {
+      at: Date.now(),
+      version: packageJson.version,
+      agent,
+      label: agentDescriptor(agent).label,
+      backend: attempt.backend,
+      cli: this.agentCli?.(agent) ?? null,
+      preferred: attempt.preferred,
+      reason: error instanceof Rejection ? error.reason : 'internal',
+      message: error instanceof Error ? error.message : String(error),
+      spawnedAt: attempt.spawnedAt,
+      command: attempt.command,
+      env: attempt.env && { ...attempt.env, [PROCESS_OWNER_ENV]: '' },
+      unsetEnv: attempt.unsetEnv,
+      snapshot
+    })
   }
 
   private async stopFailedLaunch(stage: ConversationStage, sessionId: string): Promise<void> {

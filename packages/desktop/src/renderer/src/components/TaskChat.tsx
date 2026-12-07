@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { checkChatResume, shortTaskId, type AgentKind, type Squad, type Task } from '@antumi/protocol'
 import { usePlans, type PlanItem } from '../chat-state'
 import { loadConversation, perform, setTaskStarting, showBrowserPanel, showInspectorFile, showTaskChanges, showTaskPlan, showTaskRules, useChatOptionsSupported, useCodingRulesEnabled, useConversationRuleSnapshots, useCore, useWireLogShown } from '../core-store'
+import { performStart } from '../start-report'
 import { summarizeConversationRules } from '../coding-rules-presentation'
 import { ChatRulesChip } from './ChatRulesChip'
 import { insideProjects, locateInspectorFile } from '../inspector-file'
@@ -66,7 +67,7 @@ function taskSurface(task: Task, dependencies: readonly Task[], planOnly: boolea
       if (!stopped && task.status === 'running') return true
       if (stopped && task.agent && !await confirmQuota(task.agent)) return false
       const allowBypass = bypassable ? { allowBypass: true } : {}
-      return Boolean(await perform((rpc) => rpc.call('tasks.resumeChat', { id: task.id, ...allowBypass })))
+      return Boolean(await performStart(() => useCore.getState().tasks[task.id]?.conversationId, (rpc) => rpc.call('tasks.resumeChat', { id: task.id, ...allowBypass })))
     },
     sendBlocker: blocker && reasonText(blocker, blocker),
     handoffPlan: !task.squadId && useCore.getState().rpc?.features.includes('squads') ? (item) => useCore.setState({ taskLaunchId: task.id, squadPlan: { stageId: item.stageId, requestId: item.requestId } }) : undefined,

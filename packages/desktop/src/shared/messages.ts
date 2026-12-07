@@ -72,6 +72,8 @@ export const MESSAGES = {
   "ContactAuthor.copyFailed": {"zh": "复制失败，请展开问题信息后手动复制。", "en": "Could not copy. Expand the problem details and copy them manually."},
   "ContactAuthor.crashed": {"zh": "界面遇到了异常，可以重新加载，或联系作者帮忙。", "en": "The interface encountered an error. Reload it or contact the author for help."},
   "ContactAuthor.reload": {"zh": "重新加载", "en": "Reload"},
+  "StartReport.copy": {"zh": "复制详细日志", "en": "Copy detailed log"},
+  "StartReport.hint": {"zh": "复制这次启动失败的诊断信息（已隐藏密钥和个人路径），可以贴到问题反馈里。", "en": "Copy diagnostics for this failed start, with keys and personal paths hidden, to paste into a bug report."},
   "AgentPermissions.modeUnset": {"zh": "不指定", "en": "Not set"},
   "AgentPermissions.memoryDirect": {"zh": "直接生效", "en": "Take effect at once"},
   "AgentPermissions.bypassAnswered": {"zh": "它没有自己的全部放行模式：用「{mode}」运行，还要问的由 Antumi 替你同意", "en": "It has no such mode of its own: it runs in “{mode}”, and Antumi approves what it still asks"},

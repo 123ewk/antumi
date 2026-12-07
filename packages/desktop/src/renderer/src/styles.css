@@ -8205,7 +8205,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-divider::before,
 .chat-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .chat-notice[data-level='error'] { color: var(--danger); }
-.chat-initial-error { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.chat-initial-error { display: flex; flex-direction: column; gap: 6px; }
+/* Two lines at most: the whole error is in its tooltip and in the copied report. */
+.chat-initial-error-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.chat-initial-error-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .chat-initial-error .button { flex-shrink: 0; }
 
 /* While the chat is read: rows in the shape of messages and replies. */
