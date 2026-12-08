@@ -4486,6 +4486,10 @@ export const MESSAGES = {
     "zh": "重命名",
     "en": "Rename"
   },
+  "ConversationActions.copyConversationId": {
+    "zh": "复制会话 id",
+    "en": "Copy conversation ID"
+  },
   "ConversationActions.newWithSameConfiguration": {
     "zh": "沿用配置开新会话",
     "en": "New conversation with same settings"
