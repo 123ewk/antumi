@@ -58,6 +58,11 @@ const SKIP_SCAN_DIRS = new Set([
   'assets', 'public', 'static'
 ])
 
+// Empty skeletons and archived pages carry no content, so they count as absent for agents.
+function isPopulatedWikiPage(page: WikiPageMeta): boolean {
+  return page.status !== 'empty' && page.status !== 'archived'
+}
+
 async function defaultResolveProject(folder: string): Promise<string> {
   const grouped = await projectGroupPath(folder)
   if (grouped) return grouped
@@ -563,7 +568,7 @@ export class ProjectWikiService {
     if (!project?.enabled) {
       return { access: 'none', repoKey, projectPath: canonicalPath, populatedPages: 0 }
     }
-    const populatedPages = this.store.listPages(repoKey).filter((page) => page.status !== 'empty' && page.status !== 'archived').length
+    const populatedPages = this.store.listPages(repoKey).filter(isPopulatedWikiPage).length
     const readOnlySession = Boolean(
       conversation.discussionId ||
       conversation.agentCallId ||
@@ -579,7 +584,8 @@ export class ProjectWikiService {
     return { access, repoKey, projectPath: canonicalPath, populatedPages }
   }
 
-  // Fixed <= 120-token progressive-disclosure hint.
+  // Short progressive-disclosure hint plus the list of pages already written, so an agent can call
+  // wiki_read directly instead of reading source files blind.
   // On cold-start (0 populated pages), skip read-only sessions (0 tokens) while still telling
   // propose-capable sessions they may call wiki_propose once meaningful edits are verified.
   async startNoteFor(conversation: Conversation): Promise<string | null> {
@@ -587,7 +593,13 @@ export class ProjectWikiService {
     const scope = await this.scopeForConversation(conversation)
     if (scope.access === 'none') return null
     if (scope.populatedPages === 0 && scope.access !== 'propose') return null
-    return buildWikiStartNote(scope.access === 'propose', scope.populatedPages > 0)
+    const pages = scope.repoKey ? this.store.listPages(scope.repoKey).filter(isPopulatedWikiPage) : []
+    const sorted = [...pages].sort((a, b) => (a.pageId < b.pageId ? -1 : a.pageId > b.pageId ? 1 : 0))
+    return buildWikiStartNote(
+      scope.access === 'propose',
+      scope.populatedPages > 0,
+      sorted.map((page) => ({ pageId: page.pageId, title: page.title }))
+    )
   }
 
   async prepareStartNote(conversation: Conversation, stageId: string): Promise<string | null> {
@@ -732,6 +744,12 @@ export class ProjectWikiService {
 
   async index(params: { projectPath?: string; conversationId?: string }): Promise<WikiIndexResult> {
     const { repoKey, projectPath } = await this.resolveTargetRepo(params)
+    // Only agents pass a conversationId; the panel reads the catalog by projectPath and must not count.
+    if (params.conversationId) {
+      this.store.recordIndexRead(repoKey)
+      // Tell the panel, or it keeps showing the count it loaded earlier.
+      this.deps.changed(repoKey)
+    }
     const head = await this.gitHead(projectPath)
     await this.syncSkeleton(repoKey, projectPath, { headCommit: head })
     const pages = this.store.listPages(repoKey)
@@ -741,7 +759,8 @@ export class ProjectWikiService {
       projectPath,
       storageDir: this.store.repoDir(repoKey),
       headCommit,
-      entries
+      entries,
+      ...this.store.indexReadStats(repoKey)
     }
   }
 

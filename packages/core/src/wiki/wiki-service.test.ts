@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -133,10 +133,45 @@ describe('ProjectWikiService end-to-end', () => {
     const staleRead = await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', recordRead: true })
     expect(staleRead.page.status).toBe('stale')
     expect(staleRead.staleWarning).toContain('src/auth/index.ts')
+    const afterRead = (await svc.index({ projectPath: repoDir })).entries.find((entry) => entry.pageId === 'modules/src-auth')
+    expect(afterRead?.readCount).toBe(1)
+    expect(afterRead?.lastReadAt).toEqual(expect.any(Number))
 
     // If all linked source files are deleted from disk, agent read is refused as archived.
     await unlink(path.join(repoDir, 'src', 'auth', 'index.ts'))
     await expect(svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', recordRead: true })).rejects.toThrow(/已作废/)
+    svc.close()
+  })
+
+  it('lists only populated pages in the start note, in pageId order, never skeletons or archived pages', async () => {
+    await mkdir(path.join(repoDir, 'src', 'billing'))
+    await writeFile(path.join(repoDir, 'src', 'billing', 'index.ts'), 'export function charge() { return 1 }\n', 'utf8')
+    await writeFile(path.join(repoDir, 'src', 'auth', 'legacy.ts'), 'export const legacy = true\n', 'utf8')
+    const svc = new ProjectWikiService(store, {
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      runModel: async () => ({ text: validModelJson(), model: 'test-model' }),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => []
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true })
+    const markdown = '## 1. 职责与边界\n\n处理登录。\n\n## 2. 关键文件表\n\n| 相对路径 | 职责 |\n\n## 3. 核心流程与状态流转\n\n1. 登录\n\n## 4. 隐性约束与踩坑记录\n\n无。'
+    // Saved out of pageId order on purpose: the note must come out sorted either way.
+    await svc.savePageManual({ projectPath: repoDir, pageId: 'modules/src-auth', title: '认证模块', summary: '登录与会话鉴权', sources: ['src/auth/index.ts'], markdown })
+    await svc.savePageManual({ projectPath: repoDir, pageId: 'decisions/session-design', title: '会话设计', summary: '为什么用会话', sources: ['src/auth/legacy.ts'], markdown })
+    await svc.savePageManual({ projectPath: repoDir, pageId: 'modules/src-billing', title: '计费模块', summary: '旧计费', sources: ['src/billing/index.ts'], markdown })
+    await unlink(path.join(repoDir, 'src', 'billing', 'index.ts'))
+    await expect(svc.readPage({ projectPath: repoDir, pageId: 'modules/src-billing', recordRead: true })).rejects.toThrow(/已作废/)
+
+    const note = await svc.startNoteFor(makeConversation(repoDir))
+    const listed = note?.slice(note.indexOf('已整理页面：')) ?? ''
+    expect(listed).toBe('已整理页面：decisions/session-design(会话设计)、modules/src-auth(认证模块)。')
+    expect(note).not.toContain('modules/src-billing')
+    expect(note).not.toContain('src-billing')
+    expect(note).not.toContain('等共')
     svc.close()
   })
 
@@ -811,6 +846,123 @@ describe('ProjectWikiService end-to-end', () => {
     expect(svcFail.listProjects()[0]?.lastError?.category).toBe('invalid-output')
 
     svcFail.close()
+    svc.close()
+  })
+
+  it('treats NO_CHANGE as a normal outcome and logs the head of a reply that fails the format check', async () => {
+    const replies: string[] = []
+    const svc = new ProjectWikiService(store, {
+      runModel: async () => ({ text: replies.shift() ?? '', model: 'test-model' }),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'fff6666',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {}
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, writePolicy: 'auto-fact' })
+    await svc.savePageManual({
+      projectPath: repoDir,
+      pageId: 'modules/src-auth',
+      title: '认证模块',
+      summary: '登录与会话鉴权',
+      sources: ['src/auth/index.ts'],
+      markdown: '## 1. 职责与边界\n\n处理登录。\n\n## 2. 关键文件表\n\n| 相对路径 | 职责 |\n\n## 3. 核心流程与状态流转\n\n1. 登录\n\n## 4. 隐性约束与踩坑记录\n\n无。'
+    })
+    const repoKey = svc.listProjects()[0]!.repoKey
+
+    // A prose refusal on the first attempt is retried once; the sentinel then ends the run without an error.
+    replies.push('这次改动与页面内容无关。', 'NO_CHANGE')
+    const unchanged = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(unchanged.draftIds).toHaveLength(0)
+    expect(unchanged.updatedPageIds).toHaveLength(0)
+    expect(svc.listProjects()[0]!.lastError).toBeNull()
+
+    // Two replies without sections still fail, and log.md keeps enough of the reply to tell why.
+    replies.push('好的，我先看一下这部分代码。', '好的，我先看一下这部分代码。')
+    await expect(svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })).rejects.toThrow(/输出格式不符/)
+    expect(svc.listProjects()[0]!.lastError?.category).toBe('invalid-output')
+    const log = await readFile(path.join(store.repoDir(repoKey), 'log.md'), 'utf8')
+    expect(log).toContain('no-change(manual) | modules/src-auth')
+    expect(log).toContain('模型回复开头：好的，我先看一下这部分代码。')
+    svc.close()
+  })
+
+  it('counts catalog reads asked for by an agent and not the panel ones', async () => {
+    const conv = makeConversation(repoDir)
+    let changeNotices = 0
+    const svc = new ProjectWikiService(store, {
+      runModel: async () => ({ text: validModelJson(), model: 'test-model' }),
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => [],
+      changed: () => { changeNotices++ },
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true })
+
+    const panel = await svc.index({ projectPath: repoDir })
+    expect(panel.indexReadCount).toBe(0)
+    expect(panel.lastIndexReadAt).toBeNull()
+    // The first call builds the skeleton and announces that; it is the baseline, not a catalog read.
+    const baseline = changeNotices
+
+    const asked = await svc.index({ conversationId: conv.id })
+    expect(asked.indexReadCount).toBe(1)
+    expect(asked.lastIndexReadAt).toEqual(expect.any(Number))
+    // The panel learns of the call so it reloads the overview.
+    expect(changeNotices).toBe(baseline + 1)
+    expect((await svc.index({ projectPath: repoDir })).indexReadCount).toBe(1)
+    expect(changeNotices).toBe(baseline + 1)
+    expect((await svc.index({ conversationId: conv.id })).indexReadCount).toBe(2)
+    svc.close()
+  })
+
+  it('updates the draft still waiting for review instead of adding a second one', async () => {
+    const prompts: string[] = []
+    const conv = makeConversation(repoDir)
+    const svc = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        prompts.push(prompt)
+        return {
+          text: prompts.length === 1
+            ? validModelJson('认证模块')
+            : '## 4. 隐性约束与踩坑记录\n\n- 改接口时同步更新协议校验和调用方。',
+          model: 'test-model'
+        }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      gitChangedFiles: async () => [],
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, writePolicy: 'draft' })
+    const propose = () => svc.proposeFromConversation({ conversationId: conv.id, relatedFiles: ['src/auth/index.ts'], summaryOfChanges: '补充认证模块说明' })
+
+    const first = await propose()
+    await svc.whenIdle(repoDir)
+    const original = (await svc.listDrafts({ projectPath: repoDir, status: 'pending' }))[0]!
+    expect(original.proposedMarkdown).toContain('只处理核心业务，不碰外围逻辑。')
+
+    await propose()
+    await svc.whenIdle(repoDir)
+    const pending = await svc.listDrafts({ projectPath: repoDir, status: 'pending' })
+    expect(pending).toHaveLength(1)
+    expect(pending[0]!.id).toBe(original.id)
+    // The second proposal starts from the first draft, so its untouched sections carry over.
+    expect(prompts[1]).toContain('当前待审核草稿正文')
+    expect(prompts[1]).toContain('只处理核心业务，不碰外围逻辑。')
+    expect(pending[0]!.proposedMarkdown).toContain('只处理核心业务，不碰外围逻辑。')
+    expect(pending[0]!.proposedMarkdown).toContain('改接口时同步更新协议校验和调用方。')
+    expect(first.queued).toBe(true)
     svc.close()
   })
 

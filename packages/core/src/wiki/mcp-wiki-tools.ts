@@ -29,13 +29,14 @@ const ProposeArgs = z.object({
 const DESCRIPTIONS: Record<WikiToolKind, string> = {
   index:
     '查看当前项目的本地 Wiki 目录（仅含页面 ID、标题、一句话摘要与 fresh/stale 新鲜度状态，极省 Token）。' +
-    '只在涉及跨模块架构、陌生子系统或排查历史约束时调用；单文件小修不要查 Wiki。',
+    '问技术栈、架构、模块职责或文件位置时优先调用。',
   read:
-    `按页面 ID 读取 1 页高密度项目 Wiki（每轮最多读 ${WIKI_MAX_READS_PER_TURN} 页）。` +
+    `按页面 ID 读取 1 页高密度项目 Wiki（每轮最多读 ${WIKI_MAX_READS_PER_TURN} 页），适合快速了解模块概况和定位文件。` +
     '返回前会实时校验关联源码是否有新提交；如提示过时或与源码冲突，一律以真实源码为准。',
   propose:
-    '任务修改并验证通过后，向项目 Wiki 的单写维护队列提交一份更新要点草稿（不会直接覆写正式文档）。' +
-    '请传入真实涉及的项目相对路径列表与简洁变更要点，不要在排查半途调用。'
+    '改完代码或读完某模块源码后，若它的 Wiki 页面缺失、为空或与源码不符，用本工具回写补充或更正要点（不会直接覆写正式文档）。' +
+    '回写 Wiki 是本职工作，即使用户没有要求也要做；只是解答问题、没有读透某个模块时不要调用。' +
+    '传入真实读过或改动的项目相对路径和要点；页面与源码一致时不要调用，同一页面一次任务只提交一次。'
 }
 
 const SCHEMAS: Record<WikiToolKind, object> = {
@@ -53,8 +54,8 @@ const SCHEMAS: Record<WikiToolKind, object> = {
     type: 'object',
     properties: {
       targetPageId: { type: 'string', description: '可选，已有页面 pageId；不填由系统按文件反向索引自动匹配防重复' },
-      relatedFiles: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 30, description: '本次真正涉及的仓库相对文件路径列表' },
-      summaryOfChanges: { type: 'string', description: '一句话说明本次改动影响了哪些边界、流程或约束（≤2000字）' },
+      relatedFiles: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 30, description: '本次真正读过或改动的仓库相对文件路径列表' },
+      summaryOfChanges: { type: 'string', description: '一句话说明需要补充或更正的内容：模块职责、关键文件、流程或隐性约束（≤2000字）' },
       notes: { type: 'string', description: '可选补充：踩坑点、设计权衡（≤4000字）' }
     },
     required: ['relatedFiles', 'summaryOfChanges'],
@@ -90,7 +91,7 @@ export function wikiToolsOverCore(
           const emptyCount = res.entries.filter((entry) => entry.status === 'empty').length
           if (populated.length === 0) {
             return okResult(emptyCount > 0
-              ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码，完成重要模块改动后可通过 wiki_propose 补充首批文档。`
+              ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码；读完某模块源码后，用 wiki_propose 回写该模块草稿，无需用户另行要求。`
               : '当前项目 Wiki 暂无可查阅页面，请直接阅读源码。')
           }
           const lines = populated.map((entry) => {

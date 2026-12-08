@@ -64,7 +64,7 @@ export type ParsedWikiModelReply =
     }
   | {
       ok: false
-      reason: 'empty' | 'json-truncated' | 'json-syntax' | 'no-sections'
+      reason: 'empty' | 'json-truncated' | 'json-syntax' | 'no-sections' | 'no-change'
       detail: string
     }
 
@@ -123,6 +123,16 @@ function clipMeta(value: unknown, maxLen: number): string | undefined {
   }
   if (!cleaned) return undefined
   return cleaned.length > maxLen ? cleaned.slice(0, maxLen).trimEnd() : cleaned
+}
+
+// The classified message cannot tell a wrong heading style from a prose refusal, so log.md keeps a short
+// redacted head of the reply that failed; the full reply is never persisted.
+const FAILED_REPLY_HEAD_CHARS = 300
+
+function failedReplyHead(text: string | null): string {
+  if (!text || !text.trim()) return '；模型回复为空'
+  const head = redact(text).text.replace(/\s+/g, ' ').trim().slice(0, FAILED_REPLY_HEAD_CHARS)
+  return `；模型回复开头：${head}`
 }
 
 function normalizeSectionHeading(rawHeading: string): string {
@@ -406,9 +416,13 @@ function tryParseMarkdownPatch(raw: string): Extract<ParsedWikiModelReply, { ok:
 
 // Dual-protocol parser: natively accepts Markdown (`TITLE:` / `SUMMARY:` + `## N.` sections)
 // and stays fully compatible with JSON replies (including JSON wrapped in fences with inner ```mermaid blocks).
-export function parseWikiModelReply(raw: string): ParsedWikiModelReply {
+// allowNoChange: an update of an existing page may answer with the single line `NO_CHANGE`.
+export function parseWikiModelReply(raw: string, options: { allowNoChange?: boolean } = {}): ParsedWikiModelReply {
   const trimmed = raw.trim()
   if (!trimmed) return { ok: false, reason: 'empty', detail: '汇总模型返回了空内容，已取消写入' }
+  if (options.allowNoChange && /^NO_CHANGE$/i.test(unwrapOuterMarkdownFence(trimmed).trim())) {
+    return { ok: false, reason: 'no-change', detail: '模型判断该页面无需更新' }
+  }
 
   const looksLikeJson = trimmed.startsWith('{') || /^```json\b/i.test(trimmed) || /"sections"\s*:/.test(trimmed)
   let sawUnclosedBrace = false
@@ -562,6 +576,7 @@ function buildMaintenancePrompt(params: {
   isNew: boolean
   density: WikiDensity
   existingBody: string | null
+  existingIsDraft?: boolean
   sources: readonly string[]
   diffSnippet: string
   excerpts: string
@@ -581,13 +596,13 @@ function buildMaintenancePrompt(params: {
     '章节配额规范：',
     sectionSpec,
     '',
-    `输出格式与密度示范（严格使用纯 Markdown，不要套 JSON，不要加最外层 \`\`\`markdown 围栏；${params.isNew ? '新建页必须给出全部必填章节' : '更新已有页时只需给出需要修改的章节'}）：`,
+    `输出格式与密度示范（严格使用纯 Markdown，不要套 JSON，不要加最外层 \`\`\`markdown 围栏；${params.isNew ? '新建页必须给出全部必填章节' : '更新已有页时只需给出需要修改的章节，确认无需修改则只输出一行 `NO_CHANGE`'}）：`,
     CONCISE_OUTPUT_EXAMPLE,
     '',
     `允许引用的真实源码路径：${params.sources.join(', ')}`,
     params.titleHint ? `建议标题：${params.titleHint}` : '',
     params.contextNote ? `补充背景（来自任务/讨论定稿）：\n${params.contextNote}` : '',
-    params.existingBody ? `当前旧页面正文：\n${params.existingBody}` : '',
+    params.existingBody ? `${params.existingIsDraft ? '当前待审核草稿正文（在它基础上只改需要修改的章节）' : '当前旧页面正文'}：\n${params.existingBody}` : '',
     params.diffSnippet ? `近期代码改动 (git diff)：\n${params.diffSnippet}` : '',
     params.excerpts ? `关键源码摘录：\n${params.excerpts}` : ''
   ].filter(Boolean).join('\n\n')
@@ -637,7 +652,7 @@ function buildFormatRepairPrompt(originalPrompt: string, failureDetail: string, 
     : '`## 1. 职责与边界`、`## 2. 关键文件表`、`## 3. 核心流程与状态流转`、`## 4. 隐性约束与踩坑记录`'
   const templateHint = requireFullTemplate
     ? `请直接输出纯 Markdown，首部写 \`TITLE: ...\` 和 \`SUMMARY: ...\`，随后完整输出 ${requiredList}；不要套 JSON，也不要加任何开场白或最外层代码块围栏。`
-    : '请直接输出纯 Markdown，只需输出需要修改的 `## N. ...` 编号章节（例如 `## 1. 职责与边界`），可选在首部写 `TITLE:` 和 `SUMMARY:`；不要套 JSON，也不要加任何开场白或最外层代码块围栏。'
+    : '请直接输出纯 Markdown，只需输出需要修改的 `## N. ...` 编号章节（例如 `## 1. 职责与边界`），可选在首部写 `TITLE:` 和 `SUMMARY:`；确认无需修改则只输出一行 `NO_CHANGE`。不要套 JSON，也不要加任何开场白或最外层代码块围栏。'
   return [
     `重要硬约束（格式重试）：你上一次的输出未通过格式校验（原因：${failureDetail}）。这是一次无工具的纯文本后台汇总请求，严禁调用任何文件读取、搜索、命令或外部工具。`,
     templateHint,
@@ -710,6 +725,7 @@ export class WikiMaintainer {
     }
     const startedAt = this.now()
     this.setState({ repoKey: req.repoKey, running: true, action: `${req.origin}:${req.targetPageId ?? 'auto'}`, startedAt, lastError: null })
+    let lastReply: string | null = null
     try {
       const store = this.deps.store
       const existingPages = store.listPages(req.repoKey)
@@ -744,6 +760,12 @@ export class WikiMaintainer {
           return { targetPageId, draft: null, autoCommitted: false }
         }
       }
+      // A proposal replaces the draft still waiting for review instead of piling up a second one, and builds on
+      // that draft so nothing the user has not reviewed yet is lost.
+      const pendingDraft = req.replaceDraftId || !willDraft
+        ? null
+        : store.listDrafts(req.repoKey, 'pending').find((draft) => draft.targetPageId === targetPageId) ?? null
+      const replaceDraftId = req.replaceDraftId ?? pendingDraft?.id ?? null
 
       if ((!existingMeta || existingMeta.status === 'archived') && activePageCount >= req.maxPages) {
         throw new Rejection('wiki-page-limit', `该项目 Wiki 已达到 ${req.maxPages} 页上限，请优先更新或合并已有页面`)
@@ -757,7 +779,8 @@ export class WikiMaintainer {
         throw new Rejection('wiki-no-valid-sources', '未在项目中找到真实存在的关联源码文件，已取消生成')
       }
 
-      const existingBody = isPopulatedExisting ? await store.readPageBody(req.repoKey, targetPageId) : null
+      const pageBody = isPopulatedExisting ? await store.readPageBody(req.repoKey, targetPageId) : null
+      const existingBody = pendingDraft?.proposedMarkdown.trim() ? pendingDraft.proposedMarkdown : pageBody
       const headCommit = await this.deps.gitHead(req.projectPath)
       const condenseSource = req.condense ? (req.overrideBody ?? existingBody ?? '').trim() : ''
 
@@ -794,9 +817,10 @@ export class WikiMaintainer {
           })
         : buildMaintenancePrompt({
             pageId: targetPageId,
-            isNew: !isPopulatedExisting,
+            isNew: !existingBody,
             density: req.density,
             existingBody,
+            existingIsDraft: existingBody !== null && existingBody !== pageBody,
             sources: verifiedSources,
             diffSnippet,
             excerpts,
@@ -805,6 +829,7 @@ export class WikiMaintainer {
           })
 
       const requireFullTemplate = Boolean(req.condense || !existingBody)
+      const parseOptions = { allowNoChange: !requireFullTemplate }
       const assemble = (parsedReply: Extract<ParsedWikiModelReply, { ok: true }>) => {
         const base = req.condense || !existingBody ? '' : existingBody
         return applyWikiSectionPatches(base, parsedReply.sections)
@@ -825,13 +850,21 @@ export class WikiMaintainer {
           ? prompt
           : buildFormatRepairPrompt(prompt, retryReason ?? '格式不符合要求', requireFullTemplate, req.density)
         reply = await this.deps.runModel(req.modelChoice, currentPrompt)
+        lastReply = reply.text
         // Abort cleanly if the project was cleared or Wiki was disabled while the model was running.
         if (this.isCancelled(req.repoKey, epoch)) {
           this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
           return { targetPageId, draft: null, autoCommitted: false }
         }
 
-        const attemptParsed = parseWikiModelReply(reply.text)
+        const attemptParsed = parseWikiModelReply(reply.text, parseOptions)
+        // Nothing to change is a normal outcome for an incremental update, not a format failure.
+        if (!attemptParsed.ok && attemptParsed.reason === 'no-change') {
+          await store.appendLog(req.repoKey, `no-change(${req.origin})`, targetPageId).catch(() => {})
+          store.setProjectError(req.repoKey, null)
+          this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
+          return { targetPageId, draft: null, autoCommitted: false }
+        }
         if (!attemptParsed.ok) {
           if (attempt === 0) {
             retryReason = attemptParsed.detail
@@ -895,14 +928,15 @@ export class WikiMaintainer {
           this.setState({ repoKey: req.repoKey, running: false, action: null, startedAt: null, lastError: null, lastErrorDetail: null })
           return { targetPageId, draft: null, autoCommitted: false }
         }
-        const updated = req.replaceDraftId
-          ? store.updatePendingDraft(req.replaceDraftId, {
+        const updated = replaceDraftId
+          ? store.updatePendingDraft(replaceDraftId, {
               title,
               summary,
               proposedMarkdown: finalBody,
               changedSections,
               modelUsed: reply.model,
-              baseCommit: headCommit
+              baseCommit: headCommit,
+              sources: verifiedSources
             })
           : null
         const draft = updated ?? store.createDraft({
@@ -970,7 +1004,10 @@ export class WikiMaintainer {
       } catch {
         // Ignore persistence errors when reporting maintenance failure.
       }
-      await this.deps.store.appendLog(req.repoKey, `failed(${req.origin})`, `${req.targetPageId ?? 'auto'} — ${classified.message}`).catch(() => {})
+      const logDetail = `${req.targetPageId ?? 'auto'} — ${classified.message}${
+        classified.category === 'invalid-output' || classified.category === 'validation-failed' ? failedReplyHead(lastReply) : ''
+      }`
+      await this.deps.store.appendLog(req.repoKey, `failed(${req.origin})`, logDetail).catch(() => {})
       this.setState({
         repoKey: req.repoKey,
         running: false,

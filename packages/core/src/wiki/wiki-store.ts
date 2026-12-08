@@ -38,6 +38,10 @@ import {
   type WikiWritePolicy as WikiWritePolicyType
 } from '@antumi/protocol'
 
+const PAGE_ROW_SELECT = `SELECT repo_key AS repoKey, page_id AS pageId, category, title, summary,
+  sources_json AS sourcesJson, last_verified_commit AS lastVerifiedCommit, density, status,
+  char_count AS charCount, read_count AS readCount, last_read_at AS lastReadAt, updated_at AS updatedAt`
+
 const WIKI_MIGRATIONS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS wiki_global_settings (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -117,7 +121,10 @@ const WIKI_MIGRATIONS: readonly string[] = [
   CREATE INDEX IF NOT EXISTS idx_wiki_telemetry_repo ON wiki_telemetry (repo_key, at);`,
   `ALTER TABLE wiki_projects ADD COLUMN auto_maintain TEXT;`,
   `ALTER TABLE wiki_projects ADD COLUMN last_error_json TEXT;`,
-  `ALTER TABLE wiki_pages ADD COLUMN unverified_sources_json TEXT;`
+  `ALTER TABLE wiki_pages ADD COLUMN unverified_sources_json TEXT;`,
+  `ALTER TABLE wiki_pages ADD COLUMN last_read_at INTEGER;`,
+  `ALTER TABLE wiki_projects ADD COLUMN index_read_count INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE wiki_projects ADD COLUMN last_index_read_at INTEGER;`
 ]
 
 const ProjectRow = z.object({
@@ -144,6 +151,7 @@ const PageRow = z.object({
   status: z.string(),
   charCount: z.number(),
   readCount: z.number(),
+  lastReadAt: z.number().nullable().default(null),
   updatedAt: z.number()
 })
 
@@ -348,6 +356,19 @@ export class ProjectWikiStore {
       .run(error ? JSON.stringify(error) : null, repoKey)
   }
 
+  // Counts the times an agent asked for the catalog (wiki_index); the panel's own refreshes are not recorded.
+  recordIndexRead(repoKey: string): void {
+    this.open().prepare('UPDATE wiki_projects SET index_read_count = index_read_count + 1, last_index_read_at = ? WHERE repo_key = ?')
+      .run(this.now(), repoKey)
+  }
+
+  indexReadStats(repoKey: string): { indexReadCount: number; lastIndexReadAt: number | null } {
+    const row = this.open().prepare('SELECT index_read_count AS indexReadCount, last_index_read_at AS lastIndexReadAt FROM wiki_projects WHERE repo_key = ?').get(repoKey)
+    const parsed = z.object({ indexReadCount: z.number().nullable(), lastIndexReadAt: z.number().nullable() }).safeParse(row)
+    if (!parsed.success) return { indexReadCount: 0, lastIndexReadAt: null }
+    return { indexReadCount: parsed.data.indexReadCount ?? 0, lastIndexReadAt: parsed.data.lastIndexReadAt }
+  }
+
   upsertProject(input: {
     repoKey: string
     projectPath: string
@@ -425,18 +446,12 @@ export class ProjectWikiStore {
   }
 
   listPages(repoKey: string): WikiPageMetaType[] {
-    const rows = this.open().prepare(`SELECT repo_key AS repoKey, page_id AS pageId, category, title, summary,
-      sources_json AS sourcesJson, last_verified_commit AS lastVerifiedCommit, density, status,
-      char_count AS charCount, read_count AS readCount, updated_at AS updatedAt
-      FROM wiki_pages WHERE repo_key = ? ORDER BY category, page_id`).all(repoKey)
+    const rows = this.open().prepare(`${PAGE_ROW_SELECT} FROM wiki_pages WHERE repo_key = ? ORDER BY category, page_id`).all(repoKey)
     return rows.map((row) => this.parsePageRow(row))
   }
 
   getPage(repoKey: string, pageId: WikiPageIdType): WikiPageMetaType | null {
-    const row = this.open().prepare(`SELECT repo_key AS repoKey, page_id AS pageId, category, title, summary,
-      sources_json AS sourcesJson, last_verified_commit AS lastVerifiedCommit, density, status,
-      char_count AS charCount, read_count AS readCount, updated_at AS updatedAt
-      FROM wiki_pages WHERE repo_key = ? AND page_id = ?`).get(repoKey, pageId)
+    const row = this.open().prepare(`${PAGE_ROW_SELECT} FROM wiki_pages WHERE repo_key = ? AND page_id = ?`).get(repoKey, pageId)
     return row ? this.parsePageRow(row) : null
   }
 
@@ -454,6 +469,7 @@ export class ProjectWikiStore {
       status: WikiPageStatus.parse(raw.status),
       charCount: raw.charCount,
       readCount: raw.readCount,
+      lastReadAt: raw.lastReadAt,
       updatedAt: raw.updatedAt
     })
   }
@@ -518,8 +534,8 @@ export class ProjectWikiStore {
     try {
       db.prepare(`INSERT INTO wiki_pages (
           repo_key, page_id, category, title, summary, sources_json, last_verified_commit,
-          density, status, char_count, read_count, unverified_sources_json, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
+          density, status, char_count, read_count, unverified_sources_json, last_read_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)
         ON CONFLICT(repo_key, page_id) DO UPDATE SET
           category = excluded.category,
           title = excluded.title,
@@ -680,7 +696,7 @@ export class ProjectWikiStore {
     const db = this.open()
     db.exec('BEGIN')
     try {
-      db.prepare('UPDATE wiki_pages SET read_count = read_count + 1 WHERE repo_key = ? AND page_id = ?').run(repoKey, pageId)
+      db.prepare('UPDATE wiki_pages SET read_count = read_count + 1, last_read_at = ? WHERE repo_key = ? AND page_id = ?').run(this.now(), repoKey, pageId)
       if (conversationId) {
         const existing = db.prepare('SELECT id FROM wiki_telemetry WHERE repo_key = ? AND conversation_id = ?').get(repoKey, conversationId)
         if (typeof existing === 'object' && existing !== null && 'id' in existing && typeof existing.id === 'string') {
@@ -740,10 +756,16 @@ export class ProjectWikiStore {
       changedSections: readonly string[]
       modelUsed: string | null
       baseCommit: string | null
+      // Omitted by condense, which never changes which files a page is tied to.
+      sources?: readonly string[]
     }
   ): WikiDraftType | null {
+    const sources = patch.sources
+      ? JSON.stringify([...new Set(patch.sources.map(normalizeWikiRelPath).filter((item): item is string => item !== null))])
+      : null
     const res = this.open().prepare(`UPDATE wiki_drafts
-      SET title = ?, summary = ?, proposed_markdown = ?, changed_sections_json = ?, model_used = ?, base_commit = ?, created_at = ?
+      SET title = ?, summary = ?, proposed_markdown = ?, changed_sections_json = ?, model_used = ?, base_commit = ?,
+        sources_json = COALESCE(?, sources_json), created_at = ?
       WHERE id = ? AND status = 'pending'`).run(
       patch.title,
       patch.summary,
@@ -751,6 +773,7 @@ export class ProjectWikiStore {
       JSON.stringify(patch.changedSections),
       patch.modelUsed,
       patch.baseCommit,
+      sources,
       this.now(),
       id
     )
