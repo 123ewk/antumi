@@ -8198,8 +8198,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-turn-requests-toggle::before { content: '·'; margin: 0 0.3em; }
 .chat-turn-requests-anchor { display: inline-flex; align-items: center; flex-shrink: 0; }
 .chat-turn-requests-toggle { display: inline-flex; align-items: center; flex-shrink: 0; }
-/* One request lists only where a narrow chat folds the metrics into it. */
-.chat-turn-performance:not([data-multiple]) > .chat-turn-requests-toggle { display: none; }
+/* Metrics without extra details only fold into a list in narrow chats. */
+.chat-turn-performance:not([data-details]) > .chat-turn-requests-toggle { display: none; }
 .chat-turn-requests-button {
   display: inline-flex;
   align-items: center;
@@ -8228,7 +8228,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 260px;
+  width: max-content;
+  max-width: min(440px, calc(100vw - 24px));
   padding: 6px 8px;
   font-size: var(--chat-font-small, 12px);
   font-variant-numeric: tabular-nums;
@@ -8254,15 +8255,12 @@ div.inspector-empty > p { margin: 0 0 8px; }
   .chat-turn-performance[data-collapsible] > .chat-turn-requests-toggle { display: inline-flex; }
   .chat-turn-performance[data-collapsible] .chat-turn-requests-summary { display: block; }
 }
-.chat-turn-request-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  min-height: 22px;
-}
-.chat-turn-request-name { color: var(--text); font-weight: 500; white-space: nowrap; }
-.chat-turn-request-values { color: var(--text-muted); font-family: var(--mono); font-size: 11px; white-space: nowrap; }
+.chat-turn-requests-table { border-collapse: collapse; }
+.chat-turn-requests-table :is(th, td) { padding: 3px 0; vertical-align: baseline; }
+.chat-turn-request-name { color: var(--text); font-weight: 500; text-align: start; white-space: nowrap; }
+.chat-turn-requests-table td { color: var(--text-muted); text-align: end; }
+.chat-turn-request-values > span { display: inline-block; margin-inline-start: 8px; }
+.chat-turn-requests-table .chat-turn-request-tokens:not(:empty) { padding-inline-start: 12px; white-space: nowrap; }
 
 .chat-notice {
   font-size: 12px;

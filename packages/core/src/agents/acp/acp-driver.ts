@@ -734,6 +734,7 @@ export class AcpDriver implements ChatDriver {
       const req = segment[0]
       const tokens = this.responseTokens(rawResult)
       if (req) {
+        req.reportedOutputTokens = tokens?.outputTokens
         req.outputTokens = separateOutputTokens({
           replyOutput: tokens?.outputTokens,
           thoughtTokens: tokens?.thoughtTokens,
@@ -745,6 +746,7 @@ export class AcpDriver implements ChatDriver {
       const req = segment.at(-1)
       const last = this.dialect.lastRequestTokens?.(rawResult)
       if (req && last) {
+        req.reportedOutputTokens = last.outputTokens
         req.outputTokens = separateOutputTokens({
           replyOutput: last.outputTokens,
           thoughtTokens: last.thoughtTokens,
