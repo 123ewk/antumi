@@ -7215,6 +7215,18 @@ export const MESSAGES = {
     "zh": "已安装",
     "en": "Installed"
   },
+  "InstalledAgentsSettings.zcodeCustomInstall": {
+    "zh": "ZCode 已装在其他目录？",
+    "en": "Installed ZCode in a different folder?"
+  },
+  "InstalledAgentsSettings.zcodeJunctionHelp": {
+    "zh": "将示例中的 D:\\Apps\\ZCode 换成包含 ZCode.exe 的实际目录。如果 %LOCALAPPDATA%\\Programs 不存在，先创建它。建立目录联接后，点「重新检测」。",
+    "en": "Replace D:\\Apps\\ZCode with the folder containing ZCode.exe. Create %LOCALAPPDATA%\\Programs if it is missing. After creating the junction, click Scan again."
+  },
+  "InstalledAgentsSettings.zcodeJunctionCommand": {
+    "zh": "在 Windows 命令提示符（CMD）中运行",
+    "en": "Run in Windows Command Prompt (CMD)"
+  },
   "InstalledAgentsSettings.availableToInstall": {
     "zh": "可安装",
     "en": "Available to install"
