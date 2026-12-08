@@ -789,8 +789,7 @@ body.stacked-panel-resizing * {
 /* The rows keep their place, titles in line with the folder's name: the guide runs down their icon
    column, each row's mark sits on it, and it breaks around the mark. `--row-pad` is the row's top
    padding, where the mark starts. */
-.conversation-group[data-tree] .conversation-row { position: relative; padding-left: 11px; --row-pad: 8px; }
-.conversation-list[data-density='compact'] .conversation-group[data-tree] .conversation-row { --row-pad: 5px; }
+.conversation-group[data-tree] .conversation-row { position: relative; padding-left: 11px; }
 .conversation-group[data-tree] .conversation-row::before {
   content: '';
   position: absolute;
@@ -807,10 +806,7 @@ body.stacked-panel-resizing * {
 /* A family: a row with what was delegated, forked or drafted from it. Its fold sits in the gutter
    left of the row's mark, so the root lines up with every other row; children step in one mark's
    width, the project's guide running past them unbroken and a short tick from it to each mark. */
-.conversation-family, .conversation-family-child, .pinned-agent-items > li { position: relative; --row-pad: 8px; }
-/* A child row is compact in either density: one line, its 16px mark at the top. */
-.conversation-family-child, .pinned-agent-items > li { --row-pad: 5px; }
-.conversation-list[data-density='compact'] :is(.conversation-family, .conversation-family-child, .pinned-agent-items > li) { --row-pad: 5px; }
+.conversation-family, .conversation-family-child, .pinned-agent-items > li { position: relative; }
 /* The keyboard's way to the fold; the mouse clicks the arrow after the age, which shows its focus. */
 .conversation-family-toggle { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; white-space: nowrap; }
 .conversation-family:has(> .conversation-family-toggle:focus-visible) .conversation-family-fold { outline: 2px solid var(--focus); outline-offset: 0; }
@@ -1209,7 +1205,11 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .conversation-live[data-state='awaiting'] { color: var(--warning); }
 
 /* A conversation's row says, right of its name, how long ago it last changed. */
-.conversation-row { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.conversation-row {
+  --row-pad: 7px;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  padding-block: var(--row-pad);
+}
 .conversation-row .task-row-meta,
 .conversation-row .conversation-snippet { grid-column: 2 / span 2; }
 .conversation-age { grid-column: 3; padding-top: 1px; color: var(--text-3); font-size: 12px; white-space: nowrap; }
@@ -1281,7 +1281,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 /* Compact: a row is its status, title and age on one line, with the context only once it nears full
    (the composer's warning level), where it is worth a glance; the rest waits in the details on
    hover. */
-:is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) { padding-block: 5px; }
+:is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) { --row-pad: 5px; }
 :is(.conversation-list[data-density='compact'] .conversation-row, :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .task-row-meta { display: none; }
 :is(.conversation-list[data-density='compact'], :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .conversation-trailing { grid-row: 1; flex-direction: row-reverse; align-items: center; justify-content: flex-start; gap: 8px; }
 :is(.conversation-list[data-density='compact'], :is(.conversation-family-child, .pinned-agent-items > li) > .conversation-row) .conversation-trailing .chat-context[data-level='normal'] { display: none; }
