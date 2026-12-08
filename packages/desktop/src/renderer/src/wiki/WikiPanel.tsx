@@ -47,6 +47,10 @@ function joinRepoPath(projectPath: string, rel: string): string {
   return `${projectPath.replace(/[\\/]+$/, '')}${sep}${rel.replace(/\//g, sep)}`
 }
 
+function readTimeLabel(at: number): string {
+  return new Date(at).toLocaleString([], { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
 export function WikiPanel() {
   const maximized = useCore((s) => s.wikiMaximized)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
@@ -580,6 +584,12 @@ export function WikiPanel() {
                             <h3 className="wiki-reader-title">{t('ProjectWiki.indexViewTitle')}</h3>
                             <div className="wiki-meta-row">
                               <span className="wiki-pill">{t('ProjectWiki.indexViewCount', { count: activeEntries.length })}</span>
+                              <span className="wiki-pill">{t('ProjectWiki.indexReadCount', { count: indexData?.indexReadCount ?? 0 })}</span>
+                              {indexData?.lastIndexReadAt != null && (
+                                <span className="wiki-pill" title={new Date(indexData.lastIndexReadAt).toLocaleString()}>
+                                  {t('ProjectWiki.lastIndexReadAt', { time: readTimeLabel(indexData.lastIndexReadAt) })}
+                                </span>
+                              )}
                               {indexData?.headCommit && (
                                 <span className="wiki-pill mono" title={indexData.headCommit}>
                                   {indexData.headCommit.slice(0, 7)}
@@ -617,6 +627,12 @@ export function WikiPanel() {
                                       {entry.changedSources.length > 0 && (
                                         <span className="wiki-pill" data-tone="stale">
                                           {t('ProjectWiki.changedFilesBadge', { count: entry.changedSources.length })}
+                                        </span>
+                                      )}
+                                      <span className="wiki-pill">{t('ProjectWiki.readCount', { count: entry.readCount })}</span>
+                                      {entry.lastReadAt !== null && (
+                                        <span className="wiki-pill" title={new Date(entry.lastReadAt).toLocaleString()}>
+                                          {t('ProjectWiki.lastReadAt', { time: readTimeLabel(entry.lastReadAt) })}
                                         </span>
                                       )}
                                     </div>
