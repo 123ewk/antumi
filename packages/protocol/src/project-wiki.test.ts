@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  WIKI_START_NOTE_MAX_PAGES,
   applyWikiSectionPatches,
   buildWikiStartNote,
   classifyWikiError,
@@ -157,12 +158,48 @@ describe('project-wiki protocol pure functions', () => {
     expect(isWikiStartNoteParagraph(readOnly)).toBe(true)
     expect(isWikiStartNoteParagraph(writable)).toBe(true)
     expect(isWikiStartNoteParagraph(coldStart)).toBe(true)
-    expect(readOnly.length).toBeLessThan(260)
     expect(coldStart.length).toBeLessThan(180)
+    // The hint sits in every prompt, so its fixed part stays close to the original 187-character note.
+    expect(readOnly.length).toBeLessThanOrEqual(230)
     expect(writable).toContain('wiki_propose')
     expect(coldStart).toContain('wiki_propose')
     expect(coldStart).toContain('暂无需调用')
     expect(readOnly).not.toContain('wiki_propose')
+    expect(readOnly).not.toContain('已整理页面')
+  })
+
+  it('guides agents to the wiki first for orientation while keeping source code authoritative', () => {
+    const note = buildWikiStartNote(false)
+    expect(note).toContain('优先查 Wiki')
+    expect(note).toContain('直接 wiki_read')
+    expect(note).toContain('wiki_index')
+    expect(note).toContain('fresh 页可直接用于回答')
+    expect(note).toContain('遇到 stale 页时必须核对源码')
+    expect(note).toContain('冲突以源码为准')
+    expect(note).toContain('单文件小修直接读改源码')
+    expect(note).not.toContain('不要查 Wiki')
+  })
+
+  it('lists populated pages in the start note and truncates long lists with the total', () => {
+    const pages = [
+      { pageId: deriveModulePageId('zeta'), title: '泽塔模块' },
+      { pageId: deriveModulePageId('alpha'), title: '阿尔法模块' },
+      { pageId: deriveDecisionPageId('use postgres'), title: '数据库选型' }
+    ]
+    const listed = buildWikiStartNote(true, true, pages)
+    expect(isWikiStartNoteParagraph(listed)).toBe(true)
+    expect(listed).toContain('已整理页面：modules/zeta(泽塔模块)、modules/alpha(阿尔法模块)、decisions/use-postgres(数据库选型)。')
+    expect(listed).not.toContain('等共')
+    const longTitle = buildWikiStartNote(false, true, [{ pageId: deriveModulePageId('long'), title: '一二三四五六七八九十一二三四五六七八九十〇' }])
+    expect(longTitle).toContain('modules/long(一二三四五六七八九十一二三四五六…)')
+
+    const many = Array.from({ length: WIKI_START_NOTE_MAX_PAGES + 4 }, (_, index) => ({ pageId: deriveModulePageId(`page-${index}`), title: `模块 ${index}` }))
+    const truncated = buildWikiStartNote(false, true, many)
+    expect(isWikiStartNoteParagraph(truncated)).toBe(true)
+    expect(truncated).toContain(`modules/page-${WIKI_START_NOTE_MAX_PAGES - 1}(`)
+    expect(truncated).not.toContain(`modules/page-${WIKI_START_NOTE_MAX_PAGES}(`)
+    expect(truncated).toContain(`等共 ${many.length} 页`)
+    expect(truncated.endsWith('。')).toBe(true)
   })
 
   it('wraps bare known source paths/basenames and splits grouped code spans without touching fenced blocks', () => {

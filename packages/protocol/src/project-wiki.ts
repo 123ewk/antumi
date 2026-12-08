@@ -141,6 +141,7 @@ export const WikiPageMeta = z.object({
   status: WikiPageStatus,
   charCount: z.number().int().nonnegative(),
   readCount: z.number().int().nonnegative().default(0),
+  lastReadAt: z.number().int().nonnegative().nullable().default(null),
   updatedAt: z.number().int().nonnegative()
 })
 export type WikiPageMeta = z.infer<typeof WikiPageMeta>
@@ -156,7 +157,10 @@ export const WikiIndexResult = z.object({
   projectPath: z.string(),
   storageDir: z.string(),
   headCommit: z.string().nullable(),
-  entries: z.array(WikiIndexEntry)
+  entries: z.array(WikiIndexEntry),
+  // Times an agent asked for the catalog, and when it last did.
+  indexReadCount: z.number().int().nonnegative().default(0),
+  lastIndexReadAt: z.number().int().nonnegative().nullable().default(null)
 })
 export type WikiIndexResult = z.infer<typeof WikiIndexResult>
 
@@ -672,18 +676,38 @@ export function validateWikiBody(params: {
   return errors.length === 0 ? { ok: true, warnings } : { ok: false, errors, warnings }
 }
 
+export const WIKI_START_NOTE_MAX_PAGES = 15
+const WIKI_START_NOTE_TITLE_CHARS = 16
+
 const WIKI_START_NOTE_PREFIX = '本项目配有本地项目 Wiki（通过 Antumi MCP 工具 wiki_index / wiki_read 按需查阅）。'
 
-// Fixed <= 120-token progressive-disclosure hint; never varies per turn so prompt cache stays intact.
-export function buildWikiStartNote(canPropose: boolean, hasPopulatedPages = true): string {
+// Short progressive-disclosure hint listing the pages already written, so an agent can go straight to
+// wiki_read instead of opening source files blind. Only the routing rule lives here: the per-turn read
+// cap is enforced by the tool, and the stale warning is repeated in wiki_read's result when it matters.
+// Frozen once per stage so the prompt cache stays intact.
+export function buildWikiStartNote(
+  canPropose: boolean,
+  hasPopulatedPages = true,
+  populatedPages: ReadonlyArray<{ pageId: WikiPageId; title: string }> = []
+): string {
   if (!hasPopulatedPages && canPropose) {
-    return `${WIKI_START_NOTE_PREFIX}当前尚无已整理页面，暂无需调用 wiki_index/wiki_read；完成重要模块改动并验证通过后，可调用 wiki_propose 提交首批模块草稿。`
+    return `${WIKI_START_NOTE_PREFIX}当前尚无已整理页面，暂无需调用 wiki_index/wiki_read；读完某模块源码后，应调用 wiki_propose 回写该模块的首批草稿，这属于本职工作，无需用户另行要求。`
   }
-  const base =
+  let note =
     `${WIKI_START_NOTE_PREFIX}` +
-    '仅在涉及跨模块架构、陌生子系统或排查历史约束时先调用 wiki_index 再按需 wiki_read（最多读 2–3 页）；单文件小修直接读改源码即可，不要查 Wiki。' +
-    'Wiki 仅用于快速定位，动手改代码前必须核对真实源码，两者冲突一律以源码为准。'
-  return canPropose ? `${base}完成重要模块改动并验证通过后，可按需调用 wiki_propose 提交更新草稿。` : base
+    '问技术栈、架构、模块职责、文件位置或历史约束时优先查 Wiki：下方页面命中就直接 wiki_read，否则先 wiki_index；fresh 页可直接用于回答概览问题。' +
+    '改代码或排查 Bug 时 Wiki 只用于定位，动手前以及遇到 stale 页时必须核对源码，冲突以源码为准。' +
+    '单文件小修直接读改源码。'
+  if (canPropose) note += '改完代码或读完某模块源码后，若其页面缺失、为空或与源码不符，应调用 wiki_propose 回写，这属于本职工作，无需用户另行要求；一致时不必调用。'
+  const listed = populatedPages.slice(0, WIKI_START_NOTE_MAX_PAGES)
+  if (listed.length > 0) {
+    const items = listed
+      .map((page) => `${page.pageId}(${page.title.length > WIKI_START_NOTE_TITLE_CHARS ? `${page.title.slice(0, WIKI_START_NOTE_TITLE_CHARS)}…` : page.title})`)
+      .join('、')
+    const rest = populatedPages.length > listed.length ? `等共 ${populatedPages.length} 页` : ''
+    note += `已整理页面：${items}${rest}。`
+  }
+  return note
 }
 
 export function isWikiStartNoteParagraph(paragraph: string): boolean {
