@@ -2,13 +2,15 @@ import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
 import { githubRepository, type PluginInstallSource, type RecommendedPlugin } from '@antumi/protocol'
 import { perform, receivePlugins, showError, useCore } from '../core-store'
-import { pluginName } from '../plugin-name'
+import { pluginDescription, pluginName } from '../plugin-name'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
 import { pickPlugin } from '../desktop-bridge'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
 import { DownloadIcon, PuzzleIcon, StarIcon } from './icons'
 import { IntegrationHelp } from './IntegrationHelp'
+import { PluginAccessDetails } from './PluginAccessList'
+import { installAfterReview, rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
 
 // A plugin's GitHub repository, opened in the user's browser (main sends web links there).
 function RepositoryLink({ repository }: { repository: string }) {
@@ -93,7 +95,7 @@ export function PluginSettings() {
   const resetInstall = () => { setLocation(''); setAsset(''); setPackages(null); setTrusted(false) }
   const install = () => {
     if (kind === 'local') {
-      void run((connection) => connection.call('plugins.install', { source: { kind, path: location.trim() } }), t('PluginSettings.pluginInstalled'), 'install', resetInstall)
+      void run((connection) => installAfterReview(connection, { kind, path: location.trim() }), t('PluginSettings.pluginInstalled'), 'install', resetInstall)
       return
     }
     const project = githubRepository(location)
@@ -110,11 +112,11 @@ export function PluginSettings() {
         setPackages({ repository: project, tag: found.tag, names: found.packages })
         const only = found.packages.length === 1 ? found.packages[0] ?? '' : ''
         setAsset(only)
-        if (only) void run((connection) => connection.call('plugins.install', { source: source(only) }), t('PluginSettings.pluginInstalled'), 'install', resetInstall)
+        if (only) void run((connection) => installAfterReview(connection, source(only)), t('PluginSettings.pluginInstalled'), 'install', resetInstall)
       }).finally(() => { if (lookup.current === current) setLooking(false) })
       return
     }
-    void run((connection) => connection.call('plugins.install', { source: source(chosen) }), t('PluginSettings.pluginInstalled'), 'install', resetInstall)
+    void run((connection) => installAfterReview(connection, source(chosen)), t('PluginSettings.pluginInstalled'), 'install', resetInstall)
   }
 
   return (
@@ -201,20 +203,22 @@ export function PluginSettings() {
             <div className="settings-row">
               <div className="settings-row-text">
                 <span id={`${ids}-${plugin.id}`} className="settings-row-label">{pluginName(plugin)}</span>
+                {pluginDescription(plugin) && <p className="settings-row-description">{pluginDescription(plugin)}</p>}
                 <p className="settings-row-description">{plugin.id} · {plugin.version} · {plugin.enabled ? plugin.problem ? t('PluginSettings.failedToStart') : t('PluginSettings.enabled') : t('PluginSettings.disabled')}</p>
                 <p className="settings-row-description">{plugin.origin.kind === 'bundled' ? t('PluginSettings.bundledWithAntumi') : plugin.origin.kind === 'github' ? <>GitHub · <RepositoryLink repository={plugin.origin.repository} /></> : plugin.origin.path}</p>
               </div>
               <Toggle labelId={`${ids}-${plugin.id}`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled')) }} />
             </div>
+            <PluginAccessDetails access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={Boolean(rpc?.features.includes('plugin-access'))} noCode={plugin.code === false} />
             {plugin.update?.availability === 'available' && <p className="settings-status" role="status">{t('Updates.pluginVersion', { version: plugin.update.latestVersion ?? '' })}</p>}
             {plugin.update?.error && <p className="update-error" role="status">{t('Updates.checkFailed')} · {plugin.update.error}</p>}
             {plugin.problem && <p className="settings-status" role="status">{plugin.problem}</p>}
             <div className="plugin-actions">
-              {(plugin.origin.kind !== 'bundled' || recommended.some((entry) => entry.id === plugin.id)) && <button className="button plugin-update" disabled={busy} aria-busy={updating} onClick={() => { void run((connection) => connection.call('plugins.update', { id: plugin.id }), t('PluginSettings.checkedAndAppliedAvailableUpdates'), { pluginId: plugin.id }) }}>{updating && <span className="chat-spinner" aria-hidden="true" />}{updating ? t('PluginSettings.checkingAndUpdating') : t('PluginSettings.checkAndUpdate')}</button>}
+              {(plugin.origin.kind !== 'bundled' || recommended.some((entry) => entry.id === plugin.id)) && <button className="button plugin-update" disabled={busy} aria-busy={updating} onClick={() => { void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.checkedAndAppliedAvailableUpdates'), { pluginId: plugin.id }) }}>{updating && <span className="chat-spinner" aria-hidden="true" />}{updating ? t('PluginSettings.checkingAndUpdating') : t('PluginSettings.checkAndUpdate')}</button>}
               {plugin.problem && <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded')) }}>{t('PluginSettings.retryLoading')}</button>}
               {plugin.versions.length > 1 && <ChatPicker label={t('PluginSettings.switchVersion', { value1: plugin.id })} value={plugin.version} placeholder={t('PluginSettings.chooseVersion')} size="large" placement="below" disabled={busy}
                 options={plugin.versions.map((version) => ({ value: version, label: `${version}${version === plugin.version ? t('PluginSettings.current') : ''}` }))}
-                onChange={(version) => { void run((connection) => connection.call('plugins.rollback', { id: plugin.id, version }), t('PluginSettings.pluginVersionSwitched')) }} />}
+                onChange={(version) => { void run((connection) => rollbackAfterReview(connection, plugin, version), t('PluginSettings.pluginVersionSwitched')) }} />}
               <button className="button ghost" disabled={busy} onClick={() => setRemove(plugin.id)}>{t('PluginSettings.uninstall')}</button>
             </div>
             {typeof status?.at === 'object' && status.at.pluginId === plugin.id && <p className="settings-status plugin-update-status" role="status" data-ok>{status.text}</p>}

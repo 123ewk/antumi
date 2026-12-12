@@ -11880,6 +11880,19 @@ button.squad-member-main { cursor: pointer; }
 .plugin-row:first-child { border-top: 0; }
 .plugin-row .settings-row { border: 0; padding: 0 0 12px; }
 .plugin-row .settings-row-description { overflow-wrap: anywhere; }
+/* A plugin's access list: collapsed to one line in its row, in full in the confirm dialogs. */
+.plugin-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 8px; font-size: 12px; color: var(--text-muted); }
+.plugin-details > details { min-width: 0; flex: 1 1 100%; }
+.plugin-details summary { cursor: pointer; overflow-wrap: anywhere; }
+.plugin-details summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.plugin-tag { flex-shrink: 0; padding: 0 6px; border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text-muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.plugin-access { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; overflow-y: auto; margin-top: 6px; font-size: 13px; line-height: 1.6; color: var(--text); }
+.plugin-access h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.plugin-access-lines { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0 0 0 16px; overflow-wrap: anywhere; }
+.plugin-access-why, .plugin-access-empty { color: var(--text-muted); }
+.plugin-access-skipped { color: var(--warning); }
+.plugin-access p.plugin-access-empty, p.plugin-access-empty { margin: 0; }
+.confirm-dialog:has(.plugin-access) { width: min(520px, calc(100vw - 32px)); }
 .plugin-repository { color: var(--accent); text-decoration: none; }
 .plugin-repository:hover { text-decoration: underline; }
 .plugin-repository:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
