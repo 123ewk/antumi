@@ -116,6 +116,8 @@ import { WorktreeAutoClean } from './worktree-auto-clean'
 import { ConversationAutoArchive } from './conversation-auto-archive'
 import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
+import { PluginPets } from './plugin-pets'
+import { PluginSkills } from './plugin-skills'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
@@ -618,6 +620,7 @@ const pets = new PetLibrary(path.join(paths.home, 'pets'), {
   changed: (state) => server?.broadcast('pets.changed', state)
 })
 await pets.load()
+plugins.addContributor(new PluginPets(pets))
 const danmakuCorpus = new DanmakuCorpusStore(path.join(paths.home, 'danmaku'))
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
@@ -1074,6 +1077,7 @@ const worktreeAutoClean = new WorktreeAutoClean(
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
 const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), { legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null) })
 await skills.load()
+plugins.addContributor(new PluginSkills(skills))
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
 plugins.addContributor(new PluginMcpServers(mcpServers))

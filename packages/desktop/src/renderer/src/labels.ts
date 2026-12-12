@@ -253,6 +253,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'skills-none-found': t('labels.noUsableSkillsFoundSkillsNameSkillMd'),
   'skills-search-failed': t('labels.skillMarketSearchFailed'),
   'skills-unknown': t('labels.skillRepositoryNotFound'),
+  'skills-plugin-owned': t('labels.skillsFromPlugin'),
   'skills-nothing-to-rollback': t('labels.noVersionToRollBackTo'),
   'skills-bad-commit': t('labels.commitNotFoundInRepositoryCheckForUpdates'),
   'skills-name-conflict': t('labels.twoRepositoriesContainSkillsWithTheSameName'),

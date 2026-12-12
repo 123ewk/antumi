@@ -24,6 +24,8 @@ export const SkillActivation = z.object({
 export type SkillActivation = z.infer<typeof SkillActivation>
 
 // previousCommit: where an update came from, for one rollback; null until an update.
+// pluginId: set when a plugin owns the entry. It then holds no git repository: url is `plugin:<id>`
+// and commit a digest of the plugin's version and skills, which keeps an older client parsing it.
 export const SkillRepo = z.object({
   id: SkillRepoId,
   url: z.string(),
@@ -32,6 +34,7 @@ export const SkillRepo = z.object({
   installedAt: z.number(),
   updatedAt: z.number(),
   plugin: z.object({ name: z.string(), version: z.string() }).nullable(),
+  pluginId: z.string().optional(),
   skills: z.array(SkillEntry),
   // Absent on repositories installed before activation settings; preserves feature-provided skills.
   activation: SkillActivation.optional(),

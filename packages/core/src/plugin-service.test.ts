@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,6 +18,12 @@ import { McpServerStore } from './mcp-servers'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { TaskStore } from './task-store'
+import { PetManifest } from '@antumi/protocol'
+import clayManifest from '../../desktop/src/renderer/src/assets/pets/clay-manifest.json'
+import { PetLibrary } from './pet-library'
+import { PluginPets } from './plugin-pets'
+import { PluginSkills } from './plugin-skills'
+import { SkillsLibrary } from './skills-library'
 
 describe('plugin installation and activation', () => {
   let root: string
@@ -529,6 +535,36 @@ describe('plugin installation and activation', () => {
     plugins.addContributor({ ...contributor, kind: 'skill' })
     await vi.waitFor(() => expect(plugins.list()[0]?.skipped).toBeUndefined())
     expect(calls).toEqual(['retain demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.0.0'])
+  })
+
+  it('puts an installed package\'s skills and pets in the libraries, and takes them out when it is disabled or removed', async () => {
+    const skills = new SkillsLibrary(path.join(root, 'skills'), () => {})
+    await skills.load()
+    const pets = new PetLibrary(path.join(root, 'pets'))
+    await pets.load()
+    const pack = path.join(root, 'pack-library')
+    const assets = new URL('../../desktop/src/renderer/src/assets/pets/', import.meta.url)
+    const petManifest = PetManifest.parse({ ...clayManifest, id: 'moss', rig: { ...clayManifest.rig, typing: undefined }, assets: { 'poses.webp': clayManifest.assets['poses.webp'], 'walk.webp': clayManifest.assets['walk.webp'], 'face.webp': clayManifest.assets['face.webp'] } })
+    await packFixture(pack, { extra: { contributes: { skills: [{ path: 'skills/review' }], pets: [{ path: 'pets/moss' }] } } })
+    await mkdir(path.join(pack, 'pets/moss'), { recursive: true })
+    await writeFile(path.join(pack, 'pets/moss/manifest.json'), JSON.stringify(petManifest))
+    for (const [name, source] of [['poses.webp', 'clay.webp'], ['walk.webp', 'clay-walk.webp'], ['face.webp', 'face-textures.webp']] as const) await copyFile(new URL(source, assets), path.join(pack, 'pets/moss', name))
+    plugins.addContributor(new PluginSkills(skills))
+    plugins.addContributor(new PluginPets(pets))
+    const info = await plugins.install({ kind: 'local', path: pack })
+    expect(info.skipped).toBeUndefined()
+    expect(skills.list().map((repo) => [repo.pluginId, repo.skills.map((skill) => skill.name)])).toEqual([['demo.pack', ['review']]])
+    expect(pets.state().installed.map((pet) => [pet.id, pet.plugin?.id])).toEqual([['moss', 'demo.pack']])
+    await plugins.setEnabled('demo.pack', false)
+    expect(skills.list()).toEqual([])
+    expect(pets.state().installed).toEqual([])
+    await plugins.setEnabled('demo.pack', true)
+    expect(skills.list()).toHaveLength(1)
+    expect(pets.state().installed).toHaveLength(1)
+    await plugins.uninstall('demo.pack')
+    expect(skills.list()).toEqual([])
+    expect(pets.state().installed).toEqual([])
+    await pets.close()
   })
 
   it('installs even when a contributor fails or declines an item, and lists what was left out', async () => {

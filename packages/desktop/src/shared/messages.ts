@@ -1687,6 +1687,8 @@ export const MESSAGES = {
   "Pet.sourceBuiltin": { "zh": "内置", "en": "Built-in" },
   "Pet.sourceOfficial": { "zh": "官方", "en": "Official" },
   "Pet.sourceLocal": { "zh": "本地导入", "en": "Local" },
+  "Pet.sourcePlugin": { "zh": "插件", "en": "Plugin" },
+  "Pet.fromPlugin": { "zh": "来自插件「{name}」，随插件移除", "en": "From the plugin “{name}”; it goes with the plugin" },
   "Pet.sourceCodex": { "zh": "Codex", "en": "Codex" },
   "Pet.sourcePetdex": { "zh": "Petdex", "en": "Petdex" },
   "Pet.importTitle": { "zh": "导入本地与 Codex 宠物", "en": "Import local & Codex pets" },
@@ -12802,6 +12804,14 @@ export const MESSAGES = {
   "labels.skillMarketSearchFailed": {
     "zh": "技能市场搜索失败，稍后重试",
     "en": "Skill market search failed. Try again later"
+  },
+  "labels.skillsFromPlugin": {
+    "zh": "这些技能来自插件，只能随插件更新或移除",
+    "en": "These skills come from a plugin and change only with it"
+  },
+  "SkillsSettingsSection.fromPlugin": {
+    "zh": "来自插件「{name}」，随插件更新或移除。",
+    "en": "From the plugin “{name}”; it updates and is removed with the plugin."
   },
   "labels.skillRepositoryNotFound": {
     "zh": "没有这个技能仓库",
