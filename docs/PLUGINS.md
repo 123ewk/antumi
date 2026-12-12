@@ -1,8 +1,8 @@
 # 插件
 
-插件给 Antumi 增加内容。它可以提供任务来源、自带页面（SDK 0.2.0 起），也可以只带数据：技能、斜杠命令、MCP 服务和宠物，这样的包不运行任何插件代码（带 MCP 脚本的包除外，见下）。插件不提供 Agent 接入。带代码的插件是可信的本机程序：独立 Node 进程隔离崩溃，但不限制文件或网络访问；登录和同步会把对应来源的凭据交给它。因此每个插件在 manifest 里写明自己会访问什么（[访问清单](#访问清单)），安装和更新前 Antumi 把它列给你确认。
+插件给 Antumi 增加内容。它可以提供任务来源、自带页面（SDK 0.2.0 起），也可以在后台读写 Antumi 里的任务和会话、响应任务状态变化等事件、按时间运行、提供命令和设置（SDK 0.10.0 起，见[插件后台](#插件后台设置宿主事件定时和命令)），还可以只带数据：技能、斜杠命令、MCP 服务和宠物，这样的包不运行任何插件代码（带 MCP 脚本的包除外，见下）。插件不提供 Agent 接入。带代码的插件是可信的本机程序：独立 Node 进程隔离崩溃，但不限制文件或网络访问；登录和同步会把对应来源的凭据交给它。因此每个插件在 manifest 里写明自己会访问什么（[访问清单](#访问清单)），安装和更新前 Antumi 把它列给你确认。
 
-[安装与使用](#使用) · [访问清单](#访问清单) · [数据贡献](#数据贡献) · [开发来源插件](#开发一个任务来源插件) · [插件页面](#插件页面) · [上架插件市场](#上架插件市场) · [开发模式](#开发模式) · [Manifest](#manifest) · [通信协议](#协议-v1)
+[安装与使用](#使用) · [访问清单](#访问清单) · [数据贡献](#数据贡献) · [开发来源插件](#开发一个任务来源插件) · [插件页面](#插件页面) · [插件后台](#插件后台设置宿主事件定时和命令) · [上架插件市场](#上架插件市场) · [开发模式](#开发模式) · [Manifest](#manifest) · [通信协议](#协议-v1)
 
 ## 使用
 
@@ -63,7 +63,7 @@ Jira 的站点、JQL、凭据及已导入任务继续保留。升级不会自动
 
 manifest 的可选字段 `access` 写明插件会碰什么。没有它的带代码插件在界面上显示「未提供访问清单」，只带数据的包没有什么可写，显示「不含代码」。它分两部分，区别在 Antumi 管不管得住：
 
-- **Antumi 里的数据（`antumi`）**：插件向 Antumi 要的数据范围，每项可带一句理由 `why`（最多 200 字符）和英文翻译。这一部分将由 Antumi 逐次检查，没列出的范围一律拒绝。目前还没有开放读取这些数据的接口，所以现在声明范围不会让插件多出任何能力，清单先用于展示和确认。
+- **Antumi 里的数据（`antumi`）**：插件向 Antumi 要的数据范围，每项可带一句理由 `why`（最多 200 字符）和英文翻译。这一部分由 Antumi 逐次强制执行：插件的后台通过[宿主](#调用上下文和宿主)向 Antumi 要数据时，每个方法都对应一个范围，清单里没有它就被拒绝（`access-denied`），没有商量；订阅事件也一样，缺了范围的事件不会发给插件。**没有 `access` 的插件什么都得不到**，连自己的键值存储也不行。
 - **本机和外部（`network`、`files`、`processes`、`networkFromSettings`）**：插件自己的说法。带代码的插件是普通 Node 进程，文件和网络访问拦不住，Antumi 不做限制，扫描只核对代码里的主机、子进程和文件模块有没有写进这里。安装界面里这部分单独成段，标题写明「插件自述，Antumi 不做限制」。
 
 ```json
@@ -90,22 +90,33 @@ manifest 的可选字段 `access` 写明插件会碰什么。没有它的带代�
 
 core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界面上会说明。
 
-`antumi` 里可用的范围（界面上显示右侧的说法）：
+`antumi` 里可用的范围（界面上显示第二列的说法），以及每个范围放行的宿主方法和事件：
 
-| 范围 | 界面上的说法 |
-|---|---|
-| `tasks:read` | 读取任务 |
-| `tasks:write` | 创建和启动任务 |
-| `conversations:read` | 读取会话列表和状态 |
-| `conversations:content` | 读取会话内容 |
-| `conversations:send` | 向智能体发消息，让它执行操作 |
-| `workspace:read` | 读取代码改动和 PR |
-| `sources:read` | 读取任务来源的事项 |
-| `agents:read` | 读取智能体配置 |
-| `usage:read` | 读取用量 |
-| `routines:run` | 运行例程 |
-| `model:quick` | 使用你的模型额度 |
-| `notify` | 发送通知 |
+| 范围 | 界面上的说法 | 放行的宿主方法和事件 |
+|---|---|---|
+| `tasks:read` | 读取任务 | `tasks.list`、`tasks.get`；事件 `task.created`、`task.deleted`、`task.statusChanged` |
+| `tasks:write` | 创建和启动任务 | `tasks.create`、`tasks.start`、`tasks.complete` |
+| `conversations:read` | 读取会话列表和状态 | `conversations.list`、`conversations.get`；事件 `conversation.created`、`conversation.archived`、`turn.ended`、`request.waiting` |
+| `conversations:content` | 读取会话内容 | `conversations.items` |
+| `conversations:send` | 向智能体发消息，让它执行操作 | `conversations.create`、`conversations.send` |
+| `workspace:read` | 读取代码改动和 PR | `workspace.changes`、`workspace.diff`、`workspace.pullRequest`；事件 `pullRequest.changed` |
+| `sources:read` | 读取任务来源的事项 | `sources.inbox`、`sources.item`；事件 `source.itemArrived`、`source.commentArrived` |
+| `agents:read` | 读取智能体配置 | `agents.list` |
+| `usage:read` | 读取用量 | `usage.summary`；事件 `quota.alert` |
+| `routines:run` | 运行例程 | `routines.run` |
+| `model:quick` | 使用你的模型额度 | `model.ask` |
+| `notify` | 发送通知 | `notify` |
+
+不要求范围的：键值存储 `storage.*`，以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
+
+只声明读的范围，写操作照样会被拒绝；一项范围只放行表里写的方法，不连带别的。`conversations:content` 单列，是因为会话里的话最敏感：读到会话列表和状态不等于能读内容。
+
+### 缺了范围会怎样
+
+- **宿主方法**：返回错误 `access-denied`，消息写明缺的是哪个范围。插件能在运行时发现并给用户一句话，不会悄悄失败。
+- **事件**：manifest 里订阅了某个事件却没有它需要的范围，Antumi 在安装时就拒绝这个包（manifest 无效）。
+- **没有 `access` 字段**：宿主方法一律 `access-denied`。声明了事件、定时或命令的插件没有 `access` 没有意义，市场的扫描会拦下它（见[上架插件市场](#上架插件市场)）。
+- **旧插件**：从来没有声明过清单的旧插件，访问清单不会让它们失去原有的功能：它们不用宿主。
 
 ### 什么时候再次询问
 
@@ -167,15 +178,15 @@ git clone https://github.com/flyhero/antumi.git
 cd antumi
 pnpm install --frozen-lockfile
 mkdir -p work
-pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.9.0.tgz
+pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.10.0.tgz
 cd ..
 
 cp -R antumi/templates/source-plugin antumi-plugin-acme
 cp antumi/LICENSE antumi-plugin-acme/LICENSE
 mkdir -p antumi-plugin-acme/vendor
-cp antumi/work/antumi-plugin-sdk-0.9.0.tgz antumi-plugin-acme/vendor/
+cp antumi/work/antumi-plugin-sdk-0.10.0.tgz antumi-plugin-acme/vendor/
 cd antumi-plugin-acme
-npm install ./vendor/antumi-plugin-sdk-0.9.0.tgz
+npm install ./vendor/antumi-plugin-sdk-0.10.0.tgz
 npm run check
 ```
 
@@ -256,7 +267,7 @@ const issue: SourceIssue = {
 
 `key` 最多 160 字符，只含字母、数字和 `._/#-`，首字符必须是字母或数字；将平台编号转换为稳定、唯一的值。`statusCategory` 映射到 `todo`、`doing`、`done` 或 `unknown`。`updatedAt` 是毫秒时间戳，缺失时返回 `null`；没有优先级时 `priority` 也返回 `null`。
 
-`fetch` 在同样的事项字段上增加 `markdown`，最多 50,000 字符；图片的返回格式见下方「来源图片」。平台无效凭据、查询错误、事项不存在等情况使用 SDK 的 `SourceError`，不要把 Token 或完整响应正文带进错误和日志。
+`fetch` 在同样的事项字段上增加 `markdown`，最多 50,000 字符；图片的返回格式见下方「来源图片」。平台无效凭据、查询错误、事项不存在等情况使用 SDK 的 `SourceError`（SDK 0.10.0 起也可用同样送达用户的 `PluginError`），不要把 Token 或完整响应正文带进错误和日志；来源方法里别的错误，消息会被换成一句通用的提示。
 
 所有网络请求传递收到的 `signal`；登录问题逐个 `await`。每次操作会启动一个新进程，不依赖跨操作的内存状态。stdout 留给 SDK 协议，日志写 stderr。插件只导入公开的 `@antumi/plugin-sdk`，不导入 core、Electron 或私有 workspace 包。完整接口和限制见 [SDK 文档](../packages/plugin-sdk/README.md)。
 
@@ -353,7 +364,7 @@ runPlugin({
 })
 ```
 
-每次调用启动一个新进程，握手后执行一个方法，后台不保留内存；要缓存就放在页面里。方法抛出的错误，消息会原样交给页面，不要带凭据。`runSourcePlugin` 保留原有签名，旧插件不用改。
+每次调用启动一个新进程，握手后执行一个方法，后台不保留内存；要缓存就放在页面里。方法抛出的错误，消息会原样交给页面，不要带凭据。页面方法和其他后台调用一样，能使用设置、宿主和数据目录（见[插件后台](#插件后台设置宿主事件定时和命令)）。`runSourcePlugin` 保留原有签名，旧插件不用改。
 
 ### 页面
 
@@ -426,6 +437,373 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 
 带页面的插件装上后不要把 Antumi 降级到不支持页面的版本：旧版 core 读不了只有页面的插件记录，会启动失败。降级前先卸载这类插件。旧版 Antumi 安装带页面的插件会报清单格式错误。
 
+## 插件后台：设置、宿主、事件、定时和命令
+
+来源和页面是 Antumi 来调用插件。这一部分反过来：插件的后台可以在被调用的过程中回头向 Antumi 要数据、做事，也可以在任务状态变化、到了设定时间或用户点了菜单时被叫起来。需要 SDK 0.10.0 和带这些能力的 Antumi；两者的搭配见[和旧版本的兼容](#和旧版本的兼容)。
+
+一个能用的完整例子是主仓库的 [`templates/event-plugin`](../templates/event-plugin/README.md)：任务进入评审时向用户填的 webhook 发一条消息，带设置、事件、两个命令和测试，构建和打包的做法与来源插件模板相同。
+
+几个词先说明：
+
+- **后台**：插件 `entry` 指向的那个 Node 程序。每次调用启动一个新进程，握手后执行一件事就退出，不在内存里留状态。
+- **宿主**：Antumi 的 core，这里指后台回头调用的那一端。后台通过 `host` 向宿主发请求，宿主按插件的访问清单决定做不做。
+- **调用**：Antumi 叫起后台做的一件事，共五种：页面的一个方法、一批事件、一次定时、一个命令，以及来源的同步和登录。前四种可以使用宿主，来源的同步和登录不行。
+
+这些声明都写在 manifest 的 `contributes` 里，代码写在 `runPlugin` 里，两边必须一一对应：manifest 声明了的事件、定时和命令，`runPlugin` 都要有对应的处理函数，多一个或少一个，插件启动时就报错。有这些声明的插件必须有 `entry`。
+
+### 插件设置
+
+插件的设置写在 `contributes.settings`，由 Antumi 画成表单，用户在「设置 → 插件」里这个插件那一行的菜单里选「设置」打开。每个字段：
+
+| 字段 | 说明 |
+|---|---|
+| `key` | 小写字母开头，只含字母和数字，最多 32 字符，同一个插件内不重复 |
+| `type` | `text`、`url`（只接受 http 和 https 地址）、`textarea`、`select`、`boolean`、`secret` |
+| `label` | 表单里的名字，必填，最多 200 字符 |
+| `required` | 必填，写 `true` 或 `false`（`boolean` 类型不受它限制） |
+| `default` | 默认值：字符串，`boolean` 用 `true`/`false`。`secret` 不能有默认值，也就是插件包不能自带密钥 |
+| `options` | `select` 必须有、其他类型不能有：`[{ "value", "label" }]`，1 到 100 项 |
+| `placeholder`、`hint`、`mono` | 占位文字（最多 200 字符）、说明（最多 1000 字符）、是否用等宽字体 |
+| `translations` | `{ "en": { "label", "hint", "placeholder" } }`，英文界面用 |
+
+一个插件最多 32 个设置项。文本最多 4096 字符，`textarea` 最多 32000 字符。
+
+`secret` 的值只存在 core 里（和来源的登录凭据存在同一个地方），界面只显示「已设置」，不回显；用户可以替换或清除。它只交给这个插件的后台，页面拿不到，其他插件和客户端也拿不到。其他字段的值照常保存。
+
+值怎么到后台手里：每次调用都带着用户保存的值，加上你声明的默认值，boolean 没有默认值时是 `false`。处理函数从参数里读：
+
+- `settings`：非密钥字段的值，字符串或布尔。
+- `secrets`：已设置的密钥，字段名到值；没设置的密钥不在里面。
+
+必填字段没填时，Antumi 在这个插件的行上标出「需要设置」，但不拦住调用：后台要自己检查，缺了就给用户一句明白话（见[抛出的错误](#抛出的错误)）。更新插件后，不再有对应字段、或不再符合新字段的旧值会被丢掉，其余保留；停用再启用不影响设置，卸载时设置和密钥一起删除。
+
+最小的例子，一个命令读一个设置和一个密钥：
+
+```json
+{
+  "id": "acme.hello",
+  "version": "0.1.0",
+  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "contributes": {
+    "settings": [
+      { "key": "greeting", "type": "text", "label": "问候语", "required": false, "default": "你好" },
+      { "key": "token", "type": "secret", "label": "访问令牌", "required": true }
+    ],
+    "commands": [{ "id": "hello", "title": "打个招呼" }]
+  },
+  "entry": { "runtime": "node", "main": "main.mjs" },
+  "access": { "antumi": [], "network": [], "files": [], "processes": [] }
+}
+```
+
+```ts
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  commands: {
+    async hello(_args, { settings, secrets }) {
+      if (!secrets.token) throw new PluginError('请先在「设置 → 插件」里填写访问令牌')
+      return { notice: `${String(settings.greeting)}，令牌已设置` }
+    }
+  }
+})
+```
+
+### 调用上下文和宿主
+
+页面方法、事件、定时和命令的处理函数都收到同一组东西（SDK 的 `PluginCallFields`）：
+
+| 字段 | 说明 |
+|---|---|
+| `signal` | 这次调用的取消信号，网络请求都要传下去。事件、定时、命令的处理函数最多 55 秒（页面方法 30 秒），超时或 Antumi 取消时触发 |
+| `host` | 回头调用 Antumi 的入口，见下 |
+| `settings`、`secrets` | 见上一节 |
+| `locale` | 用户界面语言，`zh-CN` 或 `en` |
+| `dataDir` | 插件自己的文件目录，见[插件数据](#插件数据)；在不提供它的旧版 Antumi 上，读这个字段会抛出错误 |
+
+`host.call(方法名, 参数)` 向宿主发一个请求，返回结果；`host.storage` 是插件自己键值存储的简写。方法、参数和结果的类型都由协议里的同一张表给出，SDK 按方法名推断，写错参数 TypeScript 就报错。方法的完整列表见[宿主方法](#宿主方法)。
+
+```ts
+import { PluginHostError, runPlugin } from '@antumi/plugin-sdk'
+
+runPlugin({
+  manifest,
+  commands: {
+    async titles(_args, { host }) {
+      try {
+        const { tasks, total } = await host.call('tasks.list', { status: ['review'], limit: 5 })
+        return { notice: `${total} 个任务在评审：${tasks.map((task) => task.title).join('、')}` }
+      } catch (error) {
+        if (error instanceof PluginHostError && error.code === 'access-denied') return { notice: '没有读取任务的权限' }
+        throw error
+      }
+    }
+  }
+})
+```
+
+`tasks:read` 要写在 `access.antumi` 里，这个例子才能读到任务（见[访问清单](#访问清单)）。
+
+宿主不接受请求时，`host.call` 抛出 SDK 的 `PluginHostError`，`code` 说明原因：
+
+| `code` | 意思 |
+|---|---|
+| `access-denied` | 插件没有访问清单，或清单里没有这个方法需要的范围 |
+| `unknown-method` | Antumi 没有这个方法 |
+| `invalid-params` | 参数不符合这个方法的要求，`message` 里写了哪一项 |
+| `rate-limited` | 超过了每小时的次数（见[宿主方法](#宿主方法)），或一次调用里的宿主请求超过上限 |
+| `storage-full` | 写入会让插件的数据超过 1 MiB |
+| `not-found` | 没有这个任务、会话或其他记录，或者插件无权看到它 |
+| `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
+| `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
+
+写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。
+
+每次调用里的限制：同时最多 4 个未完成的宿主请求（SDK 会替你排队，多发的等前面的完成）；整次调用最多 64 个宿主请求，超过的直接以 `rate-limited` 失败；整次调用不能超过 60 秒。处理函数返回前，所有宿主请求都要等完，否则这次调用算失败。
+
+### 宿主方法
+
+一共这些，别的方法一律以 `unknown-method` 拒绝。每个方法要求它的范围写在 `access.antumi` 里；「无」表示不要求范围，但插件仍然要有访问清单（哪怕是空的）。参数和结果的完整定义是 `packages/protocol/src/plugin-host.ts` 和 `plugin-host-records.ts`。
+
+| 方法 | 作用 | 范围 | 要点 |
+|---|---|---|---|
+| `storage.get`、`storage.set`、`storage.delete`、`storage.keys` | 插件自己的键值存储 | 无 | 见[插件数据](#插件数据) |
+| `tasks.list` | 列出任务，可按状态筛 | `tasks:read` | `limit` 1 到 200（默认 50），`offset` 翻页，返回总数 |
+| `tasks.get` | 读一个任务 | `tasks:read` | |
+| `tasks.create` | 新建任务 | `tasks:write` | 标题最多 200 字符，说明最多 20,000；`projects` 只能是用户已经打开过的项目（最多 10 个）；可交给一个智能体或一个已保存的智能体（二选一），都不给则等用户挑 |
+| `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式 |
+| `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候 |
+| `conversations.list` | 列出会话 | `conversations:read` | 默认只列没有归档的、不属于任务的会话；`tasks` 加上任务里的，`archived: true` 只列已归档的；聊天平台的会话和小助手会话不列 |
+| `conversations.get` | 读一个会话的标题和状态 | `conversations:read` | 不含对话内容 |
+| `conversations.items` | 分页读会话里说过的话 | `conversations:content` | 最新的在最后；`limit` 最多 100（默认 50），一页最多约 256 KiB；文字每条最多 16,000 字符并标 `truncated`；工具调用只给摘要和最多 1000 字符的节选；没有推理过程，图片只给张数 |
+| `conversations.create` | 新开一个会话 | `conversations:send` | 项目同样限于用户已打开过的；智能体和已保存的智能体二选一；不能指定模式、模型和账号 |
+| `conversations.send` | 向会话发一条消息 | `conversations:send` | 最多 16,000 字符；任务里的会话、已归档的、聊天平台的、委派和团队成员的、自动分析的会话一律拒绝；返回这条消息的 `ref` |
+| `workspace.changes` | 一个任务或会话的代码改动 | `workspace:read` | 每个项目最多 500 个文件，超出标 `truncated` |
+| `workspace.diff` | 一个文件的 diff | `workspace:read` | 最多 256 KiB |
+| `workspace.pullRequest` | 任务的 PR | `workspace:read` | 状态、检查、是否可合并 |
+| `sources.inbox` | 任务来源同步到的事项 | `sources:read` | 只给上次同步的结果，不会替插件去拉；每个来源最多 200 项 |
+| `sources.item` | 一个事项和它存下的正文、评论 | `sources:read` | 正文最多 64 KiB，评论最多 50 条、每条 4000 字符；都是外部写的文字，当作不可信的 |
+| `agents.list` | 智能体、已保存的智能体和团队 | `agents:read` | |
+| `usage.summary` | 各智能体的额度和用量 | `usage:read` | |
+| `routines.run` | 立刻运行一个例程 | `routines:run` | |
+| `model.ask` | 用小模型问一句话 | `model:quick` | 提示最多 16,000 字符，回答最多 8000；用的是用户为小任务选的模型和额度 |
+| `notify` | 发一条系统通知 | `notify` | 标题最多 80 字符，正文最多 300；可带一个任务或会话，点击通知就跳过去；以这个插件的名字显示 |
+
+读到的都是为插件定制的记录（`PluginTask`、`PluginConversation`、`PluginChatItem`、`PluginPullRequest` 等），不是 Antumi 内部的数据：没有凭据、账号、服务商的原始数据，也没有项目和它的 worktree 以外的路径。智能体的种类是字符串，Antumi 新增智能体不会让旧插件读不了。主要记录的字段：
+
+- `PluginTask`：`id`、`title`、`details`、`status`（`pending`、`running`、`review`、`done`、`abandoned`）、`agent`、`profileName`、`projects`（`path`、`branch`、`worktreePath`、`reference`，第一个是主项目）、`dependsOn`、`source`（来源事项）、`conversationId`、`awaitingInput`、`plugin`、`createdAt`、`updatedAt`。
+- `PluginConversation`：`id`、`title`、`agent`、`profileName`、`projects`、`taskId`、`routineId`、`state`（`stopped`、`starting`、`idle`、`running`、`waiting`）、`lastTurn`（`completed`、`interrupted`、`failed`）、`archived`、`pinned`、`source`、`plugin`、`createdAt`、`updatedAt`。
+- `PluginChatItem`，按 `kind` 分：`user` 和 `assistant`（`text`、`truncated`，用户的还有 `images` 张数和 `plugin`，助手的有 `streaming`）、`tool`（`name`、`summary`、`status`、`excerpt`）、`turn`（`state`、`durationMs`、`failure`、`usage`）。
+- `PluginPullRequest`：`project`、`number`、`url`、`headBranch`、`base`、`state`、`draft`、`title`、`mergeable`、`checks`、`fetchedAt`；还没读过的字段是 `null`。
+- 其余（`PluginProjectChanges`、`PluginSourceItem`、`PluginSourceInbox`、`PluginSourceDetail`、`PluginAgents`、`PluginUsage`）按协议里的定义，所有字段都有，没有值是 `null`，处理时不用判断 `undefined`。
+- `plugin` 字段：任务、会话和用户消息上，写明是哪个插件建的或发的；用户自己的没有这个字段。
+
+**写操作怎么管。** 插件的写操作走用户自己点按钮时的同一条路，不另开后门：
+
+- 同样的检查。任务只能在用户也能移动的时候移动，有依赖没完成的任务启动不了，聊天平台管着的会话发不了消息。被拒绝时，结果是上面说的 `{ ok: false, reason, message }`。
+- 用户的权限模式。插件发的消息进入会话当时的模式；它新开的会话用用户给新会话选的模式（交给已保存的智能体时，用那个智能体的）。插件不能指定模式，也不能要求「全部放行」。
+- 从不无人值守。插件发的消息或开的会话，智能体之后要问的审批和问题都等用户回答；Antumi 不替用户批准任何事，插件也没有回答审批的方法。
+- 留下来源标记。插件建的任务、开的会话和发的消息都记着是哪个插件，界面上标明来自它，用户一眼看得出哪些不是自己做的。
+- 每小时限额，按插件分别计，超过的以 `rate-limited` 拒绝，尝试本身也算一次：
+
+| 做什么 | 每小时最多 |
+|---|---|
+| 发消息（`conversations.send`） | 30 |
+| 新开会话（`conversations.create`） | 10 |
+| 建任务（`tasks.create`） | 60 |
+| 小模型提问（`model.ask`） | 60 |
+| 发通知（`notify`） | 10 |
+| 运行例程（`routines.run`） | 10 |
+
+读，以及 `tasks.start`、`tasks.complete` 和存储，不限次数。计数在 Antumi 重启时清零。
+
+宿主也永远不给：其他插件的数据、任何凭据的明文、内置浏览器里用户自己的标签页和 Cookie、流式输出的逐字文本、终端的原始输出。
+
+### 事件
+
+订阅事件要在 manifest 的 `contributes.events` 里列出名字，并在 `access.antumi` 里有它需要的范围，少一个 Antumi 就不接受这个 manifest。事件只带 ID 和几个事实，具体内容用宿主方法去取，这样访问检查只有一处。
+
+```json
+{
+  "contributes": { "events": ["task.statusChanged"] },
+  "access": { "antumi": [{ "scope": "tasks:read", "why": "读取任务标题" }], "network": [], "files": [], "processes": [] }
+}
+```
+
+```ts
+runPlugin({
+  manifest,
+  events: {
+    async 'task.statusChanged'(event, { host }) {
+      const { taskId, before, after } = event.data
+      if (after !== 'review') return
+      const { task } = await host.call('tasks.get', { id: taskId })
+      console.error(`${task.title}：${before} → ${after}`)
+    }
+  }
+})
+```
+
+处理函数收到的 `event.data` 有对应事件的类型。载荷里的状态、结果和智能体种类都是字符串，Antumi 之后新增取值时旧插件不会读不了，所以要把没见过的值当作可能出现。每个字段都有，没有值是 `null`。
+
+| 事件 | 什么时候发 | 载荷 | 范围 |
+|---|---|---|---|
+| `task.created` | 任务建好 | `taskId` | `tasks:read` |
+| `task.deleted` | 任务被删除 | `taskId` | `tasks:read` |
+| `task.statusChanged` | 任务状态变了 | `taskId`、`before`、`after` | `tasks:read` |
+| `conversation.created` | 会话建好 | `conversationId`、`taskId` | `conversations:read` |
+| `conversation.archived` | 会话被归档 | `conversationId`、`taskId` | `conversations:read` |
+| `turn.ended` | 一轮对话结束 | `conversationId`、`taskId`、`outcome`（`completed`、`interrupted`、`failed`）、`failure`、`durationMs`、`usage`（`input`、`output`、`total`） | `conversations:read` |
+| `request.waiting` | 智能体在等用户批准或回答 | `conversationId`、`taskId`、`kind`（`approval` 或 `question`） | `conversations:read` |
+| `pullRequest.changed` | 任务的 PR 状态变了 | `taskId`、`pullRequests`（`number`、`state`、`draft`） | `workspace:read` |
+| `source.itemArrived` | 任务来源同步到新事项 | `provider`、`instance`、`key` | `sources:read` |
+| `source.commentArrived` | 关注的事项来了新评论 | `provider`、`instance`、`key` | `sources:read` |
+| `quota.alert` | 额度告警 | `agent`（模型服务商的额度为 `null`）、`window`、`model`、`level`（`low`、`exhausted`、`restored`）、`resetsAt` | `usage:read` |
+| `plugin.installed` | 这个插件刚装好 | 无 | 无 |
+| `plugin.updated` | 这个插件刚更新 | `previousVersion` | 无 |
+| `plugin.uninstalling` | 这个插件即将卸载 | 无 | 无 |
+
+`request.waiting` 只用来提醒，插件不能回答。聊天平台的会话和小助手会话的事件不会发给插件，和宿主方法读不到它们一致。
+
+**投递规则，写插件时要按这些来设计：**
+
+- **成批**：事件先排进这个插件自己的队列，Antumi 每次启动一个进程，一次交一批，最多 20 个；批里的事件按顺序逐个交给你的处理函数，一个失败不影响后面的，整批的结果是第一个失败。定时触发单独一个进程。同一个插件一次只有一个进程在处理，所有插件加起来同时最多 4 个。
+- **合并**：同一个对象的同一种事件，在队列里等待期间合并成一条。任务状态变化合并成「最早的之前、最新的之后」；如果任务走了一圈又回来（比如评审后又改回运行中），两者抵消，一个事件也不发。所以处理函数收到的不一定是每一次变化。
+- **不保证送达**：队列只在内存里，Antumi 重启就丢；每个插件的队列最多 100 条，满了丢最早的。不能漏的事，另声明一个[定时](#定时)，每隔一阵用宿主方法查一遍对账。
+- **连续失败就暂停**：连续 5 次调用失败或超时，Antumi 暂停这个插件的事件和定时，并在「设置 → 插件」的这一行写明「事件已暂停」和最后的错误，用户点「恢复」才继续。暂停期间的事件不排队。
+- **不回声**：你的插件发的消息引起的那一轮（`turn.ended`、`request.waiting`），不会再通知你自己，免得循环。
+- **来源事件的两条限制**：`source.itemArrived` 只在一个来源已经同步过一次之后才发，第一次同步得到的事项算原有的，不报；`source.commentArrived` 只报不是 Antumi 自己写的评论。
+- 同一个任务的 PR 内容和上一次相同时，`pullRequest.changed` 不重复发。
+- 没有插件订阅的事件几乎没有成本，Antumi 只查一下订阅表。
+
+生命周期事件里，`plugin.uninstalling` 立即交付、不排队，Antumi 最多等 5 秒，处理函数来不及就放弃，卸载照常进行，所以只做快的清理。
+
+用户在「设置 → 插件」这个插件的行上，可以在「何时运行」里用白话看到它订阅了什么、多久跑一次。
+
+### 定时
+
+`contributes.schedules` 让 Antumi 按时间叫起后台，最多 8 个，每个写 `id`，再写 `every`（分钟数，5 到 10080）或 `cron`（5 段，两次触发至少间隔 5 分钟）二选一。处理函数以 `id` 为名：
+
+```json
+{ "contributes": { "schedules": [{ "id": "sync", "every": 30 }, { "id": "morning", "cron": "0 9 * * 1-5" }] } }
+```
+
+```ts
+runPlugin({
+  manifest,
+  schedules: {
+    async sync({ host, signal }) { /* 每 30 分钟 */ },
+    async morning({ host, locale }) { /* 工作日 9 点 */ }
+  }
+})
+```
+
+规则：所有插件的定时共用一个计时器，没有任何定时时没有计时器。新声明的定时从声明生效时开始数；Antumi 睡过头或没开着时错过的不补，下一次照常。定时的调用和事件一样进队列，一个插件同一个 id 的定时在排队期间只留一个。定时也受「连续失败 5 次就暂停」约束。定时调用同样没有目标，只有设置、宿主和数据目录。
+
+### 命令和菜单
+
+命令是用户主动叫起的一件事。在 `contributes.commands` 声明（最多 16 个），在 `commands` 里实现；`id` 小写字母开头，可含字母、数字、`.`、`-`，最多 64 字符，`title` 最多 64 字符，可带 `translations.en.title`。
+
+命令出现在三个地方：
+
+- **搜索面板**：声明的每个命令都列在搜索面板的「命令」里，标明来自哪个插件。从这里运行没有目标。
+- **右键和更多操作菜单**：`contributes.menus` 把命令放进某类对象的菜单，每类最多 16 个。`task`：任务的「更多操作」菜单；`conversation`：会话的菜单；`message`：聊天消息的右键菜单；`file`：文件的菜单。从菜单运行时，命令拿到用户点的那个对象。
+- **斜杠命令**：`contributes.chatCommands` 里的一项可以写 `run` 指向命令 id，代替 `prompt`。用户在输入框里输入 `/名字 后面的文字`，命令以当前会话为目标，后面的文字放进 `text`，并且不向智能体发任何东西。老版本的 Antumi 看到这样的斜杠命令时，只会把它的描述插入输入框。
+
+处理函数的第一个参数 `args` 是 `{ target?, text? }`：
+
+| `target.kind` | 字段 |
+|---|---|
+| `task` | `id` |
+| `conversation` | `id` |
+| `message` | `id`、`conversationId` |
+| `file` | `path` |
+
+`text` 最多 4000 字符，只有斜杠命令才有。目标只带 ID 和路径，其余用宿主方法读，所以菜单里的命令要有对应的读范围。从搜索面板运行时 `args` 可能是 `undefined`，要判断；只放在任务菜单里的命令也会出现在搜索面板里，所以命令要自己处理没有目标的情形（返回一句话，或抛 `PluginError`）。
+
+处理函数返回的结果告诉用户发生了什么，两项都可省略：`notice` 是显示给用户的一句话（最多 500 字符），`open` 是在内置浏览器里打开的 http 或 https 链接。什么都不返回时，Antumi 显示「已运行「命令名」」。
+
+```json
+{
+  "contributes": {
+    "commands": [{ "id": "review", "title": "请求评审", "translations": { "en": { "title": "Request review" } } }],
+    "menus": { "task": ["review"] },
+    "chatCommands": [{ "name": "review", "description": "请求评审当前会话", "run": "review" }]
+  }
+}
+```
+
+```ts
+runPlugin({
+  manifest,
+  commands: {
+    async review(args, { host }) {
+      if (args?.target && typeof args.target === 'object' && 'id' in args.target) {
+        const { task } = await host.call('tasks.get', { id: String(args.target.id) })
+        return { notice: `「${task.title}」已请求评审` }
+      }
+      return { notice: '请从任务的菜单运行' }
+    }
+  }
+})
+```
+
+限制：同一个插件同时最多运行 2 个命令，同一个命令正在运行时不会重复启动；命令调用最多 60 秒。命令和其他调用一样，缺少访问清单或范围时宿主方法被拒绝。
+
+### 插件数据
+
+两样，都归这个插件，放在 `ANTUMI_HOME/plugin-data/<插件 ID>/` 下：
+
+- **键值存储**：`host.storage.get/set/delete/keys`（或 `host.call('storage.get', …)` 等）。键最多 128 字符，一个值是 JSON，最多 64 KiB，整个插件的存储（键加值）最多 1 MiB，超过时写入以 `storage-full` 失败。`keys(prefix)` 按前缀列出，按字母排序。同一个插件的读写按顺序进行，写完下一次调用就看得见。存储在 `storage.json` 里，文件损坏时设置在一旁、下一次写入时重新开始。
+- **文件目录**：`dataDir`，Antumi 在第一次需要时创建，你的代码用 Node 的文件模块自己读写。Antumi 不限制它的大小，也不限制代码往别处写，但按[访问清单](#访问清单)的说法，写别处要如实声明在 `files` 里。
+
+更新插件不动这些数据。卸载时，只要插件有数据，对话框会问「这个插件保存了数据，卸载时怎么处理？」，「保留数据」和「删除数据」都不预选；选保留，重装后还在，选删除就连目录一起删掉，无法恢复。停用不影响数据。
+
+### 抛出的错误
+
+处理函数抛出的错误，用户看到的是它的消息：
+
+| 调用 | 用户在哪里看到 |
+|---|---|
+| 命令 | 一条错误提示：「插件名：「命令名」没能运行：消息」 |
+| 事件、定时 | 不打扰用户，记进 core 的日志；连续 5 次失败后暂停，最后一次的消息写在插件那一行 |
+| 页面方法 | 交给页面，由页面决定怎么显示 |
+
+所以错误消息是写给用户读的，不能放凭据，也不能放来自第三方、没有核对过的原始响应。SDK 导出 `PluginError`，专门用来说「这句话就是要给用户看的」：
+
+```ts
+import { PluginError } from '@antumi/plugin-sdk'
+
+throw new PluginError('webhook 返回了 404，请检查地址')
+```
+
+`PluginError` 继承 `SourceError`，所以所有处理函数和来源方法（`login`、`list`、`fetch` 等）里都用同样的方式送到用户面前，可以再带一个 `SourceFailure` 的代码：`new PluginError('没有权限', 'forbidden')`，默认是 `request-failed`。要注意：
+
+- 来源的方法里，别的 `Error` 的消息会被换成一句通用的失败提示，免得意外的错误泄露凭据；只有 `SourceError` 和 `PluginError` 的消息会原样显示。
+- 页面方法、事件、定时和命令的处理函数里，任何 `Error` 的消息现在都会原样送到用户或页面面前，所以这些地方更要小心：请求第三方出错时，捕获它，换成一句自己写的 `PluginError`，不要把原来的错误或响应正文直接抛出去。
+- 无论用哪种，消息里都不能出现 `secrets` 里的值，包括带在地址里的那一部分。
+
+### 目前没有的
+
+写插件前先知道这些还不能做：
+
+- 没有独立的命令面板，也不能给插件命令绑快捷键；命令只从搜索面板、菜单和斜杠命令触发。
+- 没有声明式视图，也没有侧栏以外的界面位置：右侧面板、概览卡片、聊天卡片、徽标都还不能用。自绘页面（[插件页面](#插件页面)）是唯一能画界面的方式。
+- 页面不能订阅事件；页面要新数据，自己轮询它的后台，或在隐藏时停下来。
+- 手机上看不到插件，也不能从手机运行插件命令。
+- 插件不能回答智能体的审批和提问，不能改会话的权限模式，不能读密钥和用户在内置浏览器里的内容。
+- 事件不保证送达，也不跨重启保留。
+
+### 和旧版本的兼容
+
+SDK 0.10.0 的 `runPlugin` 兼容以前的插件：不声明这些的插件不用改。反过来，用 0.10.0 写的插件装到旧的 Antumi 上，SDK 这样处理：
+
+- 旧 Antumi 不会叫起事件、定时和命令，所以这些处理函数不会运行；manifest 的 `engines.antumi` 写成带这些功能的版本，旧版本就装不上。
+- 旧 Antumi 不给上下文：`settings` 和 `secrets` 是空对象，`locale` 是 `zh-CN`，读 `dataDir` 抛出错误；`host.call` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。
+- 旧 SDK 打包的插件（0.9.0 及以前）在新 Antumi 上照常工作；握手时它没有声明会处理事件、定时和命令，Antumi 就不会发给它。
+
 ## 上架插件市场
 
 任何人都可以把插件提交到市场，插件的代码和 Release 仍在自己的仓库，市场只收一条指向某个已发布版本的记录。完整的提交步骤、条目字段、扫描规则和维护者怎么审，写在插件仓库的 [`market/README.md`](https://github.com/flyhero/antumi-plugins/blob/main/market/README.md)，这里只说大意：
@@ -435,9 +813,9 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 3. 向 `antumi-plugins` 提 PR，在 `market/plugins.json` 里加一条：插件 ID、仓库、标签、ZIP 名、ZIP 的 SHA-256，以及 manifest 里的访问清单和贡献类型。PR 上的工作流下载这个 ZIP，核对哈希并扫描，把报告写进任务摘要。
 4. 首次上架由维护者看过合并：看扫描报告有没有拦截项，访问清单的每一项是不是功能确实需要，插件 ID 和名称有没有冒用别人的；以 `antumi.` 开头的 ID 只属于 Antumi 自己的仓库。之后你发布的新版本由定时工作流发现并扫描：没有拦截项、没有新增的待审发现、访问清单没有增加就自动写进索引，否则开 PR 交给维护者。
 
-扫描检查什么：包结构（路径不越界、没有符号链接、原生二进制和可执行文件，声明的入口和贡献的文件都在包里，不带 `entry` 的包里没有 JS）；代码能否读懂（不接受压缩或混淆过的入口文件）；动态代码（`eval`、`new Function`、`vm`、WebAssembly 等）；网络（代码里出现的站点要写进 `access.network`）；子进程和文件模块（要写进 `access.processes`、`access.files`）；环境变量（要写进 `env`）；以及和上一个版本对比，新增的访问单独列出。检查对入口文件做语法分析后按规则匹配，不运行插件，也不用任何 AI 模型。
+扫描检查什么：包结构（路径不越界、没有符号链接、原生二进制和可执行文件，声明的入口和贡献的文件都在包里，不带 `entry` 的包里没有 JS）；代码能否读懂（不接受压缩或混淆过的入口文件）；动态代码（`eval`、`new Function`、`vm`、WebAssembly 等）；网络（代码里出现的站点要写进 `access.network`）；子进程和文件模块（要写进 `access.processes`、`access.files`）；环境变量（要写进 `env`）；代码里调用的宿主方法和订阅的事件，所需的范围要写进 `access.antumi`，声明了事件、定时或命令却完全没有 `access` 的包会被拦下；以及和上一个版本对比，新增的访问、宿主方法和事件单独列出。检查对入口文件做语法分析后按规则匹配，不运行插件，也不用任何 AI 模型。
 
-它的局限也要说清：只看打包后的单个文件里写得出来的东西，拆开拼接的字符串、运行时下载再执行的代码之类可以绕过；页面 HTML、技能和提示词的文字内容不在检查范围。所以界面只写「已扫描」，从不写「安全」。
+它的局限也要说清：只看打包后的单个文件里写得出来的东西，拆开拼接的字符串、运行时下载再执行的代码、运行时才拼出名字的宿主方法调用之类可以绕过（后者只会报「待人看」）；页面 HTML、技能和提示词的文字内容不在检查范围。所以界面只写「已扫描」，从不写「安全」。
 
 市场之外的插件（本地目录、ZIP、GitHub 项目）不扫描，安装方式不变，界面上不显示「已扫描」。
 
@@ -482,7 +860,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 | `translations` | 否 | `{ "en": { "name", "description" } }`，英文界面用 |
 | `engines.antumi` | 是 | 已验证的 Antumi 版本范围（semver 范围，含预发布）；不满足时拒绝安装 |
 | `contributes` | 是 | 见下表，至少要有一项贡献 |
-| `entry` | 有来源或页面时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |
+| `entry` | 有来源、页面、设置、事件、定时或命令时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |
 | `access` | 否 | [访问清单](#访问清单) |
 | `browserSites` | 否 | 页面后台可用的站点登录，最多 8 项，见[站点登录](#站点登录sdk-030) |
 | `env` | 否 | 环境变量白名单，最多 32 项 |
@@ -493,9 +871,14 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 |---|---|---|
 | `sources` | 16 | 任务来源，来源 ID 服从 `SOURCE_ID_PATTERN`，`settings` 使用现有 `SettingField` schema；见[开发一个任务来源插件](#开发一个任务来源插件) |
 | `pages` | 4 | 自绘页面，见[插件页面](#插件页面) |
-| `skills`、`chatCommands`、`mcpServers`、`pets` | 各 16 | 数据贡献，见[数据贡献](#数据贡献)；同一类里的路径或名称不能重复 |
+| `skills`、`chatCommands`、`mcpServers`、`pets` | 各 16 | 数据贡献，见[数据贡献](#数据贡献)；同一类里的路径或名称不能重复。`chatCommands` 的一项可以用 `run` 指向插件的命令，代替 `prompt`，见[命令和菜单](#命令和菜单) |
+| `settings` | 32 | 插件设置，见[插件设置](#插件设置) |
+| `events` | 14 | 订阅的事件名，每个要有对应范围，见[事件](#事件) |
+| `schedules` | 8 | 定时触发，见[定时](#定时) |
+| `commands` | 16 | 插件命令，见[命令和菜单](#命令和菜单) |
+| `menus` | 每类 16 | 命令放进哪些菜单：`task`、`conversation`、`message`、`file` |
 
-有来源或页面的包必须有 `entry`，入口里的代码依赖预先打包。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
+有来源、页面、设置、事件、定时或命令的包必须有 `entry`，入口里的代码依赖预先打包；只有 `settings` 和 `menus` 不算贡献，它们要配合来源、页面、事件、定时、命令或数据贡献。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
 
 core 使用 `process.execPath` 和 argv 启动入口，不经过 shell。环境只包含 manifest 白名单、`PATH` 和宿主固定的 `ELECTRON_RUN_AS_NODE=1`；禁止声明 `NODE_*`、`ELECTRON_*`、动态链接器变量及 `ANTUMI_HOME`。环境凭据在启用时读取并缓存；修改运行环境后重启 core 或重新启用插件。
 
@@ -512,7 +895,7 @@ core 使用 `process.execPath` 和 argv 启动入口，不经过 shell。环境�
 {"type":"result","id":"call","result":{}}
 ```
 
-方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
+方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
 
 仅 `login` 期间允许反向消息：
 
@@ -525,7 +908,17 @@ core 使用 `process.execPath` 和 argv 启动入口，不经过 shell。环境�
 
 每次只能有一个待回答问题，prompt ID 不重复。失败返回 `{"type":"error","id":"call","error":{"code":"auth-failed","message":"登录失败"}}`，错误码来自现有 `SourceFailure`。
 
-握手 5 秒超时；普通调用最多 120 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
+握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`）：core 不会向没说会处理的插件发这些调用。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command` 这四种调用期间可以发反向消息，登录和来源方法期间不行：
+
+```json
+{"type":"host","id":"host-1","method":"tasks.get","params":{"id":"…"}}
+{"type":"hostResult","id":"host-1","result":{"task":{"id":"…","title":"…"}}}
+{"type":"hostResult","id":"host-2","error":{"code":"access-denied","message":"插件没有在访问清单里声明 tasks:read"}}
+```
+
+core 只接受协议里方法表（`packages/protocol/src/plugin-host.ts`）里的方法，每个都按访问清单检查；一个进程同时最多 4 个未完成的宿主请求，一次调用最多 64 个。这四种调用的 `params` 里还带 `context`：设置、密钥、语言和数据目录。
+
+握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时和命令调用最多 60 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
 
 ## 来源图片
 
