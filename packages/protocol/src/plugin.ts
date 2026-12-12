@@ -190,7 +190,10 @@ export const PluginInfo = z.object({
   // A required setting is not filled in (feature plugin-settings): its calls would fail until it is.
   settingsMissing: z.literal(true).optional(),
   // Whether core keeps data for it (feature plugin-host), so uninstalling can ask about deleteData.
-  hasData: z.boolean().optional()
+  hasData: z.boolean().optional(),
+  // Its event and schedule calls failed too many times in a row (feature plugin-events), so core
+  // stopped delivering them: error is the last failure. plugins.resumeEvents starts them again.
+  eventsPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.

@@ -29,6 +29,11 @@ export class PluginOrigins {
     this.any = true
   }
 
+  // Whether a plugin sent anything into the conversation.
+  involves(conversationId: string): boolean {
+    return this.any && this.db.prepare('SELECT 1 FROM plugin_messages WHERE conversation_id = ? LIMIT 1').get(conversationId) !== undefined
+  }
+
   // A message that never went.
   forgetMessage(conversationId: string, ref: string): void {
     this.db.prepare('DELETE FROM plugin_messages WHERE conversation_id = ? AND ref = ?').run(conversationId, ref)

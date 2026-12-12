@@ -245,6 +245,14 @@ export class ConversationService {
     if (!this.delegationDelivery) throw new Rejection('delegation-delivery-unavailable')
     await this.delegationDelivery.resolve(id, batchId, action)
   }
+  // Told when a conversation is made and when one is put away by the user, as plugin events are:
+  // it must not throw or block. A helper's is not told.
+  private lifecycleListener: { created(conversation: Conversation): void; archived(conversation: Conversation): void } | undefined
+  setLifecycleListener(listener: NonNullable<ConversationService['lifecycleListener']>): void { this.lifecycleListener = listener }
+  private announce(event: 'created' | 'archived', conversation: Conversation): Conversation {
+    try { this.lifecycleListener?.[event](conversation) } catch (error) { console.error(`[antumi-core] a conversation ${event} listener failed:`, error instanceof Error ? error.message : error) }
+    return conversation
+  }
   refreshDelegation(id: string): void { const conversation = this.store.get(id); if (conversation) this.changed(conversation) }
   private delegationAvailable: ((id: string) => boolean) | null = null
   setDelegationAvailable(available: (id: string) => boolean): void { this.delegationAvailable = available }
@@ -1113,7 +1121,8 @@ export class ConversationService {
       this.changed(created)
       await this.worktreeSetup.setUp(id, made, setups)
     }
-    if (start.deferStart) return this.changed(this.get(id))
+    if (start.deferStart) return this.changed(this.announce('created', this.get(id)))
+    this.announce('created', this.store.get(id) ?? created)
     this.changed(created)
     return this.start(id, agent, '', false)
   }
@@ -1241,6 +1250,7 @@ export class ConversationService {
     if (provider) this.requireProvider(provider, task.agent)
     const conversation = existing ?? this.store.create(task.agent, cwd, projectPaths, randomUUID(), {}, { id: task.id, title: task.title }, null, null, null, null, group)
     if (!existing && provider) this.store.setModelProvider(conversation.id, provider)
+    if (!existing) this.announce('created', conversation)
     const { id } = conversation
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     // Another cwd is another place for the agent; only the directories it was given changed, the
@@ -1411,7 +1421,7 @@ export class ConversationService {
         const helper = this.store.helper(id)
         if (helper) await this.remove(helper.id)
         await this.archiveDelegates(id)
-        return this.changed(this.store.setArchived(id, archived))
+        return this.changed(this.announce('archived', this.store.setArchived(id, archived)))
       } finally { this.retiring.delete(id) }
     }
     await this.restoreWorktrees(id)
@@ -1789,6 +1799,7 @@ export class ConversationService {
       this.store.endStage(copyId, null)
     }
     this.emit({ type: 'forked', id, sourceId })
+    this.announce('created', this.store.get(id) ?? created)
     this.changed(created)
     await this.start(id, agent, '', false, { fork: { ...fork, newConversation: true } })
     return this.withChat(this.store.get(id)!)

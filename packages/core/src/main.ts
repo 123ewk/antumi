@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -57,6 +57,7 @@ import { BrowserService, WATCH_ALL } from './browser-service'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { PluginService } from './plugin-service'
+import { PluginEvents } from './plugin-events'
 import { PluginData } from './plugin-data'
 import { PluginHost } from './plugin-host'
 import { PluginSettingsStore } from './plugin-settings'
@@ -64,7 +65,7 @@ import { pluginStorageMethods } from './plugin-storage'
 import { PluginOrigins } from './plugin-origins'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginTaskMethods } from './plugin-tasks'
-import { pluginConversationMethods } from './plugin-conversations'
+import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
 import { pluginWorkspaceMethods } from './plugin-workspace'
 import { pluginSourceMethods } from './plugin-sources'
 import { pluginAgentMethods } from './plugin-agents'
@@ -195,6 +196,8 @@ const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
 // Which plugin sent which message: shown on it, and known by the turn it starts.
 const pluginOrigins = new PluginOrigins(paths.database)
+// Events and schedules on their way to plugins (plugin-events.ts); made once the plugin service is.
+let pluginEvents: PluginEvents | undefined
 const attachments = new AttachmentStore(paths.attachments)
 const mobileStore = new MobileStore(paths.database)
 const channelStore = new ChannelStore(paths.database)
@@ -215,6 +218,35 @@ function sourceRunHalted(conversationId: string): boolean {
   return !!taskId && !!sourceFixes?.halted(taskId)
 }
 let sourceUpdates: SourceUpdates | undefined
+// A turn that ended and a request that waits, as plugins hear of them. Neither reaches the plugin
+// whose own message started the turn. Looked at only where some plugin listens.
+function pluginChatEvents(conversationId: string, items: readonly ChatItem[]): void {
+  if (!pluginEvents?.listening('turn.ended') && !pluginEvents?.listening('request.waiting')) return
+  for (const item of items) {
+    if (item.kind === 'turn') {
+      pluginEvents.emit('turn.ended', () => {
+        const conversation = conversationsStore.get(conversationId)
+        const turn = pluginChatItem(item, () => null)
+        if (!conversation || turn?.kind !== 'turn') return null
+        return {
+          key: conversationId, conversation, skip: pluginOrigins.turnPlugin(conversationId, item.id),
+          data: { conversationId, taskId: conversation.taskId ?? null, outcome: turn.state, failure: turn.failure, durationMs: turn.durationMs, usage: turn.usage }
+        }
+      })
+    } else if ((item.kind === 'approval' || item.kind === 'question') && item.resolution === null && !(item.kind === 'question' && item.async)) {
+      pluginEvents.emit('request.waiting', () => {
+        const conversation = conversationsStore.get(conversationId)
+        if (!conversation) return null
+        // The turn it is raised in is the one the newest user message began.
+        const sent = pluginOrigins.involves(conversationId) ? conversations.chatPage(conversationId).items.findLast((each) => each.kind === 'user' && each.id.startsWith('u:')) : undefined
+        return {
+          key: `${conversationId}|${item.requestId}`, conversation, skip: sent ? pluginOrigins.messagePlugin(conversationId, sent.id.slice(2)) : null,
+          data: { conversationId, taskId: conversation.taskId ?? null, kind: item.kind }
+        }
+      })
+    }
+  }
+}
 // Changes that come together are answered once: each answer reads every watched issue.
 let sourceOwnersDue = false
 const sourceOwnersChanged = (): void => {
@@ -345,6 +377,7 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
+      pluginChatEvents(event.conversationId, event.items)
       if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
@@ -429,6 +462,7 @@ const service = new TaskService(
     } else {
       sourceFixes?.taskDeleted(event.id)
       server?.broadcast('tasks.deleted', { id: event.id })
+      pluginEvents?.emit('task.deleted', () => ({ key: event.id, data: { taskId: event.id } }))
       squadCalls?.tick()
       taskCalls?.tick()
       schedules.taskDeleted(event.id)
@@ -511,6 +545,14 @@ sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   changed: (summaries) => server?.broadcast('sources.updatesChanged', { summaries })
 })
 sources.setUpdateSink((target, source, snapshot) => sourceUpdates?.initial(target, source, snapshot))
+sources.setArrivals({
+  listening: () => pluginEvents?.listening('source.itemArrived') ?? false,
+  arrived: (provider, instance, keys) => { for (const key of keys) pluginEvents?.emit('source.itemArrived', () => ({ key: `${provider}/${instance}/${key}`, data: { provider, instance, key } })) }
+})
+sourceUpdates.setArrivals({
+  listening: () => pluginEvents?.listening('source.commentArrived') ?? false,
+  arrived: ({ provider, instance, key }) => pluginEvents?.emit('source.commentArrived', () => ({ key: `${provider}/${instance}/${key}`, data: { provider, instance, key } }))
+})
 const writeback = new SourceWriteback(new SourceWritebackStore(paths.database), sources, {
   owner: (target) => {
     if (target.kind === 'task') {
@@ -585,10 +627,18 @@ const channelReports = new ChannelTaskReports(channelStore, {
   changed: (taskId, reports) => server?.broadcast('channels.taskReportsChanged', { taskId, reports })
 })
 service.setStatusJournal((before, status) => joinLinks(writeback.journal(before, status), channelReports.journal(before, status)))
-service.setStatusListener(() => {
+service.setStatusListener((before, after) => {
   writeback.taskMoved()
   channelReports.taskMoved()
+  pluginEvents?.emit('task.statusChanged', () => ({ key: after.id, data: { taskId: after.id, before: before.status, after: after.status } }))
 })
+// A conversation is held to what a plugin may read (pluginEventVisible); one a plugin itself
+// sent into raises no turn.ended or request.waiting for it, the others hear of it.
+conversations.setLifecycleListener({
+  created: (conversation) => pluginEvents?.emit('conversation.created', () => ({ key: conversation.id, data: { conversationId: conversation.id, taskId: conversation.taskId ?? null }, conversation })),
+  archived: (conversation) => pluginEvents?.emit('conversation.archived', () => ({ key: conversation.id, data: { conversationId: conversation.id, taskId: conversation.taskId ?? null }, conversation }))
+})
+service.setCreatedListener((task) => pluginEvents?.emit('task.created', () => ({ key: task.id, data: { taskId: task.id } })))
 service.setSourcePrompt(async (task, conversationId, original, ref) => {
   const snapshot = task.sourceSnapshot
   // An agent whose task can be written back to drafts the issue's summary for Antumi to post;
@@ -637,9 +687,23 @@ await pluginSettings.load()
 const pluginHost = new PluginHost()
 pluginHost.register(pluginStorageMethods(pluginData))
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
-  (plugins) => server?.broadcast('plugins.changed', { plugins }), browser, { host: pluginHost, data: pluginData, settings: pluginSettings })
+  (plugins) => { server?.broadcast('plugins.changed', { plugins }); pluginEvents?.rebuild() }, browser, {
+    host: pluginHost, data: pluginData, settings: pluginSettings,
+    events: {
+      installed: (id) => pluginEvents?.lifecycle(id, 'plugin.installed', {}),
+      updated: (id, previousVersion) => pluginEvents?.lifecycle(id, 'plugin.updated', { previousVersion }),
+      uninstalling: (id) => pluginEvents?.uninstalling(id) ?? Promise.resolve(),
+      reset: (id) => pluginEvents?.reset(id),
+      paused: (id) => pluginEvents?.paused(id) ?? null
+    }
+  })
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
 await plugins.load()
+pluginEvents = new PluginEvents({
+  targets: () => plugins.eventTargets(), deliverEvents: (id, events, signal) => plugins.deliverEvents(id, events, signal),
+  deliverSchedule: (id, schedule) => plugins.deliverSchedule(id, schedule), changed: () => plugins.refresh()
+})
+pluginEvents.rebuild()
 const pets = new PetLibrary(path.join(paths.home, 'pets'), {
   developmentDirectory: process.env.ANTUMI_PET_DIRECTORY,
   changed: (state) => server?.broadcast('pets.changed', state)
@@ -675,6 +739,10 @@ const quotaAlerts = new QuotaAlerts((alert) => {
     if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
   })
   mobile.pushQuota(alert)
+  pluginEvents?.emit('quota.alert', () => ({
+    key: `${quotaTarget(alert)}|${alert.window}|${alert.model ?? ''}`,
+    data: { agent: alert.target.kind === 'agent' ? alert.target.agent : null, window: alert.window, model: alert.model, level: alert.level, resetsAt: alert.resetsAt }
+  }))
 })
 const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
@@ -1573,7 +1641,13 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins)
+    { store: pullRequestStore, changed: (taskId, links) => {
+      server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
+      pluginEvents?.emit('pullRequest.changed', () => {
+        const pullRequests = links.map((link) => ({ number: link.number, state: link.status?.state ?? null, draft: link.status?.draft ?? null }))
+        return { key: taskId, data: { taskId, pullRequests }, same: JSON.stringify(pullRequests) }
+      })
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1654,6 +1728,7 @@ async function shutdown(): Promise<void> {
   pullRequests.current?.stop()
   sourceInvestigations?.suspend()
   sources.stop()
+  pluginEvents?.close()
   await plugins.close()
   await pets.close()
   await sources.pause(sources.list().map((source) => source.provider))

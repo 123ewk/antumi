@@ -55,6 +55,9 @@ export function pluginEnvironment(names: readonly string[], env: NodeJS.ProcessE
 export class PluginProcess {
   private readonly controllers = new Set<AbortController>()
   private stopped = false
+  // The methods the plugin's SDK said it answers (handshake features), from the last handshake;
+  // undefined until one has happened, as for a plugin core has not started since it began.
+  announced: readonly string[] | undefined
 
   constructor(
     readonly manifest: PluginManifest,
@@ -198,6 +201,7 @@ export class PluginProcess {
               const pages = this.manifest.contributes.pages.map((page) => page.id).sort()
               if (hello.id !== this.manifest.id || hello.version !== this.manifest.version || JSON.stringify([...hello.sources].sort()) !== JSON.stringify(expected) || JSON.stringify([...hello.pages].sort()) !== JSON.stringify(pages)) throw new Error('manifest mismatch')
               clearTimeout(handshakeTimer)
+              this.announced = hello.features ?? []
               if (method === 'handshake') finish({ value: pluginSchemas[method].result.parse(message.result) })
               // Its SDK predates the method: sending it would only break the protocol.
               else if (answeredMethods.has(method) && !hello.features?.includes(method)) finish({ error: new SourceError('request-failed', `插件不支持 ${method} 调用，请更新插件`) })

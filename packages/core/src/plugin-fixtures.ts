@@ -1,6 +1,6 @@
 import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { PluginManifest } from '@antumi/protocol'
+import { PluginManifest, type PluginInfo } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { CredentialStore } from './credential-store'
 import { LoginFlows } from './source-login-flow'
@@ -89,7 +89,7 @@ export function pluginZip(files: Record<string, string>): Buffer {
 }
 
 // A plugin service wired as main.ts wires it, with the host, data and settings, in a test home.
-export async function backendService(root: string, options: PluginServiceOptions = {}) {
+export async function backendService(root: string, options: PluginServiceOptions = {}, changed: (plugins: PluginInfo[]) => void = () => {}) {
   const config = new SourceConfigStore(path.join(root, 'sources.json'))
   await config.load()
   const credentials = new CredentialStore(path.join(root, 'credentials.json'))
@@ -102,7 +102,7 @@ export async function backendService(root: string, options: PluginServiceOptions
   await settings.load()
   const host = new PluginHost()
   host.register(pluginStorageMethods(data))
-  const plugins = new PluginService(path.join(root, 'plugins'), '0.15.11', sources, config, [], () => {}, undefined, { ...options, host, data, settings })
+  const plugins = new PluginService(path.join(root, 'plugins'), '0.15.11', sources, config, [], changed, undefined, { ...options, host, data, settings })
   await plugins.load()
   return { plugins, sources, credentials, data, settings, host, async close() { sources.stop(); await plugins.close() } }
 }

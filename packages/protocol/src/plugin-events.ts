@@ -29,6 +29,39 @@ export const PLUGIN_EVENT_SCOPES: Record<PluginEventName, PluginAccessScope | nu
 }
 export const MAX_PLUGIN_EVENT_BATCH = 20
 // One event as the event method delivers it. data holds IDs and a few facts, never content: the
-// plugin fetches that through the host, where access is checked.
+// plugin fetches that through the host, where access is checked. On the wire it stays a plain
+// record, so a plugin reads an event whose fields a newer Antumi adds; PLUGIN_EVENT_DATA is what
+// each event's data holds today.
 export const PluginEvent = z.object({ name: PluginEventName, at: z.number(), data: z.record(z.string(), z.json()) })
 export type PluginEvent = z.infer<typeof PluginEvent>
+
+// Statuses, outcomes and agent kinds are plain strings: a plugin keeps working when Antumi adds a
+// value. Every field is present (null for none), so a handler reads them without checking for undefined.
+const TaskId = z.object({ taskId: z.string() })
+const ConversationRef = z.object({ conversationId: z.string(), taskId: z.string().nullable() })
+export const PLUGIN_EVENT_DATA = {
+  'task.created': TaskId,
+  'task.deleted': TaskId,
+  'task.statusChanged': z.object({ taskId: z.string(), before: z.string(), after: z.string() }),
+  'conversation.created': ConversationRef,
+  'conversation.archived': ConversationRef,
+  // outcome: completed, interrupted or failed; failure: why it failed, where Antumi knows.
+  'turn.ended': ConversationRef.extend({
+    outcome: z.string(), failure: z.string().nullable(), durationMs: z.number().nullable(),
+    usage: z.object({ input: z.number().nullable(), output: z.number().nullable(), total: z.number().nullable() }).nullable()
+  }),
+  // kind: approval or question. Only a reminder: a plugin cannot answer either.
+  'request.waiting': ConversationRef.extend({ kind: z.string() }),
+  'pullRequest.changed': z.object({ taskId: z.string(), pullRequests: z.array(z.object({ number: z.number(), state: z.string().nullable(), draft: z.boolean().nullable() })) }),
+  'source.itemArrived': z.object({ provider: z.string(), instance: z.string(), key: z.string() }),
+  'source.commentArrived': z.object({ provider: z.string(), instance: z.string(), key: z.string() }),
+  // window: five-hour, weekly, key, balance and the like; level: low, exhausted or restored. The
+  // account is not given: agent is null for a model provider's quota.
+  'quota.alert': z.object({ agent: z.string().nullable(), window: z.string(), model: z.string().nullable(), level: z.string(), resetsAt: z.number().nullable() }),
+  'plugin.installed': z.object({}),
+  'plugin.updated': z.object({ previousVersion: z.string() }),
+  'plugin.uninstalling': z.object({})
+} as const satisfies Record<PluginEventName, z.ZodType>
+export type PluginEventData<N extends PluginEventName> = z.output<(typeof PLUGIN_EVENT_DATA)[N]>
+// An event of one name with its typed data: what an SDK handler for that name receives.
+export type PluginEventOf<N extends PluginEventName> = { name: N; at: number; data: PluginEventData<N> }

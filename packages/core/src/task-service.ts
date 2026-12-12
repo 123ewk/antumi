@@ -284,6 +284,14 @@ export class TaskService {
   // Told of every status change, after it is saved; it must not throw or block (source writeback).
   private statusListener: ((before: Task, after: Task) => void) | undefined
   setStatusListener(listener: (before: Task, after: Task) => void): void { this.statusListener = listener }
+  // Told of every task made for the user to see (an issue's hidden investigation task is not one),
+  // as the status listener is: it must not throw or block.
+  private createdListener: ((task: Task) => void) | undefined
+  setCreatedListener(listener: (task: Task) => void): void { this.createdListener = listener }
+  private created(task: Task): Task {
+    try { this.createdListener?.(task) } catch (error) { console.error('[antumi-core] a creation listener failed:', error instanceof Error ? error.message : error) }
+    return task
+  }
   // What else is to be saved with a status change, in its transaction: the change and the note of
   // it are there together after a crash, or neither is (source writeback's intents).
   private statusJournal: ((before: Task, status: TaskStatus) => TaskWriteLink | null) | undefined
@@ -384,7 +392,7 @@ export class TaskService {
       ? this.configureInvestigation(existing, { ...fields, images, dependsOn }, link)
       : this.store.create(fields.title, { ...fields, images, dependsOn }, link)
     this.projects.remember(fields.repos.map((repo) => repo.path))
-    return this.named(this.changed(task))
+    return this.named(this.changed(this.created(task)))
   }
 
   // plugin: the plugin creating it (Task.plugin).
@@ -407,7 +415,7 @@ export class TaskService {
       ? this.configureInvestigation(existing, { title, ...fields }, draft.link)
       : this.store.create(title, fields, draft?.link)
     if (repoPaths) this.projects.remember(repoPaths)
-    return this.named(this.changed(task))
+    return this.named(this.changed(this.created(task)))
   }
 
   private configureInvestigation(task: Task, fields: TaskPatch, link: TaskCreationLink): Task {
@@ -428,14 +436,14 @@ export class TaskService {
     const taking = given && !checkTaskProfile(given) ? given : null
     const task = this.store.create(title, { details, repos: withKnownWorktrees([], paths), channelSource: source, ...(taking ? { agent: taking.agent, profileId: taking.id } : { agent }) })
     this.projects.remember(paths)
-    return this.named(this.changed(task))
+    return this.named(this.changed(this.created(task)))
   }
 
   // A task made from an issue: the issue's text stays in its snapshot and the details start empty,
   // for the user (or a refining agent) to write the plan in. No repos yet: issues rarely say which.
   importTask({ title, agent, source, snapshot }: { title: string; agent: AgentKind | null; source: TaskSource; snapshot: SourceSnapshot }): Task {
     const task = this.store.create(title)
-    return this.named(this.changed(this.store.update(task.id, { agent, source, sourceSnapshot: snapshot })))
+    return this.named(this.changed(this.created(this.store.update(task.id, { agent, source, sourceSnapshot: snapshot }))))
   }
 
   // Keys of the issues tasks were imported from, abandoned ones included: a redo keeps its source.

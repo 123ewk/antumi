@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 
 const manifest = JSON.parse(readFileSync(new URL('./manifest.json', import.meta.url)))
@@ -7,6 +7,25 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 let loginId
 let answers = []
 let onHostResult
+function runHostCalls(id, method) {
+  if (!behavior.hostCalls) return false
+  const calls = behavior.hostCalls
+  const results = []
+  let next = 0
+  const sendNext = () => { send({ type: 'host', id: `h${next}`, ...calls[next] }); next += 1 }
+  onHostResult = (answer) => {
+    results.push(answer)
+    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : {} })
+    else if (!behavior.hostAtOnce) sendNext()
+  }
+  if (behavior.hostAtOnce) calls.forEach(sendNext)
+  else sendNext()
+  return true
+}
+function answerEvent(id, method) {
+  if (behavior.eventError) send({ type: 'error', id, error: { code: 'request-failed', message: behavior.eventError } })
+  else if (!runHostCalls(id, method)) send({ type: 'result', id, result: {} })
+}
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   const message = JSON.parse(line)
@@ -19,7 +38,7 @@ lines.on('line', (line) => {
   }
   const { id, method, params } = message
   if (method === 'handshake') {
-    send({ type: 'result', id, result: { protocolVersion: behavior.badHandshake ? 999 : 1, id: manifest.id, version: manifest.version, sources: (manifest.contributes.sources ?? []).map((source) => source.id), ...(behavior.legacyHandshake ? {} : { pages: behavior.badPages ? ['wrong'] : (manifest.contributes.pages ?? []).map((page) => page.id) }) } })
+    send({ type: 'result', id, result: { protocolVersion: behavior.badHandshake ? 999 : 1, id: manifest.id, version: manifest.version, sources: (manifest.contributes.sources ?? []).map((source) => source.id), ...(behavior.legacyHandshake ? {} : { pages: behavior.badPages ? ['wrong'] : (manifest.contributes.pages ?? []).map((page) => page.id) }), ...(behavior.features ? { features: behavior.features } : {}) } })
     return
   }
   if (behavior.stderr) process.stderr.write(behavior.stderr)
@@ -28,21 +47,14 @@ lines.on('line', (line) => {
   if (behavior.mode === 'invalid') { process.stdout.write('not JSON\n'); return }
   if (behavior.mode === 'oversize') { process.stdout.write('x'.repeat(9 * 1024 * 1024)); return }
   if (behavior.mode === 'callback') { send({ type: 'prompt', id: 'unauthorized', prompt: { kind: 'secret', label: 'Token' } }); return }
-  // hostCalls: host calls to make, one after another or all at once, answered with what came back.
-  if (behavior.hostCalls) {
-    const calls = behavior.hostCalls
-    const results = []
-    let next = 0
-    const sendNext = () => { send({ type: 'host', id: `h${next}`, ...calls[next] }); next += 1 }
-    onHostResult = (answer) => {
-      results.push(answer)
-      if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : {} })
-      else if (!behavior.hostAtOnce) sendNext()
-    }
-    if (behavior.hostAtOnce) calls.forEach(sendNext)
-    else sendNext()
+  // event and schedule calls are logged to calls.log, then answered after eventDelay ms, or fail with eventError.
+  if (method === 'event' || method === 'schedule') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    if (behavior.eventDelay) { setTimeout(() => answerEvent(id, method), behavior.eventDelay); return }
+    answerEvent(id, method)
     return
   }
+  if (runHostCalls(id, method)) return
   if (method === 'login') {
     loginId = id
     send({ type: 'notify', notice: { message: 'Signing in' } })

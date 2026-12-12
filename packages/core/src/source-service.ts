@@ -436,7 +436,10 @@ export class SourceService {
       .then(
         (issues) => {
           if (state.generation === generation) {
+            // The first list is the baseline: what it holds was there before, not arrived.
+            const known = state.refreshedAt !== null && this.arrivals?.listening() ? new Set(state.found.map((issue) => issue.key)) : null
             state.found = this.acceptIssues(id, issues)
+            if (known) this.arrivals?.arrived(id, instance, state.found.filter((issue) => !known.has(issue.key)).map((issue) => issue.key))
             state.refreshedAt = this.now()
             state.problem = null
             const snapshot = this.automaticSnapshot(id, instance)
@@ -1081,6 +1084,10 @@ export class SourceService {
     }
     return descriptor
   }
+
+  // Told of items that turned up in a source's list after its first read (plugin events).
+  private arrivals: { listening(): boolean; arrived(provider: string, instance: string, keys: string[]): void } | undefined
+  setArrivals(arrivals: NonNullable<SourceService['arrivals']>): void { this.arrivals = arrivals }
 
   private emitInbox(id: string, instance: string): SourceInbox {
     const inbox = this.inbox(id, instance)

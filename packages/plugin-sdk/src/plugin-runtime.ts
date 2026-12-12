@@ -3,7 +3,7 @@ import type { Readable, Writable } from 'node:stream'
 import { PLUGIN_ANSWERED_METHODS, PLUGIN_PROTOCOL_VERSION, PluginAnswer, PluginBrowserAnswer, PluginCall, PluginManifest, PluginMessage, pluginSchemas } from '../../protocol/src/plugin.js'
 import { PluginBrowserRequest, PluginBrowserResult } from '../../protocol/src/plugin-browser.js'
 import { PLUGIN_HOST_FEATURE, PluginHostAnswer, type PluginCallContext } from '../../protocol/src/plugin-host.js'
-import type { PluginEvent, PluginEventName } from '../../protocol/src/plugin-events.js'
+import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol/src/plugin-events.js'
 import type { PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import type { UiLocale } from '../../protocol/src/localization.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
@@ -25,8 +25,11 @@ export type PluginCallFields = {
 export type PluginPageContext = PluginCallFields & { browser(request: PluginBrowserRequest): Promise<PluginBrowserResult> }
 export type PluginPageHandler = (params: unknown, context: PluginPageContext) => unknown | Promise<unknown>
 export type PluginPages = Record<string, Record<string, PluginPageHandler>>
-export type PluginEventHandler = (event: PluginEvent, context: PluginCallFields) => unknown | Promise<unknown>
-export type PluginEvents = Partial<Record<PluginEventName, PluginEventHandler>>
+// A method signature, so the typed handlers below are assignable to it (method parameters compare both ways).
+export type PluginEventHandler = { handle(event: PluginEvent, context: PluginCallFields): unknown | Promise<unknown> }['handle']
+// A handler gets the typed data of its own event; the runtime dispatches by name through the loose PluginEventHandler.
+type HandlerOf<N extends PluginEventName> = (event: PluginEventOf<N>, context: PluginCallFields) => unknown | Promise<unknown>
+export type PluginEvents = { [N in PluginEventName]?: HandlerOf<N> }
 export type PluginScheduleHandler = (context: PluginCallFields) => unknown | Promise<unknown>
 export type PluginSchedules = Record<string, PluginScheduleHandler>
 // args: what the place it ran from says, such as a menu's task.

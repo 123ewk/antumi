@@ -3,7 +3,7 @@ export type { PluginPageHandler, PluginPageContext, PluginPages, PluginCallField
 export { PluginHostError } from './plugin-host-client.js'
 export type { PluginHostClient } from './plugin-host-client.js'
 export type { PluginHostMethod, PluginHostParams, PluginHostResult, PluginCallContext } from '../../protocol/src/plugin-host.js'
-export type { PluginEvent, PluginEventName } from '../../protocol/src/plugin-events.js'
+export type { PluginEvent, PluginEventData, PluginEventName, PluginEventOf } from '../../protocol/src/plugin-events.js'
 export type { PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 export type { PluginBrowserRequest, PluginBrowserResult, PluginBrowserResponse } from '../../protocol/src/plugin-browser.js'
 export { SourceError } from './source-error.js'

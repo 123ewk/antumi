@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, type PluginCallContext, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, type PluginCallContext, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -21,6 +21,7 @@ import { pluginBrowserRequest } from './plugin-browser'
 import type { PluginContributor } from './plugin-contributor'
 import type { PluginHost } from './plugin-host'
 import type { PluginHostCall } from './plugin-process'
+import type { PluginEventTarget } from './plugin-events'
 import type { PluginData } from './plugin-data'
 import type { PluginSettingsStore } from './plugin-settings'
 
@@ -43,7 +44,17 @@ export type DevWatcher = { close(): void }
 export type DevWatch = (directory: string, onChange: () => void, onError: (error: Error) => void) => DevWatcher
 // host, data and settings: the host channel, each plugin's data and its settings (features
 // plugin-host and plugin-settings). Without them calls carry no context and offer no host.
-export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore }
+// events: where a plugin's lifecycle and its paused deliveries go (PluginEvents, set up after the
+// service). installed and updated tell it a version went live; uninstalling is waited for, bounded
+// by its own limit; reset: the plugin was switched on, off or changed, so its failures are forgiven.
+export type PluginLifecycle = {
+  installed(id: string): void
+  updated(id: string, previousVersion: string): void
+  uninstalling(id: string): Promise<void>
+  reset(id: string): void
+  paused(id: string): { error: string; at: number } | null
+}
+export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle }
 
 const watchDirectory: DevWatch = (directory, onChange, onError) => {
   // Recursive on macOS, Windows and Linux (Node 20+); a miss here is what plugins.reloadDev is for.
@@ -81,6 +92,7 @@ export class PluginService {
   private readonly host?: PluginHost
   private readonly data?: PluginData
   private readonly settingsStore?: PluginSettingsStore
+  private readonly lifecycle?: PluginLifecycle
 
   constructor(
     private readonly root: string,
@@ -97,6 +109,7 @@ export class PluginService {
     this.host = options.host
     this.data = options.data
     this.settingsStore = options.settings
+    this.lifecycle = options.events
     this.data?.watch(() => { if (!this.closing) this.changed(this.list()) })
     // A new index can flag or clear an installed version.
     this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
@@ -348,6 +361,7 @@ export class PluginService {
       const skipped = record.enabled ? this.skipped.get(record.manifest.id) : undefined
       const verified = record.verified?.find((entry) => entry.version === record.manifest.version)
       const flag = flagFor(record.manifest.id, record.manifest.version, flagged)
+      const eventsPaused = this.lifecycle?.paused(record.manifest.id)
       return {
         id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
         enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
@@ -360,7 +374,8 @@ export class PluginService {
         ...(verified ? { scanned: { version: verified.version, at: verified.scanned.at } } : {}),
         ...(flag ? { flagged: { reason: flag.reason, reasonEn: flag.reasonEn } } : {}),
         ...this.declared(record.manifest),
-        ...(this.data ? { hasData: this.data.hasData(record.manifest.id) } : {})
+        ...(this.data ? { hasData: this.data.hasData(record.manifest.id) } : {}),
+        ...(eventsPaused ? { eventsPaused } : {})
       }
     })
   }
@@ -395,6 +410,49 @@ export class PluginService {
   private hostFor(manifest: PluginManifest): PluginHostCall | undefined {
     const host = this.host
     return host ? (method, params, signal) => host.call({ manifest, signal }, method, params) : undefined
+  }
+
+  // The enabled plugins with a process to call, and what each SDK announced it answers: what
+  // PluginEvents works out its subscriptions and schedules from.
+  eventTargets(): PluginEventTarget[] {
+    return this.registry.plugins.flatMap((record) => {
+      const process = record.enabled ? this.loaded.get(record.manifest.id)?.process : undefined
+      return process ? [{ id: record.manifest.id, manifest: record.manifest, features: process.announced }] : []
+    })
+  }
+
+  // The listing changed without the service changing it (a plugin's events were paused).
+  refresh(): void {
+    if (!this.closing) this.changed(this.list())
+  }
+
+  resumeEvents(id: string): PluginInfo {
+    this.record(id)
+    this.lifecycle?.reset(id)
+    this.changed(this.list())
+    return this.info(id)
+  }
+
+  deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('event', { events, context }, signal, undefined, undefined, host))
+  }
+
+  deliverSchedule(id: string, schedule: string): Promise<void> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('schedule', { id: schedule, context }, undefined, undefined, undefined, host))
+  }
+
+  // No client is involved, so the context's locale is the system's (callContext). The call is
+  // bounded by the process's own limit for backend calls.
+  private async backendCall(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<unknown>): Promise<void> {
+    if (this.closing) throw new Error('插件服务正在关闭')
+    const record = this.record(id)
+    if (!record.enabled) throw new Error('插件已停用')
+    const runtime = this.loaded.get(id)?.process
+    if (!runtime) throw new Error(this.problems.get(id) ?? '插件未加载')
+    const context = await this.callContext(record.manifest)
+    if (!context) throw new Error('插件设置不可用')
+    try { await call(runtime, context, this.hostFor(record.manifest)) }
+    finally { void this.data?.refresh([id]).catch(() => {}) }
   }
 
   // Whether calls get a context, the host channel and settings (features plugin-host, plugin-settings).
@@ -691,6 +749,8 @@ export class PluginService {
   uninstall(id: string, deleteData = false): Promise<void> {
     return this.serialize(async () => {
       const record = this.record(id)
+      // While it can still answer: its own goodbye, waited for within its limit.
+      await this.lifecycle?.uninstalling(id).catch(() => {})
       const ids = record.manifest.contributes.sources.map((source) => source.id)
       await this.sources.pause(ids)
       try {
@@ -837,7 +897,8 @@ export class PluginService {
 
   private async activate(record: Installed, candidate?: Loaded, checked: Loaded | undefined = candidate): Promise<void> {
     const id = record.manifest.id
-    if (this.registry.plugins.find((entry) => entry.manifest.id === id)?.manifest.version !== record.manifest.version) record = { ...record, update: undefined }
+    const before = this.registry.plugins.find((entry) => entry.manifest.id === id)
+    if (before?.manifest.version !== record.manifest.version) record = { ...record, update: undefined }
     if (checked?.handshaken) record = { ...record, handshakeVersion: record.manifest.version }
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.sources.pause(ids)
@@ -860,9 +921,18 @@ export class PluginService {
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
       this.problems.delete(id)
+      // Turned on or off, or a new version: what failed before no longer counts against delivery.
+      this.lifecycle?.reset(id)
       if (record.enabled) await this.applyContributions(record)
       else await this.withdrawContributions(id, false)
     } finally { this.publish(ids) }
+    // A dev plugin's reloads are not versions: it is told once, when first registered.
+    if (candidate && record.enabled) {
+      try {
+        if (!before) this.lifecycle?.installed(id)
+        else if (!record.dev && before.manifest.version !== record.manifest.version) this.lifecycle?.updated(id, before.manifest.version)
+      } catch (error) { console.error(`[plugins] telling ${id} it was installed or updated failed: ${this.message(error)}`) }
+    }
   }
 
   private publish(ids: readonly string[]): void {

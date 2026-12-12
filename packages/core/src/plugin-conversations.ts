@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
-  agentDescriptor, agentSupportsReadOnly, isLocked, pluginJsonBytes, resolveDefaultPermissionMode,
+  agentDescriptor, agentSupportsReadOnly, isHelper, isLocked, pluginJsonBytes, resolveDefaultPermissionMode,
   PLUGIN_ITEMS_PAGE_BYTES, PLUGIN_TEXT_LIMIT, PLUGIN_TOOL_EXCERPT,
   type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type PluginChatItem,
   type PluginConversation, type PluginConversationState, type PluginTurnState
@@ -22,6 +22,12 @@ function stateOf(conversation: Conversation): PluginConversationState {
   if (!conversation.sessionId) return 'stopped'
   const turn = conversation.chat?.turn
   return turn === 'running' ? 'running' : turn === 'awaiting' ? 'waiting' : 'idle'
+}
+
+// Whether a conversation may reach a plugin unasked, as an event: what a plugin lists or reads
+// through the host, less the small helper conversations, which are nobody's to hear of.
+export function pluginEventVisible(conversation: Pick<Conversation, 'channel' | 'helperOf'>): boolean {
+  return !isLocked(conversation) && !isHelper(conversation)
 }
 
 // The one place a Conversation becomes what a plugin reads: titles and state, never what was said.
