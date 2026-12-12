@@ -36,6 +36,8 @@ export type MarketRow = {
   author: string
   description: string
   kinds: string[]
+  // Only a scanned entry says whether it holds code.
+  code: boolean | null
   status: MarketStatus
   installed: boolean
   entry: PluginMarketEntry
@@ -44,22 +46,19 @@ export type MarketRow = {
 const entryAuthor = (entry: PluginMarketEntry): string => isPinnedPluginEntry(entry) ? entry.author : entry.repository.split('/')[0] ?? entry.repository
 
 // Sorted by name and nothing else: the market does not rank. A query matches name, description
-// (in the interface language) and author.
-export function marketRows(entries: readonly PluginMarketEntry[], installedIds: ReadonlySet<string>, query = ''): MarketRow[] {
+// (in the interface language) and author; installedOnly keeps what is installed.
+export function marketRows(entries: readonly PluginMarketEntry[], installedIds: ReadonlySet<string>, query = '', installedOnly = false): MarketRow[] {
   const en = getLocale() === 'en'
   const needle = query.trim().toLocaleLowerCase()
   return entries
     .map((entry): MarketRow => ({
       id: entry.id, name: entry.name, author: entryAuthor(entry), description: en ? entry.descriptionEn : entry.description,
-      kinds: isPinnedPluginEntry(entry) ? contributesLabels(entry.contributes) : [], status: marketStatus(entry), installed: installedIds.has(entry.id), entry
+      kinds: isPinnedPluginEntry(entry) ? contributesLabels(entry.contributes) : [], code: isPinnedPluginEntry(entry) ? entry.code : null, status: marketStatus(entry), installed: installedIds.has(entry.id), entry
     }))
+    .filter((row) => !installedOnly || row.installed)
     .filter((row) => !needle || [row.name, row.description, row.author].some((text) => text.toLocaleLowerCase().includes(needle)))
     .sort((a, b) => a.name.localeCompare(b.name, getLocale()) || a.id.localeCompare(b.id))
 }
-
-// Searching only helps once the list is longer than a glance.
-export const MARKET_SEARCH_FROM = 6
-export const showMarketSearch = (count: number): boolean => count > MARKET_SEARCH_FROM
 
 // An installed plugin's mark: scanned when it runs the market's scanned release, else unscanned,
 // whatever it holds, as the install dialog said. One loaded from its author's directory is the

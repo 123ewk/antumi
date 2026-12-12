@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PluginMarketEntry } from '@antumi/protocol'
 import { setLocale } from './i18n'
-import { contributesLabels, flagReason, installedStatus, marketRows, marketStatus, showMarketSearch, statusText } from './plugin-market-view'
+import { contributesLabels, flagReason, installedStatus, marketRows, marketStatus, statusText } from './plugin-market-view'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -58,9 +58,12 @@ describe('market rows', () => {
     expect(rows.find((row) => row.id === 'zed')?.kinds).toEqual([])
   })
 
-  it('offers search only for a longer list', () => {
-    expect(showMarketSearch(6)).toBe(false)
-    expect(showMarketSearch(7)).toBe(true)
+  it('keeps only installed entries on request, and says whether a scanned one holds code', () => {
+    expect(marketRows(entries, new Set(['mid', 'alpha']), '', true).map((row) => row.id)).toEqual(['alpha', 'mid'])
+    expect(marketRows(entries, new Set(['mid']), 'zed', true)).toEqual([])
+    const rows = marketRows(entries, new Set())
+    expect(rows.find((row) => row.id === 'alpha')?.code).toBe(true)
+    expect(rows.find((row) => row.id === 'zed')?.code).toBeNull()
   })
 })
 

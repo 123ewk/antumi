@@ -8115,8 +8115,6 @@ export const MESSAGES = {
     "zh": "已安装",
     "en": "Installed"
   },
-  "PluginSettings.installedCount": {"zh": "已安装 · {count}", "en": "Installed · {count}"},
-  "PluginSettings.manualInstall": {"zh": "手动安装", "en": "Manual install"},
   "PluginSettings.searchRecommended": {"zh": "搜索插件名称或描述", "en": "Search plugin names or descriptions"},
   "PluginSettings.filteredCount": {"zh": "{count} / {total} 个插件", "en": "{count} / {total} plugins"},
   "PluginSettings.noMatchingPlugins": {"zh": "没有匹配的插件", "en": "No matching plugins"},
@@ -8209,14 +8207,6 @@ export const MESSAGES = {
     "zh": "启动失败",
     "en": "Failed to start"
   },
-  "PluginSettings.enabled": {
-    "zh": "已启用",
-    "en": "Enabled"
-  },
-  "PluginSettings.disabled": {
-    "zh": "已停用",
-    "en": "Disabled"
-  },
   "PluginSettings.bundledWithAntumi": {
     "zh": "旧版随 Antumi 安装",
     "en": "Installed by an earlier Antumi version"
@@ -8250,12 +8240,8 @@ export const MESSAGES = {
     "en": "Plugin reloaded"
   },
   "PluginSettings.switchVersion": {
-    "zh": "{value1} 切换版本",
-    "en": "{value1} Switch version"
-  },
-  "PluginSettings.chooseVersion": {
-    "zh": "选择版本",
-    "en": "Choose version"
+    "zh": "切换版本",
+    "en": "Switch version"
   },
   "PluginSettings.current": {
     "zh": "（当前）",
@@ -16374,4 +16360,28 @@ export const MESSAGES = {
   "PluginMarket.pinnedBody": {"zh": "版本 {version} · {code}\n此版本已于 {at} 扫描", "en": "Version {version} · {code}\nThis version was scanned on {at}"},
   "PluginMarket.unpinnedBody": {"zh": "安装的是最新发布的版本。\n未经扫描，由你自行负责\n下载前没有访问清单可看，装好后会列在已安装的插件里。", "en": "Installs the latest release.\nNot scanned: you are responsible for it\nThere is no access list to show before the download; it is listed under the installed plugin afterwards."},
   "PluginMarket.flagged": {"zh": "这个版本有问题：{reason}", "en": "A problem was reported with this version: {reason}"},
+  "PluginMarket.browse": {"zh": "浏览", "en": "Browse"},
+  "PluginMarket.browseDescription": {"zh": "浏览并安装插件", "en": "Browse and install plugins"},
+  "PluginMarket.browseRecommendedDescription": {"zh": "浏览并安装推荐的插件", "en": "Browse and install the recommended plugins"},
+  "PluginMarket.shown": {"zh": "显示 {count} 个插件", "en": "Showing {count} plugins"},
+  "PluginMarket.installedOnly": {"zh": "只看已安装", "en": "Installed only"},
+  "PluginMarket.back": {"zh": "返回", "en": "Back"},
+  "PluginMarket.repository": {"zh": "仓库", "en": "Repository"},
+  "PluginMarket.scannedOn": {"zh": "扫描于 {date}", "en": "Scanned on {date}"},
+  "PluginMarket.contributes": {"zh": "提供：{kinds}", "en": "Provides: {kinds}"},
+  "PluginMarket.accessHeading": {"zh": "访问清单", "en": "Access list"},
+  "PluginMarket.noAccessList": {"zh": "这个插件没有经过扫描，下载前没有访问清单可看；装好后会列在已安装的插件里。", "en": "This plugin has not been scanned, so there is no access list to show before the download; it is listed under the installed plugin afterwards."},
+  "PluginMarket.flaggedMark": {"zh": "被标记", "en": "Flagged"},
+  "PluginSettings.installedSummary": {"zh": "已安装 {count} 个", "en": "{count} installed"},
+  "PluginSettings.installedSummaryUpdates": {"zh": "已安装 {count} 个，其中 {updates} 个有更新", "en": "{count} installed, {updates} with updates"},
+  "PluginSettings.installOtherDescription": {"zh": "本地目录、ZIP 或 GitHub 项目", "en": "A local folder, a ZIP or a GitHub project"},
+  "PluginSettings.installButton": {"zh": "安装", "en": "Install"},
+  "PluginSettings.localOrigin": {"zh": "本地", "en": "Local"},
+  "PluginSettings.updateMark": {"zh": "有更新 v{version}", "en": "Update v{version}"},
+  "PluginSettings.updateTo": {"zh": "更新到 v{version}", "en": "Update to v{version}"},
+  "PluginSettings.searchInstalled": {"zh": "搜索已安装的插件", "en": "Search installed plugins"},
+  "PluginSettings.moreActions": {"zh": "{name} 的更多操作", "en": "More actions for {name}"},
+  "PluginSettings.openRepository": {"zh": "打开仓库", "en": "Open repository"},
+  "PluginDev.loadDescription": {"zh": "选一个正在开发的插件目录，直接从那里运行", "en": "Pick the directory of a plugin you are writing; it runs from there"},
+  "PluginDev.loadButton": {"zh": "加载", "en": "Load"},
 } as const

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { PluginAccess, PluginContribution, PluginSkipped } from '@antumi/protocol'
 import { t } from '../i18n'
 import { useBackendLocationShown } from '../backend-location-state'
@@ -42,19 +43,16 @@ export function PluginContributionList({ contributions, skipped, known }: { cont
   </div>
 }
 
-// What a settings row shows of a plugin: a one-line summary that opens into the full list.
-export function PluginAccessDetails({ access, contributions, skipped, summarize, noCode, known }: { access: PluginAccess | undefined; contributions?: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; summarize: boolean; noCode: boolean; known?: (item: PluginContribution) => string | undefined }) {
+// What a settings row shows of a plugin after its marks: a one-line summary that opens into the
+// full list. `marks` leads the same line.
+export function PluginAccessDetails({ marks, access, contributions, skipped, summarize, known }: { marks?: ReactNode; access: PluginAccess | undefined; contributions?: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; summarize: boolean; known?: (item: PluginContribution) => string | undefined }) {
   const hasContributions = (contributions?.length ?? 0) > 0
-  if (!summarize && !hasContributions && !noCode) return null
-  const lost = skipped?.length ?? 0
-  const tag = noCode ? <span className="plugin-tag">{t('PluginAccess.noCode')}</span> : null
+  const opens = hasContributions || (summarize && access)
+  if (!marks && !summarize && !hasContributions) return null
   // Nothing to open: the line stands as it is.
-  if (!hasContributions && !(summarize && access)) return <div className="plugin-details">{tag}{summarize && <span className="plugin-access-empty">{accessSummary(access)}</span>}</div>
-  return <div className="plugin-details">{tag}<details>
-    <summary>
-      {summarize ? accessSummary(access) : t('PluginAccess.contributionsHeading')}
-      {lost > 0 && <span className="plugin-access-skipped"> · {t('PluginAccess.skippedCount', { count: lost })}</span>}
-    </summary>
+  if (!opens) return <div className="plugin-details">{marks}{summarize && <span className="plugin-access-empty">{accessSummary(access)}</span>}</div>
+  return <div className="plugin-details">{marks}<details>
+    <summary>{summarize ? accessSummary(access) : t('PluginAccess.contributionsHeading')}</summary>
     {summarize && access && <PluginAccessList access={access} />}
     {hasContributions && <PluginContributionList contributions={contributions ?? []} skipped={skipped} known={known} />}
   </details></div>
