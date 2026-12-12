@@ -10,7 +10,12 @@ export interface PluginContributor {
   // Makes the plugin's records exactly what this version declares, dropping what an earlier one had.
   // Called again with the same version it changes nothing. Returns what it did not take, and why.
   apply(plugin: ActivePlugin): Promise<PluginSkipped[]>
+  // The plugin is turned off: its records leave the user's view and the agents' reach, but what the
+  // user chose on them (a server switched off, a pin, a skill's activation) is kept for apply.
+  suspend(pluginId: string): Promise<void>
+  // The plugin is uninstalled: its records and those choices go.
   remove(pluginId: string): Promise<void>
-  // Drops the records of every plugin not in the set: one removed while core was not running, say.
-  retain(enabledPluginIds: ReadonlySet<string>): Promise<void>
+  // Brings the records in line with the plugins there are: those of one not installed go (removed
+  // while core was not running, say) and those of one installed but off are suspended.
+  retain(installedPluginIds: ReadonlySet<string>, enabledPluginIds: ReadonlySet<string>): Promise<void>
 }

@@ -29,8 +29,8 @@ export function PluginAccessList({ access, added }: { access: PluginAccess | und
   </div>
 }
 
-export function PluginContributionList({ contributions, skipped }: { contributions: readonly PluginContribution[]; skipped?: readonly PluginSkipped[] }) {
-  const rows = contributionRows(contributions, skipped)
+export function PluginContributionList({ contributions, skipped, known }: { contributions: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; known?: (item: PluginContribution) => string | undefined }) {
+  const rows = contributionRows(contributions, skipped, known)
   if (rows.length === 0) return null
   return <div className="plugin-access">
     <section>
@@ -43,7 +43,7 @@ export function PluginContributionList({ contributions, skipped }: { contributio
 }
 
 // What a settings row shows of a plugin: a one-line summary that opens into the full list.
-export function PluginAccessDetails({ access, contributions, skipped, summarize, noCode }: { access: PluginAccess | undefined; contributions?: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; summarize: boolean; noCode: boolean }) {
+export function PluginAccessDetails({ access, contributions, skipped, summarize, noCode, known }: { access: PluginAccess | undefined; contributions?: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; summarize: boolean; noCode: boolean; known?: (item: PluginContribution) => string | undefined }) {
   const hasContributions = (contributions?.length ?? 0) > 0
   if (!summarize && !hasContributions && !noCode) return null
   const lost = skipped?.length ?? 0
@@ -56,6 +56,6 @@ export function PluginAccessDetails({ access, contributions, skipped, summarize,
       {lost > 0 && <span className="plugin-access-skipped"> · {t('PluginAccess.skippedCount', { count: lost })}</span>}
     </summary>
     {summarize && access && <PluginAccessList access={access} />}
-    {hasContributions && <PluginContributionList contributions={contributions ?? []} skipped={skipped} />}
+    {hasContributions && <PluginContributionList contributions={contributions ?? []} skipped={skipped} known={known} />}
   </details></div>
 }

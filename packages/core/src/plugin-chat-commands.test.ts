@@ -87,11 +87,39 @@ describe('slash commands from plugins', () => {
     store.save({ name: 'mine', description: '', prompt: 'x', projectPath: null })
     await contributor.apply(plugin('a.pack', '1.0.0', [{ name: 'one' }]))
     await contributor.apply(plugin('b.pack', '1.0.0', [{ name: 'two' }]))
-    await contributor.retain(new Set(['b.pack']))
+    await contributor.retain(new Set(['b.pack']), new Set(['b.pack']))
     expect(names()).toEqual(['mine', 'two@b.pack'])
     const count = emitted.length
-    await contributor.retain(new Set(['b.pack']))
+    await contributor.retain(new Set(['b.pack']), new Set(['b.pack']))
     expect(emitted).toHaveLength(count)
+  })
+
+  it('keeps a pin through disable and enable, and forgets it on uninstall', async () => {
+    const pack = plugin('a.pack', '1.0.0', [{ name: 'review' }, { name: 'ship' }])
+    await contributor.apply(pack)
+    const review = store.list().find((each) => each.name === 'review')
+    if (!review) throw new Error('review was not taken')
+    store.pin(review.id, true)
+    await contributor.suspend('a.pack')
+    expect(names()).toEqual([])
+    await contributor.apply(pack)
+    expect(store.list().map((each) => [each.name, each.pinnedAt != null])).toEqual([['review', true], ['ship', false]])
+    await contributor.suspend('a.pack')
+    await contributor.remove('a.pack')
+    await contributor.apply(pack)
+    expect(store.list().map((each) => each.pinnedAt)).toEqual([null, null])
+  })
+
+  it('suspends the commands of a plugin installed but off, and forgets those of one not installed', async () => {
+    await contributor.apply(plugin('a.pack', '1.0.0', [{ name: 'one' }]))
+    await contributor.apply(plugin('b.pack', '1.0.0', [{ name: 'two' }]))
+    const two = store.list().find((each) => each.name === 'two')
+    if (!two) throw new Error('two was not taken')
+    store.pin(two.id, true)
+    await contributor.retain(new Set(['b.pack']), new Set())
+    expect(names()).toEqual([])
+    await contributor.apply(plugin('b.pack', '1.0.0', [{ name: 'two' }]))
+    expect(store.list()[0]?.pinnedAt).not.toBeNull()
   })
 
   it('reads a command saved before plugins existed as the user\'s own', () => {

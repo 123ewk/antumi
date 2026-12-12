@@ -1,8 +1,9 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { githubRepository, type PluginInfo, type PluginInstallSource, type PluginMarket, type RecommendedPlugin } from '@antumi/protocol'
+import { githubRepository, type PetMetadata, type PluginContribution, type PluginInfo, type PluginInstallSource, type PluginMarket, type RecommendedPlugin } from '@antumi/protocol'
 import { perform, receivePlugins, setChatSettings, showError, useCore } from '../core-store'
 import { pluginDescription, pluginName } from '../plugin-name'
+import { usePetLibrary } from '../pet-library'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
 import { pickPlugin } from '../desktop-bridge'
 import { flagReason, installedStatus, marketRows, showMarketSearch, statusText } from '../plugin-market-view'
@@ -29,6 +30,15 @@ function PluginTrust({ plugin }: { plugin: PluginInfo }) {
   </>
 }
 
+// A pet shows under the name the library has for it; a skill needs none (its folder is its name).
+function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[]): (item: PluginContribution) => string | undefined {
+  return (item) => {
+    if (item.kind !== 'pet') return undefined
+    const pet = pets.find((each) => each.plugin?.id === plugin.id && each.plugin.path === item.name)
+    return pet ? pet.name[getLocale() === 'en' ? 'en' : 'zh'] : undefined
+  }
+}
+
 type PluginActionTarget = 'top' | 'install' | { pluginId: string }
 
 export function PluginSettings() {
@@ -51,6 +61,7 @@ export function PluginSettings() {
   // The market takes the recommended list's place; core without it keeps the list as it was.
   const hasListing = marketOn || recommended.length > 0
   const activeTab = !hasListing ? 'installed' : tab ?? (plugins?.length === 0 ? 'recommended' : 'installed')
+  const pets = usePetLibrary().state.installed
   const query = filter.trim().toLocaleLowerCase()
   const installedIds = new Set(plugins?.map((plugin) => plugin.id))
   const marketVisible = marketRows(market?.entries ?? [], installedIds, filter)
@@ -126,6 +137,7 @@ export function PluginSettings() {
     return () => { clearTimeout(timer); lookup.current += 1; setLooking(false) }
   }, [repository, choosePackages])
 
+  const clearInstallStatus = () => setStatus((current) => current?.at === 'install' ? null : current)
   const resetInstall = () => { setLocation(''); setAsset(''); setPackages(null); setTrusted(false) }
   const install = () => {
     if (kind === 'local') {
@@ -161,15 +173,12 @@ export function PluginSettings() {
         <Segmented<'installed' | 'recommended'> labelId={`${ids}-tabs`} value={activeTab} options={[
           { value: 'installed', label: plugins === null ? t('PluginSettings.installed') : t('PluginSettings.installedCount', { count: plugins.length }) },
           ...(hasListing ? [{ value: 'recommended' as const, label: marketOn ? t('PluginMarket.title') : t('PluginSettings.recommended') }] : [])
-        ]} onChange={setTab} />
+        ]} onChange={(next) => { setTab(next); setInstallOpen(false); clearInstallStatus() }} />
         {devMode && <button type="button" className="button" disabled={busy || looking} onClick={() => {
           void pickPlugin('directory').then((path) => { if (path) void run((connection) => installDevAfterReview(connection, path), t('PluginDev.loaded'), 'install') })
         }}>{t('PluginDev.load')}</button>}
-        <button type="button" className="button" aria-expanded={installOpen} aria-controls={`${ids}-install`} disabled={busy || looking} onClick={() => setInstallOpen(!installOpen)}><DownloadIcon />{t('PluginSettings.manualInstall')}</button>
+        <button type="button" className="button" aria-expanded={installOpen} aria-controls={`${ids}-install`} disabled={busy || looking} onClick={() => { if (installOpen) clearInstallStatus(); setInstallOpen(!installOpen) }}><DownloadIcon />{t('PluginSettings.manualInstall')}</button>
       </div>
-      {devSupported && <SettingsGroup>
-        <SettingsRow label={t('PluginDev.switch')} description={t('PluginDev.switchDescription')} control={(labelId) => <Toggle labelId={labelId} checked={devMode} disabled={busy} onChange={(on) => { void setChatSettings({ pluginDeveloperMode: on }) }} />} />
-      </SettingsGroup>}
       {rpc?.features.includes('plugin-update-check') && <div className="update-actions"><button className="button ghost" disabled={checking || busy} onClick={() => { void checkMaintenanceUpdates(true); if (marketOn) void loadMarket(true) }}>{checking ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button></div>}
       {checkError && <p className="update-error" role="status">{t('Updates.checkFailed')} · {checkError}</p>}
       {status?.at === 'top' && <p className="settings-status" role="status" data-ok>{status.text}</p>}
@@ -179,7 +188,7 @@ export function PluginSettings() {
             <div className="settings-field">
               <label className="settings-field-label" htmlFor={`${ids}-kind`}>{t('PluginSettings.installationSource')}</label>
               <select id={`${ids}-kind`} className="input" value={kind} disabled={busy} onChange={(event) => {
-                setKind(event.target.value === 'github' ? 'github' : 'local'); setLocation(''); setPackages(null); setAsset(''); setTrusted(false)
+                setKind(event.target.value === 'github' ? 'github' : 'local'); setLocation(''); setPackages(null); setAsset(''); setTrusted(false); clearInstallStatus()
               }}>
                 <option value="github">GitHub Release</option>
                 <option value="local">{t('PluginSettings.localDirectoryOrZip')}</option>
@@ -187,10 +196,10 @@ export function PluginSettings() {
             </div>
             <div className="settings-field">
               <label className="settings-field-label" htmlFor={`${ids}-location`}>{kind === 'local' ? t('PluginSettings.pluginPath') : t('PluginSettings.githubRepository')}</label>
-              <input id={`${ids}-location`} className="input mono" value={location} required disabled={busy} placeholder={kind === 'local' ? t('PluginSettings.fullPathToPluginDirectoryOrZip') : 'https://github.com/owner/repository'} onChange={(event) => { setLocation(event.target.value); setTrusted(false) }} />
+              <input id={`${ids}-location`} className="input mono" value={location} required disabled={busy} placeholder={kind === 'local' ? t('PluginSettings.fullPathToPluginDirectoryOrZip') : 'https://github.com/owner/repository'} onChange={(event) => { setLocation(event.target.value); setTrusted(false); clearInstallStatus() }} />
               {kind === 'local' && window.antumi?.pickPlugin && <div className="plugin-actions">
-                <button className="button ghost" type="button" disabled={busy} onClick={() => { void pickPlugin('directory').then((path) => { if (path) { setLocation(path); setTrusted(false) } }) }}>{t('PluginSettings.chooseDirectory')}</button>
-                <button className="button ghost" type="button" disabled={busy} onClick={() => { void pickPlugin('zip').then((path) => { if (path) { setLocation(path); setTrusted(false) } }) }}>{t('PluginSettings.chooseZip')}</button>
+                <button className="button ghost" type="button" disabled={busy} onClick={() => { void pickPlugin('directory').then((path) => { if (path) { setLocation(path); setTrusted(false); clearInstallStatus() } }) }}>{t('PluginSettings.chooseDirectory')}</button>
+                <button className="button ghost" type="button" disabled={busy} onClick={() => { void pickPlugin('zip').then((path) => { if (path) { setLocation(path); setTrusted(false); clearInstallStatus() } }) }}>{t('PluginSettings.chooseZip')}</button>
               </div>}
             </div>
             {kind === 'github' && <>
@@ -198,7 +207,7 @@ export function PluginSettings() {
               {packages?.repository === repository && packages.names.length === 1 && <p className="settings-note">{t('PluginSettings.packageFound', { name: packages.names[0] ?? '', tag: packages.tag })}</p>}
               {packages?.repository === repository && packages.names.length > 1 && <div className="settings-field">
                 <label className="settings-field-label" htmlFor={`${ids}-package`}>{t('PluginSettings.choosePackage')}</label>
-                <select id={`${ids}-package`} className="input" value={packages.names.includes(asset) ? asset : ''} disabled={busy || looking} onChange={(event) => setAsset(event.target.value)}>
+                <select id={`${ids}-package`} className="input" value={packages.names.includes(asset) ? asset : ''} disabled={busy || looking} onChange={(event) => { setAsset(event.target.value); clearInstallStatus() }}>
                   <option value="">{t('PluginSettings.chooseOnePackage')}</option>
                   {packages.names.map((name) => <option key={name} value={name}>{name}</option>)}
                 </select>
@@ -218,7 +227,7 @@ export function PluginSettings() {
           <input className="input" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('PluginMarket.search')} aria-label={t('PluginMarket.search')} />
           <p className="settings-list-count" role="status">{t('PluginSettings.filteredCount', { count: marketVisible.length, total: market?.entries.length ?? 0 })}</p>
         </div>}
-        <SettingsGroup title={t('PluginMarket.title')} icon={<StarIcon />}>
+        <SettingsGroup title={t('PluginMarket.title')} icon={<PuzzleIcon />}>
           {market?.error && <p className={market.from === 'network' ? 'update-error' : 'update-hint'} role="status">{t('PluginMarket.failed', { error: market.error })}{market.from !== 'network' ? ` ${market.from === 'cache' ? t('PluginMarket.fromCache') : t('PluginMarket.fromSnapshot')}` : ''}</p>}
           <div className="plugin-actions"><button type="button" className="button ghost" disabled={marketLoading} onClick={() => void loadMarket(true)}>{marketLoading ? t('PluginMarket.refreshing') : t('PluginMarket.refresh')}</button></div>
           {market === null && <p className="muted">{t('PluginMarket.loading')}</p>}
@@ -274,7 +283,7 @@ export function PluginSettings() {
               <Toggle labelId={`${ids}-${plugin.id}`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled')) }} />
             </div>
             {marketOn && <PluginTrust plugin={plugin} />}
-            <PluginAccessDetails access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={Boolean(rpc?.features.includes('plugin-access'))} noCode={plugin.code === false} />
+            <PluginAccessDetails access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={Boolean(rpc?.features.includes('plugin-access'))} noCode={plugin.code === false} known={contributionName(plugin, pets)} />
             {plugin.update?.availability === 'available' && <p className="settings-status" role="status">{t('Updates.pluginVersion', { version: plugin.update.latestVersion ?? '' })}</p>}
             {plugin.update?.error && <p className="update-error" role="status">{t('Updates.checkFailed')} · {plugin.update.error}</p>}
             {plugin.problem && <p className="settings-status" role="status">{plugin.problem}</p>}
@@ -289,7 +298,7 @@ export function PluginSettings() {
             </div>
             {typeof status?.at === 'object' && status.at.pluginId === plugin.id && <p className="settings-status plugin-update-status" role="status" data-ok>{status.text}</p>}
             {remove === plugin.id && <div className="plugin-actions">
-              <span className="settings-note">{t('PluginSettings.sourceSettingsCredentialsAndImportedTasksAreKept')}</span>
+              {plugin.sources.length > 0 && <span className="settings-note">{t('PluginSettings.sourceSettingsCredentialsAndImportedTasksAreKept')}</span>}
               <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.uninstall', { id: plugin.id }), plugin.dev ? t('PluginDev.removed') : t('PluginSettings.pluginUninstalled')); setRemove(null) }}>{t('PluginSettings.confirmUninstall')}</button>
               <button className="button ghost" disabled={busy} onClick={() => setRemove(null)}>{t('ChatCommandSettings.cancel')}</button>
             </div>}
@@ -297,6 +306,9 @@ export function PluginSettings() {
         })}
       </SettingsGroup>}
       <IntegrationHelp kind="source" />
+      {devSupported && <SettingsGroup>
+        <SettingsRow label={t('PluginDev.switch')} description={t('PluginDev.switchDescription')} control={(labelId) => <Toggle labelId={labelId} checked={devMode} disabled={busy} onChange={(on) => { void setChatSettings({ pluginDeveloperMode: on }) }} />} />
+      </SettingsGroup>}
     </div>
   )
 }

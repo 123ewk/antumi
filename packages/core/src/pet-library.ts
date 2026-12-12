@@ -217,6 +217,8 @@ export class PetLibrary {
           const holder = this.installed.find((pet) => pet.id === id)
           if (id === 'clay') throw new Rejection('pet-conflict', '与内置宠物同名')
           if (holder && holder.plugin?.id !== plugin.id) throw new Rejection('pet-conflict', holder.plugin ? `已有插件提供了宠物 ${id}` : `你已有宠物 ${id}，没有覆盖`)
+          // An official pet not installed yet is not in `installed`, but the library would show the plugin's under its name.
+          if (!holder && this.catalog.pets.some((entry) => entry.id === id)) throw new Rejection('pet-conflict', `官方宠物里已经有 ${id} 了`)
           if (keep.has(id)) throw new Rejection('pet-conflict', `这个插件里有两只宠物都叫 ${id}`)
           await this.commitPackage(pack, 'replace', this.closed.signal, undefined, { id: plugin.id, version: plugin.version, path: source })
           keep.add(id)

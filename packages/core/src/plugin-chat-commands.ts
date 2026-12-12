@@ -14,11 +14,15 @@ export class PluginChatCommands implements PluginContributor {
     return skipped.map(({ name, reason }) => ({ kind: this.kind, name, reason }))
   }
 
+  async suspend(pluginId: string): Promise<void> {
+    this.store.suspendPlugin(pluginId)
+  }
+
   async remove(pluginId: string): Promise<void> {
     this.store.applyPlugin(pluginId, [])
   }
 
-  async retain(enabledPluginIds: ReadonlySet<string>): Promise<void> {
-    this.store.retainPlugins(enabledPluginIds)
+  async retain(installed: ReadonlySet<string>, enabled: ReadonlySet<string>): Promise<void> {
+    this.store.retainPlugins(installed, enabled)
   }
 }

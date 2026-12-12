@@ -61,11 +61,12 @@ export function marketRows(entries: readonly PluginMarketEntry[], installedIds: 
 export const MARKET_SEARCH_FROM = 6
 export const showMarketSearch = (count: number): boolean => count > MARKET_SEARCH_FROM
 
-// An installed plugin's mark: scanned when it runs the market's scanned release, unscanned when it
-// has code and was not; a plugin of data alone has nothing to scan.
-export function installedStatus(plugin: Pick<PluginInfo, 'scanned' | 'code'>): MarketStatus | null {
+// An installed plugin's mark: scanned when it runs the market's scanned release, else unscanned,
+// whatever it holds, as the install dialog said. One loaded from its author's directory is the
+// author's own and is marked as in development instead.
+export function installedStatus(plugin: Pick<PluginInfo, 'scanned' | 'dev'>): MarketStatus | null {
   if (plugin.scanned) return { kind: 'scanned', version: plugin.scanned.version, at: plugin.scanned.at }
-  return plugin.code === false ? null : { kind: 'unscanned' }
+  return plugin.dev ? null : { kind: 'unscanned' }
 }
 
 export function flagReason(plugin: Pick<PluginInfo, 'flagged'>): string | null {

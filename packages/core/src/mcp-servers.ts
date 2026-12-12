@@ -16,7 +16,8 @@ export const PLUGIN_MCP_COMMAND = 'node'
 // What a server the user adds is handed to until they pick otherwise (the settings form's default).
 const TAKERS = AGENT_KINDS.filter((kind) => agentDescriptor(kind).capabilities.userMcp)
 
-const Saved = z.object({ version: z.literal(1), servers: z.array(McpServer) })
+// held: a disabled plugin's servers, out of sight and reach but with what the user chose on them.
+const Saved = z.object({ version: z.literal(1), servers: z.array(McpServer), held: z.array(McpServer).optional() })
 
 // The secrets of one server, under the credential store's `mcp` provider: env and header values
 // side by side, told apart by prefix.
@@ -37,6 +38,7 @@ export type ResolvedMcpServer = {
 // secrets from one name to another, which another change must not interleave with.
 export class McpServerStore {
   private servers: McpServer[] = []
+  private held: McpServer[] = []
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -53,9 +55,11 @@ export class McpServerStore {
       const parsed = raw === undefined ? null : Saved.safeParse(raw)
       if (parsed && !parsed.success) console.error(`[antumi-core] ${this.file} is not a list of MCP servers; ignoring it until one is saved`)
       this.servers = parsed?.success ? parsed.data.servers : []
+      this.held = parsed?.success ? parsed.data.held ?? [] : []
     } catch (error) {
       console.error(`[antumi-core] cannot read ${this.file}:`, error instanceof Error ? error.message : error)
       this.servers = []
+      this.held = []
     }
   }
 
@@ -123,9 +127,10 @@ export class McpServerStore {
     return server
   }
 
-  private async write(servers: McpServer[]): Promise<void> {
-    await writePrivateJson(this.file, { version: 1, servers })
+  private async write(servers: McpServer[], held: McpServer[] = this.held): Promise<void> {
+    await writePrivateJson(this.file, { version: 1, servers, ...(held.length > 0 ? { held } : {}) })
     this.servers = servers
+    this.held = held
     this.changed(servers)
   }
 
@@ -194,6 +199,7 @@ export class McpServerStore {
       const skipped: { name: string; reason: string }[] = []
       const next: McpServer[] = this.servers.filter((each) => each.pluginId !== pluginId || desired.some((want) => want.name === each.name))
       const now = Date.now()
+      const remembered = this.held.filter((each) => each.pluginId === pluginId)
       for (const want of desired) {
         const at = next.findIndex((each) => each.name === want.name)
         const held = next[at]
@@ -202,18 +208,32 @@ export class McpServerStore {
         } else if (held) {
           if (!isDeepStrictEqual(held.transport, want.transport)) next[at] = { ...held, transport: want.transport, updatedAt: now }
         } else {
-          next.push({ name: want.name, enabled: true, agents: TAKERS.slice(), transport: want.transport, createdAt: now, updatedAt: now, pluginId })
+          // Back from being turned off: the user's switch and agents are kept.
+          const before = remembered.find((each) => each.name === want.name)
+          next.push({ name: want.name, enabled: before?.enabled ?? true, agents: before?.agents ?? TAKERS.slice(), transport: want.transport, createdAt: before?.createdAt ?? now, updatedAt: now, pluginId })
         }
       }
-      if (!isDeepStrictEqual(next, this.servers)) await this.write(next)
+      const held = remembered.length > 0 ? this.held.filter((each) => each.pluginId !== pluginId) : this.held
+      if (!isDeepStrictEqual(next, this.servers) || held !== this.held) await this.write(next, held)
       return skipped
     })
   }
 
-  retainPlugins(keep: ReadonlySet<string>): Promise<void> {
+  // The plugin is turned off: its servers leave the list and the agents, and wait for applyPlugin.
+  suspendPlugin(pluginId: string): Promise<void> {
     return this.serially(async () => {
-      const next = this.servers.filter((each) => !each.pluginId || keep.has(each.pluginId))
-      if (next.length !== this.servers.length) await this.write(next)
+      const mine = this.servers.filter((each) => each.pluginId === pluginId)
+      if (mine.length > 0) await this.write(this.servers.filter((each) => each.pluginId !== pluginId), [...this.held.filter((each) => each.pluginId !== pluginId), ...mine])
+    })
+  }
+
+  // Suspends the servers of a plugin that is off, and drops those of one not installed.
+  retainPlugins(installed: ReadonlySet<string>, enabled: ReadonlySet<string>): Promise<void> {
+    return this.serially(async () => {
+      const off = (each: McpServer) => each.pluginId !== undefined && !enabled.has(each.pluginId)
+      const next = this.servers.filter((each) => !off(each))
+      const held = [...this.held.filter((each) => each.pluginId !== undefined && installed.has(each.pluginId)), ...this.servers.filter((each) => off(each) && each.pluginId !== undefined && installed.has(each.pluginId))]
+      if (next.length !== this.servers.length || held.length !== this.held.length) await this.write(next, held)
     })
   }
 

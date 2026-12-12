@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -93,14 +93,48 @@ describe('MCP servers from plugins', () => {
     await store.save(input('mine'))
     await contributor.apply(plugin('a.pack', '1.0.0', [{ name: 'one', url: 'https://a.example.com' }]))
     await contributor.apply(plugin('b.pack', '1.0.0', [{ name: 'two', url: 'https://b.example.com' }]))
-    await contributor.retain(new Set(['b.pack']))
+    await contributor.retain(new Set(['b.pack']), new Set(['b.pack']))
     expect(named()).toEqual(['mine', 'two@b.pack'])
     const count = changes
-    await contributor.retain(new Set(['b.pack']))
+    await contributor.retain(new Set(['b.pack']), new Set(['b.pack']))
     await contributor.remove('c.pack')
     expect(changes).toBe(count)
     await contributor.remove('b.pack')
     expect(named()).toEqual(['mine'])
+  })
+
+  it('keeps what the user chose through disable and enable, out of sight and reach meanwhile, and forgets it on uninstall', async () => {
+    const pack = plugin('a.pack', '1.0.0', [{ name: 'docs', url: 'https://a.example.com/mcp' }, { name: 'other', url: 'https://a.example.com/o' }])
+    await contributor.apply(pack)
+    await store.setEnabled('docs', false)
+    const http = { type: 'http' as const, url: 'https://a.example.com/mcp', headers: [] }
+    await store.save({ ...input('other', { previousName: 'other', agents: ['codex'] }), transport: { type: 'http', url: 'https://a.example.com/o', headers: [] } })
+    await store.save({ ...input('docs', { previousName: 'docs', agents: ['claude'], enabled: false }), transport: http })
+    await contributor.suspend('a.pack')
+    expect(store.list()).toEqual([])
+    expect(store.forAgent('codex')).toEqual([])
+    // Kept across a restart as well.
+    store = new McpServerStore(file, new CredentialStore(path.join(root, 'credentials.json')), () => { changes++ })
+    await store.load()
+    contributor = new PluginMcpServers(store)
+    expect(store.list()).toEqual([])
+    await contributor.apply(pack)
+    expect(store.list()).toMatchObject([{ name: 'docs', enabled: false, agents: ['claude'] }, { name: 'other', enabled: true, agents: ['codex'] }])
+    await contributor.suspend('a.pack')
+    await contributor.remove('a.pack')
+    await contributor.apply(pack)
+    expect(store.list()).toMatchObject([{ name: 'docs', enabled: true }, { name: 'other', enabled: true }])
+    expect(store.list()[1]?.agents.length).toBeGreaterThan(1)
+  })
+
+  it('suspends a plugin that is installed but off, and drops the remembered servers of one not installed', async () => {
+    await contributor.apply(plugin('a.pack', '1.0.0', [{ name: 'one', url: 'https://a.example.com' }]))
+    await contributor.apply(plugin('b.pack', '1.0.0', [{ name: 'two', url: 'https://b.example.com' }]))
+    await contributor.retain(new Set(['a.pack', 'b.pack']), new Set(['b.pack']))
+    expect(named()).toEqual(['two@b.pack'])
+    await contributor.retain(new Set(['b.pack']), new Set(['b.pack']))
+    await contributor.apply(plugin('a.pack', '1.0.0', [{ name: 'one', url: 'https://a.example.com' }]))
+    expect(JSON.parse(readFileSync(file, 'utf8')).held).toBeUndefined()
   })
 
   it('loads a list saved before plugins existed', async () => {

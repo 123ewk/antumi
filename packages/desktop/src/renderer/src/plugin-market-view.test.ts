@@ -74,11 +74,10 @@ describe('contributes labels', () => {
 })
 
 describe('installed plugins', () => {
-  it('is scanned when the running version was, unscanned when it has code and was not', () => {
-    expect(installedStatus({ scanned: { version: '1.0.0', at: '2026-12-01' }, code: true })).toEqual({ kind: 'scanned', version: '1.0.0', at: '2026-12-01' })
-    expect(installedStatus({ code: true })).toEqual({ kind: 'unscanned' })
+  it('is scanned when the running version was, else unscanned (a dev plugin has no mark)', () => {
+    expect(installedStatus({ scanned: { version: '1.0.0', at: '2026-12-01' } })).toEqual({ kind: 'scanned', version: '1.0.0', at: '2026-12-01' })
     expect(installedStatus({})).toEqual({ kind: 'unscanned' })
-    expect(installedStatus({ code: false })).toBeNull()
+    expect(installedStatus({ dev: true })).toBeNull()
   })
 
   it('gives a flag reason in the interface language', () => {

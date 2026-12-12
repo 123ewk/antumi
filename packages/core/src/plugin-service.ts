@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -154,9 +154,10 @@ export class PluginService {
   }
 
   private async reconcileContributions(contributors: readonly PluginContributor[]): Promise<void> {
+    const installed = new Set(this.registry.plugins.map((record) => record.manifest.id))
     const enabled = new Set(this.registry.plugins.filter((record) => record.enabled).map((record) => record.manifest.id))
     for (const contributor of contributors) {
-      await contributor.retain(enabled).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${this.message(error)}`))
+      await contributor.retain(installed, enabled).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${this.message(error)}`))
     }
     const declaring = this.registry.plugins.filter((record) => record.enabled && this.loaded.has(record.manifest.id) && pluginContributions(record.manifest).length > 0)
     for (const record of declaring) await this.applyContributions(record)
@@ -179,10 +180,12 @@ export class PluginService {
     else this.skipped.delete(id)
   }
 
-  private async withdrawContributions(id: string): Promise<void> {
+  // forget: the plugin is uninstalled, so what the user chose on its contributions goes too;
+  // otherwise it is only turned off and they wait for it to come back.
+  private async withdrawContributions(id: string, forget: boolean): Promise<void> {
     this.skipped.delete(id)
     for (const contributor of this.contributors) {
-      await contributor.remove(id).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions of ${id} could not be removed: ${this.message(error)}`))
+      await (forget ? contributor.remove(id) : contributor.suspend(id)).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions of ${id} could not be removed: ${this.message(error)}`))
     }
   }
 
@@ -349,7 +352,7 @@ export class PluginService {
       ...(manifest.description !== undefined ? { description: manifest.description } : {}),
       ...(manifest.translations ? { translations: manifest.translations } : {}),
       ...(manifest.access ? { access: manifest.access } : {}),
-      code: manifest.entry !== undefined
+      code: pluginHasCode(manifest)
     }
   }
 
@@ -367,6 +370,15 @@ export class PluginService {
       return this.inspection(manifest)
     } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
     finally { await rm(staging, { recursive: true, force: true }) }
+  }
+
+  // A version kept on disk, read the way inspect reads a package: the client cannot see its manifest.
+  async inspectVersion(id: string, version: string): Promise<PluginInspection> {
+    try {
+      const record = this.record(id)
+      if (record.dev || !record.versions.includes(version)) throw new Error('没有保留这个版本')
+      return this.inspection(await readManifest(path.join(this.root, id, version), this.antumiVersion))
+    } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
   }
 
   private inspection(manifest: PluginManifest): PluginInspection {
@@ -611,7 +623,7 @@ export class PluginService {
         this.loaded.get(id)?.process?.stop()
         this.loaded.delete(id)
         this.problems.delete(id)
-        await this.withdrawContributions(id)
+        await this.withdrawContributions(id, true)
       } finally { this.publish(ids) }
       // Source settings, credentials and imported tasks intentionally survive uninstall. A dev
       // plugin's directory is the author's: it is only let go of.
@@ -711,7 +723,7 @@ export class PluginService {
   private checkPinned(manifest: PluginManifest, entry: PinnedPluginEntry): void {
     if (manifest.id !== entry.id || manifest.version !== entry.version) throw new Error(`插件包是 ${manifest.id} ${manifest.version}，与插件市场的 ${entry.id} ${entry.version} 不一致，已拒绝安装`)
     if (!sameMarketAccess(manifest.access, entry.access)) throw new Error('插件包声明的访问范围与插件市场显示的不一致，已拒绝安装')
-    if ((manifest.entry !== undefined) !== entry.code) throw new Error('插件包是否含代码与插件市场显示的不一致，已拒绝安装')
+    if (pluginHasCode(manifest) !== entry.code) throw new Error('插件包是否含代码与插件市场显示的不一致，已拒绝安装')
   }
 
   // A version that asks for more than the running one waits for the user to accept the difference.
@@ -768,7 +780,7 @@ export class PluginService {
       else this.loaded.delete(id)
       this.problems.delete(id)
       if (record.enabled) await this.applyContributions(record)
-      else await this.withdrawContributions(id)
+      else await this.withdrawContributions(id, false)
     } finally { this.publish(ids) }
   }
 

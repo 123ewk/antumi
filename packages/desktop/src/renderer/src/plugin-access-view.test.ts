@@ -71,7 +71,8 @@ describe('accessSummary', () => {
 
   it('counts the parts', () => {
     expect(accessSummary({ antumi: [{ scope: 'tasks:read' }, { scope: 'notify' }], network: ['https://a.example'], networkFromSettings: true, files: [{ path: '~/a', mode: 'read' }], processes: [] }))
-      .toBe('使用 2 项 Antumi 数据 · 自述：2 个站点、1 个目录')
+      .toBe('使用 2 项 Antumi 数据 · 自述：1 个站点、你填写的地址、1 个目录')
+    expect(accessSummary({ ...empty, networkFromSettings: true })).toBe('不读写 Antumi 里的数据 · 自述：你填写的地址')
     setLocale('en')
     expect(accessSummary({ ...empty, antumi: [{ scope: 'notify' }], processes: ['git'] })).toBe('Uses 1 kind of Antumi data · declares 1 program')
   })
@@ -84,8 +85,13 @@ describe('contributionRows', () => {
       [{ kind: 'chatCommand', name: 'review', reason: '名字已被占用' }]
     )
     expect(rows.map((row) => [row.kind, row.name, row.skipped])).toEqual([
-      ['斜杠命令', 'review', '名字已被占用'], ['MCP 服务', 'search', undefined], ['宠物', 'pets/fox', undefined], ['技能', 'skills/a', undefined]
+      ['斜杠命令', 'review', '名字已被占用'], ['MCP 服务', 'search', undefined], ['宠物', 'fox', undefined], ['技能', 'a', undefined]
     ])
+  })
+
+  it('shows a pet by the name the library knows it under, never by its path', () => {
+    const rows = contributionRows([{ kind: 'pet', name: 'pets/moss' }, { kind: 'pet', name: 'pets/fox' }], [], (item) => item.name === 'pets/moss' ? '苔藓' : undefined)
+    expect(rows.map((row) => row.name)).toEqual(['苔藓', 'fox'])
   })
 })
 

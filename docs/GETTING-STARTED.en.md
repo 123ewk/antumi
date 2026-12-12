@@ -48,7 +48,7 @@ Antigravity authorizes your Google account in the browser, with progress in the 
 
 **Optional,** to import tasks from GitHub, Jira, Linear or ZenTao.
 
-![Settings → Plugins → Recommended plugins](assets/guide/plugins.en.png)
+![Settings → Plugins → Plugin market](assets/guide/plugins.en.png)
 
 1. In [**Settings → Plugins**](antumi:settings/plugins), click **Install plugin**.
 2. Open **Settings → Integrations → the source's name**, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
@@ -61,7 +61,7 @@ Antigravity authorizes your Google account in the browser, with progress in the 
 | Linear | Personal API key |
 | ZenTao | RESTful API v1 URL (such as `https://zentao.company.com/zentao/api.php/v1`), token and product ID |
 
-For a platform outside the recommendations, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
+For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
 
 ## On your phone
 

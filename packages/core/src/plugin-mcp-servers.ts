@@ -32,11 +32,15 @@ export class PluginMcpServers implements PluginContributor {
     return [...unusable, ...skipped.map(({ name, reason }) => ({ kind: this.kind, name, reason }))]
   }
 
+  async suspend(pluginId: string): Promise<void> {
+    await this.store.suspendPlugin(pluginId)
+  }
+
   async remove(pluginId: string): Promise<void> {
     await this.store.applyPlugin(pluginId, [])
   }
 
-  async retain(enabledPluginIds: ReadonlySet<string>): Promise<void> {
-    await this.store.retainPlugins(enabledPluginIds)
+  async retain(installed: ReadonlySet<string>, enabled: ReadonlySet<string>): Promise<void> {
+    await this.store.retainPlugins(installed, enabled)
   }
 }

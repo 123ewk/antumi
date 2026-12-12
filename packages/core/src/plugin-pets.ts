@@ -19,7 +19,10 @@ export class PluginPets implements PluginContributor {
     return skipped.map(({ path, reason }) => ({ kind: 'pet', name: path, reason }))
   }
 
+  // A pet has no choice of the user's to keep: off or gone, it leaves the library.
+  suspend(pluginId: string): Promise<void> { return this.library.dropPlugins((id) => id === pluginId) }
+
   remove(pluginId: string): Promise<void> { return this.library.dropPlugins((id) => id === pluginId) }
 
-  retain(enabledPluginIds: ReadonlySet<string>): Promise<void> { return this.library.dropPlugins((id) => !enabledPluginIds.has(id)) }
+  retain(_installed: ReadonlySet<string>, enabled: ReadonlySet<string>): Promise<void> { return this.library.dropPlugins((id) => !enabled.has(id)) }
 }

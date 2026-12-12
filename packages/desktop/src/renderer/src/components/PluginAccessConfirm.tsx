@@ -58,10 +58,10 @@ export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketE
 
 // A version that asks for more than the one running is refused until the user allows it: ask, then
 // repeat the call with acceptAccess. `added` is what is known of the difference, when it is.
-async function allowingMoreAccess(plugin: PluginInfo, version: string, confirm: string, call: (acceptAccess: boolean) => Promise<PluginInfo>, added?: PluginInfo['access']): Promise<PluginInfo | null> {
+async function allowingMoreAccess(plugin: PluginInfo, version: string, confirm: string, call: (acceptAccess: boolean) => Promise<PluginInfo>, added?: PluginInfo['access'], switching = false): Promise<PluginInfo | null> {
   const name = pluginName(plugin)
   const ask = () => askConfirm(added
-    ? { title: t('PluginAccess.updateTitle', { name, version }), message: t('PluginAccess.updateBody'), confirm, content: <PluginAccessList access={added} added /> }
+    ? { title: t(switching ? 'PluginAccess.switchTitle' : 'PluginAccess.updateTitle', { name, version }), message: t(switching ? 'PluginAccess.switchBody' : 'PluginAccess.updateBody'), confirm, content: <PluginAccessList access={added} added /> }
     : { title: t('PluginAccess.widenedTitle', { version }), message: t('PluginAccess.widenedBody', { name }), confirm })
   if (added) return await ask() ? call(true) : null
   try {
@@ -80,8 +80,12 @@ export function updateAfterReview(rpc: RpcConnection, plugin: PluginInfo): Promi
   return allowingMoreAccess(plugin, plugin.update?.latestVersion ?? '', t('PluginAccess.updateConfirm'), update, added)
 }
 
-export function rollbackAfterReview(rpc: RpcConnection, plugin: PluginInfo, version: string): Promise<PluginInfo | null> {
+export async function rollbackAfterReview(rpc: RpcConnection, plugin: PluginInfo, version: string): Promise<PluginInfo | null> {
   const rollback = (acceptAccess: boolean) => rpc.call('plugins.rollback', { id: plugin.id, version, ...(acceptAccess ? { acceptAccess } : {}) })
   if (!rpc.features.includes('plugin-access')) return rollback(false)
-  return allowingMoreAccess(plugin, version, t('PluginAccess.widenedSwitch'), rollback)
+  // The kept version's manifest is core's to read; without that, the dialog cannot say what is added.
+  const added = rpc.features.includes('plugin-version-inspect')
+    ? accessAdded(plugin.access, (await rpc.call('plugins.inspectVersion', { id: plugin.id, version })).access) ?? undefined
+    : undefined
+  return allowingMoreAccess(plugin, version, t('PluginAccess.widenedSwitch'), rollback, added, true)
 }

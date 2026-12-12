@@ -94,6 +94,9 @@ export class ChatCommandStore {
     const update: { id: string; command: (typeof commands)[number] }[] = []
     const insert: (typeof commands)[number][] = []
     let count = all.length - drop.length
+    const remembered = new Map(this.db.prepare('SELECT name, pinned_at AS pinnedAt FROM plugin_command_pins WHERE plugin_id = ?').all(pluginId).map((row) => [String(row.name), Number(row.pinnedAt)]))
+    let pinned = all.filter((each) => each.pinnedAt != null).length
+    const pins = new Map<string, number>()
     for (const command of commands) {
       const lower = command.name.toLowerCase()
       const own = mine.find((each) => each.name.toLowerCase() === lower)
@@ -104,8 +107,15 @@ export class ChatCommandStore {
       const holder = all.find((each) => each.projectPath === null && each.name.toLowerCase() === lower)
       if (holder) skipped.push({ name: command.name, reason: holder.pluginId ? `插件 ${holder.pluginId} 已经有 /${command.name} 了` : `你已经有 /${command.name} 了，没有覆盖` })
       else if (count >= MAX_CHAT_COMMANDS) skipped.push({ name: command.name, reason: `命令已满（最多 ${MAX_CHAT_COMMANDS} 条）` })
-      else { insert.push(command); count++ }
+      else {
+        insert.push(command); count++
+        // The pin it had before the plugin was turned off, if there is still room for it.
+        const pin = remembered.get(lower)
+        if (pin !== undefined && pinned < MAX_PINNED_CHAT_COMMANDS) { pins.set(lower, pin); pinned++ }
+      }
     }
+    // What was remembered is now in the rows (or no longer wanted): nothing is kept twice.
+    if (remembered.size > 0) this.db.prepare('DELETE FROM plugin_command_pins WHERE plugin_id = ?').run(pluginId)
     if (drop.length + update.length + insert.length === 0) return skipped
     this.db.exec('BEGIN')
     try {
@@ -113,8 +123,8 @@ export class ChatCommandStore {
       for (const { id, command } of update) this.db.prepare('UPDATE chat_commands SET name = ?, description = ?, prompt = ? WHERE id = ?').run(command.name, command.description, command.prompt, id)
       for (const command of insert) {
         this.db
-          .prepare('INSERT INTO chat_commands (id, name, description, prompt, project_path, created_at, plugin_id) VALUES (?, ?, ?, ?, NULL, ?, ?)')
-          .run(randomUUID(), command.name, command.description, command.prompt, this.now(), pluginId)
+          .prepare('INSERT INTO chat_commands (id, name, description, prompt, project_path, created_at, plugin_id, pinned_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
+          .run(randomUUID(), command.name, command.description, command.prompt, this.now(), pluginId, pins.get(command.name.toLowerCase()) ?? null)
       }
       this.db.exec('COMMIT')
     } catch (error) {
@@ -125,12 +135,27 @@ export class ChatCommandStore {
     return skipped
   }
 
-  // Drops the commands of every plugin not in `keep`.
-  retainPlugins(keep: ReadonlySet<string>): void {
-    const gone = this.list().filter((each) => each.pluginId && !keep.has(each.pluginId))
-    if (gone.length === 0) return
-    for (const each of gone) this.db.prepare('DELETE FROM chat_commands WHERE id = ?').run(each.id)
+  // The plugin is turned off: its commands go, and the pins on them wait in their own table for
+  // applyPlugin, so turning it on again does not lose them.
+  suspendPlugin(pluginId: string): void {
+    const mine = this.list().filter((each) => each.pluginId === pluginId)
+    if (mine.length === 0) return
+    for (const each of mine) {
+      if (each.pinnedAt != null) this.db.prepare('INSERT OR REPLACE INTO plugin_command_pins (plugin_id, name, pinned_at) VALUES (?, ?, ?)').run(pluginId, each.name.toLowerCase(), each.pinnedAt)
+      this.db.prepare('DELETE FROM chat_commands WHERE id = ?').run(each.id)
+    }
     this.changed()
+  }
+
+  // Suspends the commands of a plugin that is off and drops those of one not installed, with its pins.
+  retainPlugins(installed: ReadonlySet<string>, enabled: ReadonlySet<string>): void {
+    for (const id of new Set(this.list().flatMap((each) => each.pluginId && !enabled.has(each.pluginId) ? [each.pluginId] : []))) {
+      if (installed.has(id)) this.suspendPlugin(id)
+      else this.applyPlugin(id, [])
+    }
+    for (const row of this.db.prepare('SELECT DISTINCT plugin_id AS pluginId FROM plugin_command_pins').all()) {
+      if (!installed.has(String(row.pluginId))) this.db.prepare('DELETE FROM plugin_command_pins WHERE plugin_id = ?').run(String(row.pluginId))
+    }
   }
 
   // Checked here rather than left to the unique index, to say which name clashed.

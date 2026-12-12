@@ -672,7 +672,9 @@ export const MIGRATIONS = [
      WHERE limit_retired = 0 AND status <> 'started'
        AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`,
   // The plugin a command was taken from (PluginChatCommands); null, the user's own.
-  `ALTER TABLE chat_commands ADD COLUMN plugin_id TEXT;`
+  `ALTER TABLE chat_commands ADD COLUMN plugin_id TEXT;`,
+  // The pins of a disabled plugin's commands, which come back with the plugin (ChatCommandStore.suspendPlugin).
+  `CREATE TABLE plugin_command_pins (plugin_id TEXT NOT NULL, name TEXT NOT NULL, pinned_at INTEGER NOT NULL, PRIMARY KEY (plugin_id, name));`
 ]
 
 

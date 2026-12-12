@@ -3,7 +3,7 @@ import { lstat, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/pr
 import { isDeepStrictEqual } from 'node:util'
 import path from 'node:path'
 import { z } from 'zod'
-import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillActivation, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
+import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillActivation, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { writeGit } from './git-repository'
 import { git, gitBytesOrNull, gitOrNull } from './git-changes'
@@ -13,7 +13,8 @@ import { decodeSkillText, normalizeSkillMarkdown, readPluginManifest, scanSkills
 import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
 
-const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo) })
+// held: the activation of a disabled plugin's skills, by plugin id, for when it is turned on again.
+const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo), held: z.record(z.string(), SkillActivation).optional() })
 const README_LIMIT = 16 * 1024
 const MAX_METADATA_BYTES = 16 * 1024 * 1024
 // A UTF-16 manifest can use twice the bytes it occupies in the bundle.
@@ -70,6 +71,7 @@ export function skillRepoId(url: string): string {
 // must use a stable pin and catalog.
 export class SkillsLibrary {
   private repos: SkillRepo[] = []
+  private held: Record<string, SkillActivation> = {}
   private chain: Promise<unknown> = Promise.resolve()
 
   constructor(
@@ -88,6 +90,7 @@ export class SkillsLibrary {
       const parsed = raw === undefined ? null : Lock.safeParse(raw)
       if (parsed && !parsed.success) console.error(`[antumi-core] ${this.lockFile} is not a skills lock; ignoring it until a skill is installed`)
       this.repos = parsed?.success ? parsed.data.repos : []
+      this.held = parsed?.success ? parsed.data.held ?? {} : {}
       // The lock is authoritative after a process exit between moving HEAD and saving the pin.
       for (const repo of this.repos) {
         if (repo.pluginId !== undefined) continue
@@ -124,9 +127,10 @@ export class SkillsLibrary {
     return repo
   }
 
-  private async save(repos: SkillRepo[]): Promise<void> {
-    await writePrivateJson(this.lockFile, { version: 1, repos })
+  private async save(repos: SkillRepo[], held: Record<string, SkillActivation> = this.held): Promise<void> {
+    await writePrivateJson(this.lockFile, { version: 1, repos, ...(Object.keys(held).length > 0 ? { held } : {}) })
     this.repos = repos
+    this.held = held
     try { this.changed(repos) } catch (error) { console.error('[antumi-core] skills notification failed:', error) }
   }
 
@@ -407,22 +411,38 @@ export class SkillsLibrary {
       // A new digest per version and skill set gives a new bundle, as a moved pin does.
       const commit = createHash('sha1').update(JSON.stringify([plugin.id, plugin.version, skills])).digest('hex')
       const names = new Set(skills.filter((skill) => skill.problem === null).map((skill) => skill.name))
-      const kept = existing?.activation ?? { mode: 'selected' as const, skills: [], agents: null }
+      const kept = existing?.activation ?? this.held[plugin.id] ?? { mode: 'selected' as const, skills: [], agents: null }
       const now = Date.now()
       const repo: SkillRepo = {
         id, url: `plugin:${plugin.id}`, commit, previousCommit: null, installedAt: existing?.installedAt ?? now, updatedAt: now, plugin: info, pluginId: plugin.id, skills: [...skills],
         activation: { ...kept, skills: kept.skills.filter((name) => names.has(name)) }
       }
       await removeBundlesOf(this.root, id)
-      await this.save(existing ? this.repos.map((each) => each === existing ? repo : each) : [...this.repos, repo])
+      const held = Object.fromEntries(Object.entries(this.held).filter(([held]) => held !== plugin.id))
+      await this.save(existing ? this.repos.map((each) => each === existing ? repo : each) : [...this.repos, repo], held)
     })
   }
 
-  // Drops the entries of the plugins `gone` names.
+  // Drops the entries of the plugins `gone` names, and what was remembered of their activation.
   dropPlugins(gone: (pluginId: string) => boolean): Promise<void> {
     return this.serially(async () => {
       const dropped = this.repos.filter((repo) => repo.pluginId !== undefined && gone(repo.pluginId))
-      if (dropped.length > 0) await this.dropRepos(dropped)
+      const held = Object.fromEntries(Object.entries(this.held).filter(([id]) => !gone(id)))
+      if (dropped.length > 0) { this.held = held; await this.dropRepos(dropped) }
+      else if (Object.keys(held).length !== Object.keys(this.held).length) await this.save(this.repos, held)
+    })
+  }
+
+  // Takes the entries of the plugins `suspended` names out of the library, keeping their activation
+  // for syncPlugin: a plugin turned off comes back as the user had set it.
+  suspendPlugins(suspended: (pluginId: string) => boolean): Promise<void> {
+    return this.serially(async () => {
+      const dropped = this.repos.filter((repo) => repo.pluginId !== undefined && suspended(repo.pluginId))
+      if (dropped.length === 0) return
+      const held = { ...this.held }
+      for (const repo of dropped) if (repo.pluginId !== undefined && repo.activation) held[repo.pluginId] = repo.activation
+      this.held = held
+      await this.dropRepos(dropped)
     })
   }
 

@@ -120,10 +120,40 @@ describe('skills from plugins', () => {
     expect(existsSync(path.join(home(), 'skills', 'repos', 'plugin-demo-pack'))).toBe(false)
     expect(existsSync(bundle?.dir ?? '')).toBe(false)
     await contributor.apply(plugin)
-    await contributor.retain(new Set(['demo.pack']))
+    await contributor.retain(new Set(['demo.pack']), new Set(['demo.pack']))
     expect(entries()).toHaveLength(1)
-    await contributor.retain(new Set())
+    await contributor.retain(new Set(), new Set())
     expect(entries()).toEqual([])
+  })
+
+  it('keeps the activation through disable and enable, gone from the library and the agents meanwhile, and forgets it on uninstall', async () => {
+    const plugin = pack('1.0.0', { review: 'Review.', lint: 'Lint.' })
+    await contributor.apply(plugin)
+    await activate({ mode: 'selected', skills: ['review'], agents: ['claude'] })
+    await contributor.suspend('demo.pack')
+    expect(entries()).toEqual([])
+    expect(await library.bundleForAgent('claude')).toBeNull()
+    // Across a restart too.
+    library = new SkillsLibrary(path.join(home(), 'skills'), () => { changes++ })
+    await library.load()
+    contributor = new PluginSkills(library)
+    await contributor.apply(plugin)
+    expect(entries()[0]?.activation).toEqual({ mode: 'selected', skills: ['review'], agents: ['claude'] })
+    expect(JSON.parse(readFileSync(path.join(home(), 'skills', 'skills.json'), 'utf8')).held).toBeUndefined()
+    await contributor.suspend('demo.pack')
+    await contributor.remove('demo.pack')
+    await contributor.apply(plugin)
+    expect(entries()[0]?.activation).toEqual({ mode: 'selected', skills: [], agents: null })
+  })
+
+  it('suspends a plugin installed but off when core retains, keeping its activation', async () => {
+    const plugin = pack('1.0.0', { review: 'Review.' })
+    await contributor.apply(plugin)
+    await activate({ mode: 'all', skills: [], agents: null })
+    await contributor.retain(new Set(['demo.pack']), new Set())
+    expect(entries()).toEqual([])
+    await contributor.apply(plugin)
+    expect(entries()[0]?.activation?.mode).toBe('all')
   })
 
   it('skips one bad skill with a reason and still takes the others', async () => {

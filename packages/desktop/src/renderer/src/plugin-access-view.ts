@@ -49,9 +49,9 @@ export function accessView(access: PluginAccess): AccessView {
 export function accessSummary(access: PluginAccess | undefined): string {
   if (!access) return t('PluginAccess.missing')
   const antumi = access.antumi.length === 0 ? t('PluginAccess.antumiNone') : t('PluginAccess.antumiCount', { count: access.antumi.length })
-  const sites = access.network.length + (access.networkFromSettings ? 1 : 0)
   const parts = [
-    sites > 0 ? t('PluginAccess.siteCount', { count: sites }) : '',
+    access.network.length > 0 ? t('PluginAccess.siteCount', { count: access.network.length }) : '',
+    access.networkFromSettings ? t('PluginAccess.siteFromSettingsShort') : '',
     access.files.length > 0 ? t('PluginAccess.fileCount', { count: access.files.length }) : '',
     access.processes.length > 0 ? t('PluginAccess.processCount', { count: access.processes.length }) : ''
   ].filter(Boolean)
@@ -67,10 +67,12 @@ const KIND_TEXT = {
 
 export type ContributionRow = { id: string; kind: string; name: string; skipped?: string }
 
-// A skipped contribution is still among those declared; it carries the reason it did not take effect.
-export function contributionRows(contributions: readonly PluginContribution[], skipped: readonly PluginSkipped[] = []): ContributionRow[] {
+// A skill or a pet is declared by its package path, which is not what a person calls it. A skill's
+// name is its folder's; `known` supplies a pet's own name when the library has it.
+export function contributionRows(contributions: readonly PluginContribution[], skipped: readonly PluginSkipped[] = [], known?: (item: PluginContribution) => string | undefined): ContributionRow[] {
   return contributions.map((item) => {
     const why = skipped.find((entry) => entry.kind === item.kind && entry.name === item.name)?.reason
-    return { id: `${item.kind}:${item.name}`, kind: t(KIND_TEXT[item.kind]), name: item.name, ...(why !== undefined ? { skipped: why } : {}) }
+    const name = item.kind === 'skill' || item.kind === 'pet' ? known?.(item) ?? item.name.split('/').filter(Boolean).pop() ?? item.name : item.name
+    return { id: `${item.kind}:${item.name}`, kind: t(KIND_TEXT[item.kind]), name, ...(why !== undefined ? { skipped: why } : {}) }
   })
 }

@@ -82,6 +82,12 @@ export const PluginManifest = z.object({
 
 export type PluginManifest = z.infer<typeof PluginManifest>
 
+// Whether a package has code in it: a backend (entry) or a script an agent runs (an MCP server's
+// main). A package of data and remote addresses alone has none, which is what 不含代码 promises.
+export function pluginHasCode(manifest: { entry?: unknown; contributes: { mcpServers?: ReadonlyArray<{ main?: string } | { url: string }> } }): boolean {
+  return manifest.entry !== undefined || (manifest.contributes.mcpServers ?? []).some((server) => 'main' in server)
+}
+
 // The contributions a manifest declares that run no code, by the name a list shows them under.
 export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
 export type PluginContribution = z.infer<typeof PluginContribution>
@@ -143,7 +149,8 @@ export const PluginInfo = z.object({
   update: PluginUpdate.optional(),
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   access: PluginAccess.optional(),
-  // Whether the plugin has a backend; a package of data alone never starts a process.
+  // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
+  // package of data alone has none, and Antumi starts no process for it.
   code: z.boolean().optional(),
   contributions: z.array(PluginContribution).optional(),
   skipped: z.array(PluginSkipped).optional(),

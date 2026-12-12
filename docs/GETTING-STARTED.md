@@ -54,7 +54,7 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
 
 **可选，** 要从 GitHub、Jira、Linear、禅道导入任务时才要。
 
-![设置 → 插件 → 推荐插件](assets/guide/plugins.png)
+![设置 → 插件 → 插件市场](assets/guide/plugins.png)
 
 1. 在 [**设置 → 插件**](antumi:settings/plugins) 点 **安装插件**。
 2. 打开 **设置 → 集成 → 来源名称**，填站点和筛选条件，点 **登录** 填 Token，打开 **同步到收件箱**。
@@ -67,7 +67,7 @@ Antigravity 在浏览器中授权 Google 账号，终端显示进度。可分别
 | Linear | 个人 API Key |
 | 禅道 | RESTful API v1 地址（如 `https://zentao.company.com/zentao/api.php/v1`）、Token、产品 ID |
 
-推荐里没有的平台，可以在 **从其他位置安装** 填 GitHub 仓库或选本地 ZIP；想自己写一个，见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+市场里没有的平台，可以在 **从其他位置安装** 填 GitHub 仓库或选本地 ZIP；想自己写一个，见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
 ## 在手机上使用
 

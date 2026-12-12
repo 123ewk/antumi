@@ -56,7 +56,12 @@ export class PluginSkills implements PluginContributor {
     return skipped
   }
 
+  suspend(pluginId: string): Promise<void> { return this.library.suspendPlugins((id) => id === pluginId) }
+
   remove(pluginId: string): Promise<void> { return this.library.dropPlugins((id) => id === pluginId) }
 
-  retain(enabledPluginIds: ReadonlySet<string>): Promise<void> { return this.library.dropPlugins((id) => !enabledPluginIds.has(id)) }
+  async retain(installed: ReadonlySet<string>, enabled: ReadonlySet<string>): Promise<void> {
+    await this.library.dropPlugins((id) => !installed.has(id))
+    await this.library.suspendPlugins((id) => !enabled.has(id))
+  }
 }

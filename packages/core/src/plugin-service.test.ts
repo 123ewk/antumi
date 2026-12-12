@@ -511,11 +511,12 @@ describe('plugin installation and activation', () => {
         expect(await readFile(path.join(plugin.directory, 'skills/review/SKILL.md'), 'utf8')).toContain('Review')
         return []
       },
+      suspend: async (id) => { calls.push(`suspend ${id}`) },
       remove: async (id) => { calls.push(`remove ${id}`) },
-      retain: async (ids) => { calls.push(`retain ${[...ids].join(',')}`) }
+      retain: async (installed, enabled) => { calls.push(`retain ${[...installed].join(',')}/${[...enabled].join(',')}`) }
     }
     await restart([contributor])
-    await vi.waitFor(() => expect(calls).toEqual(['retain ']))
+    await vi.waitFor(() => expect(calls).toEqual(['retain /']))
     expect(() => plugins.addContributor(contributor)).toThrow()
     const info = await installPack()
     expect(info.skipped).toEqual([{ kind: 'skill', name: 'skills/review', reason: unsupported }])
@@ -523,22 +524,22 @@ describe('plugin installation and activation', () => {
     await plugins.setEnabled('demo.pack', true)
     await installPack('1.1.0')
     await plugins.rollback('demo.pack', '1.0.0')
-    expect(calls.splice(0)).toEqual(['retain ', 'apply demo.pack@1.0.0', 'remove demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.1.0', 'apply demo.pack@1.0.0'])
+    expect(calls.splice(0)).toEqual(['retain /', 'apply demo.pack@1.0.0', 'suspend demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.1.0', 'apply demo.pack@1.0.0'])
     await restart([contributor])
-    await vi.waitFor(() => expect(calls).toEqual(['retain demo.pack', 'apply demo.pack@1.0.0']))
+    await vi.waitFor(() => expect(calls).toEqual(['retain demo.pack/demo.pack', 'apply demo.pack@1.0.0']))
     await plugins.setEnabled('demo.pack', false)
     calls.length = 0
-    // A disabled plugin's records go, and stay gone across a restart.
+    // A disabled plugin's records stay out of view across a restart, its choices kept until it is uninstalled.
     await restart([contributor])
-    await vi.waitFor(() => expect(calls).toEqual(['retain ']))
+    await vi.waitFor(() => expect(calls).toEqual(['retain demo.pack/']))
     await plugins.uninstall('demo.pack')
-    expect(calls).toEqual(['retain ', 'remove demo.pack'])
+    expect(calls).toEqual(['retain demo.pack/', 'remove demo.pack'])
     // One that joins after startup catches up with what is already enabled.
     await installPack()
     calls.length = 0
     plugins.addContributor({ ...contributor, kind: 'skill' })
     await vi.waitFor(() => expect(plugins.list()[0]?.skipped).toBeUndefined())
-    expect(calls).toEqual(['retain demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.0.0'])
+    expect(calls).toEqual(['retain demo.pack/demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.0.0'])
   })
 
   it('puts an installed package\'s skills and pets in the libraries, and takes them out when it is disabled or removed', async () => {
@@ -548,17 +549,17 @@ describe('plugin installation and activation', () => {
     await pets.load()
     const pack = path.join(root, 'pack-library')
     const assets = new URL('../../desktop/src/renderer/src/assets/pets/', import.meta.url)
-    const petManifest = PetManifest.parse({ ...clayManifest, id: 'moss', rig: { ...clayManifest.rig, typing: undefined }, assets: { 'poses.webp': clayManifest.assets['poses.webp'], 'walk.webp': clayManifest.assets['walk.webp'], 'face.webp': clayManifest.assets['face.webp'] } })
-    await packFixture(pack, { extra: { contributes: { skills: [{ path: 'skills/review' }], pets: [{ path: 'pets/moss' }] } } })
-    await mkdir(path.join(pack, 'pets/moss'), { recursive: true })
-    await writeFile(path.join(pack, 'pets/moss/manifest.json'), JSON.stringify(petManifest))
-    for (const [name, source] of [['poses.webp', 'clay.webp'], ['walk.webp', 'clay-walk.webp'], ['face.webp', 'face-textures.webp']] as const) await copyFile(new URL(source, assets), path.join(pack, 'pets/moss', name))
+    const petManifest = PetManifest.parse({ ...clayManifest, id: 'mochi', rig: { ...clayManifest.rig, typing: undefined }, assets: { 'poses.webp': clayManifest.assets['poses.webp'], 'walk.webp': clayManifest.assets['walk.webp'], 'face.webp': clayManifest.assets['face.webp'] } })
+    await packFixture(pack, { extra: { contributes: { skills: [{ path: 'skills/review' }], pets: [{ path: 'pets/mochi' }] } } })
+    await mkdir(path.join(pack, 'pets/mochi'), { recursive: true })
+    await writeFile(path.join(pack, 'pets/mochi/manifest.json'), JSON.stringify(petManifest))
+    for (const [name, source] of [['poses.webp', 'clay.webp'], ['walk.webp', 'clay-walk.webp'], ['face.webp', 'face-textures.webp']] as const) await copyFile(new URL(source, assets), path.join(pack, 'pets/mochi', name))
     plugins.addContributor(new PluginSkills(skills))
     plugins.addContributor(new PluginPets(pets))
     const info = await plugins.install({ kind: 'local', path: pack })
     expect(info.skipped).toBeUndefined()
     expect(skills.list().map((repo) => [repo.pluginId, repo.skills.map((skill) => skill.name)])).toEqual([['demo.pack', ['review']]])
-    expect(pets.state().installed.map((pet) => [pet.id, pet.plugin?.id])).toEqual([['moss', 'demo.pack']])
+    expect(pets.state().installed.map((pet) => [pet.id, pet.plugin?.id])).toEqual([['mochi', 'demo.pack']])
     await plugins.setEnabled('demo.pack', false)
     expect(skills.list()).toEqual([])
     expect(pets.state().installed).toEqual([])
@@ -579,6 +580,7 @@ describe('plugin installation and activation', () => {
         if (failing) throw new Error('commands file unreadable')
         return [{ kind: 'chatCommand', name: 'review', reason: '你已有同名命令' }]
       },
+      suspend: async () => { throw new Error('gone already') },
       remove: async () => { throw new Error('gone already') },
       retain: async () => { throw new Error('cannot read') }
     }
@@ -605,10 +607,16 @@ describe('plugin installation and activation', () => {
       expect(info.skipped).toBeUndefined()
       expect(commands.list()).toMatchObject([{ name: 'review', pluginId: 'demo.pack' }])
       expect(servers.list()).toMatchObject([{ name: 'docs', pluginId: 'demo.pack', enabled: true }])
+      // What the user chose on them is theirs: it survives the plugin being turned off and on.
+      await servers.setEnabled('docs', false)
+      const review = commands.list()[0]
+      if (!review) throw new Error('review was not taken')
+      commands.pin(review.id, true)
       await plugins.setEnabled('demo.pack', false)
       expect([commands.list(), servers.list()]).toEqual([[], []])
       await plugins.setEnabled('demo.pack', true)
-      expect([commands.list().length, servers.list().length]).toEqual([1, 1])
+      expect(commands.list()).toMatchObject([{ name: 'review', pinnedAt: expect.any(Number) }])
+      expect(servers.list()).toMatchObject([{ name: 'docs', enabled: false }])
       await plugins.uninstall('demo.pack')
       expect([commands.list(), servers.list()]).toEqual([[], []])
     } finally {
@@ -673,6 +681,32 @@ describe('plugin installation and activation', () => {
     expect(call).not.toHaveBeenCalled()
     expect(plugins.list().map((plugin) => plugin.id)).toEqual(['antumi.github'])
     await expect(plugins.inspect({ kind: 'local', path: path.join(root, 'missing') })).rejects.toMatchObject({ reason: 'plugin-failed' })
+  })
+
+  it('counts an MCP script an agent runs as code, and a remote server as none', async () => {
+    const script = path.join(root, 'pack-script')
+    await packFixture(script, { extra: { contributes: { mcpServers: [{ name: 'local', main: 'server/main.mjs' }] } } })
+    await mkdir(path.join(script, 'server'), { recursive: true })
+    await writeFile(path.join(script, 'server/main.mjs'), 'export {}')
+    expect(await plugins.inspect({ kind: 'local', path: script })).toMatchObject({ code: true })
+    expect(await plugins.install({ kind: 'local', path: script })).toMatchObject({ code: true })
+    await plugins.uninstall('demo.pack')
+    const remote = path.join(root, 'pack-remote')
+    await packFixture(remote, { extra: { contributes: { mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] } } })
+    expect(await plugins.inspect({ kind: 'local', path: remote })).toMatchObject({ code: false })
+    expect(await plugins.install({ kind: 'local', path: remote })).toMatchObject({ code: false })
+  })
+
+  it('reads the manifest of a kept version, so a switch can list what it adds', async () => {
+    const from = path.join(root, 'input-kept')
+    await pluginFixture(from, { extra: { access: { network: ['https://a.example.com'] } } })
+    await plugins.install({ kind: 'local', path: from })
+    await pluginFixture(from, { version: '1.1.0', extra: { access: { network: ['https://a.example.com', 'https://b.example.com'] } } })
+    await plugins.update('demo.source', true)
+    expect(await plugins.inspectVersion('demo.source', '1.0.0')).toMatchObject({ version: '1.0.0', access: { network: ['https://a.example.com'] } })
+    expect(await plugins.inspectVersion('demo.source', '1.1.0')).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com', 'https://b.example.com'] } })
+    await expect(plugins.inspectVersion('demo.source', '9.9.9')).rejects.toMatchObject({ reason: 'plugin-failed' })
+    await expect(plugins.inspectVersion('other.source', '1.0.0')).rejects.toMatchObject({ reason: 'plugin-failed' })
   })
 
   it('starts no plugin at startup once its handshake passed, and still handshakes on a real call', async () => {
