@@ -19,7 +19,7 @@ const Job = z.object({
 })
 export type SmallModelJob = z.infer<typeof Job>
 const JobWithoutPrices = Job.omit({ prices: true })
-const Summary = Job.pick({ kind: true, agent: true, model: true, endedAt: true, totalTokens: true }).extend({
+const Summary = Job.pick({ kind: true, agent: true, model: true, endedAt: true, totalTokens: true, plugin: true }).extend({
   cost: z.object({ costUsd: z.number().nullable(), savedUsd: z.number().nullable() }).nullable(),
   metering: z.object({ models: z.array(z.object({ model: z.string().nullable(), input: z.number(), output: z.number() })) }).nullable()
 })
@@ -44,7 +44,7 @@ function summaryData(job: SmallModelJob): string {
     models.set(usage.model, model)
   }
   return JSON.stringify({
-    kind: job.kind, agent: job.agent, model: job.model, endedAt: job.endedAt, totalTokens: job.totalTokens,
+    kind: job.kind, agent: job.agent, model: job.model, endedAt: job.endedAt, totalTokens: job.totalTokens, plugin: job.plugin,
     cost: job.cost ? { costUsd: job.cost.costUsd, savedUsd: job.cost.savedUsd } : null,
     metering: job.metering ? { models: [...models.values()] } : null
   })
