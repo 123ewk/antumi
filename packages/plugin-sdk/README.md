@@ -1,6 +1,6 @@
 # Antumi Plugin SDK
 
-为独立 Node 插件提供通信、协议校验、登录问答和标准错误：任务来源、自带页面，以及（0.10.0 起）读写 Antumi 数据、响应事件和命令的后台。SDK 版本独立于 Antumi；目前使用插件协议 v1，适配支持该协议的 Antumi（插件自身在 manifest 中声明具体版本范围）。
+为独立 Node 插件提供通信、协议校验、登录问答和标准错误：任务来源、自带页面，以及（0.10.0 起）读写 Antumi 数据、响应事件和命令的后台，（0.11.0 起）面板、卡片、徽标、`@` 引用和补充上下文。SDK 版本独立于 Antumi；目前使用插件协议 v1，适配支持该协议的 Antumi（插件自身在 manifest 中声明具体版本范围）。
 
 ```ts
 import { runSourcePlugin } from '@antumi/plugin-sdk'
@@ -90,13 +90,53 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.11.0：视图、徽标、卡片、`@` 引用和补充上下文
+
+SDK 0.11.0 让插件在 Antumi 自己的位置放界面，并参与输入框。字段、节点和限制的完整说明见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「插件界面」「输入框」，能直接改着用的例子是主仓库的 `templates/view-plugin`。`runPlugin` 多了三个可选参数 `views`、`mentions`、`promptContext`，原有的不变，旧插件不用改。
+
+```ts
+import { runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  // manifest 的 contributes.views：声明式视图给函数，自绘视图给方法表
+  views: {
+    async status({ host, target }) {
+      if (target?.kind !== 'task') return { children: [{ type: 'detail', markdown: '请打开一个任务。' }] }
+      const { task } = await host.call('tasks.get', { id: target.id })
+      return { children: [{ type: 'stat', label: '状态', value: task.status }] }
+    }
+  },
+  // contributes.mentions：每个来源有 search 和 resolve
+  mentions: { issues: { search: async (query) => [{ id: 'TK-1', title: `工单 ${query}` }], resolve: async (item) => ({ title: item, text: `${item} 的内容` }) } },
+  // contributes.promptContext：只在消息匹配声明时被叫起
+  promptContext: async ({ text }) => (text.includes('TK-1') ? { title: 'TK-1', text: '工单内容' } : null),
+  commands: { mark: async (args, { host }) => {
+    if (args?.target?.kind === 'task') await host.call('ui.setBadge', { target: args.target, text: '已标记', tone: 'success' })
+    return { notice: '好了', refresh: true }
+  } }
+})
+```
+
+- **视图**：`views` 的键是 manifest 里每个视图的 `id`。声明式视图的函数收到 `PluginViewFields`（调用上下文加 `target`，概览卡片没有），返回 `PluginView`；SDK 在返回前检查树，不合格时错误写明哪里不对。自绘视图给一个方法表，像页面的方法一样被页面调用。导出 `PluginView`、`PluginViewNode`、`PluginViewAction`、`PluginViewListItem`、`PluginViewTarget`、`PluginViewTone`、`PluginViewIcon` 等类型。
+- **动作**：视图里的按钮运行命令，命令的 `args` 多了 `params`（按钮的 `args`）和 `view`（所在视图的 id，表单提交时带 `values`）；命令结果多了 `refresh: true`，让 Antumi 重新取这个视图。
+- **宿主方法**：`ui.refresh`（说视图变了）、`ui.setBadge` 和 `ui.clearBadge`（任务或会话上的徽标）、`chat.card`（给会话放一张只给用户看的卡片，要 `conversations:send`），用法同其他 `host.call`。
+- **页面订阅事件**：页面端 `connect()` 返回的 `host` 多了 `on(事件名, 回调)`、`eventStatus` 和 `onEventStatus`，页面可见时收到插件 manifest 订阅的事件，每 250 毫秒一批。见插件文档的「页面订阅事件」。
+- **只处理一部分声明的事件**：`events` 里可以只写部分声明过的事件，其余只有页面要听、不需要后台处理；握手时 SDK 把处理哪些告诉 Antumi，Antumi 不会为只有页面要的事件叫起进程。多出声明之外的处理函数仍然报错。0.10.0 要求两边一一对应。
+- **`@` 引用来源**：`mentions` 的键是来源 `id`，`search(query, context)` 返回最多 20 项，`resolve(item, context)` 返回 `{ title, text, url? }`；`context` 多一个 `conversationId`（插件有 `conversations:read` 时才给）。每次调用最多 5 秒。
+- **补充上下文**：`promptContext` 的处理函数收到 `{ conversationId, text }`，返回 `{ title?, text }` 或什么都不返回；`text` 最多 4000 字符，调用最多 3 秒。manifest 里的 `contributes.promptContext` 和这个函数必须同时有或同时没有，且要 `conversations:content` 和 `conversations:send` 两个范围。
+- **精确对应**：`views`、`mentions` 的键必须和 manifest 声明一一对应，否则 `runPlugin` 启动时抛出错误。
+
+在不认识这些的旧 Antumi 上，对应的位置不显示，调用不会发来；需要它们的插件应把 `engines.antumi` 设为带这些功能的版本。
+
 ## 维护与发布 SDK
 
 在 Antumi 主仓库运行：
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.10.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.11.0.tgz
 pnpm verify:plugin-sdk
 ```
 
@@ -104,7 +144,7 @@ pnpm verify:plugin-sdk
 
 `verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
-初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.10.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
+初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.11.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
 
 SDK API 遵循语义化版本。只重构 SDK 不改变插件协议；更改协议时必须同步宿主支持和 `PLUGIN_PROTOCOL_VERSION`，不得让已经发布的 v1 插件失效。
 

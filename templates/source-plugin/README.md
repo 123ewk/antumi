@@ -9,18 +9,18 @@
 git clone https://github.com/flyhero/antumi.git && cd antumi
 pnpm install --frozen-lockfile
 mkdir -p work
-pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.10.0.tgz
+pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.11.0.tgz
 cd ..
 
 # 复制模板，把 SDK 包放进它的 vendor/
 cp -R antumi/templates/source-plugin my-plugin && cd my-plugin
 mkdir -p vendor
-cp ../antumi/work/antumi-plugin-sdk-0.10.0.tgz vendor/
-npm install ./vendor/antumi-plugin-sdk-0.10.0.tgz
+cp ../antumi/work/antumi-plugin-sdk-0.11.0.tgz vendor/
+npm install ./vendor/antumi-plugin-sdk-0.11.0.tgz
 npm run check
 ```
 
-`npm install ./vendor/…` 会把 package.json 里 `@antumi/plugin-sdk` 的依赖改写成 `file:vendor/antumi-plugin-sdk-0.10.0.tgz` 并生成 package-lock.json；SDK 发布到 npm 后可改回版本号。
+`npm install ./vendor/…` 会把 package.json 里 `@antumi/plugin-sdk` 的依赖改写成 `file:vendor/antumi-plugin-sdk-0.11.0.tgz` 并生成 package-lock.json；SDK 发布到 npm 后可改回版本号。
 
 SDK 正式发布后可使用 package.json 中的 npm 版本依赖。使用本地 SDK 时一起提交 vendor/*.tgz 和 package-lock.json，保证 CI 可使用 npm ci。发布前将 engines.antumi 改为实际验证过的宿主版本范围。
 
