@@ -14,6 +14,7 @@ import { MAX_PLUGIN_EVENT_BATCH, PLUGIN_EVENT_SCOPES, PLUGIN_EVENTS, PluginEvent
 import { PluginSchedule, PluginScheduleId } from './plugin-schedules'
 import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult, PluginMenus } from './plugin-commands'
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
+import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
@@ -83,7 +84,9 @@ export const PluginManifest = z.object({
     events: z.array(PluginEventName).max(PLUGIN_EVENTS.length).refine(distinct).optional(),
     schedules: z.array(PluginSchedule).max(8).refine((schedules) => distinct(schedules.map((schedule) => schedule.id))).optional(),
     commands: z.array(PluginCommand).max(MAX_CONTRIBUTIONS).refine((commands) => distinct(commands.map((command) => command.id))).optional(),
-    menus: PluginMenus.optional()
+    menus: PluginMenus.optional(),
+    // Panels and overview cards (plugin-views.ts); their ids share the pages' namespace.
+    views: z.array(PluginViewDeclaration).max(MAX_PLUGIN_VIEWS).refine((views) => distinct(views.map((view) => view.id))).optional()
   }),
   // Absent in a package of data alone, which runs no code.
   entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
@@ -91,11 +94,12 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {} } = manifest.contributes
-  const coded = sources.length + pages.length + events.length + schedules.length + commands.length
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [] } = manifest.contributes
+  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length
   // One with nothing does nothing.
   if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
-  if (coded + settings.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources, pages, settings, events, schedules and commands need an entry' })
+  if (coded + settings.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources, pages, settings, events, schedules, commands and views need an entry' })
+  for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
   for (const event of events) {
     const scope = PLUGIN_EVENT_SCOPES[event]
     if (scope && !manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'events'], message: `${event} needs ${scope} in access.antumi` })
@@ -196,6 +200,12 @@ export const PluginInfo = z.object({
   schedules: z.array(PluginSchedule).optional(),
   commands: z.array(PluginCommand).optional(),
   menus: PluginMenus.optional(),
+  // Its panels and overview cards (feature plugin-views), absent when it declares none. A client
+  // leaves out one it cannot read (a slot a newer core adds) rather than the whole listing.
+  views: z.array(z.unknown()).transform((views) => views.flatMap((view) => {
+    const parsed = PluginViewDeclaration.safeParse(view)
+    return parsed.success ? [parsed.data] : []
+  })).optional(),
   // A required setting is not filled in (feature plugin-settings): its calls would fail until it is.
   settingsMissing: z.literal(true).optional(),
   // Whether core keeps data for it (feature plugin-host), so uninstalling can ask about deleteData.
@@ -239,7 +249,7 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
@@ -268,6 +278,8 @@ export const pluginMethods = {
   schedule: { params: z.object({ id: PluginScheduleId, context: PluginCallContext }), result: z.object({}) },
   // args: what the place it was run from says (a menu's task or conversation, say).
   command: { params: z.object({ id: PluginCommandId, args: z.record(z.string(), z.json()).optional(), context: PluginCallContext }), result: PluginCommandResult },
+  // A declarative view's content now; target: the task or conversation a panel follows.
+  view: { params: z.object({ id: PluginViewId, target: PluginViewTarget.optional(), context: PluginCallContext }), result: PluginView },
   fetch: {
     params: z.object({ source: SourceId, settings: Settings, credential: PluginCredential, key: z.string(), images: z.boolean().optional() }),
     result: SourceIssue.extend({ markdown: z.string().max(50_000), images: SourceImages.optional(), imagesDeferred: z.number().int().nonnegative().max(1000).optional(), commentState: SourceCommentState.optional() })
@@ -280,7 +292,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })

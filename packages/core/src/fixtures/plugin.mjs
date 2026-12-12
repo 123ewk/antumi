@@ -15,7 +15,7 @@ function runHostCalls(id, method) {
   const sendNext = () => { send({ type: 'host', id: `h${next}`, ...calls[next] }); next += 1 }
   onHostResult = (answer) => {
     results.push(answer)
-    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : {} })
+    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : method === 'view' ? { title: JSON.stringify(results).slice(0, 120), children: [] } : {} })
     else if (!behavior.hostAtOnce) sendNext()
   }
   if (behavior.hostAtOnce) calls.forEach(sendNext)
@@ -52,6 +52,14 @@ lines.on('line', (line) => {
     appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
     const reply = () => behavior.commandError ? send({ type: 'error', id, error: { code: 'request-failed', message: behavior.commandError } }) : runHostCalls(id, method) || send({ type: 'result', id, result: behavior.commandResult ?? {} })
     if (behavior.commandDelay) setTimeout(reply, behavior.commandDelay)
+    else reply()
+    return
+  }
+  // view calls are logged too, then answered with behavior.view after viewDelay ms (or its host calls' answers as the title).
+  if (method === 'view') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    const reply = () => runHostCalls(id, method) || send({ type: 'result', id, result: behavior.view ?? { children: [] } })
+    if (behavior.viewDelay) setTimeout(reply, behavior.viewDelay)
     else reply()
     return
   }

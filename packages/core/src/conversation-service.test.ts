@@ -42,7 +42,7 @@ import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { Conversation, ModelProvider, ModelProviderInput } from '@antumi/protocol'
-import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
+import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, PLUGIN_CHAT_CARDS_READ, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
 import { codex } from './agents/codex/codex-adapter'
@@ -1013,6 +1013,39 @@ describe('ConversationService', () => {
       const desktop = await rpc['conversations.watchChat'](params, connection)
       expect(desktop.before).toBeNull()
       expect(ids(desktop.items)).toEqual(['old-oversized', 'old-tail', 'recent-a', 'recent-b', 'recent-tail'])
+    })
+  })
+
+  it('keeps a plugin card once in the stage, for the user alone, as a card to a client reading cards and as its fallback to any other', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [], false, { deferStart: true })
+      await expect(service.addPluginCard(chat.id, { plugin: 'acme.ci', view: { children: [] }, fallback: 'CI passed' })).rejects.toMatchObject({ reason: 'conversation-not-started' })
+      service.importStage(chat.id, 'claude', null, { entries: [{ at: 1, item: { id: 'reply', kind: 'assistant', text: 'Done', streaming: false } }], messages: [] })
+      const stage = service.stages(chat.id).at(-1)!
+      const before = service.messages(chat.id)
+      const view = { title: 'CI', children: [{ type: 'stat' as const, label: 'Last', value: 'passed', tone: 'success' as const }] }
+      const id = await service.addPluginCard(chat.id, { plugin: 'acme.ci', view, fallback: 'CI passed' })
+      const card = { id, stageId: stage.id, kind: 'pluginCard', plugin: 'acme.ci', view, fallback: 'CI passed' }
+      expect(events.flatMap((event) => event.type === 'chatItems' ? event.items : [])).toEqual([expect.objectContaining(card)])
+      expect(ChatLog.of(path.join(root, 'sessions'), chat.id, stage.id).read().records.filter((record) => record.dir === 'item' && record.item.kind === 'pluginCard')).toHaveLength(1)
+      // Nothing of it is what the next agent or a handoff reads, and no agent was started for it.
+      expect(service.messages(chat.id)).toEqual(before)
+      expect(daemon.spawns).toHaveLength(0)
+
+      const rpc = chatRpc(limits)
+      const reading: Connection = { ...connection, watching: new Set(), reads: new Set([PLUGIN_CHAT_CARDS_READ]) }
+      const older: Connection = { ...connection, watching: new Set() }
+      const phone: Connection = { ...reading, mobile: { deviceId: 'phone', access: 'view' } }
+      const last = (items: ChatItem[]) => items.at(-1)
+      expect(last((await rpc['conversations.watchChat']({ id: chat.id }, reading)).items)).toMatchObject(card)
+      expect(last((await rpc['conversations.chatItems']({ id: chat.id }, reading)).items)).toMatchObject(card)
+      for (const client of [older, phone]) {
+        for (const page of [await rpc['conversations.watchChat']({ id: chat.id }, client), await rpc['conversations.chatItems']({ id: chat.id }, client)]) {
+          expect(last(page.items)).toEqual({ id, stageId: stage.id, revision: 1, at: expect.any(Number), kind: 'notice', level: 'info', text: 'CI passed' })
+        }
+      }
     })
   })
 

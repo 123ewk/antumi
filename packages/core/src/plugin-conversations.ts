@@ -147,7 +147,8 @@ export type PluginConversationDeps = {
   limits: Pick<PluginRateLimits, 'take'>
 }
 
-const SEND_BLOCKED: Record<string, string> = {
+// What a refused send or card says, by pluginSendBlocker's reason.
+export const SEND_BLOCKED: Record<string, string> = {
   'channel-managed': '这个会话属于聊天平台',
   'task-conversation': '任务的会话请从任务继续',
   'conversation-archived': '会话已归档',

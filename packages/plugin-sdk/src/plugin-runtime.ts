@@ -5,6 +5,7 @@ import { PluginBrowserRequest, PluginBrowserResult } from '../../protocol/src/pl
 import { PLUGIN_HOST_FEATURE, PluginHostAnswer, type PluginCallContext } from '../../protocol/src/plugin-host.js'
 import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol/src/plugin-events.js'
 import type { PluginCommandResult } from '../../protocol/src/plugin-commands.js'
+import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import type { UiLocale } from '../../protocol/src/localization.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
@@ -35,6 +36,12 @@ export type PluginSchedules = Record<string, PluginScheduleHandler>
 // args: what the place it ran from says, such as a menu's task.
 export type PluginCommandHandler = (args: Record<string, unknown> | undefined, context: PluginCallFields) => PluginCommandResult | void | Promise<PluginCommandResult | void>
 export type PluginCommands = Record<string, PluginCommandHandler>
+// target: the task or conversation a panel follows; absent for an overview card.
+export type PluginViewFields = PluginCallFields & { target: PluginViewTarget | undefined }
+export type PluginViewHandler = (context: PluginViewFields) => PluginView | Promise<PluginView>
+// By view id: a declarative view's handler returns its tree; a frame view's entry is an object of
+// the methods its frame calls, as a page's are.
+export type PluginViews = Record<string, PluginViewHandler | Record<string, PluginPageHandler>>
 type Handlers = Readonly<Record<string, unknown>>
 const own = <T>(handlers: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(handlers, name) ? handlers[name] : undefined
 // Registered handlers must be exactly the declared ones, as pages are.
@@ -48,7 +55,7 @@ type SourceOptions = {
   env?: Readonly<Record<string, string | undefined>>
 }
 
-export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands }): { close(): void } {
+export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews }): { close(): void } {
   const manifest = PluginManifest.parse(options.manifest)
   const registered = options.sources ?? []
   const pages = options.pages ?? {}
@@ -60,6 +67,17 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
   if (!matches(events, manifest.contributes.events ?? [])) throw new Error('Plugin events must match the manifest exactly')
   if (!matches(schedules, (manifest.contributes.schedules ?? []).map((schedule) => schedule.id))) throw new Error('Plugin schedules must match the manifest exactly')
   if (!matches(commands, (manifest.contributes.commands ?? []).map((command) => command.id))) throw new Error('Plugin commands must match the manifest exactly')
+  const views: PluginViews = options.views ?? {}
+  const declaredViews = manifest.contributes.views ?? []
+  if (Object.keys(views).length !== declaredViews.length || declaredViews.some((view) => {
+    const handler = own(views, view.id)
+    return view.render === 'declarative' ? typeof handler !== 'function' : typeof handler !== 'object' || handler === null || Object.values(handler).some((method) => typeof method !== 'function')
+  })) throw new Error('Plugin views must match the manifest exactly: a function for a declarative view, an object of methods for a frame view')
+  // A frame view's methods, by its id; called as a page's are.
+  const framed = (id: string): Record<string, PluginPageHandler> | undefined => {
+    const handlers = declaredViews.some((view) => view.id === id && view.render === 'frame') ? own(views, id) : undefined
+    return typeof handlers === 'object' ? handlers : undefined
+  }
   const sources = new Map(registered.map((source) => [source.id, source]))
   const expected = manifest.contributes.sources.map((source) => source.id)
   if (sources.size !== registered.length || new Set(expected).size !== expected.length || sources.size !== expected.length || expected.some((id) => !sources.has(id))) {
@@ -147,6 +165,16 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       // assign, not spread: a spread would read dataDir.
       return Object.assign(base, extra)
     }
+    if (method === 'view') {
+      const { id, target, context } = pluginSchemas.view.params.parse(request.params)
+      const handler = own(views, id)
+      if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个视图')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)])
+      const view = pluginSchemas.view.result.safeParse(await readable(() => handler(fields(signal, context, { target }))))
+      // Said here, where the author reads it, rather than as a broken message.
+      if (!view.success) throw new SourceError('request-failed', `视图无效：${view.error.issues.slice(0, 3).map((issue) => `${issue.path.join('.') || 'view'}: ${issue.message}`).join('; ')}`)
+      return view.data
+    }
     if (method === 'event' || method === 'schedule' || method === 'command') {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)])
       if (method === 'schedule') {
@@ -178,7 +206,7 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     }
     if (method === 'page') {
       const { page, method: name, params, context } = pluginSchemas.page.params.parse(request.params)
-      const handlers = Object.hasOwn(pages, page) ? pages[page] : undefined
+      const handlers = Object.hasOwn(pages, page) ? pages[page] : framed(page)
       const handler = handlers && Object.hasOwn(handlers, name) ? handlers[name] : undefined
       if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个页面或方法')
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])

@@ -39,7 +39,9 @@ export async function readManifest(root: string, antumiVersion: string): Promise
     if (new Set(source.settings.map((field) => field.key)).size !== source.settings.length) throw new Error('插件重复声明了设置字段')
   }
   if (new Set(manifest.contributes.pages.map((page) => page.id)).size !== manifest.contributes.pages.length) throw new Error('插件重复声明了页面')
-  for (const page of manifest.contributes.pages) {
+  // A frame view's entry is held to a page's rules: its directory is what the frame is served.
+  const framed = [...manifest.contributes.pages, ...(manifest.contributes.views ?? []).flatMap((view) => view.entry ? [{ entry: view.entry }] : [])]
+  for (const page of framed) {
     const entry = packagePath(root, page.entry)
     if (!page.entry.endsWith('.html') || !page.entry.includes('/')) throw new Error('插件页面入口必须是子目录中的 HTML')
     // Everything in the entry's directory goes to the page, and the backend is not the page's to read.

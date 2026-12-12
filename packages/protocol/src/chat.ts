@@ -9,6 +9,7 @@ import { KnowledgeBase } from './knowledge'
 import { ProjectColors } from './project-color'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
+import { PluginViewShown } from './plugin-views'
 
 // idle: the agent waits for a message · running: a turn is under way · awaiting: the turn waits
 // on the user to approve or answer something
@@ -442,6 +443,10 @@ export const ChatItem = z.discriminatedUnion('kind', [
   }),
   // A turn's checklist as it last stood, where the turn first touched it.
   Base.extend({ kind: z.literal('todos'), todos: z.array(ChatTodo) }),
+  // A card a plugin put in the conversation (chat.card, feature plugin-chat-cards): shown to the
+  // user, never part of what the agent is sent. Core sends it as it is only to a client reading
+  // PLUGIN_CHAT_CARDS_READ; any other gets, under the same id, an info notice of fallback.
+  Base.extend({ kind: z.literal('pluginCard'), plugin: z.string().max(120), view: PluginViewShown, fallback: z.string() }),
   // The stage as it stands now, one per stage and not part of the conversation's flow: the
   // composer reads it for the options it offers and the progress it shows.
   Base.extend({

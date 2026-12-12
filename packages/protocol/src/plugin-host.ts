@@ -3,8 +3,9 @@ import { UiLocale } from './localization'
 import { PluginAccessScope } from './plugin-access'
 import { PluginSettingValue } from './plugin-settings'
 import { pluginDataMethods } from './plugin-host-records'
+import { pluginViewHostMethods } from './plugin-views'
 
-// What every call of a plugin's backend carries (page, event, schedule, command): its settings with
+// What every call of a plugin's backend carries (page, event, schedule, command, view): its settings with
 // defaults applied, the secrets the user set, the interface language and its own files directory.
 export const PluginCallContext = z.object({
   settings: z.record(z.string(), PluginSettingValue),
@@ -18,7 +19,7 @@ export type PluginCallContext = z.infer<typeof PluginCallContext>
 // 宿主 API). Core announces it with the handshake feature host-api.
 export const PLUGIN_HOST_FEATURE = 'host-api'
 // The calls of the plugin's backend during which it may use the host.
-export const PLUGIN_HOST_CALLS = ['page', 'event', 'schedule', 'command'] as const
+export const PLUGIN_HOST_CALLS = ['page', 'event', 'schedule', 'command', 'view'] as const
 export const MAX_PLUGIN_HOST_IN_FLIGHT = 4
 export const MAX_PLUGIN_HOST_PER_CALL = 64
 // storage-full: a write would take the plugin's data past its limit. not-found: no task,
@@ -50,7 +51,9 @@ export const pluginHostMethods = {
   'storage.delete': { params: z.object({ key: StorageKey }), result: z.object({ deleted: z.boolean() }), scope: null },
   'storage.keys': { params: z.object({ prefix: z.string().max(MAX_PLUGIN_STORAGE_KEY).optional() }), result: z.object({ keys: z.array(StorageKey) }), scope: null },
   // Antumi's own data, each under its scope (plugin-host-records.ts).
-  ...pluginDataMethods
+  ...pluginDataMethods,
+  // What a plugin shows of its own: views changing, badges and chat cards (plugin-views.ts).
+  ...pluginViewHostMethods
 } as const
 export type PluginHostMethod = keyof typeof pluginHostMethods
 type PluginHostSchemas = { [M in PluginHostMethod]: { params: z.ZodType<z.output<(typeof pluginHostMethods)[M]['params']>, z.input<(typeof pluginHostMethods)[M]['params']>>; result: z.ZodType<z.output<(typeof pluginHostMethods)[M]['result']>, z.input<(typeof pluginHostMethods)[M]['result']>>; scope: PluginAccessScope | null } }

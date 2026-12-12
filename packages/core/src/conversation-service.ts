@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -4013,6 +4013,20 @@ export class ConversationService {
   async stopBackground(id: string, itemId: string): Promise<void> {
     this.get(id)
     await this.chats.stopBackground(id, itemId)
+  }
+
+  // A plugin's card (chat.card) after what the conversation shows now, in its newest stage: for the
+  // user alone, so nothing starts, wakes or is sent to the agent. A conversation with no stage yet,
+  // or whose newest was taken back by an edit, has nowhere to show it.
+  async addPluginCard(id: string, card: { plugin: string; view: PluginView; fallback: string }): Promise<string> {
+    return this.serially(id, async () => {
+      const conversation = this.get(id)
+      const stage = this.store.stages(id).at(-1)
+      if (!stage || stage.rewoundAt != null) throw new Rejection('conversation-not-started', '会话还没有可以放卡片的地方，等它开始后再试')
+      const itemId = `plugin-card:${randomUUID()}`
+      this.chats.addItem(this.chatStage(conversation, stage), { id: itemId, stageId: stage.id, revision: 1, at: Date.now(), kind: 'pluginCard', plugin: card.plugin, view: card.view, fallback: card.fallback })
+      return itemId
+    })
   }
 
   async retryTurn(id: string, stageId: string, itemId: string, task?: { resume: () => Promise<unknown>; checkSend: () => void }, syncOnly = false): Promise<void> {

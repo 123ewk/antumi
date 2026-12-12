@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -38,6 +38,8 @@ const DevStored = z.object({ dev: z.literal(true), manifest: PluginManifest, ena
   .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
 const MAX_DEV_PLUGINS = 8
 const MAX_PLUGIN_COMMANDS = 2
+const MAX_PLUGIN_VIEW_CALLS = 2
+const VIEW_CALL_MS = 20_000
 // Several files change in a burst when a bundler writes.
 const DEV_DEBOUNCE_MS = 250
 export type DevWatcher = { close(): void }
@@ -55,7 +57,9 @@ export type PluginLifecycle = {
   reset(id: string): void
   paused(id: string): { error: string; at: number } | null
 }
-export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle }
+// targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
+// when it could; without it no view call takes a target.
+export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle; targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null }
 
 const watchDirectory: DevWatch = (directory, onChange, onError) => {
   // Recursive on macOS, Windows and Linux (Node 20+); a miss here is what plugins.reloadDev is for.
@@ -78,6 +82,8 @@ export class PluginService {
   private readonly problems = new Map<string, string>()
   private readonly pageCalls = new Map<string, number>()
   private readonly commandCalls = new Map<string, number>()
+  // View calls in flight per plugin, by what they fetch: an identical request joins the one running.
+  private readonly viewCalls = new Map<string, Map<string, Promise<{ view: PluginView }>>>()
   private readonly contributors: PluginContributor[] = []
   private readonly skipped = new Map<string, PluginSkipped[]>()
   private loadedOnce = false
@@ -97,6 +103,7 @@ export class PluginService {
   private readonly data?: PluginData
   private readonly settingsStore?: PluginSettingsStore
   private readonly lifecycle?: PluginLifecycle
+  private readonly targets?: PluginServiceOptions['targets']
 
   constructor(
     private readonly root: string,
@@ -114,6 +121,7 @@ export class PluginService {
     this.data = options.data
     this.settingsStore = options.settings
     this.lifecycle = options.events
+    this.targets = options.targets
     this.data?.watch(() => { if (!this.closing) this.changed(this.list()) })
     // A new index can flag or clear an installed version.
     this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
@@ -286,7 +294,9 @@ export class PluginService {
     if (this.closing) throw new Error('插件服务正在关闭')
     const record = this.record(id)
     if (!record.enabled) throw new Error('插件已停用')
-    const declaration = record.manifest.contributes.pages.find((entry) => entry.id === page)
+    // A frame view is framed as a page is, by its id.
+    const frame = record.manifest.contributes.views?.find((view) => view.id === page && view.render === 'frame')
+    const declaration = record.manifest.contributes.pages.find((entry) => entry.id === page) ?? (frame?.entry ? { entry: frame.entry } : undefined)
     if (!declaration) throw new Error('插件未声明这个页面')
     const loaded = this.loaded.get(id)
     const runtime = loaded?.process
@@ -387,8 +397,9 @@ export class PluginService {
 
   // What the manifest declares to run in its backend, each left out when there is none.
   private declared(manifest: PluginManifest) {
-    const { settings = [], events = [], schedules = [], commands = [], menus } = manifest.contributes
+    const { settings = [], events = [], schedules = [], commands = [], menus, views = [] } = manifest.contributes
     return {
+      ...(views.length > 0 ? { views } : {}),
       ...(settings.length > 0 ? { settings } : {}),
       ...(events.length > 0 ? { events } : {}),
       ...(schedules.length > 0 ? { schedules } : {}),
@@ -463,6 +474,7 @@ export class PluginService {
       const record = this.record(id)
       if (!record.enabled) throw new Error('插件已停用')
       if (!record.manifest.contributes.commands?.some((each) => each.id === command)) throw new Error('插件没有声明这个命令')
+      if (args?.view && !record.manifest.contributes.views?.some((each) => each.id === args.view?.id)) throw new Error('插件没有声明这个视图')
       if (!this.loaded.get(id)?.process?.announced?.includes('command')) throw new Error('这个插件的版本不处理命令，请更新插件')
       const running = this.commandCalls.get(id) ?? 0
       if (running >= MAX_PLUGIN_COMMANDS) throw new Error(`插件同时运行的命令不能超过 ${MAX_PLUGIN_COMMANDS} 个，请稍后重试`)
@@ -477,6 +489,47 @@ export class PluginService {
         else this.commandCalls.delete(id)
       }
     }
+  }
+
+  // A declarative view's content now: one the plugin declares, about a target it can read (a panel's
+  // task or conversation; an overview card has none). At most two calls run per plugin; a request
+  // the same as one running joins it.
+  async view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: UiLocale): Promise<{ view: PluginView }> {
+    try {
+      const record = this.record(id)
+      if (!record.enabled) throw new Error('插件已停用')
+      const declaration = record.manifest.contributes.views?.find((view) => view.id === viewId)
+      if (!declaration) throw new Error('插件没有声明这个视图')
+      if (declaration.render === 'frame') throw new Error('自绘视图的文件和调用请走插件页面的接口')
+      if (declaration.slot === 'overview' && target) throw new Error('概览卡片不跟随任务或会话')
+      if (declaration.slot === 'panel' && !target) throw new Error('面板需要它跟随的任务或会话')
+      // Unknown until core first starts it; its handshake then refuses what it does not answer.
+      const announced = this.loaded.get(id)?.process?.announced
+      if (announced && !announced.includes('view')) throw new Error('这个插件的版本不提供视图，请更新插件')
+      if (target) {
+        const refusal = this.targets ? this.targets(record.manifest, target) : 'not-found'
+        if (refusal) throw new Error(refusal === 'access-denied' ? `插件没有在访问清单里声明读取${target.kind === 'task' ? '任务' : '会话'}` : `插件看不到这个${target.kind === 'task' ? '任务' : '会话'}`)
+      }
+      const key = JSON.stringify([viewId, target?.kind ?? null, target?.id ?? null, locale ?? null])
+      const running = this.viewCalls.get(id) ?? new Map<string, Promise<{ view: PluginView }>>()
+      const joined = running.get(key)
+      if (joined) return await joined
+      if (running.size >= MAX_PLUGIN_VIEW_CALLS) throw new Error(`插件同时取的视图不能超过 ${MAX_PLUGIN_VIEW_CALLS} 个，请稍后重试`)
+      const commands = new Set((record.manifest.contributes.commands ?? []).map((command) => command.id))
+      const call = this.backendCall(id, async (runtime, context, host) => {
+        const view = await runtime.call('view', { id: viewId, ...(target ? { target } : {}), context }, AbortSignal.timeout(VIEW_CALL_MS), undefined, undefined, host)
+        // Its shape the process checked; what needs the manifest is checked here.
+        const problem = pluginViewProblem(view, PLUGIN_VIEW_LIMITS, commands)
+        if (problem) throw new Error(`插件返回的视图无效：${problem}`)
+        return { view }
+      }, locale).finally(() => {
+        running.delete(key)
+        if (running.size === 0) this.viewCalls.delete(id)
+      })
+      running.set(key, call)
+      this.viewCalls.set(id, running)
+      return await call
+    } catch (error) { throw sourceRejection(error) }
   }
 
   // No client is involved, so the context's locale is the last one a client used (callContext). The call is

@@ -10,7 +10,9 @@ export const PLUGIN_RATE_LIMITS = {
   task: 60,
   model: 60,
   notification: 10,
-  routine: 10
+  routine: 10,
+  // Views a plugin says changed (ui.refresh): each one sends every client showing it back for it.
+  refresh: 30
 } as const
 export type PluginRateBucket = keyof typeof PLUGIN_RATE_LIMITS
 

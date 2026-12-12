@@ -676,6 +676,15 @@ export class ChatHost {
   // Replaces a persisted notice in a live or ended stage. Retry actions must disappear only after
   // a new process is ready, so a failed reconnect remains retryable.
   updateNotice(stage: ChatStage, record: Extract<ChatRecord, { dir: 'note' }>): void {
+    this.amend(stage, record, record.id)
+  }
+
+  // An item of Antumi's own added to a live or ended stage, kept in its log as it is (a plugin's card).
+  addItem(stage: ChatStage, item: ChatItem): void {
+    this.amend(stage, { dir: 'item', at: item.at, item }, item.id)
+  }
+
+  private amend(stage: ChatStage, record: Extract<ChatRecord, { dir: 'note' | 'item' }>, id: string | undefined): void {
     const live = [...this.lives.values()].find((candidate) => candidate.stageId === stage.stageId)
     if (live) {
       this.record(live, record)
@@ -688,7 +697,7 @@ export class ChatHost {
     log.read().records.forEach((entry) => driver.apply(entry))
     this.history.delete(stage.stageId)
     this.remember(stage.stageId, driver)
-    const changed = driver.items.drain().items.filter((item) => item.id === record.id)
+    const changed = driver.items.drain().items.filter((item) => item.id === id)
     if (changed.length) this.sink.items(stage.conversationId, changed)
   }
 

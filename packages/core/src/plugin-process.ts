@@ -209,6 +209,11 @@ export class PluginProcess {
                 handshaken = true
                 send({ type: 'call', id: 'call', method, params: pluginSchemas[method].params.parse(params) })
               }
+            } else if (method === 'view') {
+              // A view is the plugin author's to fix: say what is wrong with it.
+              const view = pluginSchemas.view.result.safeParse(message.result)
+              if (view.success) finish({ value: pluginSchemas[method].result.parse(view.data) })
+              else fail(`插件返回的视图无效：${view.error.issues.slice(0, 3).map((issue) => `${issue.path.join('.') || 'view'}: ${issue.message}`).join('; ').slice(0, 500)}`)
             } else finish({ value: pluginSchemas[method].result.parse(message.result) })
           } catch { fail('插件返回了无效的协议消息') }
         }

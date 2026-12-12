@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { PLUGIN_BADGES_READ, agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -72,7 +72,11 @@ import { pluginAgentMethods } from './plugin-agents'
 import { pluginUsageMethods } from './plugin-usage'
 import { pluginRoutineMethods } from './plugin-routines'
 import { pluginModelMethods } from './plugin-model'
-import { pluginNotifyMethods } from './plugin-notify'
+import { pluginNotifyMethods, pluginReaders } from './plugin-notify'
+import { PluginBadges, pluginBadgeMethods } from './plugin-badges'
+import { pluginRefreshMethods } from './plugin-view-refresh'
+import { chatItemsFor, pluginCardMethods } from './plugin-chat-cards'
+import { pluginTargetRefusal } from './plugin-targets'
 import { accountQuickDeps, QuickRequests } from './quick-request'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
@@ -273,7 +277,8 @@ const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage
   let mobileUpdates: ChatItem[][] | undefined
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
-    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(items, replaceStage)]) : [items]
+    // A phone reads no plugin cards (chatItemsFor), so every phone is sent the same batches.
+    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(chatItemsFor(connection, items), replaceStage)]) : [chatItemsFor(connection, items)]
     for (const batch of batches) {
       connection.notify('conversations.chatItems', { conversationId, items: batch, ...(replaceStage ? { replaceStage } : {}) })
     }
@@ -339,6 +344,7 @@ const conversations = new ConversationService(
       mobile.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
       pluginOrigins.forgetConversation(event.id)
+      pluginBadges.forget({ kind: 'conversation', id: event.id })
       schedules.conversationDeleted(event.id)
       routines.conversationDeleted(event.id)
       sources.tasksChanged()
@@ -463,6 +469,7 @@ const service = new TaskService(
       sourceFixes?.taskDeleted(event.id)
       server?.broadcast('tasks.deleted', { id: event.id })
       pluginEvents?.emit('task.deleted', () => ({ key: event.id, data: { taskId: event.id } }))
+      pluginBadges.forget({ kind: 'task', id: event.id })
       squadCalls?.tick()
       taskCalls?.tick()
       schedules.taskDeleted(event.id)
@@ -683,12 +690,24 @@ ${comments}` }, [], Infinity)
 const pluginData = new PluginData(path.join(paths.home, 'plugin-data'))
 const pluginSettings = new PluginSettingsStore(path.join(paths.home, 'plugin-settings.json'), credentials)
 await pluginSettings.load()
+const pluginBadges = new PluginBadges(path.join(paths.home, 'plugin-badges.json'), (change) => {
+  for (const client of pluginReaders(server?.connections ?? [], PLUGIN_BADGES_READ)) client.notify('plugins.badgesChanged', change)
+})
+await pluginBadges.load()
 // What a plugin's backend may call back into (plugin-host.ts): each group of methods registers here.
 const pluginHost = new PluginHost()
 pluginHost.register(pluginStorageMethods(pluginData))
+// What a view, a badge or a view call is about, as a plugin may read it.
+const pluginTargets = { task: (id: string) => service.find(id), conversation: (id: string) => conversations.get(id) }
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
-  (plugins) => { server?.broadcast('plugins.changed', { plugins }); pluginEvents?.rebuild() }, browser, {
+  (plugins) => {
+    server?.broadcast('plugins.changed', { plugins })
+    pluginEvents?.rebuild()
+    // A plugin turned off or removed takes its badges with it.
+    pluginBadges.retain(new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id)))
+  }, browser, {
     host: pluginHost, data: pluginData, settings: pluginSettings,
+    targets: (manifest, target) => pluginTargetRefusal(pluginTargets, manifest, target),
     events: {
       installed: (id) => pluginEvents?.lifecycle(id, 'plugin.installed', {}),
       updated: (id, previousVersion) => pluginEvents?.lifecycle(id, 'plugin.updated', { previousVersion }),
@@ -1630,6 +1649,10 @@ pluginHost.register(pluginModelMethods({
   smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent, limits: pluginLimits
 }))
 pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? [], task: (id) => service.find(id), conversation: (id) => conversations.get(id), limits: pluginLimits }))
+// What plugins show of their own: views changing, badges and chat cards (plugin-views.ts).
+pluginHost.register(pluginRefreshMethods({ clients: () => server?.connections ?? [], limits: pluginLimits }))
+pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges }))
+pluginHost.register(pluginCardMethods({ chats: conversations, limits: pluginLimits }))
 
 const token = randomBytes(32).toString('hex')
 server = await startRpcServer({
@@ -1647,7 +1670,7 @@ server = await startRpcServer({
         const pullRequests = links.map((link) => ({ number: link.number, state: link.status?.state ?? null, draft: link.status?.draft ?? null }))
         return { key: taskId, data: { taskId, pullRequests }, same: JSON.stringify(pullRequests) }
       })
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins, pluginBadges)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1730,6 +1753,7 @@ async function shutdown(): Promise<void> {
   sources.stop()
   pluginEvents?.close()
   await plugins.close()
+  await pluginBadges.close()
   await pets.close()
   await sources.pause(sources.list().map((source) => source.provider))
   awake?.stop()

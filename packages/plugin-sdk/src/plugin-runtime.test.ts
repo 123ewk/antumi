@@ -351,7 +351,7 @@ describe('plugin SDK host channel', () => {
   it('says in its handshake which new methods it answers', async () => {
     const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
     await h.run('schedule', { id: 'sync', context: callContext })
-    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command'] } })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view'] } })
   })
 
   it('answers events one by one, schedules and commands with their context', async () => {
@@ -405,5 +405,58 @@ describe('plugin SDK host channel', () => {
     expect(await h.run('page', { page: 'dashboard', method: 'many', params: null, context: callContext })).toMatchObject({ type: 'result', result: { result: 64 } })
     expect(h.messages.filter((message) => message.type === 'host')).toHaveLength(64)
     expect(await many(65).run('page', { page: 'dashboard', method: 'many', params: null, context: callContext })).toMatchObject({ type: 'result', result: { result: { code: 'rate-limited' } } })
+  })
+})
+
+const viewManifest = PluginManifest.parse({
+  ...manifest,
+  contributes: {
+    views: [{ id: 'ci', slot: 'panel', title: 'CI', render: 'declarative' }, { id: 'board', slot: 'overview', title: 'Board', render: 'frame', entry: 'board/index.html' }],
+    commands: [{ id: 'fix', title: 'Fix' }]
+  }
+})
+function viewHarness(views: Parameters<typeof runPlugin>[0]['views'], commands: Parameters<typeof runPlugin>[0]['commands'] = { fix: () => {} }) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const messages: (typeof PluginMessage._output)[] = []
+  output.on('data', (chunk: Buffer) => { for (const line of chunk.toString().split('\n').filter(Boolean)) messages.push(PluginMessage.parse(JSON.parse(line))) })
+  const runtime = runPlugin({ manifest: viewManifest, views, commands, input, output })
+  cleanup.push(() => { runtime.close(); input.destroy(); output.destroy() })
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
+  return {
+    async run(method: string, params: unknown) {
+      input.write(`${JSON.stringify({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features: ['host-api'] } })}\n`)
+      await settle()
+      input.write(`${JSON.stringify({ type: 'call', id: 'call', method, params })}\n`)
+      await settle()
+      return messages.find((message) => (message.type === 'result' || message.type === 'error') && message.id === 'call')
+    }
+  }
+}
+
+describe('plugin SDK views', () => {
+  const tree = { title: 'CI', children: [{ type: 'stat' as const, label: 'Last', value: 'passed' }] }
+
+  it('takes views exactly as the manifest declares them', () => {
+    expect(() => viewHarness({ ci: () => tree })).toThrow('views must match')
+    expect(() => viewHarness({ ci: () => tree, board: () => tree })).toThrow('views must match')
+    expect(() => viewHarness({ ci: {}, board: {} })).toThrow('views must match')
+    expect(() => viewHarness({ ci: () => tree, board: { load: () => 1 }, extra: () => tree })).toThrow('views must match')
+  })
+
+  it('answers a view with its target and context, a frame view\'s methods as a page\'s, and a command\'s refresh', async () => {
+    const seen: unknown[] = []
+    const views = { ci: ({ target, locale }: { target: unknown; locale: string }) => { seen.push([target, locale]); return tree }, board: { load: (params: unknown) => ({ loaded: params }) } }
+    expect(await viewHarness(views).run('view', { id: 'ci', target: { kind: 'task', id: 't1' }, context: callContext })).toEqual({ type: 'result', id: 'call', result: tree })
+    expect(seen).toEqual([[{ kind: 'task', id: 't1' }, 'en']])
+    expect(await viewHarness(views).run('page', { page: 'board', method: 'load', params: 2, context: callContext })).toMatchObject({ type: 'result', result: { result: { loaded: 2 } } })
+    expect(await viewHarness(views).run('page', { page: 'ci', method: 'load', params: 2, context: callContext })).toMatchObject({ type: 'error' })
+    const refreshing = viewHarness(views, { fix: (args) => ({ notice: JSON.stringify(args), refresh: true }) })
+    expect(await refreshing.run('command', { id: 'fix', args: { view: { id: 'ci', values: { branch: 'main' } } }, context: callContext })).toMatchObject({ result: { notice: '{"view":{"id":"ci","values":{"branch":"main"}}}', refresh: true } })
+  })
+
+  it('tells the author what is wrong with a tree', async () => {
+    const result = await viewHarness({ ci: () => JSON.parse('{"children":[{"type":"table"}]}'), board: {} }).run('view', { id: 'ci', target: { kind: 'task', id: 't1' }, context: callContext })
+    expect(result).toMatchObject({ type: 'error', error: { message: expect.stringContaining('视图无效') } })
   })
 })

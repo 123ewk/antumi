@@ -9,7 +9,13 @@ import { notFound, reading } from './plugin-refusal'
 export type PluginNotifyClient = { mobile?: unknown; reads?: ReadonlySet<string>; notify(name: 'plugins.notification', params: PluginNotification): void }
 
 export function pluginNotificationReaders<C extends PluginNotifyClient>(clients: Iterable<C>): C[] {
-  return [...clients].filter((client) => !client.mobile && client.reads?.has(PLUGIN_NOTIFICATIONS_READ))
+  return pluginReaders(clients, PLUGIN_NOTIFICATIONS_READ)
+}
+
+// The clients told what plugins show (notifications, views, badges): those that said they read it,
+// never a phone.
+export function pluginReaders<C extends { mobile?: unknown; reads?: ReadonlySet<string> }>(clients: Iterable<C>, read: string): C[] {
+  return [...clients].filter((client) => !client.mobile && client.reads?.has(read))
 }
 
 export type PluginNotifyDeps = {
