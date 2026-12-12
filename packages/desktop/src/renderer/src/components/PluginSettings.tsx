@@ -1,20 +1,32 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
-import { githubRepository, type PluginInstallSource, type RecommendedPlugin } from '@antumi/protocol'
+import { githubRepository, type PluginInfo, type PluginInstallSource, type PluginMarket, type RecommendedPlugin } from '@antumi/protocol'
 import { perform, receivePlugins, showError, useCore } from '../core-store'
 import { pluginDescription, pluginName } from '../plugin-name'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
 import { pickPlugin } from '../desktop-bridge'
+import { flagReason, installedStatus, marketRows, showMarketSearch, statusText } from '../plugin-market-view'
 import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
 import { DownloadIcon, PuzzleIcon, StarIcon } from './icons'
 import { IntegrationHelp } from './IntegrationHelp'
 import { PluginAccessDetails } from './PluginAccessList'
-import { installAfterReview, rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
+import { installAfterReview, installFromMarket, rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
 
 // A plugin's GitHub repository, opened in the user's browser (main sends web links there).
 function RepositoryLink({ repository }: { repository: string }) {
   return <a className="plugin-repository" href={`https://github.com/${repository}`} target="_blank" rel="noreferrer" data-tooltip={t('PluginSettings.openOnGitHub')}>{repository}</a>
+}
+
+// Scanned or not, and a warning when the market flags the running version. Nothing is switched off.
+function PluginTrust({ plugin }: { plugin: PluginInfo }) {
+  const status = installedStatus(plugin)
+  const flag = flagReason(plugin)
+  if (!status && !flag) return null
+  return <>
+    {status && <p className="settings-row-description"><span className="plugin-tag" data-scanned={status.kind === 'scanned' ? '' : undefined}>{statusText(status)}</span></p>}
+    {flag && <p className="update-error" role="status">{t('PluginMarket.flagged', { reason: flag })}</p>}
+  </>
 }
 
 type PluginActionTarget = 'top' | 'install' | { pluginId: string }
@@ -28,10 +40,17 @@ export function PluginSettings() {
   const [installOpen, setInstallOpen] = useState(false)
   const rpc = useCore((state) => state.rpc)
   const [recommended, setRecommended] = useState<RecommendedPlugin[]>([])
+  const marketOn = rpc?.features.includes('plugin-market') ?? false
+  const [market, setMarket] = useState<PluginMarket | null>(null)
+  const [marketLoading, setMarketLoading] = useState(false)
   // Kept by the store, which loads them on connect and follows plugins.changed.
   const plugins = useCore((state) => state.plugins)
-  const activeTab = recommended.length === 0 ? 'installed' : tab ?? (plugins?.length === 0 ? 'recommended' : 'installed')
+  // The market takes the recommended list's place; core without it keeps the list as it was.
+  const hasListing = marketOn || recommended.length > 0
+  const activeTab = !hasListing ? 'installed' : tab ?? (plugins?.length === 0 ? 'recommended' : 'installed')
   const query = filter.trim().toLocaleLowerCase()
+  const installedIds = new Set(plugins?.map((plugin) => plugin.id))
+  const marketVisible = marketRows(market?.entries ?? [], installedIds, filter)
   const visible = recommended.filter((entry) => [entry.name, entry.id, entry.description, entry.descriptionEn, entry.repository].some((text) => text.toLocaleLowerCase().includes(query)))
   const [pending, setPending] = useState<PluginActionTarget | null>(null)
   const busy = pending !== null
@@ -47,12 +66,24 @@ export function PluginSettings() {
 
   useEffect(() => {
     setRecommended([])
-    if (!rpc?.features.includes('plugin-recommendations')) return
+    if (!rpc?.features.includes('plugin-recommendations') || rpc.features.includes('plugin-market')) return
     let active = true
     void perform((connection) => connection.call('plugins.recommended', {})).then((result) => {
       if (active && result) setRecommended(result)
     })
     return () => { active = false }
+  }, [rpc])
+
+  const loadMarket = async (refresh: boolean) => {
+    setMarketLoading(true)
+    try {
+      const result = await perform((connection) => connection.call('plugins.market', refresh ? { refresh } : {}))
+      if (result) setMarket(result)
+    } finally { setMarketLoading(false) }
+  }
+  useEffect(() => {
+    setMarket(null)
+    if (rpc?.features.includes('plugin-market')) void loadMarket(false)
   }, [rpc])
 
   useEffect(() => { if (rpc?.features.includes('plugin-update-check')) void checkMaintenanceUpdates() }, [rpc])
@@ -126,11 +157,11 @@ export function PluginSettings() {
         <span id={`${ids}-tabs`} hidden>{t('SettingsPage.plugins')}</span>
         <Segmented<'installed' | 'recommended'> labelId={`${ids}-tabs`} value={activeTab} options={[
           { value: 'installed', label: plugins === null ? t('PluginSettings.installed') : t('PluginSettings.installedCount', { count: plugins.length }) },
-          ...(recommended.length > 0 ? [{ value: 'recommended' as const, label: t('PluginSettings.recommended') }] : [])
+          ...(hasListing ? [{ value: 'recommended' as const, label: marketOn ? t('PluginMarket.title') : t('PluginSettings.recommended') }] : [])
         ]} onChange={setTab} />
         <button type="button" className="button" aria-expanded={installOpen} aria-controls={`${ids}-install`} disabled={busy || looking} onClick={() => setInstallOpen(!installOpen)}><DownloadIcon />{t('PluginSettings.manualInstall')}</button>
       </div>
-      {rpc?.features.includes('plugin-update-check') && <div className="update-actions"><button className="button ghost" disabled={checking || busy} onClick={() => void checkMaintenanceUpdates(true)}>{checking ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button></div>}
+      {rpc?.features.includes('plugin-update-check') && <div className="update-actions"><button className="button ghost" disabled={checking || busy} onClick={() => { void checkMaintenanceUpdates(true); if (marketOn) void loadMarket(true) }}>{checking ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button></div>}
       {checkError && <p className="update-error" role="status">{t('Updates.checkFailed')} · {checkError}</p>}
       {status?.at === 'top' && <p className="settings-status" role="status" data-ok>{status.text}</p>}
       <div id={`${ids}-install`} className="plugin-install-panel" hidden={!installOpen}>
@@ -173,7 +204,31 @@ export function PluginSettings() {
           </form>
         </SettingsGroup>
       </div>
-      {activeTab === 'recommended' && <>
+      {activeTab === 'recommended' && marketOn && <>
+        {showMarketSearch(market?.entries.length ?? 0) && <div className="settings-list-toolbar">
+          <input className="input" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('PluginMarket.search')} aria-label={t('PluginMarket.search')} />
+          <p className="settings-list-count" role="status">{t('PluginSettings.filteredCount', { count: marketVisible.length, total: market?.entries.length ?? 0 })}</p>
+        </div>}
+        <SettingsGroup title={t('PluginMarket.title')} icon={<StarIcon />}>
+          {market?.error && <p className="update-error" role="status">{t('PluginMarket.failed', { error: market.error })}{market.from !== 'network' ? ` ${market.from === 'cache' ? t('PluginMarket.fromCache') : t('PluginMarket.fromSnapshot')}` : ''}</p>}
+          <div className="plugin-actions"><button type="button" className="button ghost" disabled={marketLoading} onClick={() => void loadMarket(true)}>{marketLoading ? t('PluginMarket.refreshing') : t('PluginMarket.refresh')}</button></div>
+          {market === null && <p className="muted">{t('PluginMarket.loading')}</p>}
+          {market !== null && market.entries.length === 0 && <p className="muted">{t('PluginMarket.empty')}</p>}
+          {marketVisible.map((row) => <div className="settings-row" key={row.id}>
+            <div className="settings-row-text">
+              <span className="settings-row-label">{row.name} <span className="plugin-tag" data-scanned={row.status.kind === 'scanned' ? '' : undefined}>{statusText(row.status)}</span></span>
+              <p className="settings-row-description">{row.description}</p>
+              <p className="settings-row-description">{t('PluginMarket.by', { author: row.author })}{row.kinds.length > 0 && ` · ${row.kinds.join(t('PluginAccess.listSeparator'))}`} · <RepositoryLink repository={row.entry.repository} /></p>
+            </div>
+            <div className="settings-row-control"><button className="button" aria-label={row.installed ? `${row.name} · ${t('PluginSettings.installed')}` : t('PluginSettings.installNamedPlugin', { name: row.name })} disabled={busy || plugins === null || row.installed} onClick={() => {
+              setTab('recommended')
+              void run((connection) => installFromMarket(connection, row.entry), t('PluginSettings.pluginInstalled'))
+            }}>{row.installed ? t('PluginSettings.installed') : t('PluginSettings.installPlugin')}</button></div>
+          </div>)}
+          {market !== null && market.entries.length > 0 && marketVisible.length === 0 && <div className="settings-filter-empty"><p>{t('PluginSettings.noMatchingPlugins')}</p><button type="button" className="button ghost" onClick={() => setFilter('')}>{t('SidebarSearch.clear')}</button></div>}
+        </SettingsGroup>
+      </>}
+      {activeTab === 'recommended' && !marketOn && <>
         <div className="settings-list-toolbar">
           <input className="input" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder={t('PluginSettings.searchRecommended')} aria-label={t('PluginSettings.searchRecommended')} />
           <p className="settings-list-count" role="status">{t('PluginSettings.filteredCount', { count: visible.length, total: recommended.length })}</p>
@@ -209,6 +264,7 @@ export function PluginSettings() {
               </div>
               <Toggle labelId={`${ids}-${plugin.id}`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled')) }} />
             </div>
+            {marketOn && <PluginTrust plugin={plugin} />}
             <PluginAccessDetails access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={Boolean(rpc?.features.includes('plugin-access'))} noCode={plugin.code === false} />
             {plugin.update?.availability === 'available' && <p className="settings-status" role="status">{t('Updates.pluginVersion', { version: plugin.update.latestVersion ?? '' })}</p>}
             {plugin.update?.error && <p className="update-error" role="status">{t('Updates.checkFailed')} · {plugin.update.error}</p>}

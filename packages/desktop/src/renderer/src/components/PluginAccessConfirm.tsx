@@ -1,4 +1,4 @@
-import { RpcError, accessAdded, type PluginInfo, type PluginInstallSource, type RpcConnection } from '@antumi/protocol'
+import { RpcError, accessAdded, isPinnedPluginEntry, type PluginInfo, type PluginMarketEntry, type PluginInstallSource, type RpcConnection } from '@antumi/protocol'
 import { askConfirm } from '../confirm-dialog'
 import { t } from '../i18n'
 import { pluginName } from '../plugin-name'
@@ -25,6 +25,21 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
       })
   if (!confirmed) return null
   return rpc.call('plugins.install', { source, ...(added ? { acceptAccess: true } : {}) })
+}
+
+// Installs what the market lists. A scanned release shows its pinned access list before anything is
+// downloaded; an unscanned entry has none to show and says so. Null: the user declined.
+export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketEntry): Promise<PluginInfo | null> {
+  const confirmed = await askConfirm(isPinnedPluginEntry(entry)
+    ? {
+        title: t('PluginAccess.installTitle', { name: entry.name }),
+        message: t('PluginMarket.pinnedBody', { version: entry.version, code: entry.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), at: entry.scanned.at }),
+        confirm: t('PluginAccess.installConfirm'),
+        content: <PluginAccessList access={entry.access} />
+      }
+    : { title: t('PluginAccess.installTitle', { name: entry.name }), message: t('PluginMarket.unpinnedBody'), confirm: t('PluginAccess.installConfirm') })
+  if (!confirmed) return null
+  return rpc.call('plugins.installMarket', { id: entry.id })
 }
 
 // A version that asks for more than the one running is refused until the user allows it: ask, then
