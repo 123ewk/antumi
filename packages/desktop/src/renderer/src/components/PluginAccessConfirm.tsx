@@ -27,6 +27,20 @@ export async function installAfterReview(rpc: RpcConnection, source: PluginInsta
   return rpc.call('plugins.install', { source, ...(added ? { acceptAccess: true } : {}) })
 }
 
+// Registers a directory the author picked, to run from where it is. The access list is shown as for
+// any plugin; a later reload asks nothing, the manifest being the author's own. Null: declined.
+export async function installDevAfterReview(rpc: RpcConnection, path: string): Promise<PluginInfo | null> {
+  const inspection = await rpc.call('plugins.inspectDev', { path })
+  const confirmed = await askConfirm({
+    title: t('PluginDev.confirmTitle', { name: pluginName(inspection) }),
+    message: t('PluginDev.confirmBody', { version: inspection.version, code: inspection.code ? t('PluginAccess.hasCode') : t('PluginAccess.noCode'), path }),
+    confirm: t('PluginDev.confirm'),
+    content: <PluginAccessList access={inspection.access ?? (inspection.code ? undefined : { antumi: [], network: [], files: [], processes: [] })} />
+  })
+  if (!confirmed) return null
+  return rpc.call('plugins.installDev', { path })
+}
+
 // Installs what the market lists. A scanned release shows its pinned access list before anything is
 // downloaded; an unscanned entry has none to show and says so. Null: the user declined.
 export async function installFromMarket(rpc: RpcConnection, entry: PluginMarketEntry): Promise<PluginInfo | null> {

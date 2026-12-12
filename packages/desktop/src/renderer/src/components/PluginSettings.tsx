@@ -1,17 +1,17 @@
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
 import { githubRepository, type PluginInfo, type PluginInstallSource, type PluginMarket, type RecommendedPlugin } from '@antumi/protocol'
-import { perform, receivePlugins, showError, useCore } from '../core-store'
+import { perform, receivePlugins, setChatSettings, showError, useCore } from '../core-store'
 import { pluginDescription, pluginName } from '../plugin-name'
 import { checkMaintenanceUpdates, useMaintenanceUpdates } from '../maintenance-updates'
 import { pickPlugin } from '../desktop-bridge'
 import { flagReason, installedStatus, marketRows, showMarketSearch, statusText } from '../plugin-market-view'
-import { Segmented, SettingsGroup, Toggle } from './SettingsControls'
+import { Segmented, SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 import { ChatPicker } from './ChatPicker'
 import { DownloadIcon, PuzzleIcon, StarIcon } from './icons'
 import { IntegrationHelp } from './IntegrationHelp'
 import { PluginAccessDetails } from './PluginAccessList'
-import { installAfterReview, installFromMarket, rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
+import { installAfterReview, installDevAfterReview, installFromMarket, rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
 
 // A plugin's GitHub repository, opened in the user's browser (main sends web links there).
 function RepositoryLink({ repository }: { repository: string }) {
@@ -41,6 +41,9 @@ export function PluginSettings() {
   const rpc = useCore((state) => state.rpc)
   const [recommended, setRecommended] = useState<RecommendedPlugin[]>([])
   const marketOn = rpc?.features.includes('plugin-market') ?? false
+  // Core keeps the switch: it loads the directory, so a remote core must refuse as well.
+  const devSupported = rpc?.features.includes('plugin-dev') ?? false
+  const devMode = useCore((state) => state.chatSettings?.pluginDeveloperMode ?? false) && devSupported
   const [market, setMarket] = useState<PluginMarket | null>(null)
   const [marketLoading, setMarketLoading] = useState(false)
   // Kept by the store, which loads them on connect and follows plugins.changed.
@@ -159,8 +162,14 @@ export function PluginSettings() {
           { value: 'installed', label: plugins === null ? t('PluginSettings.installed') : t('PluginSettings.installedCount', { count: plugins.length }) },
           ...(hasListing ? [{ value: 'recommended' as const, label: marketOn ? t('PluginMarket.title') : t('PluginSettings.recommended') }] : [])
         ]} onChange={setTab} />
+        {devMode && <button type="button" className="button" disabled={busy || looking} onClick={() => {
+          void pickPlugin('directory').then((path) => { if (path) void run((connection) => installDevAfterReview(connection, path), t('PluginDev.loaded'), 'install') })
+        }}>{t('PluginDev.load')}</button>}
         <button type="button" className="button" aria-expanded={installOpen} aria-controls={`${ids}-install`} disabled={busy || looking} onClick={() => setInstallOpen(!installOpen)}><DownloadIcon />{t('PluginSettings.manualInstall')}</button>
       </div>
+      {devSupported && <SettingsGroup>
+        <SettingsRow label={t('PluginDev.switch')} description={t('PluginDev.switchDescription')} control={(labelId) => <Toggle labelId={labelId} checked={devMode} disabled={busy} onChange={(on) => { void setChatSettings({ pluginDeveloperMode: on }) }} />} />
+      </SettingsGroup>}
       {rpc?.features.includes('plugin-update-check') && <div className="update-actions"><button className="button ghost" disabled={checking || busy} onClick={() => { void checkMaintenanceUpdates(true); if (marketOn) void loadMarket(true) }}>{checking ? t('AppUpdate.checking') : t('AppUpdate.checkNow')}</button></div>}
       {checkError && <p className="update-error" role="status">{t('Updates.checkFailed')} · {checkError}</p>}
       {status?.at === 'top' && <p className="settings-status" role="status" data-ok>{status.text}</p>}
@@ -257,7 +266,7 @@ export function PluginSettings() {
           return <div key={plugin.id} className="plugin-row">
             <div className="settings-row">
               <div className="settings-row-text">
-                <span id={`${ids}-${plugin.id}`} className="settings-row-label">{pluginName(plugin)}</span>
+                <span id={`${ids}-${plugin.id}`} className="settings-row-label">{pluginName(plugin)}{plugin.dev && <> <span className="plugin-tag">{t('PluginDev.mark')}</span></>}</span>
                 {pluginDescription(plugin) && <p className="settings-row-description">{pluginDescription(plugin)}</p>}
                 <p className="settings-row-description">{plugin.id} · {plugin.version} · {plugin.enabled ? plugin.problem ? t('PluginSettings.failedToStart') : t('PluginSettings.enabled') : t('PluginSettings.disabled')}</p>
                 <p className="settings-row-description">{plugin.origin.kind === 'bundled' ? t('PluginSettings.bundledWithAntumi') : plugin.origin.kind === 'github' ? <>GitHub · <RepositoryLink repository={plugin.origin.repository} /></> : plugin.origin.path}</p>
@@ -270,17 +279,18 @@ export function PluginSettings() {
             {plugin.update?.error && <p className="update-error" role="status">{t('Updates.checkFailed')} · {plugin.update.error}</p>}
             {plugin.problem && <p className="settings-status" role="status">{plugin.problem}</p>}
             <div className="plugin-actions">
-              {(plugin.origin.kind !== 'bundled' || recommended.some((entry) => entry.id === plugin.id)) && <button className="button plugin-update" disabled={busy} aria-busy={updating} onClick={() => { void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.checkedAndAppliedAvailableUpdates'), { pluginId: plugin.id }) }}>{updating && <span className="chat-spinner" aria-hidden="true" />}{updating ? t('PluginSettings.checkingAndUpdating') : t('PluginSettings.checkAndUpdate')}</button>}
-              {plugin.problem && <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded')) }}>{t('PluginSettings.retryLoading')}</button>}
-              {plugin.versions.length > 1 && <ChatPicker label={t('PluginSettings.switchVersion', { value1: plugin.id })} value={plugin.version} placeholder={t('PluginSettings.chooseVersion')} size="large" placement="below" disabled={busy}
+              {plugin.dev && devMode && <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.reloadDev', { id: plugin.id }), t('PluginDev.reloaded'), { pluginId: plugin.id }) }}>{t('PluginDev.reload')}</button>}
+              {!plugin.dev && (plugin.origin.kind !== 'bundled' || recommended.some((entry) => entry.id === plugin.id)) && <button className="button plugin-update" disabled={busy} aria-busy={updating} onClick={() => { void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.checkedAndAppliedAvailableUpdates'), { pluginId: plugin.id }) }}>{updating && <span className="chat-spinner" aria-hidden="true" />}{updating ? t('PluginSettings.checkingAndUpdating') : t('PluginSettings.checkAndUpdate')}</button>}
+              {plugin.problem && !plugin.dev && <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded')) }}>{t('PluginSettings.retryLoading')}</button>}
+              {!plugin.dev && plugin.versions.length > 1 && <ChatPicker label={t('PluginSettings.switchVersion', { value1: plugin.id })} value={plugin.version} placeholder={t('PluginSettings.chooseVersion')} size="large" placement="below" disabled={busy}
                 options={plugin.versions.map((version) => ({ value: version, label: `${version}${version === plugin.version ? t('PluginSettings.current') : ''}` }))}
                 onChange={(version) => { void run((connection) => rollbackAfterReview(connection, plugin, version), t('PluginSettings.pluginVersionSwitched')) }} />}
-              <button className="button ghost" disabled={busy} onClick={() => setRemove(plugin.id)}>{t('PluginSettings.uninstall')}</button>
+              <button className="button ghost" disabled={busy} onClick={() => setRemove(plugin.id)}>{plugin.dev ? t('PluginDev.remove') : t('PluginSettings.uninstall')}</button>
             </div>
             {typeof status?.at === 'object' && status.at.pluginId === plugin.id && <p className="settings-status plugin-update-status" role="status" data-ok>{status.text}</p>}
             {remove === plugin.id && <div className="plugin-actions">
               <span className="settings-note">{t('PluginSettings.sourceSettingsCredentialsAndImportedTasksAreKept')}</span>
-              <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.uninstall', { id: plugin.id }), t('PluginSettings.pluginUninstalled')); setRemove(null) }}>{t('PluginSettings.confirmUninstall')}</button>
+              <button className="button" disabled={busy} onClick={() => { void run((connection) => connection.call('plugins.uninstall', { id: plugin.id }), plugin.dev ? t('PluginDev.removed') : t('PluginSettings.pluginUninstalled')); setRemove(null) }}>{t('PluginSettings.confirmUninstall')}</button>
               <button className="button ghost" disabled={busy} onClick={() => setRemove(null)}>{t('ChatCommandSettings.cancel')}</button>
             </div>}
           </div>

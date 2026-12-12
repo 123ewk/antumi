@@ -151,7 +151,10 @@ export const PluginInfo = z.object({
   // (feature plugin-market); absent when it came from anywhere else.
   scanned: z.object({ version: PluginVersion, at: z.string().max(10) }).optional(),
   // The market's index flags the running version. Only a warning: core never disables it.
-  flagged: z.object({ reason: z.string().max(400), reasonEn: z.string().max(400) }).optional()
+  flagged: z.object({ reason: z.string().max(400), reasonEn: z.string().max(400) }).optional(),
+  // Loaded in place from origin's directory by its author (feature plugin-dev): never scanned, no
+  // versions or updates, and it reloads when the directory changes.
+  dev: z.literal(true).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.

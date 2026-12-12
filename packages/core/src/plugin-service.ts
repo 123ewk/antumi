@@ -1,3 +1,4 @@
+import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, rm, lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -24,9 +25,30 @@ import type { PluginContributor } from './plugin-contributor'
 // verified: the kept versions installed from the market's index, with the hash their ZIP matched.
 const Verified = z.object({ version: PluginVersion, sha256: z.string().regex(/^[0-9a-f]{64}$/), scanned: PluginMarketScan })
 const Installed = z.object({ manifest: PluginManifest, enabled: z.boolean(), versions: z.array(PluginVersion), origin: PluginInfo.shape.origin, update: PluginInfo.shape.update, handshakeVersion: PluginVersion.optional(), verified: z.array(Verified).optional() })
-type Installed = z.infer<typeof Installed>
+// dev: loaded in place from origin's directory (plugins.installDev), nothing copied.
+type Installed = z.infer<typeof Installed> & { dev?: true }
+// A dev record is saved without versions, which an older core requires: it cannot read the record,
+// keeps it as it was and never touches the directory it names.
+const DevStored = z.object({ dev: z.literal(true), manifest: PluginManifest, enabled: z.boolean(), origin: z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }) })
+  .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
+const MAX_DEV_PLUGINS = 8
+// Several files change in a burst when a bundler writes.
+const DEV_DEBOUNCE_MS = 250
+export type DevWatcher = { close(): void }
+// onChange fires for any change under the directory; onError when the watcher itself fails.
+export type DevWatch = (directory: string, onChange: () => void, onError: (error: Error) => void) => DevWatcher
+export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number }
+
+const watchDirectory: DevWatch = (directory, onChange, onError) => {
+  // Recursive on macOS, Windows and Linux (Node 20+); a miss here is what plugins.reloadDev is for.
+  const watcher: FSWatcher = watch(directory, { recursive: true, persistent: false }, (_event, name) => {
+    if (!name || !/(?:^|[\\/])(?:node_modules|\.git)(?:[\\/]|$)/.test(name.toString())) onChange()
+  })
+  watcher.on('error', onError)
+  return watcher
+}
 const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()) })
-type Registry = z.infer<typeof Registry>
+type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: SourceProvider[]; handshaken: boolean }
 const ACCESS_WIDENED = 'plugin-access-widened'
@@ -45,6 +67,11 @@ export class PluginService {
   private checking: Promise<PluginInfo[]> | null = null
   private closing = false
   private readonly index: PluginMarketIndex
+  private developerMode = false
+  private readonly devWatchers = new Map<string, DevWatcher>()
+  private readonly devTimers = new Map<string, NodeJS.Timeout>()
+  private readonly watchDev: DevWatch
+  private readonly debounceMs: number
 
   constructor(
     private readonly root: string,
@@ -53,14 +80,18 @@ export class PluginService {
     private readonly config: SourceConfigStore,
     private readonly builtins: readonly SourceProvider[],
     private readonly changed: (plugins: PluginInfo[]) => void = () => {},
-    private readonly browser?: Pick<BrowserService, 'pluginSession'>
+    private readonly browser?: Pick<BrowserService, 'pluginSession'>,
+    options: PluginServiceOptions = {}
   ) {
+    this.watchDev = options.watch ?? watchDirectory
+    this.debounceMs = options.debounceMs ?? DEV_DEBOUNCE_MS
     // A new index can flag or clear an installed version.
     this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
   }
 
   private save(registry: Registry): Promise<void> {
-    return writePrivateJson(this.pointer, { ...registry, plugins: [...registry.plugins, ...this.unread] })
+    const stored = registry.plugins.map((record) => record.dev ? { dev: true, manifest: record.manifest, enabled: record.enabled, origin: record.origin } : record)
+    return writePrivateJson(this.pointer, { ...registry, plugins: [...stored, ...this.unread] })
   }
 
   async load(): Promise<void> {
@@ -71,18 +102,29 @@ export class PluginService {
       const plugins: Installed[] = []
       for (const record of saved.plugins) {
         const parsed = Installed.safeParse(record)
+        const dev = parsed.success ? undefined : DevStored.safeParse(record)
         if (parsed.success) plugins.push(parsed.data)
+        else if (dev?.success) plugins.push(dev.data)
         else this.unread.push(record)
       }
       if (this.unread.length > 0) console.error(`[plugins] ${this.unread.length} saved plugin record(s) could not be read and are left as they are`)
       this.registry = { ...saved, plugins }
     }
     const marked = new Set<string>()
-    for (const record of this.registry.plugins) {
+    for (const record of [...this.registry.plugins]) {
       try {
-        const directory = path.join(this.root, record.manifest.id, record.manifest.version)
+        const directory = this.directoryOf(record)
         if (!record.enabled) {
           await readManifest(directory, this.antumiVersion)
+          continue
+        }
+        if (record.dev) {
+          // The files are the author's and may have changed since: what they say now is what runs.
+          const candidate = await this.prepare(directory)
+          if (candidate.manifest.id !== record.manifest.id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${record.manifest.id} 不一致`)
+          const adopted = { ...record, manifest: candidate.manifest }
+          this.registry = { ...this.registry, plugins: this.registry.plugins.map((entry) => entry === record ? adopted : entry), owners: withOwners(this.registry.owners, adopted) }
+          this.loaded.set(record.manifest.id, candidate)
           continue
         }
         // A plugin reading no environment has nothing to learn at startup once it has handshaken.
@@ -124,7 +166,8 @@ export class PluginService {
   // Never throws: what a contributor could not take, or failed on, is listed on the plugin instead.
   private async applyContributions(record: Installed): Promise<void> {
     const { id, version } = record.manifest
-    const plugin = { id, version, directory: path.join(this.root, id, version), manifest: record.manifest }
+    // The libraries copy once per version, which a dev plugin's files do not follow.
+    const plugin = { id, version: record.dev ? `${version}-dev.${Date.now()}` : version, directory: this.directoryOf(record), manifest: record.manifest }
     const declared = pluginContributions(record.manifest)
     const skipped: PluginSkipped[] = []
     for (const contributor of this.contributors) {
@@ -162,6 +205,7 @@ export class PluginService {
     return this.serialize(async () => {
       await this.index.ready()
       const entry = this.marketEntry(id, '这个插件不在推荐列表中')
+      this.refuseDevClash(id)
       if (this.registry.plugins.some((record) => record.manifest.id === id)) return this.info(id)
       return isPinnedPluginEntry(entry) ? this.installPinned(entry) : this.installInner(this.recommendedSource(entry), id)
     })
@@ -173,11 +217,16 @@ export class PluginService {
     return this.serialize(async () => {
       await this.index.ready()
       const entry = this.marketEntry(id, '这个插件不在插件市场中')
+      this.refuseDevClash(id)
       const record = this.registry.plugins.find((plugin) => plugin.manifest.id === id)
       if (!isPinnedPluginEntry(entry)) return record ? this.info(id) : this.installInner(this.recommendedSource(entry), id)
       if (record && !marketEntryFor(id, record.origin, [entry])) return this.info(id)
       return this.installPinned(entry, acceptAccess)
     })
+  }
+
+  private refuseDevClash(id: string): void {
+    if (this.registry.plugins.some((record) => record.dev && record.manifest.id === id)) throw new Error(`${id} 正作为开发中的插件加载，请先移除它再安装`)
   }
 
   private marketEntry(id: string, missing: string): PluginMarketEntry {
@@ -213,7 +262,7 @@ export class PluginService {
   async pageFiles(id: string, page: string): Promise<PluginPageFiles> {
     try {
       const { record, declaration } = this.page(id, page)
-      const root = path.join(await realpath(this.root), id, record.manifest.version)
+      const root = record.dev ? await realpath(this.directoryOf(record)) : path.join(await realpath(this.root), id, record.manifest.version)
       if (await realpath(root) !== root) throw new Error('插件页面路径越界')
       const directory = path.dirname(packagePath(root, declaration.entry))
       const files: PluginPageFiles['files'] = []
@@ -287,6 +336,7 @@ export class PluginService {
         ...this.described(record.manifest),
         contributions: pluginContributions(record.manifest),
         ...(skipped ? { skipped } : {}),
+        ...(record.dev ? { dev: true as const } : {}),
         ...(verified ? { scanned: { version: verified.version, at: verified.scanned.at } } : {}),
         ...(flag ? { flagged: { reason: flag.reason, reasonEn: flag.reasonEn } } : {})
       }
@@ -314,9 +364,122 @@ export class PluginService {
     try {
       await stagePlugin(source, staging)
       const manifest = await readManifest(staging, this.antumiVersion)
-      return { id: manifest.id, version: manifest.version, ...this.described(manifest), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest) }
+      return this.inspection(manifest)
     } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
     finally { await rm(staging, { recursive: true, force: true }) }
+  }
+
+  private inspection(manifest: PluginManifest): PluginInspection {
+    return { id: manifest.id, version: manifest.version, ...this.described(manifest), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest) }
+  }
+
+  // The developer switch is core's setting, not a client's: the directory is on core's machine, and a
+  // remote core must refuse whatever client asks.
+  setDeveloperMode(on: boolean): void {
+    if (this.developerMode === on) return
+    this.developerMode = on
+    this.syncWatchers()
+  }
+
+  private requireDeveloperMode(): void {
+    if (!this.developerMode) throw new Rejection('plugin-dev-disabled', '开发者模式未开启')
+  }
+
+  // Reads a directory's manifest in place, as installDev would, without registering or running it.
+  async inspectDev(directory: string): Promise<PluginInspection> {
+    this.requireDeveloperMode()
+    if (this.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
+    try { return this.inspection(await readManifest(await this.devDirectory(directory), this.antumiVersion)) }
+    catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
+  }
+
+  // Registers a directory to run from where it is. A bundler's output changes in place, so the
+  // version need not: the plugin reloads on change (watchDirectory) or on reloadDev.
+  async installDev(directory: string): Promise<PluginInfo> {
+    this.requireDeveloperMode()
+    return this.serialize(async () => {
+      const where = await this.devDirectory(directory)
+      const manifest = await readManifest(where, this.antumiVersion)
+      const current = this.registry.plugins.find((entry) => entry.manifest.id === manifest.id)
+      if (current && !current.dev) throw new Error(`已安装了插件 ${manifest.id}，请先卸载它再加载开发中的版本`)
+      if (current && current.origin.kind === 'local' && current.origin.path !== where) throw new Error(`插件 ${manifest.id} 已从 ${current.origin.path} 加载，请先移除它`)
+      if (!current && this.registry.plugins.filter((entry) => entry.dev).length >= MAX_DEV_PLUGINS) throw new Error(`最多同时加载 ${MAX_DEV_PLUGINS} 个开发中的插件`)
+      const candidate = await this.prepare(where)
+      const record: Installed = { manifest: candidate.manifest, enabled: true, versions: [], origin: { kind: 'local', path: where }, dev: true }
+      await this.activate(record, candidate)
+      return this.info(manifest.id)
+    })
+  }
+
+  // For what the watcher can miss: a file system that sends no events (a network share, a container
+  // mount), or a core that was told of none while the switch was off.
+  async reloadDev(id: string): Promise<PluginInfo> {
+    this.requireDeveloperMode()
+    return this.serialize(() => this.reloadDevInner(id))
+  }
+
+  // A failed reload keeps the record and says why: the plugin stops serving until a change fixes it.
+  private async reloadDevInner(id: string): Promise<PluginInfo> {
+    const record = this.record(id)
+    if (!record.dev) throw new Error('只有开发中的插件可以重新加载')
+    if (!record.enabled) return this.info(id)
+    try {
+      const directory = this.directoryOf(record)
+      const manifest = await readManifest(directory, this.antumiVersion)
+      if (manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${manifest.id}，与已注册的 ${id} 不一致；请移除后重新加载`)
+      const candidate = await this.prepare(directory)
+      await this.activate({ ...record, manifest: candidate.manifest }, candidate)
+    } catch (error) {
+      const ids = record.manifest.contributes.sources.map((source) => source.id)
+      await this.sources.pause(ids)
+      try {
+        this.loaded.get(id)?.process?.stop()
+        this.loaded.delete(id)
+        this.problems.set(id, this.message(error))
+      } finally { this.publish(ids) }
+    }
+    return this.info(id)
+  }
+
+  private async devDirectory(directory: string): Promise<string> {
+    if (!path.isAbsolute(directory)) throw new Error('请给出插件目录的完整路径')
+    const real = await realpath(directory)
+    if (!(await lstat(real)).isDirectory()) throw new Error('插件目录无效')
+    return real
+  }
+
+  private directoryOf(record: Installed): string {
+    return record.dev && record.origin.kind === 'local' ? record.origin.path : path.join(this.root, record.manifest.id, record.manifest.version)
+  }
+
+  // A watcher exists for an enabled dev plugin while the switch is on, and for nothing else.
+  private syncWatchers(): void {
+    const wanted = new Map(this.registry.plugins.filter((record) => record.dev && record.enabled && this.developerMode && !this.closing).map((record) => [record.manifest.id, this.directoryOf(record)]))
+    for (const [id, watcher] of this.devWatchers) {
+      if (wanted.has(id)) continue
+      watcher.close()
+      this.devWatchers.delete(id)
+      clearTimeout(this.devTimers.get(id))
+      this.devTimers.delete(id)
+    }
+    for (const [id, directory] of wanted) {
+      if (this.devWatchers.has(id)) continue
+      try {
+        this.devWatchers.set(id, this.watchDev(directory, () => this.devChanged(id), (error) => {
+          console.error(`[plugins] watching ${directory} failed: ${error.message}`)
+          this.devWatchers.get(id)?.close()
+          this.devWatchers.delete(id)
+        }))
+      } catch (error) { console.error(`[plugins] cannot watch ${directory}, reload it by hand: ${this.message(error)}`) }
+    }
+  }
+
+  private devChanged(id: string): void {
+    clearTimeout(this.devTimers.get(id))
+    this.devTimers.set(id, setTimeout(() => {
+      this.devTimers.delete(id)
+      void this.serialize(() => this.reloadDevInner(id)).catch(() => {})
+    }, this.debounceMs))
   }
 
   githubPackages(repository: string): Promise<{ tag: string, packages: string[] }> {
@@ -327,6 +490,7 @@ export class PluginService {
     return this.serialize(async () => {
       await this.index.ready()
       const record = this.record(id)
+      if (record.dev) throw new Error('开发中的插件没有更新，改动会自动重新加载')
       const pinned = marketEntryFor(id, record.origin, this.index.current().entries)
       return pinned ? this.installPinned(pinned, acceptAccess) : this.installInner(this.updateSource(record), id, acceptAccess)
     })
@@ -348,6 +512,7 @@ export class PluginService {
     const records: Installed[] = []
     for (const record of installed) {
       if (this.closing) break
+      if (record.dev) { records.push(record); continue }
       // A plugin the market lists updates from the index alone: never a release it has not scanned.
       const pinned = marketEntryFor(record.manifest.id, record.origin, entries)
       if (pinned) {
@@ -408,7 +573,12 @@ export class PluginService {
   setEnabled(id: string, enabled: boolean): Promise<PluginInfo> {
     return this.serialize(async () => {
       const record = this.record(id)
-      const candidate = enabled ? await this.prepare(path.join(this.root, id, record.manifest.version)) : undefined
+      const candidate = enabled ? await this.prepare(this.directoryOf(record)) : undefined
+      if (record.dev) {
+        if (candidate && candidate.manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${id} 不一致`)
+        await this.activate({ ...record, enabled, manifest: candidate?.manifest ?? record.manifest }, candidate)
+        return this.info(id)
+      }
       if (candidate && !isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变，请安装新的版本')
       await this.activate({ ...record, enabled }, candidate)
       return this.info(id)
@@ -418,6 +588,7 @@ export class PluginService {
   rollback(id: string, version: string, acceptAccess = false): Promise<PluginInfo> {
     return this.serialize(async () => {
       const record = this.record(id)
+      if (record.dev) throw new Error('开发中的插件没有可切换的版本')
       if (!record.versions.includes(version)) throw new Error('没有保留这个版本')
       // Before preparing, which would start the version being switched to.
       this.checkAccess(record.manifest, await readManifest(path.join(this.root, id, version), this.antumiVersion), acceptAccess)
@@ -442,13 +613,15 @@ export class PluginService {
         this.problems.delete(id)
         await this.withdrawContributions(id)
       } finally { this.publish(ids) }
-      // Source settings, credentials and imported tasks intentionally survive uninstall.
-      await rm(path.join(this.root, id), { recursive: true, force: true })
+      // Source settings, credentials and imported tasks intentionally survive uninstall. A dev
+      // plugin's directory is the author's: it is only let go of.
+      if (!record.dev) await rm(path.join(this.root, id), { recursive: true, force: true })
     })
   }
 
   async close(): Promise<void> {
     this.closing = true
+    this.syncWatchers()
     for (const plugin of this.loaded.values()) plugin.process?.stop()
     await this.checking?.catch(() => {})
     await this.pending.catch(() => {})
@@ -476,6 +649,7 @@ export class PluginService {
       if (pinned) await stagePinnedPlugin(pinned, staging)
       else await stagePlugin(source, staging)
       const manifest = await readManifest(staging, this.antumiVersion)
+      this.refuseDevClash(manifest.id)
       if (pinned) this.checkPinned(manifest, pinned)
       if (expectedId && manifest.id !== expectedId) throw new Error('更新包的插件 ID 不匹配')
       this.checkOwners(manifest)
@@ -554,7 +728,8 @@ export class PluginService {
       if ((owner && owner !== manifest.id && !migratingJira) || this.builtins.some((provider) => provider.id === source.id)) throw new Error(`来源 ${source.id} 已被占用`)
     }
     const old = this.registry.plugins.find((record) => record.manifest.id === manifest.id)
-    if (old && !isDeepStrictEqual(old.manifest.contributes.sources.map((source) => source.id).sort(), manifest.contributes.sources.map((source) => source.id).sort())) throw new Error('首版不支持更新时增删来源 ID')
+    // A dev plugin's sources change as its author writes them.
+    if (old && !old.dev && !isDeepStrictEqual(old.manifest.contributes.sources.map((source) => source.id).sort(), manifest.contributes.sources.map((source) => source.id).sort())) throw new Error('首版不支持更新时增删来源 ID')
   }
 
   private async validateSettings(candidate: Loaded): Promise<void> {
@@ -576,14 +751,15 @@ export class PluginService {
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.sources.pause(ids)
     try {
-      if (checked) await this.validateSettings(checked)
+      // A dev plugin's settings change as it is written: saved ones are not held to the old shape.
+      if (checked && !record.dev) await this.validateSettings(checked)
       const next: Registry = {
         version: 1,
         // An update or a switch keeps the plugin where it was; only a new one goes last.
         plugins: this.registry.plugins.some((entry) => entry.manifest.id === id)
           ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry)
           : [...this.registry.plugins, record],
-        owners: { ...this.registry.owners, ...Object.fromEntries(ids.map((source) => [source, id])) }
+        owners: withOwners(this.registry.owners, record)
       }
       await this.save(next)
       this.registry = next
@@ -597,6 +773,7 @@ export class PluginService {
   }
 
   private publish(ids: readonly string[]): void {
+    this.syncWatchers()
     this.sources.replaceProviders([...this.builtins, ...this.registry.plugins.flatMap((record) => this.loaded.get(record.manifest.id)?.providers ?? [])], ids)
     this.changed(this.list())
   }
@@ -614,6 +791,13 @@ export class PluginService {
   }
 
   private message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+}
+
+function withOwners(owners: Registry['owners'], record: Installed): Registry['owners'] {
+  const id = record.manifest.id
+  // A dev plugin may drop a source it declared before.
+  const kept = record.dev ? Object.fromEntries(Object.entries(owners).filter(([, owner]) => owner !== id)) : owners
+  return { ...kept, ...Object.fromEntries(record.manifest.contributes.sources.map((source) => [source.id, id])) }
 }
 
 function withVerified(current: Installed | undefined, entry: PinnedPluginEntry): NonNullable<Installed['verified']> {
