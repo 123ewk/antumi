@@ -17,8 +17,10 @@ export function packagePath(root: string, name: string): string {
   return resolved
 }
 
+// Text and images only. Skills carry the scripts and data an agent reads or runs (py, sh, ts, yaml,
+// toml, csv, xml), all plain text written without an executable bit; pets are json and webp.
 function allowedFile(name: string): boolean {
-  return /\.(?:m?js|cjs|json|md|txt|map|html|css|svg|png|jpe?g|webp|gif)$/i.test(name) || /^(?:LICENSE|NOTICE)$/i.test(path.basename(name))
+  return /\.(?:m?js|cjs|json|md|txt|map|html|css|svg|png|jpe?g|webp|gif|py|sh|ts|ya?ml|toml|csv|xml)$/i.test(name) || /^(?:LICENSE|NOTICE)$/i.test(path.basename(name))
 }
 
 export async function readManifest(root: string, antumiVersion: string): Promise<PluginManifest> {
@@ -40,21 +42,41 @@ export async function readManifest(root: string, antumiVersion: string): Promise
     const entry = packagePath(root, page.entry)
     if (!page.entry.endsWith('.html') || !page.entry.includes('/')) throw new Error('插件页面入口必须是子目录中的 HTML')
     // Everything in the entry's directory goes to the page, and the backend is not the page's to read.
-    if (manifest.entry.main.startsWith(`${path.posix.dirname(page.entry)}/`)) throw new Error('插件页面的目录不能包含插件入口')
-    let current = root
-    for (const part of page.entry.split('/')) {
-      current = path.join(current, part)
-      const info = await lstat(current).catch(() => null)
-      if (!info) throw new Error('找不到插件页面入口')
-      if (info.isSymbolicLink()) throw new Error('插件页面不允许符号链接')
-    }
+    if (manifest.entry?.main.startsWith(`${path.posix.dirname(page.entry)}/`)) throw new Error('插件页面的目录不能包含插件入口')
+    if (!(await packageEntry(root, page.entry))?.isFile()) throw new Error('找不到插件页面入口')
     if (!(await lstat(entry)).isFile()) throw new Error('找不到插件页面入口')
   }
+  const { skills = [], mcpServers = [], pets = [] } = manifest.contributes
+  for (const skill of skills) {
+    if (!(await packageEntry(root, skill.path))?.isDirectory() || !(await packageEntry(root, `${skill.path}/SKILL.md`))?.isFile()) throw new Error(`插件技能目录 ${skill.path} 里没有 SKILL.md`)
+  }
+  for (const server of mcpServers) {
+    if (!('main' in server)) continue
+    if (!/\.(?:mjs|cjs|js)$/.test(server.main) || !(await packageEntry(root, server.main))?.isFile()) throw new Error(`插件 MCP 服务 ${server.name} 的入口必须是包里的 JavaScript 文件`)
+  }
+  for (const pet of pets) {
+    if (!(await packageEntry(root, pet.path))?.isDirectory()) throw new Error(`找不到插件宠物目录 ${pet.path}`)
+  }
   pluginEnvironment(manifest.env, {})
+  if (!manifest.entry) return manifest
   if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
   const main = packagePath(root, manifest.entry.main)
   if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
   return manifest
+}
+
+// What a declared path names inside the package, or null when it is missing; no part of it may be a link.
+async function packageEntry(root: string, name: string) {
+  packagePath(root, name)
+  let current = root
+  let info = null
+  for (const part of name.split('/')) {
+    current = path.join(current, part)
+    info = await lstat(current).catch(() => null)
+    if (!info) return null
+    if (info.isSymbolicLink()) throw new Error('插件包不允许符号链接')
+  }
+  return info
 }
 
 export async function copyPlugin(from: string, to: string): Promise<void> {

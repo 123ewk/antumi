@@ -2,12 +2,14 @@ import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { PluginManifest } from '@antumi/protocol'
 
-export async function pluginFixture(directory: string, options: { id?: string; version?: string; source?: string | null; pages?: { id: string; label: string; entry: string }[]; behavior?: Record<string, unknown>; env?: string[] } = {}) {
+// extra: manifest fields laid over the default (access, name, …); contributes merges into its own.
+export async function pluginFixture(directory: string, options: { id?: string; version?: string; source?: string | null; pages?: { id: string; label: string; entry: string }[]; behavior?: Record<string, unknown>; env?: string[]; extra?: Record<string, unknown> } = {}) {
   await mkdir(directory, { recursive: true })
+  const { contributes, ...extra } = options.extra ?? {}
   const manifest = PluginManifest.parse({
     id: options.id ?? 'demo.source', version: options.version ?? '1.0.0', engines: { antumi: '>=0.15.0 <1.0.0' },
-    contributes: { sources: options.source === null ? [] : [{ id: options.source ?? 'demo', name: 'Demo', settings: [{ key: 'query', type: 'text', label: 'Query', required: false }] }], pages: options.pages ?? [] },
-    entry: { runtime: 'node', main: 'main.mjs' }, env: options.env ?? []
+    contributes: { sources: options.source === null ? [] : [{ id: options.source ?? 'demo', name: 'Demo', settings: [{ key: 'query', type: 'text', label: 'Query', required: false }] }], pages: options.pages ?? [], ...(typeof contributes === 'object' ? contributes : {}) },
+    entry: { runtime: 'node', main: 'main.mjs' }, env: options.env ?? [], ...extra
   })
   for (const page of manifest.contributes.pages) {
     await mkdir(path.dirname(path.join(directory, page.entry)), { recursive: true })
@@ -16,6 +18,19 @@ export async function pluginFixture(directory: string, options: { id?: string; v
   await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(manifest))
   await writeFile(path.join(directory, 'behavior.json'), JSON.stringify(options.behavior ?? {}))
   await copyFile(new URL('./fixtures/plugin.mjs', import.meta.url), path.join(directory, 'main.mjs'))
+  return manifest
+}
+
+// A package of data alone: no entry, no code, a skill and a chat command (or what extra says).
+export async function packFixture(directory: string, options: { id?: string; version?: string; extra?: Record<string, unknown> } = {}) {
+  await mkdir(path.join(directory, 'skills/review'), { recursive: true })
+  await writeFile(path.join(directory, 'skills/review/SKILL.md'), '---\nname: review\ndescription: Review\n---\nReview the change.')
+  const manifest = PluginManifest.parse({
+    id: options.id ?? 'demo.pack', version: options.version ?? '1.0.0', engines: { antumi: '>=0.15.0 <1.0.0' },
+    contributes: { skills: [{ path: 'skills/review' }], chatCommands: [{ name: 'review', description: 'Review', prompt: 'Review $ARGUMENTS' }] },
+    ...options.extra
+  })
+  await writeFile(path.join(directory, 'manifest.json'), JSON.stringify(manifest))
   return manifest
 }
 

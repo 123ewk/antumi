@@ -10,7 +10,9 @@ import { SourceConfigStore } from './source-config'
 import { SourceService } from './source-service'
 import { PluginService } from './plugin-service'
 import app from '../../../package.json' with { type: 'json' }
-import { pluginFixture, pluginZip } from './plugin-fixtures'
+import { packFixture, pluginFixture, pluginZip } from './plugin-fixtures'
+import { PluginProcess } from './plugin-process'
+import type { PluginContributor } from './plugin-contributor'
 
 describe('plugin installation and activation', () => {
   let root: string
@@ -128,9 +130,9 @@ describe('plugin installation and activation', () => {
     expect(plugins.list()[0]?.problem).toBeNull()
   })
 
-  const release = async (id: string, source: string, version = '1.0.0') => {
+  const release = async (id: string, source: string, version = '1.0.0', extra?: Record<string, unknown>) => {
     const directory = path.join(root, `release-${id}-${version}`)
-    await pluginFixture(directory, { id, source, version })
+    await pluginFixture(directory, { id, source, version, extra })
     const files: Record<string, string> = {}
     for (const name of ['main.mjs', 'manifest.json', 'behavior.json']) files[name] = await readFile(path.join(directory, name), 'utf8')
     const archive = pluginZip(files)
@@ -453,5 +455,192 @@ describe('plugin installation and activation', () => {
     await writeFile(zip, pluginZip(files))
     await plugins.install({ kind: 'local', path: zip })
     expect(sources.list()[0]?.provider).toBe('demo')
+  })
+
+  const pointerFile = () => path.join(root, 'plugins/active.json')
+  const restart = async (contributors: PluginContributor[] = []) => {
+    await plugins.close()
+    plugins = createService()
+    for (const contributor of contributors) plugins.addContributor(contributor)
+    await plugins.load()
+  }
+  const installPack = async (version = '1.0.0', extra?: Record<string, unknown>) => {
+    const from = path.join(root, `pack-${version}`)
+    await packFixture(from, { version, extra })
+    return plugins.install({ kind: 'local', path: from })
+  }
+  const unsupported = '当前版本的 Antumi 还不支持这类贡献'
+
+  it('installs, switches and removes a package of data alone without ever starting a process', async () => {
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    const info = await installPack()
+    expect(info).toMatchObject({ id: 'demo.pack', enabled: true, code: false, sources: [], pages: [], problem: null, contributions: [{ kind: 'skill', name: 'skills/review' }, { kind: 'chatCommand', name: 'review' }] })
+    expect(info.skipped).toEqual([{ kind: 'skill', name: 'skills/review', reason: unsupported }, { kind: 'chatCommand', name: 'review', reason: unsupported }])
+    expect((await plugins.setEnabled('demo.pack', false)).skipped).toBeUndefined()
+    await plugins.setEnabled('demo.pack', true)
+    expect((await installPack('1.1.0')).versions).toEqual(['1.1.0', '1.0.0'])
+    expect((await plugins.rollback('demo.pack', '1.0.0')).version).toBe('1.0.0')
+    await restart()
+    expect(plugins.list()[0]).toMatchObject({ id: 'demo.pack', version: '1.0.0', problem: null })
+    await plugins.uninstall('demo.pack')
+    expect(plugins.list()).toEqual([])
+    expect(call).not.toHaveBeenCalled()
+  })
+
+  it('tells contributors when a plugin\'s contributions come and go, and cleans up at startup', async () => {
+    const calls: string[] = []
+    const contributor: PluginContributor = {
+      kind: 'chatCommand',
+      apply: async (plugin) => {
+        calls.push(`apply ${plugin.id}@${plugin.version}`)
+        expect(await readFile(path.join(plugin.directory, 'skills/review/SKILL.md'), 'utf8')).toContain('Review')
+        return []
+      },
+      remove: async (id) => { calls.push(`remove ${id}`) },
+      retain: async (ids) => { calls.push(`retain ${[...ids].join(',')}`) }
+    }
+    await restart([contributor])
+    await vi.waitFor(() => expect(calls).toEqual(['retain ']))
+    expect(() => plugins.addContributor(contributor)).toThrow()
+    const info = await installPack()
+    expect(info.skipped).toEqual([{ kind: 'skill', name: 'skills/review', reason: unsupported }])
+    await plugins.setEnabled('demo.pack', false)
+    await plugins.setEnabled('demo.pack', true)
+    await installPack('1.1.0')
+    await plugins.rollback('demo.pack', '1.0.0')
+    expect(calls.splice(0)).toEqual(['retain ', 'apply demo.pack@1.0.0', 'remove demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.1.0', 'apply demo.pack@1.0.0'])
+    await restart([contributor])
+    await vi.waitFor(() => expect(calls).toEqual(['retain demo.pack', 'apply demo.pack@1.0.0']))
+    await plugins.setEnabled('demo.pack', false)
+    calls.length = 0
+    // A disabled plugin's records go, and stay gone across a restart.
+    await restart([contributor])
+    await vi.waitFor(() => expect(calls).toEqual(['retain ']))
+    await plugins.uninstall('demo.pack')
+    expect(calls).toEqual(['retain ', 'remove demo.pack'])
+    // One that joins after startup catches up with what is already enabled.
+    await installPack()
+    calls.length = 0
+    plugins.addContributor({ ...contributor, kind: 'skill' })
+    await vi.waitFor(() => expect(plugins.list()[0]?.skipped).toBeUndefined())
+    expect(calls).toEqual(['retain demo.pack', 'apply demo.pack@1.0.0', 'apply demo.pack@1.0.0'])
+  })
+
+  it('installs even when a contributor fails or declines an item, and lists what was left out', async () => {
+    let failing = true
+    const contributor: PluginContributor = {
+      kind: 'chatCommand',
+      apply: async () => {
+        if (failing) throw new Error('commands file unreadable')
+        return [{ kind: 'chatCommand', name: 'review', reason: '你已有同名命令' }]
+      },
+      remove: async () => { throw new Error('gone already') },
+      retain: async () => { throw new Error('cannot read') }
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await restart([contributor])
+    const info = await installPack()
+    expect(info).toMatchObject({ enabled: true, problem: null })
+    expect(info.skipped).toContainEqual({ kind: 'chatCommand', name: 'review', reason: 'commands file unreadable' })
+    failing = false
+    await plugins.setEnabled('demo.pack', false)
+    expect((await plugins.setEnabled('demo.pack', true)).skipped).toContainEqual({ kind: 'chatCommand', name: 'review', reason: '你已有同名命令' })
+    await expect(plugins.uninstall('demo.pack')).resolves.toBeUndefined()
+  })
+
+  it('refuses an update or a switch that widens access until the user accepts it, keeping the old version running', async () => {
+    const from = path.join(root, 'input-access')
+    await pluginFixture(from, { extra: { access: { network: ['https://a.example.com'] } } })
+    await plugins.install({ kind: 'local', path: from })
+    await pluginFixture(from, { version: '1.1.0', extra: { access: { network: ['https://a.example.com', 'https://b.example.com'] } } })
+    const pointer = await readFile(pointerFile(), 'utf8')
+    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    await expect(plugins.install({ kind: 'local', path: from })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(await readFile(pointerFile(), 'utf8')).toBe(pointer)
+    expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', versions: ['1.0.0'], problem: null })
+    expect(sources.list()[0]?.provider).toBe('demo')
+    expect(await plugins.update('demo.source', true)).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com', 'https://b.example.com'] } })
+    // Back to the narrower list needs nothing; forward again asks again.
+    expect((await plugins.rollback('demo.source', '1.0.0')).version).toBe('1.0.0')
+    await expect(plugins.rollback('demo.source', '1.1.0')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(plugins.list()[0]?.version).toBe('1.0.0')
+    expect((await plugins.rollback('demo.source', '1.1.0', true)).version).toBe('1.1.0')
+    // A failure of another kind still reads as before.
+    await expect(plugins.rollback('demo.source', '9.0.0')).rejects.toMatchObject({ reason: 'plugin-failed' })
+  })
+
+  it('lets a plugin that never declared access name what it reaches itself, but asks for Antumi data or newly typed addresses', async () => {
+    const from = path.join(root, 'input-undeclared')
+    await pluginFixture(from)
+    await plugins.install({ kind: 'local', path: from })
+    await pluginFixture(from, { version: '1.1.0', extra: { access: { network: ['https://a.example.com'], processes: ['git'] } } })
+    expect(await plugins.update('demo.source')).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com'] } })
+    await pluginFixture(from, { version: '1.2.0', extra: { access: { network: ['https://a.example.com'], processes: ['git'], networkFromSettings: true } } })
+    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(await plugins.update('demo.source', true)).toMatchObject({ version: '1.2.0', access: { networkFromSettings: true } })
+    // Back to the version without a list, then forward to one asking for tasks: that still asks.
+    await plugins.rollback('demo.source', '1.0.0')
+    await pluginFixture(from, { version: '1.3.0', extra: { access: { antumi: [{ scope: 'tasks:read' }], networkFromSettings: true } } })
+    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(plugins.list()[0]?.version).toBe('1.0.0')
+  })
+
+  it('says what an available update adds to the access list, and inspects a package without installing it', async () => {
+    await release('antumi.github', 'github')
+    await plugins.installRecommended('antumi.github')
+    await release('antumi.github', 'github', '1.1.0', { access: { antumi: [{ scope: 'notify', why: '通知你' }], network: ['https://api.github.com'], networkFromSettings: true } })
+    expect((await plugins.checkUpdates())[0]?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0', accessAdded: { antumi: [{ scope: 'notify', why: '通知你' }], network: [], files: [], processes: [] } })
+    expect(plugins.list()[0]?.update?.accessAdded).not.toHaveProperty('networkFromSettings')
+    await expect(plugins.update('antumi.github')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    const from = path.join(root, 'pack-inspect')
+    await packFixture(from, { extra: { name: '评审包', access: { files: [{ path: '~/notes', mode: 'read' }], networkFromSettings: true } } })
+    expect(await plugins.inspect({ kind: 'local', path: from })).toEqual({
+      id: 'demo.pack', version: '1.0.0', name: '评审包', code: false, sources: [], pages: [],
+      access: { antumi: [], network: [], files: [{ path: '~/notes', mode: 'read' }], processes: [], networkFromSettings: true },
+      contributions: [{ kind: 'skill', name: 'skills/review' }, { kind: 'chatCommand', name: 'review' }]
+    })
+    expect((await plugins.inspect({ kind: 'local', path: path.join(root, 'release-antumi.github-1.1.0') })).code).toBe(true)
+    expect(call).not.toHaveBeenCalled()
+    expect(plugins.list().map((plugin) => plugin.id)).toEqual(['antumi.github'])
+    await expect(plugins.inspect({ kind: 'local', path: path.join(root, 'missing') })).rejects.toMatchObject({ reason: 'plugin-failed' })
+  })
+
+  it('starts no plugin at startup once its handshake passed, and still handshakes on a real call', async () => {
+    const page = await installPage()
+    const from = path.join(root, 'input-other')
+    await pluginFixture(from, { id: 'other.source', source: 'other' })
+    await plugins.install({ kind: 'local', path: from })
+    expect(JSON.parse(await readFile(pointerFile(), 'utf8')).plugins.map((record: { handshakeVersion?: string }) => record.handshakeVersion)).toEqual(['1.0.0', '1.0.0'])
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    await restart()
+    expect(call).not.toHaveBeenCalled()
+    expect(plugins.list().map((plugin) => plugin.problem)).toEqual([null, null])
+    expect(sources.list()[0]?.provider).toBe('other')
+    await sources.saveSettings({ provider: 'other', instance: 'default', enabled: true, settings: { query: 'mine' } })
+    await expect(plugins.pageCall(page.id, 'demo', 'echo', 1)).resolves.toEqual({ result: 1 })
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['normalizeSettings', 'page'])
+  })
+
+  it('starts a plugin from before the handshake mark once to set it, and one reading the environment every time', async () => {
+    await install('1.0.0')
+    const saved = JSON.parse(await readFile(pointerFile(), 'utf8'))
+    delete saved.plugins[0].handshakeVersion
+    await writeFile(pointerFile(), JSON.stringify(saved))
+    const call = vi.spyOn(PluginProcess.prototype, 'call')
+    await restart()
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['handshake', 'envCredential'])
+    expect(JSON.parse(await readFile(pointerFile(), 'utf8')).plugins[0].handshakeVersion).toBe('1.0.0')
+    call.mockClear()
+    await restart()
+    expect(call).not.toHaveBeenCalled()
+    await plugins.uninstall('demo.source')
+    const from = path.join(root, 'input-env')
+    await pluginFixture(from, { id: 'env.source', source: 'env', env: ['DEMO_TOKEN'] })
+    await plugins.install({ kind: 'local', path: from })
+    call.mockClear()
+    await restart()
+    await restart()
+    expect(call.mock.calls.map(([method]) => method)).toEqual(['handshake', 'envCredential', 'handshake', 'envCredential'])
   })
 })

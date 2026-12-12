@@ -3,7 +3,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, PluginInfo, PluginManifest, type PluginPageFiles, PluginVersion, type PluginInstallSource, RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, PluginInfo, type PluginInspection, PluginManifest, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, type PluginSkipped, RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePlugin } from './plugin-package'
@@ -16,18 +16,26 @@ import type { SourceConfigStore } from './source-config'
 import recommended from './plugins-recommended.json' with { type: 'json' }
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
+import type { PluginContributor } from './plugin-contributor'
 
-const Installed = z.object({ manifest: PluginManifest, enabled: z.boolean(), versions: z.array(PluginVersion), origin: PluginInfo.shape.origin, update: PluginInfo.shape.update })
+// handshakeVersion: the version whose handshake last passed, so core need not start it again at
+// startup to know it speaks the protocol. Absent in records from before it, which start once to set it.
+const Installed = z.object({ manifest: PluginManifest, enabled: z.boolean(), versions: z.array(PluginVersion), origin: PluginInfo.shape.origin, update: PluginInfo.shape.update, handshakeVersion: PluginVersion.optional() })
 type Installed = z.infer<typeof Installed>
 const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()) })
 type Registry = z.infer<typeof Registry>
-type Loaded = { process: PluginProcess; providers: SourceProvider[] }
+// process is absent for a package of data alone; handshaken, when preparing it called the plugin.
+type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: SourceProvider[]; handshaken: boolean }
+const ACCESS_WIDENED = 'plugin-access-widened'
 
 export class PluginService {
   private registry: Registry = { version: 1, plugins: [], owners: { jira: 'builtin', github: 'antumi.github' } }
   private readonly loaded = new Map<string, Loaded>()
   private readonly problems = new Map<string, string>()
   private readonly pageCalls = new Map<string, number>()
+  private readonly contributors: PluginContributor[] = []
+  private readonly skipped = new Map<string, PluginSkipped[]>()
+  private loadedOnce = false
   // Saved records this version cannot read (a newer Antumi's, say), written back as they were.
   private unread: unknown[] = []
   private pending: Promise<unknown> = Promise.resolve()
@@ -63,18 +71,70 @@ export class PluginService {
       if (this.unread.length > 0) console.error(`[plugins] ${this.unread.length} saved plugin record(s) could not be read and are left as they are`)
       this.registry = { ...saved, plugins }
     }
+    const marked = new Set<string>()
     for (const record of this.registry.plugins) {
       try {
+        const directory = path.join(this.root, record.manifest.id, record.manifest.version)
         if (!record.enabled) {
-          await readManifest(path.join(this.root, record.manifest.id, record.manifest.version), this.antumiVersion)
+          await readManifest(directory, this.antumiVersion)
           continue
         }
-        const candidate = await this.prepare(path.join(this.root, record.manifest.id, record.manifest.version))
-        if (!isDeepStrictEqual(candidate.process.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变')
+        // A plugin reading no environment has nothing to learn at startup once it has handshaken.
+        const deferred = record.manifest.env.length === 0 && record.handshakeVersion === record.manifest.version
+        const candidate = await this.prepare(directory, deferred)
+        if (!isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变')
         this.loaded.set(record.manifest.id, candidate)
+        if (candidate.handshaken && record.handshakeVersion !== record.manifest.version) marked.add(record.manifest.id)
       } catch (error) { this.problems.set(record.manifest.id, this.message(error)) }
     }
+    if (marked.size > 0) {
+      const next = { ...this.registry, plugins: this.registry.plugins.map((record) => marked.has(record.manifest.id) ? { ...record, handshakeVersion: record.manifest.version } : record) }
+      // A failed write costs only a handshake at the next start.
+      await this.save(next).then(() => { this.registry = next }, (error: unknown) => console.error(`[plugins] could not record handshakes: ${this.message(error)}`))
+    }
     this.publish([])
+    this.loadedOnce = true
+    // Off the startup path: contributors catch up with plugins removed, or added before they existed.
+    void this.serialize(() => this.reconcileContributions(this.contributors)).catch(() => {})
+  }
+
+  // One per kind of contribution. One added after load() catches up on its own.
+  addContributor(contributor: PluginContributor): void {
+    if (this.contributors.some((entry) => entry.kind === contributor.kind)) throw new Error(`已有处理 ${contributor.kind} 的贡献者`)
+    this.contributors.push(contributor)
+    if (this.loadedOnce) void this.serialize(() => this.reconcileContributions([contributor])).catch(() => {})
+  }
+
+  private async reconcileContributions(contributors: readonly PluginContributor[]): Promise<void> {
+    const enabled = new Set(this.registry.plugins.filter((record) => record.enabled).map((record) => record.manifest.id))
+    for (const contributor of contributors) {
+      await contributor.retain(enabled).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${this.message(error)}`))
+    }
+    const declaring = this.registry.plugins.filter((record) => record.enabled && this.loaded.has(record.manifest.id) && pluginContributions(record.manifest).length > 0)
+    for (const record of declaring) await this.applyContributions(record)
+    if (declaring.length > 0) this.changed(this.list())
+  }
+
+  // Never throws: what a contributor could not take, or failed on, is listed on the plugin instead.
+  private async applyContributions(record: Installed): Promise<void> {
+    const { id, version } = record.manifest
+    const plugin = { id, version, directory: path.join(this.root, id, version), manifest: record.manifest }
+    const declared = pluginContributions(record.manifest)
+    const skipped: PluginSkipped[] = []
+    for (const contributor of this.contributors) {
+      try { skipped.push(...await contributor.apply(plugin)) }
+      catch (error) { skipped.push(...declared.filter((item) => item.kind === contributor.kind).map((item) => ({ ...item, reason: this.message(error) }))) }
+    }
+    skipped.push(...declared.filter((item) => !this.contributors.some((contributor) => contributor.kind === item.kind)).map((item) => ({ ...item, reason: '当前版本的 Antumi 还不支持这类贡献' })))
+    if (skipped.length > 0) this.skipped.set(id, skipped)
+    else this.skipped.delete(id)
+  }
+
+  private async withdrawContributions(id: string): Promise<void> {
+    this.skipped.delete(id)
+    for (const contributor of this.contributors) {
+      await contributor.remove(id).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions of ${id} could not be removed: ${this.message(error)}`))
+    }
   }
 
   recommended(): RecommendedPlugin[] {
@@ -106,8 +166,9 @@ export class PluginService {
     const declaration = record.manifest.contributes.pages.find((entry) => entry.id === page)
     if (!declaration) throw new Error('插件未声明这个页面')
     const loaded = this.loaded.get(id)
-    if (!loaded) throw new Error(this.problems.get(id) ?? '插件未加载')
-    return { record, declaration, loaded }
+    const runtime = loaded?.process
+    if (!runtime) throw new Error(this.problems.get(id) ?? '插件未加载')
+    return { record, declaration, runtime }
   }
 
   async pageFiles(id: string, page: string): Promise<PluginPageFiles> {
@@ -148,7 +209,7 @@ export class PluginService {
   async pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void): Promise<{ result: unknown }> {
     let counted = false
     try {
-      const { loaded, record } = this.page(id, page)
+      const { runtime, record } = this.page(id, page)
       const json = JSON.stringify(params)
       if (json === undefined || Buffer.byteLength(json) > MAX_PLUGIN_PAGE_PARAMS) throw new Error('插件页面参数必须是 JSON，且不超过 3 MiB')
       const calls = this.pageCalls.get(id) ?? 0
@@ -156,7 +217,7 @@ export class PluginService {
       this.pageCalls.set(id, calls + 1)
       counted = true
       const browser = this.browser
-      return await loaded.process.call('page', { page, method, params }, undefined, undefined, browser ? async (request, signal) => {
+      return await runtime.call('page', { page, method, params }, undefined, undefined, browser ? async (request, signal) => {
         signal.throwIfAborted()
         const resolved = pluginBrowserRequest(record.manifest, request, this.root)
         const result = await browser.pluginSession(resolved)
@@ -174,26 +235,54 @@ export class PluginService {
   }
 
   list(): PluginInfo[] {
-    return this.registry.plugins.map((record) => ({
-      id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
-      enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
-      problem: this.problems.get(record.manifest.id) ?? null,
-      ...(record.update ? { update: record.update } : {})
-    }))
+    return this.registry.plugins.map((record) => {
+      const skipped = record.enabled ? this.skipped.get(record.manifest.id) : undefined
+      return {
+        id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
+        enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
+        problem: this.problems.get(record.manifest.id) ?? null,
+        ...(record.update ? { update: record.update } : {}),
+        ...this.described(record.manifest),
+        contributions: pluginContributions(record.manifest),
+        ...(skipped ? { skipped } : {})
+      }
+    })
   }
 
-  install(source: PluginInstallSource): Promise<PluginInfo> {
-    return this.serialize(() => this.installInner(source))
+  private described(manifest: PluginManifest) {
+    return {
+      ...(manifest.name !== undefined ? { name: manifest.name } : {}),
+      ...(manifest.description !== undefined ? { description: manifest.description } : {}),
+      ...(manifest.translations ? { translations: manifest.translations } : {}),
+      ...(manifest.access ? { access: manifest.access } : {}),
+      code: manifest.entry !== undefined
+    }
+  }
+
+  install(source: PluginInstallSource, acceptAccess = false): Promise<PluginInfo> {
+    return this.serialize(() => this.installInner(source, undefined, acceptAccess))
+  }
+
+  // Reads a package's manifest the way install would, without keeping it or running any of it.
+  async inspect(source: PluginInstallSource): Promise<PluginInspection> {
+    if (this.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
+    const staging = await mkdtemp(path.join(this.root, '.inspect-'))
+    try {
+      await stagePlugin(source, staging)
+      const manifest = await readManifest(staging, this.antumiVersion)
+      return { id: manifest.id, version: manifest.version, ...this.described(manifest), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest) }
+    } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
+    finally { await rm(staging, { recursive: true, force: true }) }
   }
 
   githubPackages(repository: string): Promise<{ tag: string, packages: string[] }> {
     return this.serialize(() => githubPluginPackages(repository))
   }
 
-  update(id: string): Promise<PluginInfo> {
+  update(id: string, acceptAccess = false): Promise<PluginInfo> {
     return this.serialize(async () => {
       const record = this.record(id)
-      return this.installInner(this.updateSource(record), id)
+      return this.installInner(this.updateSource(record), id, acceptAccess)
     })
   }
 
@@ -223,7 +312,9 @@ export class PluginService {
           await stagePlugin(this.updateSource(record), staging)
           const manifest = await readManifest(staging, this.antumiVersion)
           if (manifest.id !== record.manifest.id) throw new Error('更新包的插件 ID 不匹配')
-          update = { availability: rcompare(manifest.version, record.manifest.version) < 0 ? 'available' : 'current', latestVersion: manifest.version, checkedAt: Date.now(), error: null }
+          const available = rcompare(manifest.version, record.manifest.version) < 0
+          const added = available ? accessAdded(record.manifest.access, manifest.access) : null
+          update = { availability: available ? 'available' : 'current', latestVersion: manifest.version, checkedAt: Date.now(), error: null, ...(added ? { accessAdded: added } : {}) }
         } catch (error) {
           update = { availability: 'error', latestVersion: null, checkedAt: Date.now(), error: this.message(error) }
         } finally { await rm(staging, { recursive: true, force: true }) }
@@ -260,19 +351,21 @@ export class PluginService {
     return this.serialize(async () => {
       const record = this.record(id)
       const candidate = enabled ? await this.prepare(path.join(this.root, id, record.manifest.version)) : undefined
-      if (candidate && !isDeepStrictEqual(candidate.process.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变，请安装新的版本')
+      if (candidate && !isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变，请安装新的版本')
       await this.activate({ ...record, enabled }, candidate)
       return this.info(id)
     })
   }
 
-  rollback(id: string, version: string): Promise<PluginInfo> {
+  rollback(id: string, version: string, acceptAccess = false): Promise<PluginInfo> {
     return this.serialize(async () => {
       const record = this.record(id)
       if (!record.versions.includes(version)) throw new Error('没有保留这个版本')
+      // Before preparing, which would start the version being switched to.
+      this.checkAccess(record.manifest, await readManifest(path.join(this.root, id, version), this.antumiVersion), acceptAccess)
       const candidate = await this.prepare(path.join(this.root, id, version))
-      if (candidate.process.manifest.id !== id || candidate.process.manifest.version !== version) throw new Error('版本目录与 manifest 不匹配')
-      await this.activate({ ...record, manifest: candidate.process.manifest }, record.enabled ? candidate : undefined, candidate)
+      if (candidate.manifest.id !== id || candidate.manifest.version !== version) throw new Error('版本目录与 manifest 不匹配')
+      await this.activate({ ...record, manifest: candidate.manifest }, record.enabled ? candidate : undefined, candidate)
       return this.info(id)
     })
   }
@@ -286,9 +379,10 @@ export class PluginService {
         const next = { ...this.registry, plugins: this.registry.plugins.filter((plugin) => plugin.manifest.id !== id) }
         await this.save(next)
         this.registry = next
-        this.loaded.get(id)?.process.stop()
+        this.loaded.get(id)?.process?.stop()
         this.loaded.delete(id)
         this.problems.delete(id)
+        await this.withdrawContributions(id)
       } finally { this.publish(ids) }
       // Source settings, credentials and imported tasks intentionally survive uninstall.
       await rm(path.join(this.root, id), { recursive: true, force: true })
@@ -297,10 +391,10 @@ export class PluginService {
 
   async close(): Promise<void> {
     this.closing = true
-    for (const plugin of this.loaded.values()) plugin.process.stop()
+    for (const plugin of this.loaded.values()) plugin.process?.stop()
     await this.checking?.catch(() => {})
     await this.pending.catch(() => {})
-    for (const plugin of this.loaded.values()) plugin.process.stop()
+    for (const plugin of this.loaded.values()) plugin.process?.stop()
   }
 
   private get pointer(): string { return path.join(this.root, 'active.json') }
@@ -309,12 +403,13 @@ export class PluginService {
     const next = this.pending.then(() => {
       if (this.closing) throw new Error('插件服务正在关闭')
       return run()
-    }).catch((error: unknown) => { throw new Rejection('plugin-failed', this.message(error)) })
+    }).catch((error: unknown) => { throw error instanceof Rejection && error.reason === ACCESS_WIDENED ? error : new Rejection('plugin-failed', this.message(error)) })
     this.pending = next.catch(() => {})
     return next
   }
 
-  private async installInner(source: PluginInstallSource, expectedId?: string, origin: Installed['origin'] = source): Promise<PluginInfo> {
+  private async installInner(source: PluginInstallSource, expectedId?: string, acceptAccess = false): Promise<PluginInfo> {
+    const origin: Installed['origin'] = source
     const staging = await mkdtemp(path.join(this.root, '.install-'))
     let installedPath: string | undefined
     let installedVersion: { id: string; version: string } | undefined
@@ -337,6 +432,7 @@ export class PluginService {
         }
         throw new Error('这个版本已经安装，请选择切换版本')
       }
+      this.checkAccess(current?.manifest, manifest, acceptAccess)
       const preview = await this.prepare(staging)
       await this.validateSettings(preview)
       const directory = path.join(this.root, manifest.id)
@@ -364,11 +460,20 @@ export class PluginService {
     }
   }
 
-  private async prepare(directory: string): Promise<Loaded> {
+  // deferred: build the providers without starting the plugin (see deferredProviders).
+  private async prepare(directory: string, deferred = false): Promise<Loaded> {
     const manifest = await readManifest(directory, this.antumiVersion)
     this.checkOwners(manifest)
+    if (!manifest.entry) return { manifest, providers: [], handshaken: false }
     const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main))
-    return { process, providers: await process.providers() }
+    return deferred ? { manifest, process, providers: process.deferredProviders(), handshaken: false } : { manifest, process, providers: await process.providers(), handshaken: true }
+  }
+
+  // A version that asks for more than the running one waits for the user to accept the difference.
+  // A first install has nothing to compare with: the client shows the whole list (plugins.inspect).
+  private checkAccess(current: PluginManifest | undefined, next: PluginManifest, accepted: boolean): void {
+    if (!current || accepted || !accessAdded(current.access, next.access)) return
+    throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 需要更多访问权限，请确认后再切换`)
   }
 
   private checkOwners(manifest: PluginManifest): void {
@@ -396,6 +501,7 @@ export class PluginService {
   private async activate(record: Installed, candidate?: Loaded, checked: Loaded | undefined = candidate): Promise<void> {
     const id = record.manifest.id
     if (this.registry.plugins.find((entry) => entry.manifest.id === id)?.manifest.version !== record.manifest.version) record = { ...record, update: undefined }
+    if (checked?.handshaken) record = { ...record, handshakeVersion: record.manifest.version }
     const ids = record.manifest.contributes.sources.map((source) => source.id)
     await this.sources.pause(ids)
     try {
@@ -410,10 +516,12 @@ export class PluginService {
       }
       await this.save(next)
       this.registry = next
-      this.loaded.get(id)?.process.stop()
+      this.loaded.get(id)?.process?.stop()
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
       this.problems.delete(id)
+      if (record.enabled) await this.applyContributions(record)
+      else await this.withdrawContributions(id)
     } finally { this.publish(ids) }
   }
 

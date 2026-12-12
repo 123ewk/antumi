@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { githubRepository, PluginCall, PluginInfo, PluginInstallSource, PluginManifest, pluginSchemas, RecommendedPlugin } from './plugin'
+import { githubRepository, PluginCall, pluginContributions, PluginInfo, PluginInspection, PluginInstallSource, PluginManifest, pluginSchemas, PluginUpdate, RecommendedPlugin } from './plugin'
 
 const detail = { key: 'DEMO-1', title: 'Example', url: 'https://example.com/1', status: 'Open', statusCategory: 'todo', type: 'Issue', priority: null, updatedAt: null, markdown: '# Example' }
 
@@ -63,4 +63,70 @@ it('preserves optional sidebar icon paths and rejects markup or external resourc
   for (const path of ['', 'M'.repeat(1025), '<svg onload="alert(1)">', 'https://example.com/logo.svg']) {
     expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, icon: { path } }] } }).success).toBe(false)
   }
+})
+
+const pack = { id: 'demo.pack', version: '1.0.0', engines: { antumi: '>=0.1.0' } }
+const command = { name: 'review', description: 'Review the change', prompt: 'Review $ARGUMENTS' }
+
+it('reads an older manifest exactly as before, with no new keys filled in', () => {
+  const parsed = PluginManifest.parse({ ...manifest, contributes: { sources: [source] } })
+  expect(Object.keys(parsed.contributes).sort()).toEqual(['pages', 'sources'])
+  expect(parsed).not.toHaveProperty('access')
+  expect(parsed).not.toHaveProperty('name')
+  expect(pluginContributions(parsed)).toEqual([])
+})
+
+it('accepts a package of data alone, without an entry, and lists what it brings', () => {
+  const parsed = PluginManifest.parse({
+    ...pack, name: '评审包', description: '评审用的技能和命令', translations: { en: { name: 'Review pack', description: 'Skills and commands for review' } },
+    contributes: { skills: [{ path: 'skills/review' }], chatCommands: [command], mcpServers: [{ name: 'docs', main: 'mcp/docs.mjs' }, { name: 'remote', url: 'https://mcp.example.com/sse' }], pets: [{ path: 'pets/cat' }] },
+    access: { network: ['https://mcp.example.com'] }
+  })
+  expect(parsed.entry).toBeUndefined()
+  expect(parsed.access).toEqual({ antumi: [], network: ['https://mcp.example.com'], files: [], processes: [] })
+  expect(pluginContributions(parsed)).toEqual([
+    { kind: 'skill', name: 'skills/review' }, { kind: 'chatCommand', name: 'review' },
+    { kind: 'mcpServer', name: 'docs' }, { kind: 'mcpServer', name: 'remote' }, { kind: 'pet', name: 'pets/cat' }
+  ])
+})
+
+it('refuses sources or pages without an entry, and a manifest contributing nothing', () => {
+  expect(PluginManifest.safeParse({ ...pack, contributes: { sources: [source] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...pack, contributes: { pages: [page] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...pack, contributes: {} }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...pack, contributes: { skills: [], chatCommands: [] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { chatCommands: [command] } }).success).toBe(true)
+})
+
+it('bounds names and contributions', () => {
+  const valid = (value: object) => PluginManifest.safeParse({ ...pack, contributes: { chatCommands: [command] }, ...value }).success
+  const contributes = (value: object) => PluginManifest.safeParse({ ...pack, contributes: value }).success
+  expect(valid({ name: '' })).toBe(false)
+  expect(valid({ name: 'x'.repeat(65) })).toBe(false)
+  expect(valid({ description: 'x'.repeat(501) })).toBe(false)
+  expect(valid({ translations: { en: { name: 'x'.repeat(65) } } })).toBe(false)
+  expect(contributes({ chatCommands: [command, command] })).toBe(false)
+  expect(contributes({ chatCommands: [{ ...command, name: 'two words' }] })).toBe(false)
+  expect(contributes({ chatCommands: [{ ...command, projectPath: '/somewhere' }] })).toBe(true)
+  expect(contributes({ skills: [{ path: 'a' }, { path: 'a' }] })).toBe(false)
+  expect(contributes({ skills: Array.from({ length: 17 }, (_, index) => ({ path: `skills/${index}` })) })).toBe(false)
+  expect(contributes({ pets: [{ path: 'p' }, { path: 'p' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs' }, { name: 'docs', url: 'https://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs', url: 'https://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', url: 'http://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'antumi', main: 'a.mjs' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'Docs', main: 'a.mjs' }] })).toBe(false)
+})
+
+it('reads plugin records and update checks from before access lists', () => {
+  const record = PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
+  expect(record.code).toBeUndefined()
+  expect(record.access).toBeUndefined()
+  expect(PluginUpdate.parse({ availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null }).accessAdded).toBeUndefined()
+  const added = { antumi: [{ scope: 'notify' }], network: [], files: [], processes: [] }
+  expect(PluginInfo.parse({ ...record, code: false, contributions: [{ kind: 'skill', name: 'skills/review' }], skipped: [{ kind: 'chatCommand', name: 'review', reason: 'taken' }], update: { availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: added } }))
+    .toMatchObject({ code: false, skipped: [{ kind: 'chatCommand', name: 'review' }], update: { accessAdded: added } })
+  const typed = { antumi: [], network: [], files: [], processes: [], networkFromSettings: true }
+  expect(PluginInfo.parse({ ...record, access: typed, update: { availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: typed } })).toMatchObject({ access: typed, update: { accessAdded: typed } })
+  expect(PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [], contributions: [], access: typed }).access).toEqual(typed)
 })

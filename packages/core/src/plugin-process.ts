@@ -200,9 +200,22 @@ export class PluginProcess {
 
   async providers(): Promise<SourceProvider[]> {
     await this.call('handshake', { protocolVersion: PLUGIN_PROTOCOL_VERSION })
+    const credentials = new Map<string, SourceCredential | null>()
+    for (const source of this.manifest.contributes.sources) credentials.set(source.id, await this.call('envCredential', { source: source.id }, AbortSignal.timeout(10_000)))
+    return this.sourceProviders(credentials)
+  }
+
+  // Without starting the plugin: for one whose handshake already passed and that reads no
+  // environment, so it has no credential to find there. Each call still handshakes.
+  deferredProviders(): SourceProvider[] {
+    if (this.manifest.env.length > 0) throw new Error('声明了环境变量的插件需要在启动时读取凭据')
+    return this.sourceProviders(new Map())
+  }
+
+  private sourceProviders(credentials: ReadonlyMap<string, SourceCredential | null>): SourceProvider[] {
     const providers: SourceProvider[] = []
     for (const source of this.manifest.contributes.sources) {
-      const credential: SourceCredential | null = await this.call('envCredential', { source: source.id }, AbortSignal.timeout(10_000))
+      const credential = credentials.get(source.id) ?? null
       const timed = () => AbortSignal.timeout(20_000)
       providers.push({
         ...source,

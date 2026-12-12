@@ -6,6 +6,9 @@ import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourcePr
 import { TextTranslations } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
+import { PluginAccess } from './plugin-access'
+import { ChatCommandFields } from './chat-commands'
+import { McpServerName } from './mcp'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
@@ -29,19 +32,72 @@ export const PluginPage = z.object({
   icon: z.object({ path: z.string().min(1).max(1024).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/) }).optional()
 })
 export type PluginPage = z.infer<typeof PluginPage>
+const distinct = (values: string[]) => new Set(values).size === values.length
+// A directory or file inside the package, as packagePath reads it.
+const PackagePath = z.string().min(1).max(240)
+export const PluginTextTranslations = z.object({ en: z.object({ name: z.string().min(1).max(64).optional(), description: z.string().max(500).optional() }) })
+export type PluginTextTranslations = z.infer<typeof PluginTextTranslations>
+// Contributions that run no plugin code: Antumi takes them in as its own records, owned by the plugin.
+export const PluginSkill = z.object({ path: PackagePath })
+export const PluginChatCommand = ChatCommandFields.omit({ projectPath: true })
+export type PluginChatCommand = z.infer<typeof PluginChatCommand>
+// Strict, so a server names exactly one of a script in the package or a remote address.
+export const PluginMcpServer = z.union([
+  z.strictObject({ name: McpServerName, main: PackagePath }),
+  z.strictObject({ name: McpServerName, url: z.string().max(2048).url().refine((value) => value.startsWith('https://')) })
+])
+export type PluginMcpServer = z.infer<typeof PluginMcpServer>
+export const PluginPet = z.object({ path: PackagePath })
+export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet'] as const
+export const PluginContributionKind = z.enum(PLUGIN_CONTRIBUTION_KINDS)
+export type PluginContributionKind = z.infer<typeof PluginContributionKind>
+const MAX_CONTRIBUTIONS = 16
 export const PluginManifest = z.object({
   id: PluginId,
   version: PluginVersion,
+  name: z.string().min(1).max(64).optional(),
+  description: z.string().max(500).optional(),
+  translations: PluginTextTranslations.optional(),
   engines: z.object({ antumi: z.string().min(1).max(100) }),
-  // Plugins from before pages name sources alone; one with neither does nothing.
-  contributes: z.object({ sources: z.array(PluginSource).max(16).default([]), pages: z.array(PluginPage).max(4).default([]) })
-    .refine((value) => value.sources.length + value.pages.length > 0),
-  entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }),
+  // Plugins from before pages name sources alone. The later keys stay absent rather than empty, so
+  // an older manifest reads back exactly as it was saved.
+  contributes: z.object({
+    sources: z.array(PluginSource).max(16).default([]), pages: z.array(PluginPage).max(4).default([]),
+    skills: z.array(PluginSkill).max(MAX_CONTRIBUTIONS).refine((skills) => distinct(skills.map((skill) => skill.path))).optional(),
+    chatCommands: z.array(PluginChatCommand).max(MAX_CONTRIBUTIONS).refine((commands) => distinct(commands.map((command) => command.name))).optional(),
+    mcpServers: z.array(PluginMcpServer).max(MAX_CONTRIBUTIONS).refine((servers) => distinct(servers.map((server) => server.name))).optional(),
+    pets: z.array(PluginPet).max(MAX_CONTRIBUTIONS).refine((pets) => distinct(pets.map((pet) => pet.path))).optional()
+  }),
+  // Absent in a package of data alone, which runs no code.
+  entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
+  access: PluginAccess.optional(),
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
+}).superRefine((manifest, context) => {
+  const coded = manifest.contributes.sources.length + manifest.contributes.pages.length
+  // One with nothing does nothing.
+  if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
+  if (coded > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources and pages need an entry' })
 })
 
 export type PluginManifest = z.infer<typeof PluginManifest>
+
+// The contributions a manifest declares that run no code, by the name a list shows them under.
+export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
+export type PluginContribution = z.infer<typeof PluginContribution>
+export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets'> }): PluginContribution[] {
+  const { skills = [], chatCommands = [], mcpServers = [], pets = [] } = manifest.contributes
+  return [
+    ...skills.map((skill) => ({ kind: 'skill' as const, name: skill.path })),
+    ...chatCommands.map((command) => ({ kind: 'chatCommand' as const, name: command.name })),
+    ...mcpServers.map((server) => ({ kind: 'mcpServer' as const, name: server.name })),
+    ...pets.map((pet) => ({ kind: 'pet' as const, name: pet.path }))
+  ]
+}
+// A contribution Antumi did not take in, and why: a name the user already has, a contributor that
+// failed, or a kind this version does not know yet.
+export const PluginSkipped = PluginContribution.extend({ reason: z.string().max(500) })
+export type PluginSkipped = z.infer<typeof PluginSkipped>
 const ReleaseTagPrefix = z.string().min(1).max(80).regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/)
 export const PluginInstallSource = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }),
@@ -73,7 +129,9 @@ export const PluginUpdate = z.object({
   availability: z.enum(['available', 'current', 'manual', 'error']),
   latestVersion: PluginVersion.nullable(),
   checkedAt: z.number(),
-  error: z.string().nullable()
+  error: z.string().nullable(),
+  // What the available version asks for beyond the installed one; updating to it needs acceptAccess.
+  accessAdded: PluginAccess.optional()
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
@@ -82,9 +140,23 @@ export const PluginInfo = z.object({
   sources: z.array(PluginSource), pages: z.array(PluginPage).default([]), versions: z.array(PluginVersion),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable(),
-  update: PluginUpdate.optional()
+  update: PluginUpdate.optional(),
+  name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
+  access: PluginAccess.optional(),
+  // Whether the plugin has a backend; a package of data alone never starts a process.
+  code: z.boolean().optional(),
+  contributions: z.array(PluginContribution).optional(),
+  skipped: z.array(PluginSkipped).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
+// A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.
+export const PluginInspection = z.object({
+  id: PluginId, version: PluginVersion,
+  name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
+  access: PluginAccess.optional(), code: z.boolean(),
+  sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: z.array(PluginContribution)
+})
+export type PluginInspection = z.infer<typeof PluginInspection>
 export const RecommendedPlugin = z.object({
   id: PluginId, name: z.string().min(1).max(64),
   repository: PluginInstallSource.options[1].shape.repository,
