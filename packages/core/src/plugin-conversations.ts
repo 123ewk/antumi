@@ -115,7 +115,8 @@ export function itemsPage(read: (stage?: string, item?: string) => ChatPage, map
 // Why a plugin may not write into a conversation: where the user could not type either, or where
 // what is said is not the user's to say (a chat platform's, a run core drives, one being fetched).
 // Null where it may.
-export function pluginSendBlocker(conversation: Conversation): string | null {
+export type PluginSendTarget = Pick<Conversation, 'channel' | 'taskId' | 'archivedAt' | 'helperOf' | 'parentConversationId' | 'agentCallId' | 'squadRunId' | 'discussionId' | 'autoInvestigationId' | 'preparing'>
+export function pluginSendBlocker(conversation: PluginSendTarget): string | null {
   if (conversation.channel) return 'channel-managed'
   if (conversation.taskId) return 'task-conversation'
   if (conversation.archivedAt != null) return 'conversation-archived'

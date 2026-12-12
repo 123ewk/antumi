@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -24,6 +24,7 @@ import type { PluginHostCall } from './plugin-process'
 import type { PluginEventTarget } from './plugin-events'
 import type { PluginData } from './plugin-data'
 import type { PluginSettingsStore } from './plugin-settings'
+import { PluginCallSlots } from './plugin-call-slots'
 
 // handshakeVersion: the version whose handshake last passed, so core need not start it again at
 // startup to know it speaks the protocol. Absent in records from before it, which start once to set it.
@@ -40,6 +41,9 @@ const MAX_DEV_PLUGINS = 8
 const MAX_PLUGIN_COMMANDS = 2
 const MAX_PLUGIN_VIEW_CALLS = 2
 const VIEW_CALL_MS = 20_000
+// An `@` search answers as the user types: a call, waiting included, ends within this.
+const MENTION_CALL_MS = 5000
+const MAX_PLUGIN_MENTION_CALLS = 2
 // Several files change in a burst when a bundler writes.
 const DEV_DEBOUNCE_MS = 250
 export type DevWatcher = { close(): void }
@@ -56,10 +60,15 @@ export type PluginLifecycle = {
   uninstalling(id: string): Promise<void>
   reset(id: string): void
   paused(id: string): { error: string; at: number } | null
+  // A plugin started for the first time since core did, so what it answers is now known.
+  learned?(id: string): void
 }
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
 // when it could; without it no view call takes a target.
-export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle; targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null }
+// promptContext: whose prompt context is paused after failures (PluginPromptContext), and forgiving it.
+export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle; targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null; promptContext?: { paused(id: string): { error: string; at: number } | null; reset(id: string): void } }
+// An enabled plugin that adds context to messages, as PluginPromptContext matches them.
+export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
 const watchDirectory: DevWatch = (directory, onChange, onError) => {
   // Recursive on macOS, Windows and Linux (Node 20+); a miss here is what plugins.reloadDev is for.
@@ -84,6 +93,7 @@ export class PluginService {
   private readonly commandCalls = new Map<string, number>()
   // View calls in flight per plugin, by what they fetch: an identical request joins the one running.
   private readonly viewCalls = new Map<string, Map<string, Promise<{ view: PluginView }>>>()
+  private readonly mentionCalls = new Map<string, PluginCallSlots>()
   private readonly contributors: PluginContributor[] = []
   private readonly skipped = new Map<string, PluginSkipped[]>()
   private loadedOnce = false
@@ -104,6 +114,7 @@ export class PluginService {
   private readonly settingsStore?: PluginSettingsStore
   private readonly lifecycle?: PluginLifecycle
   private readonly targets?: PluginServiceOptions['targets']
+  private readonly promptContext?: PluginServiceOptions['promptContext']
 
   constructor(
     private readonly root: string,
@@ -122,6 +133,7 @@ export class PluginService {
     this.settingsStore = options.settings
     this.lifecycle = options.events
     this.targets = options.targets
+    this.promptContext = options.promptContext
     this.data?.watch(() => { if (!this.closing) this.changed(this.list()) })
     // A new index can flag or clear an installed version.
     this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
@@ -377,6 +389,7 @@ export class PluginService {
       const verified = record.verified?.find((entry) => entry.version === record.manifest.version)
       const flag = flagFor(record.manifest.id, record.manifest.version, flagged)
       const eventsPaused = this.lifecycle?.paused(record.manifest.id)
+      const promptContextPaused = this.promptContext?.paused(record.manifest.id)
       return {
         id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
         enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
@@ -390,16 +403,19 @@ export class PluginService {
         ...(flag ? { flagged: { reason: flag.reason, reasonEn: flag.reasonEn } } : {}),
         ...this.declared(record.manifest),
         ...(this.data ? { hasData: this.data.hasData(record.manifest.id) } : {}),
-        ...(eventsPaused ? { eventsPaused } : {})
+        ...(eventsPaused ? { eventsPaused } : {}),
+        ...(promptContextPaused ? { promptContextPaused } : {})
       }
     })
   }
 
   // What the manifest declares to run in its backend, each left out when there is none.
   private declared(manifest: PluginManifest) {
-    const { settings = [], events = [], schedules = [], commands = [], menus, views = [] } = manifest.contributes
+    const { settings = [], events = [], schedules = [], commands = [], menus, views = [], mentions = [], promptContext } = manifest.contributes
     return {
       ...(views.length > 0 ? { views } : {}),
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(promptContext ? { promptContext } : {}),
       ...(settings.length > 0 ? { settings } : {}),
       ...(events.length > 0 ? { events } : {}),
       ...(schedules.length > 0 ? { schedules } : {}),
@@ -442,7 +458,7 @@ export class PluginService {
   eventTargets(): PluginEventTarget[] {
     return this.registry.plugins.flatMap((record) => {
       const process = record.enabled ? this.loaded.get(record.manifest.id)?.process : undefined
-      return process ? [{ id: record.manifest.id, manifest: record.manifest, features: process.announced }] : []
+      return process ? [{ id: record.manifest.id, manifest: record.manifest, features: process.announced, ...(process.handledEvents ? { events: process.handledEvents } : {}) }] : []
     })
   }
 
@@ -462,6 +478,64 @@ export class PluginService {
     this.lifecycle?.reset(id)
     this.changed(this.list())
     return this.info(id)
+  }
+
+  resumePromptContext(id: string): PluginInfo {
+    this.record(id)
+    this.promptContext?.reset(id)
+    this.changed(this.list())
+    return this.info(id)
+  }
+
+  // The enabled plugins declaring promptContext with a process to ask, less one whose SDK said it
+  // does not answer context (unknown until its first start, which counts as might).
+  promptContextTargets(): PluginPromptContextTarget[] {
+    return this.registry.plugins.flatMap((record) => {
+      const declaration = record.manifest.contributes.promptContext
+      const process = record.enabled && declaration ? this.loaded.get(record.manifest.id)?.process : undefined
+      if (!declaration || !process || (process.announced && !process.announced.includes('context'))) return []
+      return [{ id: record.manifest.id, name: record.manifest.name ?? record.manifest.id, declaration }]
+    })
+  }
+
+  // A matching message, for context to add to it; PluginPromptContext bounds it with signal.
+  askPromptContext(id: string, conversationId: string, text: string, signal: AbortSignal): Promise<PluginPromptContextAnswer> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('context', { conversationId, text, context }, signal, undefined, undefined, host))
+  }
+
+  // An `@` source searched, or the item picked from it: one the plugin declares, about a
+  // conversation it can read when one is named. Two run per plugin; the rest wait, a newer search
+  // of a source replacing one of it still waiting. Waiting included, it ends within MENTION_CALL_MS.
+  async mention(id: string, request: PluginMentionRequest, locale?: UiLocale): Promise<PluginMentionAnswer> {
+    let release: (() => void) | undefined
+    try {
+      const record = this.record(id)
+      if (!record.enabled) throw new Error('插件已停用')
+      if (!record.manifest.contributes.mentions?.some((source) => source.id === request.source)) throw new Error('插件没有声明这个引用来源')
+      // Unknown until core first starts it; its handshake then refuses what it does not answer.
+      const announced = this.loaded.get(id)?.process?.announced
+      if (announced && !announced.includes('mention')) throw new Error('这个插件的版本不提供引用来源，请更新插件')
+      if (request.conversationId) {
+        const refusal = this.targets ? this.targets(record.manifest, { kind: 'conversation', id: request.conversationId }) : 'not-found'
+        if (refusal) throw new Error(refusal === 'access-denied' ? '插件没有在访问清单里声明读取会话' : '插件看不到这个会话')
+      }
+      const signal = AbortSignal.timeout(MENTION_CALL_MS)
+      const slots = this.mentionCalls.get(id) ?? new PluginCallSlots(MAX_PLUGIN_MENTION_CALLS)
+      this.mentionCalls.set(id, slots)
+      try { release = await slots.acquire(request.action === 'search' ? request.source : null, signal) }
+      finally { if (!release && slots.idle) this.mentionCalls.delete(id) }
+      return await this.backendCall(id, async (runtime, context, host) => {
+        const answer = await runtime.call('mention', { ...request, context }, signal, undefined, undefined, host)
+        if (request.action === 'search' ? !('items' in answer) : !('text' in answer)) throw new Error('插件返回的引用内容与请求不符')
+        return answer
+      }, locale)
+    } catch (error) { throw sourceRejection(error) }
+    finally {
+      if (release) {
+        release()
+        if (this.mentionCalls.get(id)?.idle) this.mentionCalls.delete(id)
+      }
+    }
   }
 
   deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {
@@ -961,6 +1035,7 @@ export class PluginService {
     this.checkOwners(manifest)
     if (!manifest.entry) return { manifest, providers: [], handshaken: false }
     const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main))
+    process.onAnnounced = () => this.lifecycle?.learned?.(manifest.id)
     return deferred ? { manifest, process, providers: process.deferredProviders(), handshaken: false } : { manifest, process, providers: await process.providers(), handshaken: true }
   }
 
@@ -1029,6 +1104,7 @@ export class PluginService {
       this.problems.delete(id)
       // Turned on or off, or a new version: what failed before no longer counts against delivery.
       this.lifecycle?.reset(id)
+      this.promptContext?.reset(id)
       if (record.enabled) await this.applyContributions(record)
       else await this.withdrawContributions(id, false)
     } finally { this.publish(ids) }

@@ -15,7 +15,7 @@ function runHostCalls(id, method) {
   const sendNext = () => { send({ type: 'host', id: `h${next}`, ...calls[next] }); next += 1 }
   onHostResult = (answer) => {
     results.push(answer)
-    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : method === 'view' ? { title: JSON.stringify(results).slice(0, 120), children: [] } : {} })
+    if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : method === 'view' ? { title: JSON.stringify(results).slice(0, 120), children: [] } : method === 'mention' ? { items: [{ id: 'host', title: JSON.stringify(results).slice(0, 120) }] } : method === 'context' ? { text: JSON.stringify(results) } : {} })
     else if (!behavior.hostAtOnce) sendNext()
   }
   if (behavior.hostAtOnce) calls.forEach(sendNext)
@@ -38,7 +38,7 @@ lines.on('line', (line) => {
   }
   const { id, method, params } = message
   if (method === 'handshake') {
-    send({ type: 'result', id, result: { protocolVersion: behavior.badHandshake ? 999 : 1, id: manifest.id, version: manifest.version, sources: (manifest.contributes.sources ?? []).map((source) => source.id), ...(behavior.legacyHandshake ? {} : { pages: behavior.badPages ? ['wrong'] : (manifest.contributes.pages ?? []).map((page) => page.id) }), ...(behavior.features ? { features: behavior.features } : {}) } })
+    send({ type: 'result', id, result: { protocolVersion: behavior.badHandshake ? 999 : 1, id: manifest.id, version: manifest.version, sources: (manifest.contributes.sources ?? []).map((source) => source.id), ...(behavior.legacyHandshake ? {} : { pages: behavior.badPages ? ['wrong'] : (manifest.contributes.pages ?? []).map((page) => page.id) }), ...(behavior.features ? { features: behavior.features } : {}), ...(behavior.handledEvents ? { events: behavior.handledEvents } : {}) } })
     return
   }
   if (behavior.stderr) process.stderr.write(behavior.stderr)
@@ -60,6 +60,17 @@ lines.on('line', (line) => {
     appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
     const reply = () => runHostCalls(id, method) || send({ type: 'result', id, result: behavior.view ?? { children: [] } })
     if (behavior.viewDelay) setTimeout(reply, behavior.viewDelay)
+    else reply()
+    return
+  }
+  // mention and context calls are logged too, then answered after replyDelay ms with behavior.mention
+  // or behavior.context (or what host calls answered), or fail with replyError.
+  if (method === 'mention' || method === 'context') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    const answer = method === 'context' ? (behavior.context === undefined ? { title: 'ABC-1', text: 'The item says hello.' } : behavior.context)
+      : params.action === 'search' ? behavior.mention ?? { items: [{ id: 'abc-1', title: `Found ${params.query}` }] } : behavior.resolved ?? { title: 'ABC-1', text: `Text of ${params.item}`, url: 'https://tracker.test/ABC-1' }
+    const reply = () => behavior.replyError ? send({ type: 'error', id, error: { code: 'request-failed', message: behavior.replyError } }) : runHostCalls(id, method) || send({ type: 'result', id, result: answer })
+    if (behavior.replyDelay) setTimeout(reply, behavior.replyDelay)
     else reply()
     return
   }

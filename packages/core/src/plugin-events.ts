@@ -11,7 +11,9 @@ export const MAX_EVENT_PROCESSES = 4
 // A plugin's uninstall waits this long for its plugin.uninstalling and no longer.
 export const UNINSTALLING_WAIT_MS = 5000
 
-export type PluginEventTarget = { id: string; manifest: PluginManifest; features: readonly string[] | undefined }
+// events: the manifest's events its backend handles, once a start has said (handshake events);
+// undefined until then, when it may handle any.
+export type PluginEventTarget = { id: string; manifest: PluginManifest; features: readonly string[] | undefined; events?: readonly string[] }
 
 // Whether a manifest lists an event and its access list holds the scope the event needs.
 function permitted(manifest: PluginManifest, name: PluginEventName): boolean {
@@ -21,14 +23,14 @@ function permitted(manifest: PluginManifest, name: PluginEventName): boolean {
 }
 
 // Who an event reaches: enabled plugins whose manifest lists it, whose access list holds the scope
-// it needs, and whose SDK did not say it takes no events (features unknown, for one not started
-// yet, counts as might: its first call finds out).
+// it needs, and whose SDK did not say it takes no events, or not this one, which only its pages
+// hear (features unknown, for one not started yet, counts as might: its first call finds out).
 export function subscriptions(targets: readonly PluginEventTarget[]): Map<PluginEventName, readonly string[]> {
   const table = new Map<PluginEventName, string[]>()
-  for (const { id, manifest, features } of targets) {
+  for (const { id, manifest, features, events } of targets) {
     if (features && !features.includes('event')) continue
     for (const name of manifest.contributes.events ?? []) {
-      if (!permitted(manifest, name)) continue
+      if (!permitted(manifest, name) || (events && !events.includes(name))) continue
       table.set(name, [...(table.get(name) ?? []), id])
     }
   }

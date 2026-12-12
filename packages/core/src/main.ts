@@ -64,6 +64,7 @@ import { PluginSettingsStore } from './plugin-settings'
 import { pluginStorageMethods } from './plugin-storage'
 import { PluginOrigins } from './plugin-origins'
 import { PluginRateLimits } from './plugin-rate-limits'
+import { PluginPromptContext } from './plugin-prompt-context'
 import { pluginTaskMethods } from './plugin-tasks'
 import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
 import { pluginWorkspaceMethods } from './plugin-workspace'
@@ -202,6 +203,7 @@ smallModels.recoverQuick()
 const pluginOrigins = new PluginOrigins(paths.database)
 // Events and schedules on their way to plugins (plugin-events.ts); made once the plugin service is.
 let pluginEvents: PluginEvents | undefined
+let pluginPromptContext: PluginPromptContext | undefined
 const attachments = new AttachmentStore(paths.attachments)
 const mobileStore = new MobileStore(paths.database)
 const channelStore = new ChannelStore(paths.database)
@@ -703,6 +705,7 @@ const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.
   (plugins) => {
     server?.broadcast('plugins.changed', { plugins })
     pluginEvents?.rebuild()
+    pluginPromptContext?.rebuild()
     // A plugin turned off or removed takes its badges with it.
     pluginBadges.retain(new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id)))
   }, browser, {
@@ -713,8 +716,13 @@ const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.
       updated: (id, previousVersion) => pluginEvents?.lifecycle(id, 'plugin.updated', { previousVersion }),
       uninstalling: (id) => pluginEvents?.uninstalling(id) ?? Promise.resolve(),
       reset: (id) => pluginEvents?.reset(id),
-      paused: (id) => pluginEvents?.paused(id) ?? null
-    }
+      paused: (id) => pluginEvents?.paused(id) ?? null,
+      learned: () => {
+        pluginEvents?.rebuild()
+        pluginPromptContext?.rebuild()
+      }
+    },
+    promptContext: { paused: (id) => pluginPromptContext?.paused(id) ?? null, reset: (id) => pluginPromptContext?.reset(id) }
   })
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
 await plugins.load()
@@ -1653,6 +1661,15 @@ pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? 
 pluginHost.register(pluginRefreshMethods({ clients: () => server?.connections ?? [], limits: pluginLimits }))
 pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges }))
 pluginHost.register(pluginCardMethods({ chats: conversations, limits: pluginLimits }))
+// Context plugins add to what the user sends, counted against the same hourly message limit.
+pluginPromptContext = new PluginPromptContext({
+  targets: () => plugins.promptContextTargets(),
+  ask: (id, conversationId, text, signal) => plugins.askPromptContext(id, conversationId, text, signal),
+  conversation: (id) => conversations.get(id), limits: pluginLimits,
+  putText: (conversationId, text) => attachments.putText(conversationId, text),
+  changed: () => plugins.refresh()
+})
+pluginPromptContext.rebuild()
 
 const token = randomBytes(32).toString('hex')
 server = await startRpcServer({
@@ -1670,7 +1687,7 @@ server = await startRpcServer({
         const pullRequests = links.map((link) => ({ number: link.number, state: link.status?.state ?? null, draft: link.status?.draft ?? null }))
         return { key: taskId, data: { taskId, pullRequests }, same: JSON.stringify(pullRequests) }
       })
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins, pluginBadges, pluginEvents)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins, pluginBadges, pluginEvents, pluginPromptContext)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

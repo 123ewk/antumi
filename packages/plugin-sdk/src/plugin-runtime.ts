@@ -6,6 +6,7 @@ import { PLUGIN_HOST_FEATURE, PluginHostAnswer, type PluginCallContext } from '.
 import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol/src/plugin-events.js'
 import type { PluginCommandArgs, PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
+import type { PluginMentionItem, PluginMentionResolved } from '../../protocol/src/plugin-mentions.js'
 import type { UiLocale } from '../../protocol/src/localization.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
@@ -43,10 +44,24 @@ export type PluginViewHandler = (context: PluginViewFields) => PluginView | Prom
 // By view id: a declarative view's handler returns its tree; a frame view's entry is an object of
 // the methods its frame calls, as a page's are.
 export type PluginViews = Record<string, PluginViewHandler | Record<string, PluginPageHandler>>
+// conversationId: the conversation being written in, when the plugin may read it.
+export type PluginMentionFields = PluginCallFields & { conversationId: string | undefined }
+// By source id: search as the user types, then resolve the item they picked to what the message carries.
+export type PluginMentions = Record<string, {
+  search(query: string, context: PluginMentionFields): PluginMentionItem[] | Promise<PluginMentionItem[]>
+  resolve(item: string, context: PluginMentionFields): PluginMentionResolved | Promise<PluginMentionResolved>
+}>
+// A message the user is sending that matched contributes.promptContext; what it returns (at most
+// 4000 characters) goes to the agent after the message, and nothing when it returns nothing.
+export type PluginPromptContextMessage = { conversationId: string; text: string }
+export type PluginPromptContextHandler = (message: PluginPromptContextMessage, context: PluginCallFields) => { title?: string; text: string } | null | void | Promise<{ title?: string; text: string } | null | void>
 type Handlers = Readonly<Record<string, unknown>>
 const own = <T>(handlers: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(handlers, name) ? handlers[name] : undefined
 // Registered handlers must be exactly the declared ones, as pages are.
 const matches = (handlers: Handlers, declared: readonly string[]) => new Set(declared).size === declared.length && Object.keys(handlers).length === declared.length && declared.every((name) => typeof own(handlers, name) === 'function')
+// Events may be fewer than declared: one only the plugin's pages hear needs no handler, and core
+// starts no process for it once the handshake says so.
+const within = (handlers: Handlers, declared: readonly string[]) => Object.keys(handlers).every((name) => declared.includes(name) && typeof own(handlers, name) === 'function')
 
 type SourceOptions = {
   manifest: unknown
@@ -56,7 +71,7 @@ type SourceOptions = {
   env?: Readonly<Record<string, string | undefined>>
 }
 
-export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews }): { close(): void } {
+export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; promptContext?: PluginPromptContextHandler }): { close(): void } {
   const manifest = PluginManifest.parse(options.manifest)
   const registered = options.sources ?? []
   const pages = options.pages ?? {}
@@ -65,7 +80,8 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
   const events: Readonly<Record<string, PluginEventHandler | undefined>> = options.events ?? {}
   const schedules = options.schedules ?? {}
   const commands = options.commands ?? {}
-  if (!matches(events, manifest.contributes.events ?? [])) throw new Error('Plugin events must match the manifest exactly')
+  if (!within(events, manifest.contributes.events ?? [])) throw new Error('Plugin events must be ones the manifest declares')
+  const handledEvents = Object.keys(events)
   if (!matches(schedules, (manifest.contributes.schedules ?? []).map((schedule) => schedule.id))) throw new Error('Plugin schedules must match the manifest exactly')
   if (!matches(commands, (manifest.contributes.commands ?? []).map((command) => command.id))) throw new Error('Plugin commands must match the manifest exactly')
   const views: PluginViews = options.views ?? {}
@@ -74,6 +90,14 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     const handler = own(views, view.id)
     return view.render === 'declarative' ? typeof handler !== 'function' : typeof handler !== 'object' || handler === null || Object.values(handler).some((method) => typeof method !== 'function')
   })) throw new Error('Plugin views must match the manifest exactly: a function for a declarative view, an object of methods for a frame view')
+  const mentions: PluginMentions = options.mentions ?? {}
+  const declaredMentions = (manifest.contributes.mentions ?? []).map((source) => source.id)
+  if (Object.keys(mentions).length !== declaredMentions.length || declaredMentions.some((id) => {
+    const source = own(mentions, id)
+    return typeof source !== 'object' || source === null || typeof source.search !== 'function' || typeof source.resolve !== 'function'
+  })) throw new Error('Plugin mentions must match the manifest exactly: search and resolve for each source')
+  const promptContext = options.promptContext
+  if ((typeof promptContext === 'function') !== (manifest.contributes.promptContext !== undefined)) throw new Error('A promptContext handler goes with contributes.promptContext, and only with it')
   // A frame view's methods, by its id; called as a page's are.
   const framed = (id: string): Record<string, PluginPageHandler> | undefined => {
     const handlers = declaredViews.some((view) => view.id === id && view.render === 'frame') ? own(views, id) : undefined
@@ -139,7 +163,7 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       browserSupported = features?.includes('browser-sessions') ?? false
       binarySupported = features?.includes('browser-binary') ?? false
       hostSupported = features?.includes(PLUGIN_HOST_FEATURE) ?? false
-      return pluginSchemas.handshake.result.parse({ protocolVersion: PLUGIN_PROTOCOL_VERSION, id: manifest.id, version: manifest.version, sources: expected, pages: expectedPages, features: [...PLUGIN_ANSWERED_METHODS] })
+      return pluginSchemas.handshake.result.parse({ protocolVersion: PLUGIN_PROTOCOL_VERSION, id: manifest.id, version: manifest.version, sources: expected, pages: expectedPages, features: [...PLUGIN_ANSWERED_METHODS], ...(manifest.contributes.events?.length ? { events: handledEvents } : {}) })
     }
     if (!handshaken || called) throw new SourceError('request-failed', '每个插件进程必须先握手，再执行一个操作')
     called = true
@@ -176,6 +200,21 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       if (!view.success) throw new SourceError('request-failed', `视图无效：${view.error.issues.slice(0, 3).map((issue) => `${issue.path.join('.') || 'view'}: ${issue.message}`).join('; ')}`)
       return view.data
     }
+    if (method === 'mention') {
+      const asked = pluginSchemas.mention.params.parse(request.params)
+      const source = own(mentions, asked.source)
+      if (!source) throw new SourceError('not-found', '插件未声明这个引用来源')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4500)])
+      const given = fields(signal, asked.context, { conversationId: asked.conversationId })
+      if (asked.action === 'search') return { items: await readable(() => source.search(asked.query, given)) }
+      return readable(() => source.resolve(asked.item, given))
+    }
+    if (method === 'context') {
+      const { conversationId, text, context } = pluginSchemas.context.params.parse(request.params)
+      if (!promptContext) throw new SourceError('not-found', '插件未声明补充上下文')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)])
+      return (await readable(() => promptContext({ conversationId, text }, fields(signal, context, {})))) ?? null
+    }
     if (method === 'event' || method === 'schedule' || method === 'command') {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)])
       if (method === 'schedule') {
@@ -198,6 +237,8 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       for (const event of batch) {
         const handler = own(events, event.name)
         try {
+          // Declared for its pages alone: core sent it before it knew, and there is nothing to do.
+          if (typeof handler !== 'function' && manifest.contributes.events?.includes(event.name)) continue
           if (typeof handler !== 'function') throw new SourceError('not-found', '插件未订阅这个事件')
           await readable(() => handler(event, given))
         } catch (error) { failure ??= error }

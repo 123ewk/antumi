@@ -58,6 +58,11 @@ export class PluginProcess {
   // The methods the plugin's SDK said it answers (handshake features), from the last handshake;
   // undefined until one has happened, as for a plugin core has not started since it began.
   announced: readonly string[] | undefined
+  // The manifest's events its backend handles, from the same handshake: all of them unless its SDK
+  // said fewer. Undefined while announced is.
+  handledEvents: readonly string[] | undefined
+  // Told once, when a handshake first says what the plugin answers.
+  onAnnounced?: () => void
 
   constructor(
     readonly manifest: PluginManifest,
@@ -201,7 +206,13 @@ export class PluginProcess {
               const pages = this.manifest.contributes.pages.map((page) => page.id).sort()
               if (hello.id !== this.manifest.id || hello.version !== this.manifest.version || JSON.stringify([...hello.sources].sort()) !== JSON.stringify(expected) || JSON.stringify([...hello.pages].sort()) !== JSON.stringify(pages)) throw new Error('manifest mismatch')
               clearTimeout(handshakeTimer)
+              const first = this.announced === undefined
+              const declared = this.manifest.contributes.events ?? []
+              this.handledEvents = hello.events ? declared.filter((name) => hello.events?.includes(name)) : declared
               this.announced = hello.features ?? []
+              if (first) {
+                try { this.onAnnounced?.() } catch (error) { this.log(`learning what it answers failed: ${error instanceof Error ? error.message : String(error)}`) }
+              }
               if (method === 'handshake') finish({ value: pluginSchemas[method].result.parse(message.result) })
               // Its SDK predates the method: sending it would only break the protocol.
               else if (answeredMethods.has(method) && !hello.features?.includes(method)) finish({ error: new SourceError('request-failed', `插件不支持 ${method} 调用，请更新插件`) })

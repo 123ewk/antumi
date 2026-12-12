@@ -130,3 +130,45 @@ it('reads plugin records and update checks from before access lists', () => {
   expect(PluginInfo.parse({ ...record, access: typed, update: { availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: typed } })).toMatchObject({ access: typed, update: { accessAdded: typed } })
   expect(PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [], contributions: [], access: typed }).access).toEqual(typed)
 })
+
+it('takes `@` sources and prompt context on a plugin with an entry, prompt context only with both conversation scopes', () => {
+  const scopes = { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
+  const promptContext = { label: '事项', match: { keywords: ['ABC-'], pattern: '\\bABC-\\d+' } }
+  const mentions = [{ id: 'issues', label: '事项', translations: { en: { label: 'Issues' } } }]
+  const parsed = PluginManifest.parse({ ...manifest, contributes: { mentions, promptContext }, access: scopes })
+  expect(parsed.contributes).toMatchObject({ mentions, promptContext })
+  const problems = (fields: Record<string, unknown>) => {
+    const result = PluginManifest.safeParse({ ...manifest, access: scopes, ...fields })
+    return result.success ? [] : result.error.issues.map((issue) => issue.message)
+  }
+  expect(problems({ contributes: { promptContext }, access: { antumi: [{ scope: 'conversations:content' }] } })).toEqual(['promptContext needs conversations:send in access.antumi'])
+  expect(problems({ contributes: { promptContext }, access: undefined })).toHaveLength(2)
+  expect(problems({ contributes: { mentions }, entry: undefined })).toEqual([expect.stringContaining('need an entry')])
+  expect(problems({ contributes: { mentions: Array.from({ length: 5 }, (_, n) => ({ id: `s${n}`, label: 'S' })) } })).not.toEqual([])
+  expect(problems({ contributes: { mentions: [mentions[0], mentions[0]] } })).not.toEqual([])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: {} } } })).toEqual(['A match needs keywords or a pattern'])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: { pattern: '(a+)+$' } } } })).toEqual([expect.stringContaining('The pattern is refused')])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: { keywords: ['a'] } } } })).not.toEqual([])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: { keywords: Array.from({ length: 17 }, (_, n) => `k${n}`) } } } })).not.toEqual([])
+  // A manifest from before them reads back as it was.
+  const old = { ...manifest, contributes: { sources: [source], pages: [] }, env: [] }
+  expect(PluginManifest.parse(old)).toEqual(old)
+})
+
+it('lists a plugin\'s `@` sources and prompt context, leaving out what a client cannot read rather than the plugin', () => {
+  const base = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
+  const info = PluginInfo.parse({ ...base, mentions: [{ id: 'issues', label: 'Issues' }, { id: 'Bad Id', label: 'x' }], promptContext: { label: 'Keys', match: { pattern: '(?<=newer)syntax' } }, promptContextPaused: { error: 'broke', at: 1 } })
+  expect(info.mentions).toEqual([{ id: 'issues', label: 'Issues' }])
+  expect(info.promptContext).toEqual({ label: 'Keys', match: { pattern: '(?<=newer)syntax' } })
+  expect(PluginInfo.parse({ ...base, promptContext: { what: 1 } }).promptContext).toBeUndefined()
+})
+
+it('checks `@` and context answers by their limits, and a handshake\'s events', () => {
+  expect(pluginSchemas.mention.result.safeParse({ items: Array.from({ length: 21 }, (_, n) => ({ id: `${n}`, title: 't' })) }).success).toBe(false)
+  expect(pluginSchemas.mention.result.safeParse({ title: 'x', text: 'y', url: 'javascript:alert(1)' }).success).toBe(false)
+  expect(pluginSchemas.mention.result.safeParse({ title: 'x', text: 'y'.repeat(8001) }).success).toBe(false)
+  expect(pluginSchemas.mention.params.parse({ source: 'issues', action: 'search', query: 'q', extra: 1, context: { settings: {}, secrets: {}, locale: 'en', dataDir: '/d' } })).toEqual({ source: 'issues', action: 'search', query: 'q', context: { settings: {}, secrets: {}, locale: 'en', dataDir: '/d' } })
+  expect(pluginSchemas.context.result.safeParse(null).success).toBe(true)
+  expect(pluginSchemas.context.result.safeParse({ text: 'x'.repeat(4001) }).success).toBe(false)
+  expect(pluginSchemas.handshake.result.parse({ protocolVersion: 1, id: 'demo.plugin', version: '1.0.0', sources: [], events: ['task.created'] }).events).toEqual(['task.created'])
+})

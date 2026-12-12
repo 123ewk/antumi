@@ -15,6 +15,8 @@ import { PluginSchedule, PluginScheduleId } from './plugin-schedules'
 import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult, PluginMenus } from './plugin-commands'
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
+import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
+import { PluginPromptContextAnswer, PluginPromptContextDeclaration, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_CONTEXT_SCOPES } from './plugin-prompt-context'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
 export const PluginId = z.string().max(120).regex(/^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)+$/)
@@ -86,7 +88,10 @@ export const PluginManifest = z.object({
     commands: z.array(PluginCommand).max(MAX_CONTRIBUTIONS).refine((commands) => distinct(commands.map((command) => command.id))).optional(),
     menus: PluginMenus.optional(),
     // Panels and overview cards (plugin-views.ts); their ids share the pages' namespace.
-    views: z.array(PluginViewDeclaration).max(MAX_PLUGIN_VIEWS).refine((views) => distinct(views.map((view) => view.id))).optional()
+    views: z.array(PluginViewDeclaration).max(MAX_PLUGIN_VIEWS).refine((views) => distinct(views.map((view) => view.id))).optional(),
+    // Sources of `@` references in the composer, and context added to what the user sends (plugin-mentions.ts, plugin-prompt-context.ts).
+    mentions: z.array(PluginMentionSource).max(MAX_PLUGIN_MENTION_SOURCES).refine((sources) => distinct(sources.map((source) => source.id))).optional(),
+    promptContext: PluginPromptContextDeclaration.optional()
   }),
   // Absent in a package of data alone, which runs no code.
   entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
@@ -94,11 +99,14 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [] } = manifest.contributes
-  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext } = manifest.contributes
+  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + (promptContext ? 1 : 0)
   // One with nothing does nothing.
   if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
-  if (coded + settings.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources, pages, settings, events, schedules, commands and views need an entry' })
+  if (coded + settings.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources, pages, settings, events, schedules, commands, views, mentions and prompt context need an entry' })
+  for (const scope of promptContext ? PROMPT_CONTEXT_SCOPES : []) {
+    if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'promptContext'], message: `promptContext needs ${scope} in access.antumi` })
+  }
   for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
   for (const event of events) {
     const scope = PLUGIN_EVENT_SCOPES[event]
@@ -212,7 +220,21 @@ export const PluginInfo = z.object({
   hasData: z.boolean().optional(),
   // Its event and schedule calls failed too many times in a row (feature plugin-events), so core
   // stopped delivering them: error is the last failure. plugins.resumeEvents starts them again.
-  eventsPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
+  eventsPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  // Its `@` sources (feature plugin-mentions); one a client cannot read is left out, not the listing.
+  mentions: z.array(z.unknown()).transform((sources) => sources.flatMap((source) => {
+    const parsed = PluginMentionSource.safeParse(source)
+    return parsed.success ? [parsed.data] : []
+  })).optional(),
+  // What messages it adds context to (feature plugin-prompt-context), for the interface to say so.
+  // Read loosely: a newer core may accept a pattern this version's checker would not.
+  promptContext: z.object({
+    label: PluginPromptContextDeclaration.shape.label, translations: PluginPromptContextDeclaration.shape.translations,
+    match: z.object({ keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
+  }).optional().catch(undefined),
+  // Its prompt context failed too many times in a row, so core stopped asking it, as eventsPaused
+  // says of events; plugins.resumePromptContext asks it again.
+  promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.
@@ -249,11 +271,14 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
-  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional() }) },
+  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
+    // The manifest's events its backend handles, said by an SDK newer than 0.10.0; core then
+    // starts no process for the rest, which only its pages hear. Absent: every event it lists.
+    events: z.array(z.string().max(64)).max(64).optional() }) },
   normalizeSettings: { params: z.object({ source: SourceId, settings: Settings }), result: Settings },
   normalizeKey: { params: z.object({ source: SourceId, key: z.string() }), result: z.string() },
   envCredential: { params: z.object({ source: SourceId }), result: PluginCredential.nullable() },
@@ -280,6 +305,10 @@ export const pluginMethods = {
   command: { params: z.object({ id: PluginCommandId, args: z.record(z.string(), z.json()).optional(), context: PluginCallContext }), result: PluginCommandResult },
   // A declarative view's content now; target: the task or conversation a panel follows.
   view: { params: z.object({ id: PluginViewId, target: PluginViewTarget.optional(), context: PluginCallContext }), result: PluginView },
+  // An `@` source searched as the user types, or the item they picked; the answer is the action's.
+  mention: { params: z.intersection(PluginMentionRequest, z.object({ context: PluginCallContext })), result: PluginMentionAnswer },
+  // A matching message the user is sending, for context to add to it.
+  context: { params: z.object({ conversationId: z.string().min(1).max(200), text: z.string().max(PROMPT_CONTEXT_MESSAGE_LIMIT), context: PluginCallContext }), result: PluginPromptContextAnswer },
   fetch: {
     params: z.object({ source: SourceId, settings: Settings, credential: PluginCredential, key: z.string(), images: z.boolean().optional() }),
     result: SourceIssue.extend({ markdown: z.string().max(50_000), images: SourceImages.optional(), imagesDeferred: z.number().int().nonnegative().max(1000).optional(), commentState: SourceCommentState.optional() })
@@ -292,7 +321,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })
