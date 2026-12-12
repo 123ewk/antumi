@@ -1,4 +1,5 @@
 import { PassThrough } from 'node:stream'
+import { z } from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginMessage } from '../../protocol/src/plugin'
 import { runPlugin, runSourcePlugin, type PluginPages } from './plugin-runtime'
@@ -310,5 +311,85 @@ describe('plugin SDK pages', () => {
     expect(timeout).toHaveBeenCalledWith(30_000)
     h.runtime.close()
     expect(signal?.aborted).toBe(true)
+  })
+})
+
+const hostManifest = PluginManifest.parse({
+  ...manifest,
+  contributes: { pages: [{ id: 'dashboard', label: 'Dashboard', entry: 'page/index.html' }], events: ['plugin.installed'], schedules: [{ id: 'sync', every: 5 }], commands: [{ id: 'run', title: 'Run' }] }
+})
+const callContext = { settings: { loud: true }, secrets: { token: 't' }, locale: 'en', dataDir: '/data/test.source/files' }
+function hostHarness(handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'schedules' | 'commands'>, answer?: (message: { id: string; method: string; params: unknown }) => unknown) {
+  const input = new PassThrough()
+  const output = new PassThrough()
+  const messages: (typeof PluginMessage._output)[] = []
+  const write = (value: unknown) => input.write(`${JSON.stringify(value)}\n`)
+  output.on('data', (chunk: Buffer) => {
+    for (const line of chunk.toString().split('\n').filter(Boolean)) {
+      const message = PluginMessage.parse(JSON.parse(line))
+      messages.push(message)
+      if (message.type === 'host' && answer) setImmediate(() => write({ type: 'hostResult', id: message.id, ...(answer(message) ?? { result: {} }) }))
+    }
+  })
+  const runtime = runPlugin({ manifest: hostManifest, pages: { dashboard: {} }, ...handlers, input, output })
+  cleanup.push(() => { runtime.close(); input.destroy(); output.destroy() })
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
+  return {
+    messages, write,
+    async run(method: string, params: unknown, features = ['host-api']) {
+      write({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features } })
+      await settle()
+      write({ type: 'call', id: 'call', method, params })
+      await settle()
+      return messages.find((message) => (message.type === 'result' || message.type === 'error') && message.id === 'call')
+    }
+  }
+}
+
+describe('plugin SDK host channel', () => {
+  it('says in its handshake which new methods it answers', async () => {
+    const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
+    await h.run('schedule', { id: 'sync', context: callContext })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command'] } })
+  })
+
+  it('answers events one by one, schedules and commands with their context', async () => {
+    const seen: unknown[] = []
+    const handlers = {
+      events: { 'plugin.installed': (event: { data: unknown }, context: { locale: string }) => { seen.push([event.data, context.locale]) } },
+      schedules: { sync: (context: { settings: unknown; dataDir: string }) => { seen.push([context.settings, context.dataDir]) } },
+      commands: { run: (args: unknown, context: { secrets: Record<string, string> }) => ({ notice: `${JSON.stringify(args)} ${context.secrets.token}` }) }
+    }
+    const event = (n: number) => ({ name: 'plugin.installed', at: n, data: { n } })
+    expect(await hostHarness(handlers).run('event', { events: [event(1), event(2)], context: callContext })).toEqual({ type: 'result', id: 'call', result: {} })
+    expect(await hostHarness(handlers).run('schedule', { id: 'sync', context: callContext })).toEqual({ type: 'result', id: 'call', result: {} })
+    expect(await hostHarness(handlers).run('command', { id: 'run', args: { taskId: 't' }, context: callContext })).toEqual({ type: 'result', id: 'call', result: { notice: '{"taskId":"t"} t' } })
+    expect(seen).toEqual([[{ n: 1 }, 'en'], [{ n: 2 }, 'en'], [{ loud: true }, '/data/test.source/files']])
+    expect(await hostHarness({ ...handlers, commands: { run: () => undefined } }).run('command', { id: 'run', context: callContext })).toMatchObject({ result: {} })
+  })
+
+  it('lets every event of a batch run and fails the call with the first failure', async () => {
+    const seen: number[] = []
+    const h = hostHarness({ events: { 'plugin.installed': (event) => { seen.push(event.at); if (event.at === 1) throw new Error('first broke') } }, schedules: { sync: () => {} }, commands: { run: () => {} } })
+    expect(await h.run('event', { events: [1, 2].map((at) => ({ name: 'plugin.installed', at, data: {} })), context: callContext })).toMatchObject({ type: 'error', error: { message: 'first broke' } })
+    expect(seen).toEqual([1, 2])
+  })
+
+  it('round-trips host calls, queuing past four in flight and refusing past 64', async () => {
+    const stored = new Map<string, unknown>()
+    const answer = (message: { method: string; params: unknown }) => {
+      const params = z.object({ key: z.string(), value: z.unknown() }).parse(message.params)
+      if (message.method === 'storage.set') { stored.set(params.key, params.value); return { result: {} } }
+      return { error: { code: 'unknown-method', message: 'no such method' } }
+    }
+    const many = (count: number) => hostHarness({ pages: { dashboard: { many: async (_params, { host }) => {
+      const settled = await Promise.allSettled(Array.from({ length: count }, (_, index) => host.storage.set(`k${index}`, index)))
+      const refused = settled.find((outcome) => outcome.status === 'rejected')
+      return refused ? { code: refused.reason instanceof Error && 'code' in refused.reason ? refused.reason.code : null } : settled.length
+    } } }, events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } }, answer)
+    const h = many(64)
+    expect(await h.run('page', { page: 'dashboard', method: 'many', params: null, context: callContext })).toMatchObject({ type: 'result', result: { result: 64 } })
+    expect(h.messages.filter((message) => message.type === 'host')).toHaveLength(64)
+    expect(await many(65).run('page', { page: 'dashboard', method: 'many', params: null, context: callContext })).toMatchObject({ type: 'result', result: { result: { code: 'rate-limited' } } })
   })
 })

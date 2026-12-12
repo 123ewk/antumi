@@ -1,14 +1,41 @@
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
-import { PLUGIN_PROTOCOL_VERSION, PluginAnswer, PluginBrowserAnswer, PluginCall, PluginManifest, PluginMessage, pluginSchemas } from '../../protocol/src/plugin.js'
+import { PLUGIN_ANSWERED_METHODS, PLUGIN_PROTOCOL_VERSION, PluginAnswer, PluginBrowserAnswer, PluginCall, PluginManifest, PluginMessage, pluginSchemas } from '../../protocol/src/plugin.js'
 import { PluginBrowserRequest, PluginBrowserResult } from '../../protocol/src/plugin-browser.js'
+import { PLUGIN_HOST_FEATURE, PluginHostAnswer, type PluginCallContext } from '../../protocol/src/plugin-host.js'
+import type { PluginEvent, PluginEventName } from '../../protocol/src/plugin-events.js'
+import type { PluginCommandResult } from '../../protocol/src/plugin-commands.js'
+import type { UiLocale } from '../../protocol/src/localization.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
 import type { LoginSession, SourcePlugin } from './source-plugin.js'
+import { hostChannel, type PluginHostClient } from './plugin-host-client.js'
 
-export type PluginPageContext = { signal: AbortSignal; browser(request: PluginBrowserRequest): Promise<PluginBrowserResult> }
+// What every handler of a page, an event, a schedule or a command is given: the call's signal,
+// the host channel, its settings and secrets, the interface language and its files directory.
+export type PluginCallFields = {
+  signal: AbortSignal
+  host: PluginHostClient
+  settings: PluginCallContext['settings']
+  secrets: PluginCallContext['secrets']
+  locale: UiLocale
+  // Reading it throws under an Antumi too old to give one.
+  readonly dataDir: string
+}
+export type PluginPageContext = PluginCallFields & { browser(request: PluginBrowserRequest): Promise<PluginBrowserResult> }
 export type PluginPageHandler = (params: unknown, context: PluginPageContext) => unknown | Promise<unknown>
 export type PluginPages = Record<string, Record<string, PluginPageHandler>>
+export type PluginEventHandler = (event: PluginEvent, context: PluginCallFields) => unknown | Promise<unknown>
+export type PluginEvents = Partial<Record<PluginEventName, PluginEventHandler>>
+export type PluginScheduleHandler = (context: PluginCallFields) => unknown | Promise<unknown>
+export type PluginSchedules = Record<string, PluginScheduleHandler>
+// args: what the place it ran from says, such as a menu's task.
+export type PluginCommandHandler = (args: Record<string, unknown> | undefined, context: PluginCallFields) => PluginCommandResult | void | Promise<PluginCommandResult | void>
+export type PluginCommands = Record<string, PluginCommandHandler>
+type Handlers = Readonly<Record<string, unknown>>
+const own = <T>(handlers: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(handlers, name) ? handlers[name] : undefined
+// Registered handlers must be exactly the declared ones, as pages are.
+const matches = (handlers: Handlers, declared: readonly string[]) => new Set(declared).size === declared.length && Object.keys(handlers).length === declared.length && declared.every((name) => typeof own(handlers, name) === 'function')
 
 type SourceOptions = {
   manifest: unknown
@@ -18,12 +45,18 @@ type SourceOptions = {
   env?: Readonly<Record<string, string | undefined>>
 }
 
-export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages }): { close(): void } {
+export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands }): { close(): void } {
   const manifest = PluginManifest.parse(options.manifest)
   const registered = options.sources ?? []
   const pages = options.pages ?? {}
   const expectedPages = manifest.contributes.pages.map((page) => page.id)
   if (new Set(expectedPages).size !== expectedPages.length || Object.keys(pages).length !== expectedPages.length || expectedPages.some((id) => !Object.hasOwn(pages, id))) throw new Error('Plugin pages must match the manifest exactly')
+  const events: Readonly<Record<string, PluginEventHandler | undefined>> = options.events ?? {}
+  const schedules = options.schedules ?? {}
+  const commands = options.commands ?? {}
+  if (!matches(events, manifest.contributes.events ?? [])) throw new Error('Plugin events must match the manifest exactly')
+  if (!matches(schedules, (manifest.contributes.schedules ?? []).map((schedule) => schedule.id))) throw new Error('Plugin schedules must match the manifest exactly')
+  if (!matches(commands, (manifest.contributes.commands ?? []).map((command) => command.id))) throw new Error('Plugin commands must match the manifest exactly')
   const sources = new Map(registered.map((source) => [source.id, source]))
   const expected = manifest.contributes.sources.map((source) => source.id)
   if (sources.size !== registered.length || new Set(expected).size !== expected.length || sources.size !== expected.length || expected.some((id) => !sources.has(id))) {
@@ -46,6 +79,8 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
   let pending: { id: string; resolve(value: string): void; reject(error: Error): void } | undefined
   let browserSupported = false
   let binarySupported = false
+  let hostSupported = false
+  let host: ReturnType<typeof hostChannel> | undefined
   let browserPending: { id: string; resolve(value: PluginBrowserResult): void; reject(error: Error): void } | undefined
   const close = () => {
     if (closed) return
@@ -55,6 +90,7 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     pending = undefined
     browserPending?.reject(new SourceError('request-failed', '浏览器请求已取消'))
     browserPending = undefined
+    host?.close()
     input.off('data', count)
     input.off('error', close)
     output.off('error', close)
@@ -80,13 +116,65 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
       handshaken = true
       browserSupported = features?.includes('browser-sessions') ?? false
       binarySupported = features?.includes('browser-binary') ?? false
-      return pluginSchemas.handshake.result.parse({ protocolVersion: PLUGIN_PROTOCOL_VERSION, id: manifest.id, version: manifest.version, sources: expected, pages: expectedPages })
+      hostSupported = features?.includes(PLUGIN_HOST_FEATURE) ?? false
+      return pluginSchemas.handshake.result.parse({ protocolVersion: PLUGIN_PROTOCOL_VERSION, id: manifest.id, version: manifest.version, sources: expected, pages: expectedPages, features: [...PLUGIN_ANSWERED_METHODS] })
     }
     if (!handshaken || called) throw new SourceError('request-failed', '每个插件进程必须先握手，再执行一个操作')
     called = true
     const method = request.method
+    // A handler's error reads as its message; a SourceError keeps its code too.
+    const readable = async <T>(run: () => T | Promise<T>): Promise<T> => {
+      try { return await run() }
+      catch (error) {
+        if (error instanceof Error && !(error instanceof SourceError)) throw new SourceError('request-failed', error.message)
+        throw error
+      }
+    }
+    // context is absent from an Antumi before it: no host, settings or data directory then.
+    const fields = <E extends object>(signal: AbortSignal, context: PluginCallContext | undefined, extra: E): PluginCallFields & E => {
+      host = hostChannel({ supported: hostSupported, signal, send })
+      const base: PluginCallFields = {
+        signal, host: host.client,
+        settings: context?.settings ?? {}, secrets: context?.secrets ?? {}, locale: context?.locale ?? 'zh-CN',
+        get dataDir() {
+          if (!context) throw new SourceError('request-failed', '当前 Antumi 不提供插件数据目录，请升级 Antumi')
+          return context.dataDir
+        }
+      }
+      // assign, not spread: a spread would read dataDir.
+      return Object.assign(base, extra)
+    }
+    if (method === 'event' || method === 'schedule' || method === 'command') {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)])
+      if (method === 'schedule') {
+        const { id, context } = pluginSchemas.schedule.params.parse(request.params)
+        const handler = own(schedules, id)
+        if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个定时触发')
+        await readable(() => handler(fields(signal, context, {})))
+        return {}
+      }
+      if (method === 'command') {
+        const { id, args, context } = pluginSchemas.command.params.parse(request.params)
+        const handler = own(commands, id)
+        if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个命令')
+        return (await readable(() => handler(args, fields(signal, context, {})))) ?? {}
+      }
+      const { events: batch, context } = pluginSchemas.event.params.parse(request.params)
+      const given = fields(signal, context, {})
+      // Every event gets its turn; the first failure is the call's.
+      let failure: unknown
+      for (const event of batch) {
+        const handler = own(events, event.name)
+        try {
+          if (typeof handler !== 'function') throw new SourceError('not-found', '插件未订阅这个事件')
+          await readable(() => handler(event, given))
+        } catch (error) { failure ??= error }
+      }
+      if (failure !== undefined) throw failure
+      return {}
+    }
     if (method === 'page') {
-      const { page, method: name, params } = pluginSchemas.page.params.parse(request.params)
+      const { page, method: name, params, context } = pluginSchemas.page.params.parse(request.params)
       const handlers = Object.hasOwn(pages, page) ? pages[page] : undefined
       const handler = handlers && Object.hasOwn(handlers, name) ? handlers[name] : undefined
       if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个页面或方法')
@@ -109,11 +197,8 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
           send({ type: 'browser', id, request })
         })
       }
-      try { return { result: await handler(params, { signal, browser }) } }
-      catch (error) {
-        if (error instanceof Error && !(error instanceof SourceError)) throw new SourceError('request-failed', error.message)
-        throw error
-      }
+      const given = fields(signal, context, { browser })
+      return { result: await readable(() => handler(params, given)) }
     }
     const params = pluginSchemas[method].params.parse(request.params)
     const source = sources.get(params.source)
@@ -196,6 +281,11 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     if (closed) return
     let raw: unknown
     try { raw = JSON.parse(line) } catch { fail(); return }
+    const hostAnswer = PluginHostAnswer.safeParse(raw)
+    if (hostAnswer.success) {
+      if (!host?.answer(hostAnswer.data)) fail()
+      return
+    }
     const browserAnswer = PluginBrowserAnswer.safeParse(raw)
     if (browserAnswer.success) {
       if (!browserPending || browserPending.id !== browserAnswer.data.id) { fail(); return }
@@ -221,7 +311,7 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     if (!request.success || busy) { fail(); return }
     busy = true
     void dispatch(request.data).then((result) => {
-      if (pending || browserPending) throw new SourceError('request-failed', '插件没有等待宿主调用完成')
+      if (pending || browserPending || host?.busy()) throw new SourceError('request-failed', '插件没有等待宿主调用完成')
       send({ type: 'result', id: request.data.id, result: pluginSchemas[request.data.method].result.parse(result) })
     }).catch((error: unknown) => {
       send({ type: 'error', id: request.data.id, error: sourceProblem(error) })

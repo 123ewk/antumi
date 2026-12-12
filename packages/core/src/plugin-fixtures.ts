@@ -1,6 +1,16 @@
 import { copyFile, mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { PluginManifest } from '@antumi/protocol'
+import { AttachmentStore } from './attachment-store'
+import { CredentialStore } from './credential-store'
+import { LoginFlows } from './source-login-flow'
+import { SourceConfigStore } from './source-config'
+import { SourceService } from './source-service'
+import { PluginService, type PluginServiceOptions } from './plugin-service'
+import { PluginData } from './plugin-data'
+import { PluginHost } from './plugin-host'
+import { PluginSettingsStore } from './plugin-settings'
+import { pluginStorageMethods } from './plugin-storage'
 
 // extra: manifest fields laid over the default (access, name, …); contributes merges into its own.
 export async function pluginFixture(directory: string, options: { id?: string; version?: string; source?: string | null; pages?: { id: string; label: string; entry: string }[]; behavior?: Record<string, unknown>; env?: string[]; extra?: Record<string, unknown> } = {}) {
@@ -76,4 +86,23 @@ export function pluginZip(files: Record<string, string>): Buffer {
   end.writeUInt32LE(central.length, 12)
   end.writeUInt32LE(offset, 16)
   return Buffer.concat([...parts, central, end])
+}
+
+// A plugin service wired as main.ts wires it, with the host, data and settings, in a test home.
+export async function backendService(root: string, options: PluginServiceOptions = {}) {
+  const config = new SourceConfigStore(path.join(root, 'sources.json'))
+  await config.load()
+  const credentials = new CredentialStore(path.join(root, 'credentials.json'))
+  await credentials.load()
+  const sources = new SourceService([], config, credentials, new LoginFlows(), {
+    importedKeys: () => new Set(), importTask: () => { throw new Error('unused') }, get: () => { throw new Error('unused') }, setSnapshot: () => { throw new Error('unused') }
+  }, { dismissedIssues: () => new Set(), dismissIssue: () => {}, restoreIssue: () => {} }, new AttachmentStore(root), { inboxChanged: () => {}, listChanged: () => {} })
+  const data = new PluginData(path.join(root, 'plugin-data'))
+  const settings = new PluginSettingsStore(path.join(root, 'plugin-settings.json'), credentials)
+  await settings.load()
+  const host = new PluginHost()
+  host.register(pluginStorageMethods(data))
+  const plugins = new PluginService(path.join(root, 'plugins'), '0.15.11', sources, config, [], () => {}, undefined, { ...options, host, data, settings })
+  await plugins.load()
+  return { plugins, sources, credentials, data, settings, host, async close() { sources.stop(); await plugins.close() } }
 }

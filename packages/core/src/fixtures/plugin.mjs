@@ -6,9 +6,11 @@ const behavior = JSON.parse(readFileSync(new URL('./behavior.json', import.meta.
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 let loginId
 let answers = []
+let onHostResult
 const lines = createInterface({ input: process.stdin })
 lines.on('line', (line) => {
   const message = JSON.parse(line)
+  if (message.type === 'hostResult') { onHostResult?.(message); return }
   if (message.type === 'answer') {
     answers.push(message.value)
     if (answers.length === 1) send({ type: 'prompt', id: 'second', prompt: { kind: 'secret', label: String(process.pid) } })
@@ -26,6 +28,21 @@ lines.on('line', (line) => {
   if (behavior.mode === 'invalid') { process.stdout.write('not JSON\n'); return }
   if (behavior.mode === 'oversize') { process.stdout.write('x'.repeat(9 * 1024 * 1024)); return }
   if (behavior.mode === 'callback') { send({ type: 'prompt', id: 'unauthorized', prompt: { kind: 'secret', label: 'Token' } }); return }
+  // hostCalls: host calls to make, one after another or all at once, answered with what came back.
+  if (behavior.hostCalls) {
+    const calls = behavior.hostCalls
+    const results = []
+    let next = 0
+    const sendNext = () => { send({ type: 'host', id: `h${next}`, ...calls[next] }); next += 1 }
+    onHostResult = (answer) => {
+      results.push(answer)
+      if (results.length === calls.length) send({ type: 'result', id, result: method === 'page' ? { result: results } : method === 'normalizeKey' ? JSON.stringify(results) : {} })
+      else if (!behavior.hostAtOnce) sendNext()
+    }
+    if (behavior.hostAtOnce) calls.forEach(sendNext)
+    else sendNext()
+    return
+  }
   if (method === 'login') {
     loginId = id
     send({ type: 'notify', notice: { message: 'Signing in' } })
@@ -33,7 +50,7 @@ lines.on('line', (line) => {
     return
   }
   if (method === 'page') {
-    const reply = () => send(behavior.pageError ? { type: 'error', id, error: { code: 'request-failed', message: behavior.pageError } } : { type: 'result', id, result: { result: params.params } })
+    const reply = () => send(behavior.pageError ? { type: 'error', id, error: { code: 'request-failed', message: behavior.pageError } } : { type: 'result', id, result: { result: behavior.echoContext ? params.context ?? null : params.params } })
     if (behavior.delay) setTimeout(reply, behavior.delay)
     else reply()
     return

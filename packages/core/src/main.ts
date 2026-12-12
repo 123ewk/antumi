@@ -57,6 +57,10 @@ import { BrowserService, WATCH_ALL } from './browser-service'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { PluginService } from './plugin-service'
+import { PluginData } from './plugin-data'
+import { PluginHost } from './plugin-host'
+import { PluginSettingsStore } from './plugin-settings'
+import { pluginStorageMethods } from './plugin-storage'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { ProjectStar } from './project-star'
@@ -611,8 +615,14 @@ ${comments}` }, [], Infinity)
 
 
 
+const pluginData = new PluginData(path.join(paths.home, 'plugin-data'))
+const pluginSettings = new PluginSettingsStore(path.join(paths.home, 'plugin-settings.json'), credentials)
+await pluginSettings.load()
+// What a plugin's backend may call back into (plugin-host.ts): each group of methods registers here.
+const pluginHost = new PluginHost()
+pluginHost.register(pluginStorageMethods(pluginData))
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
-  (plugins) => server?.broadcast('plugins.changed', { plugins }), browser)
+  (plugins) => server?.broadcast('plugins.changed', { plugins }), browser, { host: pluginHost, data: pluginData, settings: pluginSettings })
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
 await plugins.load()
 const pets = new PetLibrary(path.join(paths.home, 'pets'), {

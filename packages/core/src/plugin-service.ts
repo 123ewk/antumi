@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, type PluginCallContext, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -19,6 +19,10 @@ import snapshot from './plugins-market-snapshot.json' with { type: 'json' }
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import type { PluginContributor } from './plugin-contributor'
+import type { PluginHost } from './plugin-host'
+import type { PluginHostCall } from './plugin-process'
+import type { PluginData } from './plugin-data'
+import type { PluginSettingsStore } from './plugin-settings'
 
 // handshakeVersion: the version whose handshake last passed, so core need not start it again at
 // startup to know it speaks the protocol. Absent in records from before it, which start once to set it.
@@ -37,7 +41,9 @@ const DEV_DEBOUNCE_MS = 250
 export type DevWatcher = { close(): void }
 // onChange fires for any change under the directory; onError when the watcher itself fails.
 export type DevWatch = (directory: string, onChange: () => void, onError: (error: Error) => void) => DevWatcher
-export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number }
+// host, data and settings: the host channel, each plugin's data and its settings (features
+// plugin-host and plugin-settings). Without them calls carry no context and offer no host.
+export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore }
 
 const watchDirectory: DevWatch = (directory, onChange, onError) => {
   // Recursive on macOS, Windows and Linux (Node 20+); a miss here is what plugins.reloadDev is for.
@@ -72,6 +78,9 @@ export class PluginService {
   private readonly devTimers = new Map<string, NodeJS.Timeout>()
   private readonly watchDev: DevWatch
   private readonly debounceMs: number
+  private readonly host?: PluginHost
+  private readonly data?: PluginData
+  private readonly settingsStore?: PluginSettingsStore
 
   constructor(
     private readonly root: string,
@@ -85,6 +94,10 @@ export class PluginService {
   ) {
     this.watchDev = options.watch ?? watchDirectory
     this.debounceMs = options.debounceMs ?? DEV_DEBOUNCE_MS
+    this.host = options.host
+    this.data = options.data
+    this.settingsStore = options.settings
+    this.data?.watch(() => { if (!this.closing) this.changed(this.list()) })
     // A new index can flag or clear an installed version.
     this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
   }
@@ -142,6 +155,7 @@ export class PluginService {
     }
     this.publish([])
     this.loadedOnce = true
+    void this.data?.refresh(this.registry.plugins.map((record) => record.manifest.id)).catch(() => {})
     // Off the startup path: contributors catch up with plugins removed, or added before they existed.
     void this.serialize(() => this.reconcileContributions(this.contributors)).catch(() => {})
   }
@@ -297,7 +311,7 @@ export class PluginService {
     }
   }
 
-  async pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void): Promise<{ result: unknown }> {
+  async pageCall(id: string, page: string, method: string, params: unknown, showTab?: (tabId: string) => void, locale?: UiLocale): Promise<{ result: unknown }> {
     let counted = false
     try {
       const { runtime, record } = this.page(id, page)
@@ -308,16 +322,19 @@ export class PluginService {
       this.pageCalls.set(id, calls + 1)
       counted = true
       const browser = this.browser
-      return await runtime.call('page', { page, method, params }, undefined, undefined, browser ? async (request, signal) => {
+      const context = await this.callContext(record.manifest, locale)
+      return await runtime.call('page', { page, method, params, ...(context ? { context } : {}) }, undefined, undefined, browser ? async (request, signal) => {
         signal.throwIfAborted()
         const resolved = pluginBrowserRequest(record.manifest, request, this.root)
         const result = await browser.pluginSession(resolved)
         if (!signal.aborted && result.tabId && request.action === 'open') showTab?.(result.tabId)
         return result
-      } : undefined)
+      } : undefined, this.hostFor(record.manifest))
     } catch (error) { throw sourceRejection(error) }
     finally {
       if (counted) {
+        // The call may have written files of its own.
+        void this.data?.refresh([id]).catch(() => {})
         const remaining = (this.pageCalls.get(id) ?? 1) - 1
         if (remaining) this.pageCalls.set(id, remaining)
         else this.pageCalls.delete(id)
@@ -341,9 +358,68 @@ export class PluginService {
         ...(skipped ? { skipped } : {}),
         ...(record.dev ? { dev: true as const } : {}),
         ...(verified ? { scanned: { version: verified.version, at: verified.scanned.at } } : {}),
-        ...(flag ? { flagged: { reason: flag.reason, reasonEn: flag.reasonEn } } : {})
+        ...(flag ? { flagged: { reason: flag.reason, reasonEn: flag.reasonEn } } : {}),
+        ...this.declared(record.manifest),
+        ...(this.data ? { hasData: this.data.hasData(record.manifest.id) } : {})
       }
     })
+  }
+
+  // What the manifest declares to run in its backend, each left out when there is none.
+  private declared(manifest: PluginManifest) {
+    const { settings = [], events = [], schedules = [], commands = [], menus } = manifest.contributes
+    return {
+      ...(settings.length > 0 ? { settings } : {}),
+      ...(events.length > 0 ? { events } : {}),
+      ...(schedules.length > 0 ? { schedules } : {}),
+      ...(commands.length > 0 ? { commands } : {}),
+      ...(menus && Object.values(menus).some((ids) => ids.length > 0) ? { menus } : {}),
+      ...(this.settingsStore?.missing(manifest.id, settings) ? { settingsMissing: true as const } : {})
+    }
+  }
+
+  // What every call of a plugin's backend carries (PluginCallContext); none without the stores.
+  private async callContext(manifest: PluginManifest, locale?: UiLocale): Promise<PluginCallContext | undefined> {
+    if (!this.data || !this.settingsStore) return undefined
+    const fields = manifest.contributes.settings ?? []
+    return {
+      settings: this.settingsStore.values(manifest.id, fields),
+      secrets: fields.some((field) => field.type === 'secret') ? this.settingsStore.secrets(manifest.id) : {},
+      // Core keeps no interface language of its own: a client's, else the system's where core runs.
+      locale: locale ?? resolveUiLocale('system', [Intl.DateTimeFormat().resolvedOptions().locale]),
+      dataDir: await this.data.filesDirectory(manifest.id)
+    }
+  }
+
+  // The host channel for one plugin's call, checked against its installed manifest.
+  private hostFor(manifest: PluginManifest): PluginHostCall | undefined {
+    const host = this.host
+    return host ? (method, params, signal) => host.call({ manifest, signal }, method, params) : undefined
+  }
+
+  // Whether calls get a context, the host channel and settings (features plugin-host, plugin-settings).
+  hostReady(): boolean {
+    return Boolean(this.host && this.data && this.settingsStore)
+  }
+
+  settings(id: string): PluginSettingsState {
+    try {
+      const store = this.requireSettings()
+      return store.state(id, this.record(id).manifest.contributes.settings ?? [])
+    } catch (error) { throw error instanceof Rejection ? error : new Rejection('plugin-failed', this.message(error)) }
+  }
+
+  saveSettings(id: string, values: PluginSettingsChange): Promise<PluginSettingsState> {
+    return this.serialize(async () => {
+      const state = await this.requireSettings().save(id, this.record(id).manifest.contributes.settings ?? [], values)
+      this.changed(this.list())
+      return state
+    })
+  }
+
+  private requireSettings(): PluginSettingsStore {
+    if (!this.settingsStore) throw new Error('插件设置不可用')
+    return this.settingsStore
   }
 
   private described(manifest: PluginManifest) {
@@ -611,7 +687,8 @@ export class PluginService {
     })
   }
 
-  uninstall(id: string): Promise<void> {
+  // deleteData: its data directory goes too; settings and secrets go either way.
+  uninstall(id: string, deleteData = false): Promise<void> {
     return this.serialize(async () => {
       const record = this.record(id)
       const ids = record.manifest.contributes.sources.map((source) => source.id)
@@ -628,6 +705,8 @@ export class PluginService {
       // Source settings, credentials and imported tasks intentionally survive uninstall. A dev
       // plugin's directory is the author's: it is only let go of.
       if (!record.dev) await rm(path.join(this.root, id), { recursive: true, force: true })
+      await this.settingsStore?.remove(id)
+      if (deleteData) await this.data?.remove(id)
     })
   }
 
@@ -775,6 +854,8 @@ export class PluginService {
       }
       await this.save(next)
       this.registry = next
+      // A new version's settings: what it no longer declares goes.
+      await this.settingsStore?.retain(id, record.manifest.contributes.settings ?? []).catch((error: unknown) => console.error(`[plugins] settings of ${id} could not be updated: ${this.message(error)}`))
       this.loaded.get(id)?.process?.stop()
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
