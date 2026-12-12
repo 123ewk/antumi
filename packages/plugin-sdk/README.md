@@ -47,13 +47,24 @@ stdout 专供协议使用；日志使用 stderr（例如 `console.error`），�
 
 在 Antumi「设置 → 插件」可以安装构建目录、ZIP 或 GitHub Release ZIP。目录安装会复制文件，修改源码后需要重新构建、增加插件版本并更新安装。
 
+## 0.9.0 的 manifest 新字段
+
+SDK 0.9.0 的 `PluginManifest` 与宿主同步，新增这些可选字段，`runPlugin` 和 `runSourcePlugin` 的接口不变，旧插件不用改：
+
+- `name`、`description`、`translations`：插件自己的名称、说明和英文翻译，市场和安装界面用它们显示插件。
+- `access`：访问清单，写明插件要向 Antumi 要的数据范围，以及自述会访问的站点、文件和外部程序；`networkFromSettings: true` 表示还会访问用户在设置里填写的地址。更新时多要求了访问，用户会被再问一次。
+- `contributes.skills`、`chatCommands`、`mcpServers`、`pets`：不运行代码的数据贡献，各最多 16 项。
+- `entry` 可以省略：只带数据的包没有后台，也就不需要 SDK 在运行时出现；构建脚本可以只用 `PluginManifest` 校验 manifest。有来源或页面的包仍必须有 `entry`。
+
+字段和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「访问清单」和「数据贡献」，最小例子是主仓库的 `templates/pack-plugin`。
+
 ## 维护与发布 SDK
 
 在 Antumi 主仓库运行：
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.3.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.9.0.tgz
 pnpm verify:plugin-sdk
 ```
 
@@ -61,7 +72,7 @@ pnpm verify:plugin-sdk
 
 `verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
-初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.3.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
+初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.9.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
 
 SDK API 遵循语义化版本。只重构 SDK 不改变插件协议；更改协议时必须同步宿主支持和 `PLUGIN_PROTOCOL_VERSION`，不得让已经发布的 v1 插件失效。
 
