@@ -475,12 +475,21 @@ export class PluginService {
       if (!record.enabled) throw new Error('插件已停用')
       if (!record.manifest.contributes.commands?.some((each) => each.id === command)) throw new Error('插件没有声明这个命令')
       if (args?.view && !record.manifest.contributes.views?.some((each) => each.id === args.view?.id)) throw new Error('插件没有声明这个视图')
-      if (!this.loaded.get(id)?.process?.announced?.includes('command')) throw new Error('这个插件的版本不处理命令，请更新插件')
+      // Unknown until core first starts it (startup defers that): then try, and the handshake refuses what it does not answer.
+      const refusal = () => new Error('这个插件的版本不处理命令，请更新插件')
+      const announced = this.loaded.get(id)?.process?.announced
+      if (announced && !announced.includes('command')) throw refusal()
       const running = this.commandCalls.get(id) ?? 0
       if (running >= MAX_PLUGIN_COMMANDS) throw new Error(`插件同时运行的命令不能超过 ${MAX_PLUGIN_COMMANDS} 个，请稍后重试`)
       this.commandCalls.set(id, running + 1)
       counted = true
-      return await this.backendCall(id, (runtime, context, host) => runtime.call('command', { id: command, ...(args ? { args } : {}), context }, undefined, undefined, undefined, host), locale)
+      try {
+        return await this.backendCall(id, (runtime, context, host) => runtime.call('command', { id: command, ...(args ? { args } : {}), context }, undefined, undefined, undefined, host), locale)
+      } catch (error) {
+        // The handshake just told what it answers: say it as a refusal up front would have.
+        const learned = this.loaded.get(id)?.process?.announced
+        throw !announced && learned && !learned.includes('command') ? refusal() : error
+      }
     } catch (error) { throw sourceRejection(error) }
     finally {
       if (counted) {

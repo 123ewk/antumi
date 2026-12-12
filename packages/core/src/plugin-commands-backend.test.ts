@@ -65,6 +65,20 @@ describe('running a plugin command through a real plugin process', () => {
     await expect(backend.plugins.command(info.id, 'open-it', undefined)).rejects.toMatchObject({ message: expect.stringContaining('不处理命令') })
   })
 
+  it('runs a command on a plugin core has not started since it began', async () => {
+    const info = await install('acme.cmd', { commandResult: { notice: 'done' } })
+    await backend.close()
+    backend = await backendService(root)
+    await expect(backend.plugins.command(info.id, 'open-it', undefined)).resolves.toEqual({ notice: 'done' })
+  })
+
+  it('still refuses, in the same words, a plugin whose SDK announces no commands once it is started after a restart', async () => {
+    const info = await install('acme.old', { features: [] })
+    await backend.close()
+    backend = await backendService(root)
+    await expect(backend.plugins.command(info.id, 'open-it', undefined)).rejects.toMatchObject({ message: expect.stringContaining('不处理命令') })
+  })
+
   it('passes a handler\'s failure on as its message', async () => {
     const info = await install('acme.cmd', { commandError: 'no token' })
     await expect(backend.plugins.command(info.id, 'open-it', undefined)).rejects.toMatchObject({ message: expect.stringContaining('no token') })
