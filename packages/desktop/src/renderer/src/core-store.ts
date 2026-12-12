@@ -81,7 +81,7 @@ import { emitPluginPageEvents } from './plugin-page-event-bus'
 import { emitPluginViewChanged } from './plugin-view-events'
 import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { forgetPluginPageFiles } from './plugin-page-files'
-import { syncPluginLooks } from './plugin-looks'
+import { followPluginPalette, syncPluginLooks } from './plugin-looks'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { forgetDiffCommentDrafts } from './diff-comment-drafts'
 import { EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
@@ -2422,6 +2422,8 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           disconnected = true
           if (useCore.getState().rpc === rpc) useCore.setState({ rpc: null })
         })
+        // The popup and the pet have no plugin list, only the palette the main window chose.
+        if (!full) followPluginPalette(rpc)
         let summariesLoaded = false
         let initialized = false
         const taskChanges = new Map<string, Task | null>()

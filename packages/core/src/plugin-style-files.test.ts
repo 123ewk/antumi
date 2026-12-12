@@ -38,7 +38,7 @@ describe('themes and palettes a plugin ships', () => {
     ['a missing file', async () => {}, /找不到/],
     ['not JSON', async () => put('f.json', 'nope'), /不是有效的 JSON/],
     ['a palette over its size', async () => put('f.json', palette({ name: 'x'.repeat(PLUGIN_PALETTE_FILE_BYTES) })), /超过 16 KiB/],
-    ['a palette with a url() value', async () => put('f.json', palette({ light: { '--text': 'url(https://x.example/a.png)' } })), /not a plain colour/],
+    ['a palette with a url() value', async () => put('f.json', palette({ light: { '--text': 'url(https://x.example/a.png)' } })), /色值「url\(https:\/\/x\.example\/a\.png\)」不是纯色/],
     ['a palette of the wrong format', async () => put('f.json', palette({ format: 'something' })), /配色文件 f.json 无效/]
   ])('refuses at install: %s', async (_name, setup, message) => {
     await setup()

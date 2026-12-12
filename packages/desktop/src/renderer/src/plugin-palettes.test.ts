@@ -52,7 +52,7 @@ describe('reading a plugin palette', () => {
   it('refuses a value that is no plain colour, and a file of the wrong format', () => {
     expect(readPluginPalette(file({ dark: { ...side('#ddeeff'), '--bg': 'x' } }), owner, 'p.json')).toMatchObject({ problem: expect.stringContaining('not a plain colour') })
     const read = readPluginPalette(file({ light: { ...side('#112233'), '--text': 'url(https://x.example/a.png)' } }), owner, 'p.json')
-    expect(read).toMatchObject({ problem: expect.stringContaining('not a plain colour') })
+    expect(read).toMatchObject({ problem: expect.stringContaining('not a plain colour'), value: { problem: 'not-plain-colour', value: 'url(https://x.example/a.png)' } })
     expect(readPluginPalette({ ...file(), format: 'other' }, owner, 'p.json')).toHaveProperty('problem')
     expect(readPluginPalette(null, owner, 'p.json')).toHaveProperty('problem')
   })

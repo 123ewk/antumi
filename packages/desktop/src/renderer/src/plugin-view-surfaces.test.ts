@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PluginInfo, PluginViewDeclaration } from '@antumi/protocol'
-import { findPanelEntry, panelTarget, pluginViewEntries, sameTarget, viewKey, viewTitle, withoutGonePluginPanels } from './plugin-view-surfaces'
+import { findPanelEntry, panelTarget, pluginViewEntries, sameTarget, viewKey, viewMark, viewTitle, withoutGonePluginPanels } from './plugin-view-surfaces'
 import { pluginPanelKind } from './utility-panel-order'
 
 const panel: PluginViewDeclaration = { id: 'status', slot: 'panel', title: '状态', translations: { en: { title: 'Status' } }, render: 'declarative' }
@@ -49,5 +49,16 @@ describe('what a panel follows', () => {
     expect(sameTarget(null, undefined)).toBe(true)
     expect(viewKey('a.one', 'v', { kind: 'task', id: '1' })).not.toBe(viewKey('a.one', 'v', { kind: 'task', id: '2' }))
     expect(viewKey('a.one', 'v', null)).toBe(viewKey('a.one', 'v', undefined))
+  })
+})
+
+describe('a panel switch\'s mark', () => {
+  it('is the first character of the title, capitalised', () => {
+    expect(viewMark('changes')).toBe('C')
+    expect(viewMark('  依赖')).toBe('依')
+    expect(viewMark('😀 board')).toBe('😀')
+  })
+  it('is never empty', () => {
+    expect(viewMark('')).toBe('?')
   })
 })

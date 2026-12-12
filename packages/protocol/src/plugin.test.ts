@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { rpcNotifications, rpcSchemas } from './rpc'
 import { githubRepository, PluginCall, pluginContributions, PluginInfo, PluginInspection, PluginInstallSource, PluginManifest, pluginSchemas, PluginUpdate, RecommendedPlugin } from './plugin'
 
 const detail = { key: 'DEMO-1', title: 'Example', url: 'https://example.com/1', status: 'Open', statusCategory: 'todo', type: 'Issue', priority: null, updatedAt: null, markdown: '# Example' }
@@ -183,4 +184,15 @@ it('lists a plugin\'s themes and palettes as contributions, and leaves out a kin
   const manifest = PluginManifest.parse({ ...pack, contributes: { markdownThemes: [{ path: 'themes/a.json' }], palettes: [{ path: 'palettes/a.json' }] } })
   expect(pluginContributions(manifest)).toEqual([{ kind: 'markdownTheme', name: 'themes/a.json' }, { kind: 'palette', name: 'palettes/a.json' }])
   expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', code: false, sources: [], pages: [], contributions: [{ kind: 'palette', name: 'a' }, { kind: 'someday', name: 'b' }] }).contributions).toEqual([{ kind: 'palette', name: 'a' }])
+})
+
+it('lists a plugin whose contributions include a kind this version does not know, without it', () => {
+  // A newer core adds kinds (phase 3 added two); the listing, the change notice and the skipped list all read them loosely.
+  const record = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
+  const contributions = [{ kind: 'skill', name: 'skills/a' }, { kind: 'dashboard', name: 'future' }, { kind: 'palette', name: 'p.json' }]
+  const skipped = [{ kind: 'dashboard', name: 'future', reason: 'later' }, { kind: 'chatCommand', name: 'review', reason: 'taken' }]
+  const listed = rpcSchemas['plugins.list'].result.parse([{ ...record, contributions, skipped }])
+  expect(listed[0]?.contributions).toEqual([{ kind: 'skill', name: 'skills/a' }, { kind: 'palette', name: 'p.json' }])
+  expect(listed[0]?.skipped).toEqual([{ kind: 'chatCommand', name: 'review', reason: 'taken' }])
+  expect(rpcNotifications['plugins.changed'].parse({ plugins: [{ ...record, contributions }] }).plugins[0]?.contributions).toHaveLength(2)
 })

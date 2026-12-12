@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { paletteValueProblem, PluginPaletteFile, PluginStyleFiles } from './plugin-styles'
+import { paletteValueIssue, paletteValueProblem, PluginPaletteFile, PluginStyleFiles } from './plugin-styles'
 
 describe('palette values', () => {
   it.each([
@@ -49,6 +49,9 @@ describe('palette files', () => {
     const refused = PluginPaletteFile.safeParse({ ...file, light: { '--text': 'url(x)' } })
     expect(refused.success).toBe(false)
     expect(refused.error?.issues[0]?.message).toContain('not a plain colour')
+    expect(paletteValueIssue(refused.error?.issues[0] ?? { code: 'none' })).toEqual({ problem: 'not-plain-colour', value: 'url(x)' })
+    expect(paletteValueProblem(`#${'a'.repeat(80)}`)).toBe('too-long')
+    expect(paletteValueIssue({ code: 'too_big' })).toBeNull()
   })
 
   it('refuses a token name that is no custom property, a bad id, and more than 64 tokens a side', () => {

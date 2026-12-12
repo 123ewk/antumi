@@ -7,9 +7,9 @@ import { useWorktrees } from '../worktree-store'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { usePanelShortcut } from '../panel-shortcuts'
 import { useCompactToolbar } from '../toolbar-layout'
-import { BoltIcon, BookIcon, BugIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, PuzzleIcon, TerminalIcon } from './icons'
+import { BoltIcon, BookIcon, BugIcon, WorktreeIcon, ChatIcon, CheckIcon, ClockIcon, CloseIcon, CoffeeIcon, DanmakuIcon, FilesIcon, GearIcon, GitIcon, GlobeIcon, HelpIcon, MegaphoneIcon, PortsIcon, PulseIcon, TerminalIcon } from './icons'
 import { pluginOwnerName } from '../plugin-owner-name'
-import { PLUGIN_VIEWS_FEATURE, pluginViewEntries } from '../plugin-view-surfaces'
+import { PLUGIN_VIEWS_FEATURE, pluginViewEntries, viewMark } from '../plugin-view-surfaces'
 import { pluginPanelKind } from '../utility-panel-order'
 import { setPreference, usePreferences } from '../preferences'
 import { usePorts } from '../port-state'
@@ -338,7 +338,7 @@ function PluginPanelButtons({ side }: { side?: TooltipSide }) {
       data-tooltip-side={side}
       onClick={() => togglePluginPanel(entry.plugin, entry.view.id)}
     >
-      <PuzzleIcon />
+      <span className="statusbar-plugin-mark" aria-hidden="true">{viewMark(entry.title)}</span>
       <span className="statusbar-label">{entry.title}</span>
     </button>
   })}</>

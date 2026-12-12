@@ -4038,6 +4038,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 :is(.statusbar, .title-bar)[data-compact] .utility-panel-button > .count { position: absolute; top: -1px; right: -2px; }
 .statusbar .utility-panel-button { height: 24px; }
 .statusbar .utility-panel-button svg { width: 15px; height: 15px; }
+/* A plugin panel's switch: the title's first letter in a small frame, in place of an image the plugin could not give. */
+.statusbar-plugin-mark { display: inline-grid; place-items: center; flex-shrink: 0; width: 15px; height: 15px; border: 1.4px solid currentColor; border-radius: var(--radius-xs); font-size: 10px; font-weight: 600; line-height: 1; }
 .statusbar :is(.statusbar-files, .statusbar-git, .statusbar-ports)[aria-pressed='true'] { background: var(--fill); color: var(--text); }
 .statusbar > :not(.utility-panel-button, .statusbar-worktrees, .statusbar-schedules) + .utility-panel-button { margin-left: auto; }
 

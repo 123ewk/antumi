@@ -11,6 +11,13 @@ export function viewTitle(view: PluginViewDeclaration, locale: UiLocale): string
   return (locale === 'en' ? view.translations?.en.title : undefined) ?? view.title
 }
 
+// What a panel's switch shows when there is no room for its title: the title's first character,
+// so two plugins' panels differ without any image of the plugin's.
+export function viewMark(title: string): string {
+  const [first] = Array.from(title.trim())
+  return first ? first.toLocaleUpperCase() : '?'
+}
+
 // The views of one slot that enabled plugins offer now, in the plugin list's order. A plugin core
 // could not start (a problem) offers none: its panel would only ever say so.
 export function pluginViewEntries(plugins: readonly PluginInfo[] | null, slot: PluginViewDeclaration['slot'], locale: UiLocale): PluginViewEntry[] {

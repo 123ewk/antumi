@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { t } from './i18n'
-import type { PluginInfo, RpcParams, RpcResult } from '@antumi/protocol'
+import type { PaletteValueProblem, PluginInfo, RpcParams, RpcResult } from '@antumi/protocol'
 import { MarkdownThemeManifest, markdownThemeSelection, type MarkdownThemeChoice } from './markdown-theme-packs'
 import { readPluginPalette, type PluginPalette } from './plugin-palettes'
 import { pluginName } from './plugin-name'
@@ -10,7 +10,7 @@ import { setPreference, usePreferences } from './preferences'
 // user's: never saved with the preferences, gone with the plugin, and the choice of one that is gone
 // falls back to the default. Core serves the files (plugins.styleFiles); this client holds them.
 // Why a file was not taken: the tokens a palette lacks or should not have, or the checker's own words.
-export type LookRefusal = { missing?: readonly string[]; unknown?: readonly string[]; detail?: string }
+export type LookRefusal = { missing?: readonly string[]; unknown?: readonly string[]; value?: { problem: PaletteValueProblem; value: string }; duplicateId?: string; detail?: string }
 export type RefusedLook = { plugin: string; pluginName: string; path: string; kind: 'theme' | 'palette'; reason: LookRefusal }
 type Looks = {
   // The plugins whose files are held, by id, with the version they were fetched at.
@@ -82,7 +82,7 @@ export async function syncPluginLooks(plugins: readonly PluginInfo[], rpc: Fetch
         for (const { path, palette } of files.palettes) {
           const read = readPluginPalette(palette, owner, path)
           if ('palette' in read && !entry.palettes.some((each) => each.id === read.palette.id)) entry.palettes.push(read.palette)
-          else entry.refused.push({ plugin: owner.id, pluginName: owner.name, path, kind: 'palette', reason: 'palette' in read ? { detail: `id ${read.palette.id} is given twice` } : { ...(read.missing ? { missing: read.missing } : {}), ...(read.unknown ? { unknown: read.unknown } : {}), ...(read.missing || read.unknown ? {} : { detail: read.problem }) } })
+          else entry.refused.push({ plugin: owner.id, pluginName: owner.name, path, kind: 'palette', reason: 'palette' in read ? { duplicateId: read.palette.id } : { ...(read.missing ? { missing: read.missing } : {}), ...(read.unknown ? { unknown: read.unknown } : {}), ...(read.value ? { value: read.value } : {}), ...(read.missing || read.unknown || read.value ? {} : { detail: read.problem }) } })
         }
         fetched.set(plugin.id, entry)
       } catch {
@@ -111,8 +111,23 @@ export async function syncPluginLooks(plugins: readonly PluginInfo[], rpc: Fetch
 
 // A refusal in words, for the settings that list what a plugin shipped and could not be used.
 export function refusalText(refused: RefusedLook): string {
-  const { missing, unknown, detail } = refused.reason
+  const { missing, unknown, value, duplicateId, detail } = refused.reason
+  if (duplicateId) return t('PluginLooks.duplicateId', { id: duplicateId })
+  if (value) return t(value.problem === 'too-long' ? 'PluginLooks.valueTooLong' : 'PluginLooks.valueNotColour', { value: value.value })
   if (missing) return t('PluginLooks.missingTokens', { tokens: missing.join(' ') })
   if (unknown) return t('PluginLooks.unknownTokens', { tokens: unknown.join(' ') })
   return detail ?? ''
+}
+
+// For the request popup and the pet window, which hold no plugin list of their own: they wear the
+// palette the main window saved, so a plugin's is fetched here, and only while one is chosen.
+export function followPluginPalette(rpc: Fetcher & { on(method: 'plugins.changed', listener: (params: { plugins: PluginInfo[] }) => void): void; call(method: 'plugins.list', params: Record<string, never>): Promise<PluginInfo[]>; call(method: 'plugins.styleFiles', params: RpcParams<'plugins.styleFiles'>): Promise<RpcResult<'plugins.styleFiles'>>; closed: Promise<unknown> }): void {
+  if (!rpc.features.includes('plugins') || !rpc.features.includes('plugin-styles')) return
+  // Not synced before the list is known: an empty list would read as the plugin being gone.
+  let plugins: PluginInfo[] | null = null
+  const sync = () => { if (plugins) void syncPluginLooks(usePreferences.getState().pluginPalette === null ? [] : plugins, rpc) }
+  rpc.on('plugins.changed', (changed) => { plugins = changed.plugins; sync() })
+  void rpc.call('plugins.list', {}).then((listed) => { plugins ??= listed; sync() }).catch(() => {})
+  const stop = usePreferences.subscribe((next, previous) => { if (next.pluginPalette !== previous.pluginPalette) sync() })
+  void rpc.closed.then(stop)
 }

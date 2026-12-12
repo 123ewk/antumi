@@ -1,4 +1,4 @@
-import { PluginPaletteFile } from '@antumi/protocol'
+import { paletteValueIssue, PluginPaletteFile, type PaletteValueProblem } from '@antumi/protocol'
 import type { Palette } from './palettes'
 
 // The colours a built-in palette gives for itself in styles.css (each [data-palette] block), which a
@@ -43,9 +43,13 @@ export const PLUGIN_PALETTE_SELECTION = /^plugin:[a-z][a-z0-9.-]*:[a-z][a-z0-9-]
 
 // A palette file as the interface can wear it, or why not: a value that is no plain colour (refused
 // by the protocol's checker), a token the built-in palettes do not have, or one they all have that it left out.
-export function readPluginPalette(raw: unknown, plugin: { id: string; name: string }, path: string): { palette: PluginPalette } | { problem: string; missing?: readonly string[]; unknown?: readonly string[] } {
+export function readPluginPalette(raw: unknown, plugin: { id: string; name: string }, path: string): { palette: PluginPalette } | { problem: string; missing?: readonly string[]; unknown?: readonly string[]; value?: { problem: PaletteValueProblem; value: string } } {
   const parsed = PluginPaletteFile.safeParse(raw)
-  if (!parsed.success) return { problem: parsed.error.issues[0]?.message ?? 'invalid' }
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0]
+    const value = issue ? paletteValueIssue(issue) : null
+    return { problem: issue?.message ?? 'invalid', ...(value ? { value } : {}) }
+  }
   const file = parsed.data
   const unknown = [...new Set([...Object.keys(file.light), ...Object.keys(file.dark)])].filter((token) => !TOKEN_SET.has(token))
   if (unknown.length > 0) return { problem: 'unknown tokens', unknown }

@@ -1,10 +1,20 @@
 import { readFile } from 'node:fs/promises'
-import { PLUGIN_PALETTE_FILE_BYTES, PLUGIN_THEME_FILE_BYTES, PluginPaletteFile, PluginThemeShape, type PluginManifest, type PluginStyleFiles } from '@antumi/protocol'
+import { PLUGIN_PALETTE_FILE_BYTES, PLUGIN_PALETTE_VALUE_MAX, PLUGIN_THEME_FILE_BYTES, paletteValueIssue, PluginPaletteFile, PluginThemeShape, type PluginManifest, type PluginStyleFiles } from '@antumi/protocol'
 import { packageEntry, packagePath } from './plugin-package-path'
 
 type Kind = 'theme' | 'palette'
 const LIMIT = { theme: PLUGIN_THEME_FILE_BYTES, palette: PLUGIN_PALETTE_FILE_BYTES } as const
 const LABEL = { theme: 'Markdown 主题', palette: '配色' } as const
+
+// The checker's reason for a refused colour, in words; any other issue keeps the schema's message.
+function styleIssueText(issue: { code: string; message: string; params?: unknown } | undefined): string {
+  if (!issue) return '格式不对'
+  const value = paletteValueIssue(issue)
+  if (!value) return issue.message
+  return value.problem === 'too-long'
+    ? `色值「${value.value}」超过 ${PLUGIN_PALETTE_VALUE_MAX} 个字符`
+    : `色值「${value.value}」不是纯色，只接受十六进制、rgb()、hsl()、oklch() 等颜色或它们的 color-mix()`
+}
 
 // One declared JSON file as parsed data, or an Error saying why it is not a theme or palette. The
 // theme's CSS is left to the desktop to sanitise where it is applied.
@@ -16,7 +26,7 @@ async function readStyleFile(root: string, relative: string, kind: Kind): Promis
   let json: unknown
   try { json = JSON.parse(text) } catch { throw new Error(`${LABEL[kind]}文件 ${relative} 不是有效的 JSON`) }
   const parsed = kind === 'theme' ? PluginThemeShape.safeParse(json) : PluginPaletteFile.safeParse(json)
-  if (!parsed.success) throw new Error(`${LABEL[kind]}文件 ${relative} 无效：${parsed.error.issues[0]?.message ?? '格式不对'}`)
+  if (!parsed.success) throw new Error(`${LABEL[kind]}文件 ${relative} 无效：${styleIssueText(parsed.error.issues[0])}`)
   return json
 }
 

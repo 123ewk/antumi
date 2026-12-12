@@ -43,21 +43,30 @@ function plainColour(value: string, depth: number): boolean {
   })
 }
 
-// Why a palette value is refused, or null when it is a plain colour: a hex, rgb()/rgba(),
-// hsl()/hsla(), oklch() (oklab, lab, lch) of numbers, or a color-mix() of those. A value is written
-// into the interface's own custom properties, so nothing that loads, refers or ends a declaration passes.
-export function paletteValueProblem(value: string): string | null {
-  if (value.length > PLUGIN_PALETTE_VALUE_MAX) return `longer than ${PLUGIN_PALETTE_VALUE_MAX} characters`
-  if (/[;{}\\<>"'@]|\/\*|url|var\(|expression|attr\(|env\(|image/i.test(value)) return 'not a plain colour'
-  return plainColour(value.trim(), 0) ? null : 'not a plain colour'
+// Why a palette value is refused: a code, so each place that shows it words it in its own language.
+export type PaletteValueProblem = 'too-long' | 'not-plain-colour'
+// Null when it is a plain colour: a hex, rgb()/rgba(), hsl()/hsla(), oklch() (oklab, lab, lch) of
+// numbers, or a color-mix() of those. A value is written into the interface's own custom
+// properties, so nothing that loads, refers or ends a declaration passes.
+export function paletteValueProblem(value: string): PaletteValueProblem | null {
+  if (value.length > PLUGIN_PALETTE_VALUE_MAX) return 'too-long'
+  if (/[;{}\\<>"'@]|\/\*|url|var\(|expression|attr\(|env\(|image/i.test(value)) return 'not-plain-colour'
+  return plainColour(value.trim(), 0) ? null : 'not-plain-colour'
 }
 
 export const PluginPaletteId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
 export const PluginPaletteToken = z.string().regex(/^--[a-z][a-z0-9-]{0,40}$/)
 const PaletteColour = z.string().superRefine((value, context) => {
   const problem = paletteValueProblem(value)
-  if (problem) context.addIssue({ code: 'custom', message: `${JSON.stringify(value.slice(0, 40))} is ${problem}` })
+  // The reason and the value travel with the issue; the message is only the English fallback.
+  if (problem) context.addIssue({ code: 'custom', message: `${JSON.stringify(value.slice(0, 40))} is ${problem === 'too-long' ? `longer than ${PLUGIN_PALETTE_VALUE_MAX} characters` : 'not a plain colour'}`, params: { paletteValue: problem, value: value.slice(0, 40) } })
 })
+// The refused palette value an issue stands for, or null when the issue is about something else.
+const PaletteValueParams = z.object({ paletteValue: z.enum(['too-long', 'not-plain-colour']), value: z.string() })
+export function paletteValueIssue(issue: { code: string; params?: unknown }): { problem: PaletteValueProblem; value: string } | null {
+  const found = issue.code === 'custom' ? PaletteValueParams.safeParse(issue.params) : null
+  return found?.success ? { problem: found.data.paletteValue, value: found.data.value } : null
+}
 const PaletteSide = z.record(PluginPaletteToken, PaletteColour).refine((tokens) => Object.keys(tokens).length <= 64, { message: 'A palette side holds at most 64 tokens' })
 // Which tokens it must give is the desktop's to say (it holds the interface's own list); core
 // checks the shape and every value.

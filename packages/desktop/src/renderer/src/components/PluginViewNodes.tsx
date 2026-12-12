@@ -10,7 +10,7 @@ import { groupNodes } from '../plugin-view-nodes'
 import { viewIcon, viewTone } from '../plugin-view-style'
 import { ChatMarkdown } from './ChatMarkdown'
 import { ContextMenu, MenuItem } from './ContextMenu'
-import { BranchIcon, BugIcon, CheckIcon, ClockIcon, CloseCircleIcon, CommitIcon, DocumentIcon, FolderIcon, InfoIcon, IssueIcon, LinkIcon, MergeIcon, MoreIcon, PauseIcon, PersonIcon, PlayIcon, StarIcon, TagIcon, WarningIcon } from './icons'
+import { BranchIcon, BugIcon, CheckIcon, ClockIcon, CloseCircleIcon, CommitIcon, DocumentIcon, FolderIcon, InfoIcon, IssueIcon, LinkIcon, MoreIcon, PauseIcon, PersonIcon, PlayIcon, PullRequestIcon, StarIcon, TagIcon, WarningIcon } from './icons'
 import { PluginFieldRow } from './PluginFieldRow'
 import { Spinner } from './Spinner'
 import './plugin-view.css'
@@ -34,7 +34,7 @@ const ViewContext = createContext<PluginViewContext | null>(null)
 // The pictures a list item may carry, all the app's own.
 const ICONS: Record<PluginViewIcon, () => ReactNode> = {
   check: CheckIcon, cross: CloseCircleIcon, warning: WarningIcon, info: InfoIcon, clock: ClockIcon, play: PlayIcon, pause: PauseIcon,
-  branch: BranchIcon, commit: CommitIcon, 'pull-request': MergeIcon, issue: IssueIcon, bug: BugIcon, file: DocumentIcon, folder: FolderIcon,
+  branch: BranchIcon, commit: CommitIcon, 'pull-request': PullRequestIcon, issue: IssueIcon, bug: BugIcon, file: DocumentIcon, folder: FolderIcon,
   link: LinkIcon, person: PersonIcon, star: StarIcon, tag: TagIcon
 }
 

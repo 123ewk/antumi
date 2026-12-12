@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PluginInfo } from '@antumi/protocol'
-import { looksFallback, planLooksSync } from './plugin-looks'
+import { looksFallback, planLooksSync, refusalText, type RefusedLook } from './plugin-looks'
 
 const plugin = (id: string, extra: Partial<PluginInfo> = {}): PluginInfo => ({
   id, version: '1.0.0', enabled: true, problem: null, contributions: [{ kind: 'palette', name: 'p.json' }],
@@ -62,5 +62,17 @@ describe('a saved theme or palette when plugins change', () => {
 
   it('falls back only the one that went', () => {
     expect(looksFallback(choice, [plugin('acme.look')], { held: { 'acme.look': '1' }, themes: [theme], palettes: [] })).toEqual({ pluginPalette: null, palette: 'terracotta' })
+  })
+})
+
+describe('a refusal in words', () => {
+  const refused = (reason: RefusedLook['reason']): RefusedLook => ({ plugin: 'a.b', pluginName: 'A', path: 'p.json', kind: 'palette', reason })
+  it('says a refused colour in Chinese, without the checker\'s English', () => {
+    const text = refusalText(refused({ value: { problem: 'not-plain-colour', value: 'url(x)' } }))
+    expect(text).toContain('url(x)')
+    expect(text).toMatch(/不是纯色/)
+    expect(text).not.toMatch(/plain colour/)
+    expect(refusalText(refused({ value: { problem: 'too-long', value: '#aaa' } }))).toMatch(/太长/)
+    expect(refusalText(refused({ duplicateId: 'sea' }))).toMatch(/重复/)
   })
 })

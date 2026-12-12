@@ -1124,6 +1124,19 @@ export function MergeIcon() {
   )
 }
 
+// Two commits and the branch asking to join them: the usual pull-request mark. MergeIcon, which
+// stands for merging, reads as a person at the small size a list row draws it.
+export function PullRequestIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="5.5" cy="4.8" r="1.8" />
+      <circle cx="5.5" cy="15.2" r="1.8" />
+      <circle cx="14.5" cy="15.2" r="1.8" />
+      <path d="M5.5 6.6v6.8M14.5 13.4V8.6a2.6 2.6 0 0 0-2.6-2.6H9.6M11.2 4.4 9.6 6l1.6 1.6" />
+    </svg>
+  )
+}
+
 export function UpdateIcon() {
   return (
     <svg {...stroked}>
