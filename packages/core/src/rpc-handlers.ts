@@ -76,7 +76,8 @@ import { PortService } from './port-service'
 import type { WireLog } from './wire-log'
 import { cleanSlug, slugPrompt } from './branch-slug'
 import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit-message'
-import { QuickRequests } from './quick-request'
+import { accountQuickDeps, QuickRequests } from './quick-request'
+import type { PluginOrigins } from './plugin-origins'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
 import { DanmakuService } from './danmaku-service'
@@ -170,7 +171,9 @@ export function createRpcHandlers(
   discussionPresets?: DiscussionPresetService,
   taskCalls?: TaskCallService,
   codingRules?: CodingRuleService,
-  configTransfer?: ConfigTransferService
+  configTransfer?: ConfigTransferService,
+  // Marks the messages plugins sent (Task/Conversation/ChatItem plugin).
+  pluginOrigins?: Pick<PluginOrigins, 'decorate'>
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const profileDeletionDependencies = (id: string) => (related: readonly Conversation[]): AgentProfileDeletionBlocker[] => {
@@ -342,19 +345,7 @@ export function createRpcHandlers(
     ...conversations.stages(id).flatMap((stage) => agentDescriptor(stage.agent).inlineVisualizations === 'codex'
       ? codexPreviewRoot(codexScope(stage, [])) : [])
   ])
-  const quick = new QuickRequests({
-    catalog: (agent) => conversations.chatCatalog(agent),
-    accounting: smallModels,
-    account: async (agent) => {
-      const launch = await accounts?.launch(agent)
-      return launch ? {
-        ...launch,
-        home: accounts?.home(agent, launch.id),
-        identity: accounts?.list().accounts.find((entry) => entry.agent === agent && entry.id === launch.id)?.email ?? null
-      } : null
-    },
-    observe: (facts) => analytics?.quick(facts)
-  })
+  const quick = new QuickRequests(accountQuickDeps((agent) => conversations.chatCatalog(agent), smallModels, accounts, (facts) => analytics?.quick(facts)))
   const translations = new TranslationService(quick)
   // Asked as the conversation's own small jobs are: its agent, its pick, its provider.
   const reviews = memories && profiles ? new AgentMemoryReviews({
@@ -415,7 +406,8 @@ export function createRpcHandlers(
   // A page of chat items as clients see them: a usage limit with what core means to do about it.
   const page = (id: string, before: string | undefined, limit: number | undefined, connection: Connection, beforeItem?: string) => {
     const result = conversations.chatPage(id, before, limit, beforeItem)
-    const decorated = { ...result, items: limits.decorate(smallModels?.decorate(result.items) ?? result.items) }
+    const items = limits.decorate(smallModels?.decorate(result.items) ?? result.items)
+    const decorated = { ...result, items: pluginOrigins?.decorate(id, items) ?? items }
     return connection.mobile ? fitMobileChatPage(decorated) : decorated
   }
   // The user going on with a conversation themselves: core no longer continues it after a limit.

@@ -20,6 +20,7 @@ import { ATTACHMENT_CHUNK_BYTES, AttachmentId, AttachmentInfo, Base64Chunk, Imag
 import { LoginNotice, LoginPrompt, SourceDescriptor, SourceId, SourceInbox, SourceIssuePreview, SourceProblem } from './source'
 import { PluginId, PluginInfo, PluginInspection, PluginInstallSource, PluginPageFiles, PluginPageId, PluginPageMethod, PluginVersion, RecommendedPlugin } from './plugin'
 import { PluginSettingsChange, PluginSettingsState } from './plugin-settings'
+import { PluginNotification } from './plugin-host-records'
 import { UiLocale } from './localization'
 import { PluginMarket } from './plugin-market'
 import { PetId, PetLibraryState, PetResourceData, PetConflictStrategy, PetImportResult, PetLocalScanCandidate, PetCommunityEntry, PetCommunitySearchParams, PetCommunitySearchResult, PetCommunityPreviewResult } from './pet'
@@ -1655,6 +1656,8 @@ export const rpcNotifications = {
   // Worktrees were cleaned, or their sizes counted: list them again.
   'worktrees.changed': z.object({}),
   'plugins.changed': z.object({ plugins: z.array(PluginInfo) }),
+  // A plugin's notify (plugin-host-records.ts): only to clients reading PLUGIN_NOTIFICATIONS_READ.
+  'plugins.notification': PluginNotification,
   'pets.changed': PetLibraryState,
   'sources.listChanged': z.object({ sources: z.array(SourceDescriptor) }),
   'sources.autoInvestigationChanged': InstanceRef.extend({ info: AutoInvestigationInfo, run: AutoInvestigationRun.optional() }),

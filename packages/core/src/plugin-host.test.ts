@@ -2,12 +2,14 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { PluginManifest } from '@antumi/protocol'
+import type { PluginManifest, Task } from '@antumi/protocol'
 import { PluginProcess, type PluginHostCall } from './plugin-process'
-import { pluginFixture } from './plugin-fixtures'
+import { backendService, pluginFixture } from './plugin-fixtures'
 import { PluginHost, PluginHostError } from './plugin-host'
 import { PluginData } from './plugin-data'
 import { pluginStorageMethods } from './plugin-storage'
+import { pluginTaskMethods } from './plugin-tasks'
+import { PluginRateLimits } from './plugin-rate-limits'
 
 const sdk = new URL('../../plugin-sdk/dist/index.js', import.meta.url).href
 const context = (dataDir: string) => ({ settings: { loud: true }, secrets: { token: 's3cret' }, locale: 'en' as const, dataDir })
@@ -136,5 +138,45 @@ runPlugin({ manifest: ${JSON.stringify(manifest)},
     await expect(runtime.call('page', { page: 'demo', method: 'echo', params: { ok: true }, context: context(directory) }, undefined, undefined, undefined, call)).resolves.toEqual({ result: { ok: true } })
     await expect(runtime.call('command', { id: 'remember', context: context(directory) }, undefined, undefined, undefined, call)).rejects.toThrow('不支持 command')
     await expect(runtime.call('event', { events: [{ name: 'plugin.installed', at: 1, data: {} }], context: context(directory) }, undefined, undefined, undefined, call)).rejects.toThrow('不支持 event')
+  })
+})
+
+describe('plugin host data methods through a plugin\'s backend', () => {
+  let root: string
+  let backend: Awaited<ReturnType<typeof backendService>>
+  beforeEach(async () => {
+    root = await mkdtemp(path.join(os.tmpdir(), 'antumi-plugin-host-data-'))
+    backend = await backendService(root)
+  })
+  afterEach(async () => { await backend.close(); await rm(root, { recursive: true, force: true }) })
+
+  const task: Task = { id: 't1', title: 'Fix', slug: null, details: '', status: 'pending', repos: [], dependsOn: [], agent: 'claude', derivedFrom: null, abandonReason: null, attempts: [], source: null, sourceSnapshot: null, images: [], awaitingInput: false, conversationId: null, plan: null, launch: {}, createdAt: 1, updatedAt: 1 }
+  const calls = [{ method: 'tasks.list', params: {} }, { method: 'tasks.create', params: { title: 'From a plugin' } }]
+  const install = async (scopes: string[]) => {
+    const from = path.join(root, `input-${scopes.join('-').replace(/:/g, '_')}`)
+    await pluginFixture(from, { source: null, pages: [{ id: 'demo', label: 'Demo', entry: 'page/index.html' }], behavior: { hostCalls: calls }, extra: { access: { antumi: scopes.map((scope) => ({ scope })) } } })
+    return backend.plugins.install({ kind: 'local', path: from })
+  }
+
+  it('serves a read and a write during a page call, each only under its scope', async () => {
+    const create = vi.fn((fields: { title: string }, plugin: string) => ({ ...task, id: 't2', title: fields.title, plugin }))
+    backend.host.register(pluginTaskMethods({ list: () => [task], find: () => task, profileName: () => null, recentProjects: () => [], create, start: async () => task, complete: async () => task, limits: new PluginRateLimits() }))
+    const reader = await install(['tasks:read'])
+    expect(await backend.plugins.pageCall(reader.id, 'demo', 'x', null)).toMatchObject({ result: [
+      { type: 'hostResult', result: { total: 1, tasks: [{ id: 't1', title: 'Fix' }] } },
+      { type: 'hostResult', error: { code: 'access-denied' } }
+    ] })
+    expect(create).not.toHaveBeenCalled()
+    await backend.plugins.uninstall(reader.id)
+    const writer = await install(['tasks:read', 'tasks:write'])
+    expect(await backend.plugins.pageCall(writer.id, 'demo', 'x', null)).toMatchObject({ result: [
+      { result: { total: 1 } },
+      { result: { ok: true, task: { id: 't2', title: 'From a plugin', plugin: writer.id } } }
+    ] })
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ title: 'From a plugin' }), writer.id)
+    // A disabled plugin runs nothing, so asks nothing.
+    await backend.plugins.setEnabled(writer.id, false)
+    await expect(backend.plugins.pageCall(writer.id, 'demo', 'x', null)).rejects.toThrow()
+    expect(create).toHaveBeenCalledTimes(1)
   })
 })

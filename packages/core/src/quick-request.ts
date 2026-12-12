@@ -10,6 +10,7 @@ import type { QuickCommand } from './agents/agent-adapter'
 import { adapterOf } from './agents'
 import { Rejection } from './rejection'
 import type { SmallModelStore } from './small-model-store'
+import type { AgentAccountStore } from './agent-accounts'
 import { askProvider } from './provider-request'
 import { runDriverQuick } from './driver-quick'
 import { removeScratchDir } from './scratch-dir'
@@ -18,7 +19,8 @@ const TIMEOUT_MS = 120_000
 // Opening an old conversation with translation on asks for many at once; a few run, the rest wait.
 const AT_ONCE = 2
 
-export type QuickTracking = { kind: Exclude<SmallModelKind, 'helper'>; conversationId: string | null; baseline(): CostBaseline }
+// plugin: the plugin asking (model.ask), kept on its job.
+export type QuickTracking = { kind: Exclude<SmallModelKind, 'helper'>; conversationId: string | null; baseline(): CostBaseline; plugin?: string }
 export type QuickAskOptions = {
   // Caps the answer on a model provider; an agent's command answers at its own length.
   maxTokens?: number
@@ -49,6 +51,24 @@ export type QuickDeps = {
   accountEnv?(agent: AgentKind): Promise<Record<string, string> | null>
   account?(agent: AgentKind): Promise<{ id: string; home?: string; env: Record<string, string> | null; identity: string | null } | null>
   observe?(facts: { id?: string; endedAt?: number; agent: AgentKind; account: string | null; identity: string | null; startedAt: number; metering: ModelMetering; unpriced: boolean }): void
+}
+
+// A small job's catalog, accounting and account as Antumi runs one: on the agent's active account.
+export function accountQuickDeps(catalog: QuickDeps['catalog'], accounting: SmallModelStore | undefined,
+  accounts: Pick<AgentAccountStore, 'launch' | 'home' | 'list'> | undefined, observe: QuickDeps['observe']): QuickDeps {
+  return {
+    catalog,
+    accounting,
+    account: async (agent) => {
+      const launch = await accounts?.launch(agent)
+      return launch ? {
+        ...launch,
+        home: accounts?.home(agent, launch.id),
+        identity: accounts?.list().accounts.find((entry) => entry.agent === agent && entry.id === launch.id)?.email ?? null
+      } : null
+    },
+    observe
+  }
 }
 
 // Small jobs for an agent, such as translating a reply or writing a commit message: one request with
@@ -84,7 +104,7 @@ export class QuickRequests {
   private async requestProvider(agent: AgentKind, prompt: string, provider: QuickProvider, tracking: QuickTracking | undefined, options: QuickAskOptions): Promise<{ text: string; model: string | null }> {
     const startedAt = Date.now()
     const accounting = this.deps.accounting
-    const job = tracking && accounting ? accounting.begin({ kind: tracking.kind, agent, model: provider.model, conversationId: tracking.conversationId, baseline: tracking.baseline(), unpriced: true }) : undefined
+    const job = tracking && accounting ? accounting.begin({ kind: tracking.kind, agent, model: provider.model, conversationId: tracking.conversationId, baseline: tracking.baseline(), unpriced: true, ...(tracking.plugin ? { plugin: tracking.plugin } : {}) }) : undefined
     const maxTokens = options.maxTokens ? Math.min(options.maxTokens, PROVIDER_MAX_TOKENS) : PROVIDER_MAX_TOKENS
     const reply = await askProvider(provider, prompt, { maxTokens, timeoutMs: options.timeoutMs ?? TIMEOUT_MS, ...(this.deps.fetch ? { fetchImpl: this.deps.fetch } : {}) })
     const text = reply.ok ? reply.text.trim() : ''
@@ -117,7 +137,7 @@ export class QuickRequests {
       const env = account?.env ?? await this.deps.accountEnv?.(agent)
       const base = await quick.command(prompt, model, outputFile)
       const command = { ...base, env: { ...base.env, ...env } }
-      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
+      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline(), ...(tracking.plugin ? { plugin: tracking.plugin } : {}) })
       const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
       const output = await agentCliAccess.use(agent, () => this.deps.run ? this.deps.run(command, dir) : runQuick(agent, command, dir, timeoutMs))
       const printed = typeof output === 'string' ? output : output.stdout
@@ -149,7 +169,7 @@ export class QuickRequests {
     try {
       const account = await this.deps.account?.(agent)
       const startedAt = Date.now()
-      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
+      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline(), ...(tracking.plugin ? { plugin: tracking.plugin } : {}) })
       const outcome = await agentCliAccess.use(agent, () => runDriverQuick({
         agent, prompt, model, cwd: dir, timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
         ...(account ? { account: { id: account.id, home: account.home, env: account.env ?? {} } } : {})

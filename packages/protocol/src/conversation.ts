@@ -153,7 +153,9 @@ export const Conversation = z.object({
   // Older cores leave it out.
   codingRulesDisabled: z.boolean().optional(),
   // Optional per-conversation rule subset selected at creation time; null/omitted uses default auto-matching.
-  codingRuleIds: z.array(z.string().uuid()).max(100).nullable().optional()
+  codingRuleIds: z.array(z.string().uuid()).max(100).nullable().optional(),
+  // The plugin that opened it (a plugin's id); absent when the user or Antumi did, and from older cores.
+  plugin: z.string().max(120).optional()
 })
 export type Conversation= z.infer<typeof Conversation>
 

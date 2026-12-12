@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { UiLocale } from './localization'
 import { PluginAccessScope } from './plugin-access'
 import { PluginSettingValue } from './plugin-settings'
+import { pluginDataMethods } from './plugin-host-records'
 
 // What every call of a plugin's backend carries (page, event, schedule, command): its settings with
 // defaults applied, the secrets the user set, the interface language and its own files directory.
@@ -20,8 +21,9 @@ export const PLUGIN_HOST_FEATURE = 'host-api'
 export const PLUGIN_HOST_CALLS = ['page', 'event', 'schedule', 'command'] as const
 export const MAX_PLUGIN_HOST_IN_FLIGHT = 4
 export const MAX_PLUGIN_HOST_PER_CALL = 64
-// storage-full: a write would take the plugin's data past its limit.
-export const PLUGIN_HOST_ERRORS = ['access-denied', 'unknown-method', 'invalid-params', 'rate-limited', 'storage-full', 'failed'] as const
+// storage-full: a write would take the plugin's data past its limit. not-found: no task,
+// conversation or other record by the id given, or none the plugin may see.
+export const PLUGIN_HOST_ERRORS = ['access-denied', 'unknown-method', 'invalid-params', 'rate-limited', 'storage-full', 'not-found', 'failed'] as const
 export const PluginHostErrorCode = z.enum(PLUGIN_HOST_ERRORS)
 export type PluginHostErrorCode = z.infer<typeof PluginHostErrorCode>
 export const PluginHostRequest = z.object({ type: z.literal('host'), id: z.string().min(1).max(100), method: z.string().min(1).max(64), params: z.unknown() })
@@ -46,7 +48,9 @@ export const pluginHostMethods = {
   'storage.get': { params: z.object({ key: StorageKey }), result: z.object({ value: z.json().optional() }), scope: null },
   'storage.set': { params: z.object({ key: StorageKey, value: StorageValue }), result: z.object({}), scope: null },
   'storage.delete': { params: z.object({ key: StorageKey }), result: z.object({ deleted: z.boolean() }), scope: null },
-  'storage.keys': { params: z.object({ prefix: z.string().max(MAX_PLUGIN_STORAGE_KEY).optional() }), result: z.object({ keys: z.array(StorageKey) }), scope: null }
+  'storage.keys': { params: z.object({ prefix: z.string().max(MAX_PLUGIN_STORAGE_KEY).optional() }), result: z.object({ keys: z.array(StorageKey) }), scope: null },
+  // Antumi's own data, each under its scope (plugin-host-records.ts).
+  ...pluginDataMethods
 } as const
 export type PluginHostMethod = keyof typeof pluginHostMethods
 type PluginHostSchemas = { [M in PluginHostMethod]: { params: z.ZodType<z.output<(typeof pluginHostMethods)[M]['params']>, z.input<(typeof pluginHostMethods)[M]['params']>>; result: z.ZodType<z.output<(typeof pluginHostMethods)[M]['result']>, z.input<(typeof pluginHostMethods)[M]['result']>>; scope: PluginAccessScope | null } }

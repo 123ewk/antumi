@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -61,6 +61,18 @@ import { PluginData } from './plugin-data'
 import { PluginHost } from './plugin-host'
 import { PluginSettingsStore } from './plugin-settings'
 import { pluginStorageMethods } from './plugin-storage'
+import { PluginOrigins } from './plugin-origins'
+import { PluginRateLimits } from './plugin-rate-limits'
+import { pluginTaskMethods } from './plugin-tasks'
+import { pluginConversationMethods } from './plugin-conversations'
+import { pluginWorkspaceMethods } from './plugin-workspace'
+import { pluginSourceMethods } from './plugin-sources'
+import { pluginAgentMethods } from './plugin-agents'
+import { pluginUsageMethods } from './plugin-usage'
+import { pluginRoutineMethods } from './plugin-routines'
+import { pluginModelMethods } from './plugin-model'
+import { pluginNotifyMethods } from './plugin-notify'
+import { accountQuickDeps, QuickRequests } from './quick-request'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { ProjectStar } from './project-star'
@@ -181,6 +193,8 @@ const turns = new ChatTurnStore(paths.database, {
 })
 const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
+// Which plugin sent which message: shown on it, and known by the turn it starts.
+const pluginOrigins = new PluginOrigins(paths.database)
 const attachments = new AttachmentStore(paths.attachments)
 const mobileStore = new MobileStore(paths.database)
 const channelStore = new ChannelStore(paths.database)
@@ -292,6 +306,7 @@ const conversations = new ConversationService(
       server?.broadcast('conversations.deleted', { id: event.id })
       mobile.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
+      pluginOrigins.forgetConversation(event.id)
       schedules.conversationDeleted(event.id)
       routines.conversationDeleted(event.id)
       sources.tasksChanged()
@@ -334,7 +349,7 @@ const conversations = new ConversationService(
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
       if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && (agentResultCallIds(item).length > 0 || agentQuestionCallIds(item).length > 0))) delegationDelivery?.tick()
-      notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)))
+      notifyChatItems(event.conversationId, pluginOrigins.decorate(event.conversationId, limits.decorate(smallModels.decorate(event.items))))
     } else if (event.type === 'importedItems') {
       // Historical turns update open views without counting as new work or triggering automation.
       notifyChatItems(event.conversationId, event.items, event.replaceStage)
@@ -1514,6 +1529,40 @@ wechat = new WechatRemoteService(wechatStore, {
   })
 })
 
+// A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
+// scopes; writes are held to the user's own rules and to each plugin's hourly limits.
+const pluginLimits = new PluginRateLimits()
+pluginHost.register(pluginTaskMethods({
+  list: () => service.list(), find: (id) => service.find(id), profileName: (id) => profiles.saved(id)?.name ?? null, recentProjects: () => projects.recent(),
+  create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
+  start: (id) => service.start(id, false),
+  // As the user accepting it (tasks.move to done).
+  complete: async (id) => {
+    const blocker = checkMove(service.get(id), 'done')
+    if (blocker) throw new Rejection(blocker)
+    if (service.isLaunching(id)) throw new Rejection('run-in-progress')
+    if (service.get(id).squadId) await squads.cancel(id)
+    return service.move(id, 'done')
+  },
+  limits: pluginLimits
+}))
+pluginHost.register(pluginConversationMethods({ chats: conversations, origins: pluginOrigins, profiles, settings: () => chatSettings.current(), recentProjects: () => projects.recent(), limits: pluginLimits }))
+pluginHost.register(pluginWorkspaceMethods({
+  task: (id) => service.find(id), conversation: (id) => conversations.get(id),
+  taskChanges: (id) => service.changes(id), taskDiff: (id, project, file) => service.diff(id, project, file),
+  conversationChanges: (id) => conversations.changes(id), conversationDiff: (id, project, file) => conversations.diff(id, project, file),
+  pullRequests: (taskId) => pullRequestStore.list(taskId)
+}))
+pluginHost.register(pluginSourceMethods({ list: () => sources.list(), inbox: (provider, instance) => sources.inbox(provider, instance), tasks: () => service.list() }))
+pluginHost.register(pluginAgentMethods({ readiness: (agent) => agentReadiness(agent, environment.current(), chatSettings.current().disabledAgents ?? [], modelProviders.list()), profiles: () => profiles.list(), squads: () => squads.list() }))
+pluginHost.register(pluginUsageMethods({ standing: () => standingUsage.list() }))
+pluginHost.register(pluginRoutineMethods({ exists: (id) => routines.get(id) !== null, runNow: (id) => routines.runNow(id), limits: pluginLimits }))
+pluginHost.register(pluginModelMethods({
+  quick: new QuickRequests(accountQuickDeps((agent) => conversations.chatCatalog(agent), smallModels, accounts, (facts) => analytics.quick(facts))),
+  smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent, limits: pluginLimits
+}))
+pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? [], task: (id) => service.find(id), conversation: (id) => conversations.get(id), limits: pluginLimits }))
+
 const token = randomBytes(32).toString('hex')
 server = await startRpcServer({
   port: Number(process.env.ANTUMI_PORT ?? 0),
@@ -1524,7 +1573,7 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer)
+    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1629,6 +1678,7 @@ async function shutdown(): Promise<void> {
   runs.close()
   turns.close()
   smallModels.close()
+  pluginOrigins.close()
   projects.close()
   gitFavorites.close()
   pullRequestStore.close()

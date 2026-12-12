@@ -1,0 +1,36 @@
+import { randomUUID } from 'node:crypto'
+import { isLocked, PLUGIN_NOTIFICATIONS_READ, type Conversation, type PluginNotification, type Task } from '@antumi/protocol'
+import type { PluginHostHandlers } from './plugin-host'
+import type { PluginRateLimits } from './plugin-rate-limits'
+import { notFound, reading } from './plugin-refusal'
+
+// A client as notify reaches it: a phone is never told, nor a client that did not say it reads
+// plugins.notification.
+export type PluginNotifyClient = { mobile?: unknown; reads?: ReadonlySet<string>; notify(name: 'plugins.notification', params: PluginNotification): void }
+
+export function pluginNotificationReaders<C extends PluginNotifyClient>(clients: Iterable<C>): C[] {
+  return [...clients].filter((client) => !client.mobile && client.reads?.has(PLUGIN_NOTIFICATIONS_READ))
+}
+
+export type PluginNotifyDeps = {
+  clients(): Iterable<PluginNotifyClient>
+  task(id: string): Task | null
+  conversation(id: string): Conversation
+  limits: Pick<PluginRateLimits, 'take'>
+  now?(): number
+}
+
+export function pluginNotifyMethods(deps: PluginNotifyDeps): PluginHostHandlers {
+  return {
+    'notify': async ({ title, body, open }, { manifest }) => {
+      // What a click opens must be there, and the plugin's to see.
+      if (open?.kind === 'task' && !deps.task(open.id)) throw notFound(`任务 ${open.id}`)
+      if (open?.kind === 'conversation' && isLocked(await reading(`会话 ${open.id}`, () => deps.conversation(open.id)))) throw notFound(`会话 ${open.id}`)
+      deps.limits.take(manifest.id, 'notification')
+      const notification: PluginNotification = { id: randomUUID(), plugin: manifest.id, title, body, open: open ?? null, at: deps.now?.() ?? Date.now() }
+      const readers = pluginNotificationReaders(deps.clients())
+      for (const client of readers) client.notify('plugins.notification', notification)
+      return { shown: readers.length }
+    }
+  }
+}
