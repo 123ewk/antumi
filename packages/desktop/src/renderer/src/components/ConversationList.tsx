@@ -45,6 +45,7 @@ import { renameProject } from '../project-names'
 import { assignProjectMarks } from '../project-marks'
 import { ContextUsage } from './ContextUsage'
 import { ChannelOrigin } from './ChannelOrigin'
+import { PluginBadges } from './PluginBadges'
 
 type GroupBy = Preferences['conversationGroup']
 type SortBy = Preferences['conversationSort']
@@ -608,6 +609,7 @@ export function ConversationList() {
           <span className="conversation-row-title">
             {!place.underAgent && <ConversationIdentity profile={conversation.profile} />}
             <span className="task-row-title">{conversation.title}</span><SourceCommentBadge target={{ kind: 'conversation', id: conversation.id }} />
+            <PluginBadges kind="conversation" id={conversation.id} />
             <RowLineage place={place} />
           </span>
           <span className="conversation-trailing">
@@ -681,6 +683,7 @@ export function ConversationList() {
           <TaskMark task={task} conversation={conversation} />
           <span className="conversation-row-title">
             <span className="task-row-title">{task.title}</span><SourceCommentBadge target={{ kind: 'task', id: task.id }} />
+            <PluginBadges kind="task" id={task.id} />
             <RowLineage place={place} />
           </span>
           <span className="conversation-trailing">

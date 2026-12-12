@@ -1403,3 +1403,12 @@ export function RulesIcon() {
     </svg>
   )
 }
+
+export function IssueIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="10" cy="10" r="7.2" />
+      <circle cx="10" cy="10" r="1.2" fill="currentColor" />
+    </svg>
+  )
+}

@@ -12,7 +12,11 @@ import {
   USAGE_WINDOW_KINDS,
   connectRpc,
   coreUrl,
+  PLUGIN_BADGES_READ,
+  PLUGIN_CHAT_CARDS_READ,
   PLUGIN_NOTIFICATIONS_READ,
+  PLUGIN_VIEWS_READ,
+  type PluginBadgesChange,
   type PluginNotification,
   type AgentCliStatus,
   type AgentKind,
@@ -71,6 +75,9 @@ import {
   type ConfigTransferPreview
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
+import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { emitPluginViewChanged } from './plugin-view-events'
+import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { forgetPluginPageFiles } from './plugin-page-files'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { forgetDiffCommentDrafts } from './diff-comment-drafts'
@@ -94,7 +101,7 @@ import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
 import { receiveTodos } from './conversation-todos'
-import { openUtilityPanel, visibleUtilityPanelOrder, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
+import { isPluginPanel, openUtilityPanel, pluginPanelKind, visibleUtilityPanelOrder, type PluginPanelKind, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
 import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
 import type { PanelKind } from '../../shared/panel-window'
 import { exclusivePanels } from './side-panels'
@@ -301,6 +308,8 @@ export type CoreState = {
   panelWindows: PanelKind[]
   // Top to bottom among the utility panels that are open; reopening one moves it to the end.
   utilityPanelOrder: UtilityPanelKind[]
+  // The plugin panel shown alone in the dock, if one is.
+  pluginPanelMaximized: PluginPanelKind | null
   activeTerminalId: string | null
   // Commands kept for the terminal panel, oldest first; empty from a core that keeps none.
   terminalCommands: TerminalCommand[]
@@ -435,6 +444,7 @@ export const useCore = create<CoreState>()(() => ({
   browserMaximized: false,
   panelWindows: [],
   utilityPanelOrder: [],
+  pluginPanelMaximized: null,
   activeTerminalId: null,
   terminalCommands: [],
   bookmarks: [],
@@ -600,7 +610,7 @@ export function showSourceUpdates(target: SourceUpdateTarget): void {
     : { conversationInspectorOpen: true, conversationInspectorTab: 'source' })
 }
 
-type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
+type UtilityPanelState = Pick<CoreState, 'utilityPanelOrder' | 'pluginPanelMaximized' | 'browserPanelOpen' | 'terminalPanelOpen' | 'portsPanelOpen' | 'filesPanelOpen' | 'browserMaximized' | 'terminalMaximized' | 'portsMaximized' | 'filesMaximized' | 'gitPanelOpen' | 'gitMaximized'>
 
 // The browser, terminal and ports panels as the dock's order says, which is what decides: those in
 // it are open, and a maximized one stays so only while it is, and only if asked to.
@@ -608,6 +618,7 @@ function utilityPanels(s: CoreState, order: UtilityPanelKind[], keepMaximized: b
   const open = (panel: UtilityPanelKind) => order.includes(panel)
   return {
     utilityPanelOrder: order,
+    pluginPanelMaximized: keepMaximized && s.pluginPanelMaximized !== null && open(s.pluginPanelMaximized) ? s.pluginPanelMaximized : null,
     browserPanelOpen: open('browser'),
     terminalPanelOpen: open('terminal'),
     portsPanelOpen: open('ports'),
@@ -626,7 +637,9 @@ function openPanels(s: CoreState): UtilityPanelsOpen {
 }
 
 export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefined {
-  return s.browserPanelOpen && s.browserMaximized
+  return s.pluginPanelMaximized && s.utilityPanelOrder.includes(s.pluginPanelMaximized)
+    ? s.pluginPanelMaximized
+    : s.browserPanelOpen && s.browserMaximized
     ? 'browser'
     : s.terminalPanelOpen && s.terminalMaximized
       ? 'terminal'
@@ -642,7 +655,7 @@ export function maximizedUtilityPanel(s: CoreState): UtilityPanelKind | undefine
 // One panel brought up: below what is open, the top one going past two, and no other left
 // maximized over it. Nothing changes for one already up.
 export function shownUtilityPanel(s: CoreState, panel: UtilityPanelKind): Partial<UtilityPanelState> {
-  if (openPanels(s)[panel]) return {}
+  if (isPluginPanel(panel) ? s.utilityPanelOrder.includes(panel) : openPanels(s)[panel]) return {}
   return utilityPanels(s, openUtilityPanel(s.utilityPanelOrder, openPanels(s), panel), false)
 }
 
@@ -771,6 +784,16 @@ export async function toggleTerminalPanel(): Promise<void> {
   const open = !terminalPanelOpen
   useCore.setState((s) => (open ? shownUtilityPanel(s, 'terminal') : hiddenUtilityPanel(s, 'terminal')))
   if (open && terminals.length === 0) await openTerminal()
+}
+
+// A plugin's panel (a view with slot 'panel'): open or put away, as a built-in one is.
+export function togglePluginPanel(plugin: string, view: string): void {
+  const kind = pluginPanelKind(plugin, view)
+  useCore.setState((s) => (s.utilityPanelOrder.includes(kind) ? hiddenUtilityPanel(s, kind) : shownUtilityPanel(s, kind)))
+}
+
+export function setPluginPanelMaximized(kind: PluginPanelKind, maximized: boolean): void {
+  useCore.setState((s) => (maximized && s.utilityPanelOrder.includes(kind) ? { pluginPanelMaximized: kind } : s.pluginPanelMaximized === kind ? { pluginPanelMaximized: null } : {}))
 }
 
 export function togglePortsPanel(): void {
@@ -1170,7 +1193,11 @@ export function leavePluginPage(): void {
 // ships it, closes.
 export function receivePlugins(plugins: PluginInfo[]): void {
   forgetPluginPageFiles()
-  useCore.setState({ plugins })
+  // A plugin's panel goes with its view: disabled, removed, or no longer declared.
+  useCore.setState((s) => {
+    const order = withoutGonePluginPanels(s.utilityPanelOrder, plugins)
+    return order.length === s.utilityPanelOrder.length ? { plugins } : { plugins, ...utilityPanels(s, order, true) }
+  })
   const { pluginPage } = useCore.getState()
   if (pluginPage && !findPluginPage(plugins, pluginPage)) leavePluginPage()
 }
@@ -2383,7 +2410,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
       let opened: RpcConnection | null = null
       try {
         useCore.setState({ connection: 'connecting' })
-        const rpc = await connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ] : [])
+        const rpc = await connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ] : [])
         opened = rpc
         let disconnected = false
         const closed = rpc.closed.then(() => {
@@ -2489,6 +2516,18 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         })
         if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
         if (full && rpc.features.includes('plugin-host')) rpc.on('plugins.notification', (pluginNotification) => useCore.setState({ pluginNotification }))
+        if (full && rpc.features.includes('plugin-views')) rpc.on('plugins.viewChanged', emitPluginViewChanged)
+        if (full && rpc.features.includes('plugin-badges')) {
+          // What changes while the first listing is on its way is applied after it, not lost under it.
+          let listed = false
+          const early: PluginBadgesChange[] = []
+          rpc.on('plugins.badgesChanged', (change) => { if (listed) receiveBadgesChange(change); else early.push(change) })
+          void rpc.call('plugins.badges', {}).then(({ badges }) => {
+            if (useCore.getState().rpc !== rpc) return
+            receiveBadges(badges)
+            for (const change of early) receiveBadgesChange(change)
+          }).catch(() => {}).finally(() => { listed = true })
+        }
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
@@ -2752,6 +2791,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         useCore.setState({ connectionError: failure })
       }
       // A sign-in belongs to the connection that started it; core has dropped it.
+      forgetBadges()
       useCore.setState({ rpc: null, connection: 'connecting', login: null, environment: null, environmentLoadFailed: false, chatSettings: null, chatSettingsStatus: 'loading', codingRules: [], conversationRuleSnapshots: {} })
       await sleep(retryMs)
       retryMs = Math.min(retryMs * 2, 15_000)

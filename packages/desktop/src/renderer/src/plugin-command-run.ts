@@ -32,24 +32,27 @@ export type CommandRef = { pluginId: string; command: string; title: string }
 
 // Runs a plugin command and says what came of it, in one place: its notice as a line, its link in
 // the built-in browser, a refusal as the usual error. A command already running is not started twice.
-export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs): Promise<void> {
+// It returns what the plugin answered, for a caller that acts on more than the notice (a view's
+// action fetches the view again when it says refresh); null when nothing ran.
+export async function runPluginCommand(ref: CommandRef, args?: PluginCommandArgs): Promise<PluginCommandResult | null> {
   const key = commandKey(ref.pluginId, ref.command)
-  if (usePluginCommandRuns.getState().running[key]) return
+  if (usePluginCommandRuns.getState().running[key]) return null
   usePluginCommandRuns.setState((state) => ({ running: { ...state.running, [key]: ref.title }, notice: null }))
   const plugin = pluginOwnerName(useCore.getState().plugins, ref.pluginId)
   try {
     // Not through perform: it words a source failure as "can't connect", which would hide what the
     // plugin said.
     const rpc = useCore.getState().rpc
-    if (!rpc) { showError(t('coreStore.notConnectedToAntumiCore')); return }
+    if (!rpc) { showError(t('coreStore.notConnectedToAntumiCore')); return null }
     const result = await rpc.call('plugins.command', { id: ref.pluginId, command: ref.command, ...(args ? { args } : {}), locale: getLocale() }).catch((error: unknown) => {
       showError(t('PluginCommands.failed', { plugin, title: ref.title, message: error instanceof Error ? error.message : String(error) }))
       return null
     })
-    if (!result) return
+    if (!result) return null
     const outcome = commandOutcome(result, ref.title)
     usePluginCommandRuns.setState({ notice: { id: ++noticeId, text: outcome.notice } })
     if (outcome.open) void openWebPage(outcome.open)
+    return result
   } finally {
     usePluginCommandRuns.setState((state) => {
       const { [key]: _done, ...running } = state.running

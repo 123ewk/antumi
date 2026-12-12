@@ -76,6 +76,7 @@ import { StopBackground } from '../background-work'
 import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
 import { StartReportButton } from './StartReportButton'
+import { PluginChatCard } from './PluginChatCard'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const NO_ITEMS: ChatItem[] = []
@@ -570,6 +571,8 @@ function Item({ conversationId, item, completedAt, blockKey }: { conversationId:
       return <ChatTodosLine item={item} />
     case 'usageLimit':
       return <ChatUsageLimitEntry conversationId={conversationId} item={item} />
+    case 'pluginCard':
+      return <PluginChatCard conversationId={conversationId} item={item} />
     case 'state':
       return null
   }

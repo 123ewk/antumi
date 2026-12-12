@@ -1,11 +1,11 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { MAX_PLUGIN_PAGE_PARAMS, PLUGIN_PAGE_SCHEME, PluginPageFrameMessage, pluginPageState, type PluginPageHostMessage } from '@antumi/protocol'
+import { MAX_PLUGIN_PAGE_PARAMS, PLUGIN_PAGE_SCHEME, PluginPageFrameMessage, pluginPageState, type PluginPageHostMessage, type PluginViewTarget } from '@antumi/protocol'
 import { leavePluginPage, useCore } from '../core-store'
 import { getLocale, t, useLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
-import { findPluginPage, pluginPageLabel, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
+import { findFramedSurface, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
 import { pluginPageFiles } from '../plugin-page-files'
 import { snapshotPluginPageTheme } from '../plugin-page-theme'
 import { openWebPage } from '../browser-state'
@@ -35,12 +35,16 @@ const MAX_FRAME_MESSAGE = MAX_PLUGIN_PAGE_PARAMS + 1024
 
 // A hidden page (one left, kept loaded) is told so, and may neither open a link, run a shortcut,
 // leave nor reach its backend until it is shown again.
-export function PluginPageView({ plugin, page, visible = true }: PluginPageRef & { visible?: boolean }) {
+// target: for a view's frame, the task or conversation it follows, given to the frame in its
+// address as ?targetKind=task|conversation&targetId=<id> (read from location.search), the bridge
+// having no message for it. A new target is a new frame, as a reload is; what the page keeps
+// with setState stays.
+export function PluginPageView({ plugin, page, visible = true, target = null }: PluginPageRef & { visible?: boolean; target?: PluginViewTarget | null }) {
   const rpc = useCore((s) => s.rpc)
-  const version = useCore((s) => findPluginPage(s.plugins, { plugin, page })?.version ?? null)
-  const info = useCore((s) => findPluginPage(s.plugins, { plugin, page })?.info ?? null)
   const locale = useLocale((s) => s.locale)
-  const label = info ? pluginPageLabel(info, locale) : page
+  const version = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.version ?? null)
+  const label = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.label ?? page)
+  const targetQuery = target ? `?${new URLSearchParams({ targetKind: target.kind, targetId: target.id })}` : ''
   const typeface = useChatTypeface()
   const width = usePreferences((s) => s.chatWidth)
   const reading = usePreferences((s) => `${s.chatFont}\0${s.chatFontFamily}\0${s.chatCjkFontFamily}\0${s.chatFontSize}`)
@@ -55,7 +59,7 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
   const [src, setSrc] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Fresh for every frame: what the frame says is believed only with it.
-  const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation])
+  const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation, targetQuery])
   const supported = Boolean(window.antumi?.pluginPageCreate)
 
   useEffect(() => {
@@ -169,6 +173,6 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
       </div></div>
       : !src ? <div className="detail-empty" role="status"><div className="detail-empty-body">{t('PluginPage.loading')}</div></div>
       // A reload is a new frame (key), never a new src: main stops a plugin frame from navigating.
-      : <iframe key={token} ref={frame} className="plugin-page-frame" title={label} src={`${src}#${token}`} sandbox="allow-scripts" referrerPolicy="no-referrer" />}
+      : <iframe key={token} ref={frame} className="plugin-page-frame" title={label} src={`${src}${targetQuery}#${token}`} sandbox="allow-scripts" referrerPolicy="no-referrer" />}
   </section>
 }

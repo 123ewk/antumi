@@ -6,7 +6,7 @@ import { getLocale, t } from '../i18n'
 import { pluginName } from '../plugin-name'
 import { errorField, initialForm, localizedField, settingsChange, settingsDirty, settingsErrors, type SettingsForm } from '../plugin-settings-form'
 import { CloseIcon } from './icons'
-import { Toggle } from './SettingsControls'
+import { PluginFieldRow } from './PluginFieldRow'
 
 // A plugin's own settings, drawn from the fields it declares. A secret never comes back: it shows
 // only that one is set, and is replaced or cleared.
@@ -59,52 +59,30 @@ export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; 
   }
 
   const control = (field: PluginSettingField) => {
+    if (field.type !== 'secret') return <PluginFieldRow key={field.key} field={field} value={form?.values[field.key]} error={errors[field.key]} disabled={saving} idPrefix={ids} onChange={(value) => setValue(field.key, value)} />
     const own = localizedField(field, getLocale())
     const id = `${ids}-${field.key}`
     const error = errors[field.key]
     const described = `${id}-hint`
     const common = { id, 'aria-invalid': error ? true : undefined, 'aria-describedby': described, disabled: saving }
-    if (field.type === 'boolean') {
-      return <div key={field.key} className="settings-field plugin-setting-toggle">
-        <div className="plugin-setting-toggle-text">
-          <span id={`${id}-label`} className="settings-field-label">{own.label}</span>
-          {own.hint && <p id={described} className="settings-field-hint">{own.hint}</p>}
-        </div>
-        <Toggle labelId={`${id}-label`} checked={form?.values[field.key] === true} disabled={saving} onChange={(on) => setValue(field.key, on)} />
-      </div>
-    }
-    const value = String(form?.values[field.key] ?? '')
     const className = own.mono ? 'input mono' : 'input'
-    let input
-    if (field.type === 'secret') {
-      const draft = form?.secrets[field.key] ?? { edit: 'keep' as const, value: '' }
-      const isSet = state?.secrets[field.key] === true
-      input = isSet && draft.edit !== 'replace'
-        ? <div className="plugin-secret">
-          <span className="plugin-secret-state" data-cleared={draft.edit === 'clear' || undefined}>{draft.edit === 'clear' ? t('PluginSettingsForm.secretWillClear') : t('PluginSettingsForm.secretSet')}</span>
-          {draft.edit === 'clear'
-            ? <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'keep', value: '' })}>{t('PluginSettingsForm.undo')}</button>
-            : <>
-              <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'replace', value: '' })}>{t('PluginSettingsForm.replace')}</button>
-              <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'clear', value: '' })}>{t('PluginSettingsForm.clear')}</button>
-            </>}
-        </div>
-        : <div className="plugin-secret">
-          <input {...common} className={`${className} plugin-secret-input`} type="password" autoComplete="off" spellCheck={false} value={draft.value} placeholder={own.placeholder ?? t('PluginSettingsForm.secretPlaceholder')}
-            onChange={(event) => setSecret(field.key, { edit: 'replace', value: event.target.value })} />
-          {isSet && <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'keep', value: '' })}>{t('ChatCommandSettings.cancel')}</button>}
-        </div>
-    } else if (field.type === 'textarea') {
-      input = <textarea {...common} className={`${className} settings-textarea`} rows={4} value={value} placeholder={own.placeholder} spellCheck={false} onChange={(event) => setValue(field.key, event.target.value)} />
-    } else if (field.type === 'select') {
-      input = <select {...common} className="input" value={value} onChange={(event) => setValue(field.key, event.target.value)}>
-        {!field.required && <option value="" />}
-        {value !== '' && !own.options?.some((option) => option.value === value) && <option value={value}>{value}</option>}
-        {own.options?.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-      </select>
-    } else {
-      input = <input {...common} className={className} type={field.type === 'url' ? 'url' : 'text'} value={value} placeholder={own.placeholder} autoComplete="off" spellCheck={false} onChange={(event) => setValue(field.key, event.target.value)} />
-    }
+    const draft = form?.secrets[field.key] ?? { edit: 'keep' as const, value: '' }
+    const isSet = state?.secrets[field.key] === true
+    const input = isSet && draft.edit !== 'replace'
+      ? <div className="plugin-secret">
+        <span className="plugin-secret-state" data-cleared={draft.edit === 'clear' || undefined}>{draft.edit === 'clear' ? t('PluginSettingsForm.secretWillClear') : t('PluginSettingsForm.secretSet')}</span>
+        {draft.edit === 'clear'
+          ? <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'keep', value: '' })}>{t('PluginSettingsForm.undo')}</button>
+          : <>
+            <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'replace', value: '' })}>{t('PluginSettingsForm.replace')}</button>
+            <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'clear', value: '' })}>{t('PluginSettingsForm.clear')}</button>
+          </>}
+      </div>
+      : <div className="plugin-secret">
+        <input {...common} className={`${className} plugin-secret-input`} type="password" autoComplete="off" spellCheck={false} value={draft.value} placeholder={own.placeholder ?? t('PluginSettingsForm.secretPlaceholder')}
+          onChange={(event) => setSecret(field.key, { edit: 'replace', value: event.target.value })} />
+        {isSet && <button type="button" className="button ghost" disabled={saving} onClick={() => setSecret(field.key, { edit: 'keep', value: '' })}>{t('ChatCommandSettings.cancel')}</button>}
+      </div>
     return <div key={field.key} className="settings-field">
       <label className="settings-field-label" htmlFor={id}>{own.label}{field.required && <span className="plugin-setting-required" aria-hidden="true"> *</span>}</label>
       {input}

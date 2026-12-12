@@ -41,7 +41,7 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
     const href = target.closest<HTMLAnchorElement>('a[href]')?.getAttribute('href') ?? null
     const code = target.closest('.chat-code pre')
     const state: Menu = {
-      at, messageId: target.closest<HTMLElement>('[data-message-id]')?.dataset.messageId ?? null, selection: selectedChatText(list.current), text: copyRegionText(target, list.current) ?? '',
+      at, messageId: target.closest<HTMLElement>('[data-message-id]')?.dataset.messageId ?? null, selection: target.closest('.chat-plugin-card') ? '' : selectedChatText(list.current), text: copyRegionText(target, list.current) ?? '',
       code: code?.textContent?.replace(/\n$/, '') ?? null,
       href: href && ['web', 'app'].includes(linkTarget(href)?.kind ?? '') ? href : null,
       reference, file: null, resolving: reference !== null && filePreviewSupported(), error: null
