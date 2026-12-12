@@ -146,7 +146,12 @@ export const PluginInfo = z.object({
   // Whether the plugin has a backend; a package of data alone never starts a process.
   code: z.boolean().optional(),
   contributions: z.array(PluginContribution).optional(),
-  skipped: z.array(PluginSkipped).optional()
+  skipped: z.array(PluginSkipped).optional(),
+  // The running version was installed from the market's index, its ZIP matching the scanned one
+  // (feature plugin-market); absent when it came from anywhere else.
+  scanned: z.object({ version: PluginVersion, at: z.string().max(10) }).optional(),
+  // The market's index flags the running version. Only a warning: core never disables it.
+  flagged: z.object({ reason: z.string().max(400), reasonEn: z.string().max(400) }).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.

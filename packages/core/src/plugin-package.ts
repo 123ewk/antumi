@@ -2,7 +2,8 @@ import { mkdir, readdir, readFile, lstat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fromBuffer } from 'yauzl'
 import { prerelease, rcompare, satisfies, valid, validRange } from 'semver'
-import { PluginManifest, type PluginInstallSource } from '@antumi/protocol'
+import { createHash } from 'node:crypto'
+import { PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginInstallSource } from '@antumi/protocol'
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
@@ -214,29 +215,29 @@ async function prefixedReleaseFromSite(source: GitHubSource, prefix: string): Pr
   throw new Error('仓库发布记录过多，请指定插件的 Release 标签')
 }
 
-async function request(url: string, init: RequestInit = {}): Promise<Response> {
+async function request(url: string, init: RequestInit = {}, timeout = 60_000): Promise<Response> {
   try {
-    return await fetch(url, { ...init, headers: { 'User-Agent': 'Antumi', ...init.headers }, signal: AbortSignal.timeout(60_000) })
+    return await fetch(url, { ...init, headers: { 'User-Agent': 'Antumi', ...init.headers }, signal: AbortSignal.timeout(timeout) })
   } catch (error) {
     throw networkFailure(url, error)
   }
 }
 
-async function read(url: string, response: Response): Promise<Buffer> {
+async function read(url: string, response: Response, limit = MAX_BYTES): Promise<Buffer> {
   if (!response.ok) throw new Error(`下载插件失败：HTTP ${response.status}`)
-  if (Number(response.headers.get('content-length')) > MAX_BYTES) throw new Error('插件下载过大')
+  if (Number(response.headers.get('content-length')) > limit) throw new Error('插件下载过大')
   const chunks: Uint8Array[] = []
   let size = 0
   try {
     for await (const chunk of response.body ?? []) {
       size += chunk.length
-      if (size > MAX_BYTES) break
+      if (size > limit) break
       chunks.push(chunk)
     }
   } catch (error) {
     throw networkFailure(url, error)
   }
-  if (size > MAX_BYTES) throw new Error('插件下载过大')
+  if (size > limit) throw new Error('插件下载过大')
   return Buffer.concat(chunks)
 }
 
@@ -356,4 +357,34 @@ export async function stagePlugin(source: PluginInstallSource, target: string): 
   const url = new URL(asset.browser_download_url)
   if (url.protocol !== 'https:' || url.host !== 'github.com' || !url.pathname.toLowerCase().startsWith(`/${source.repository}/releases/download/`.toLowerCase())) throw new Error('Release 下载地址不属于指定仓库')
   await extractPlugin(await read(url.href, await request(url.href)), target)
+}
+
+// The exact ZIP the market's index pins, refused before anything is extracted unless its bytes are
+// the ones that were scanned.
+export async function stagePinnedPlugin(release: { repository: string; tag: string; asset: string; sha256: string }, target: string): Promise<void> {
+  const url = `https://github.com/${release.repository}/releases/download/${release.tag.split('/').map(encodeURIComponent).join('/')}/${encodeURIComponent(release.asset)}`
+  const data = await read(url, await request(url))
+  if (createHash('sha256').update(data).digest('hex') !== release.sha256) throw new Error('下载的插件包与插件市场记录的不一致，已拒绝安装')
+  await extractPlugin(data, target)
+}
+
+const MAX_INDEX_BYTES = 1024 * 1024
+// unchanged: the server confirmed the copy named by etag. Redirects are refused, so the index comes
+// from raw.githubusercontent.com and nowhere else.
+export async function fetchMarketIndex(etag: string | null): Promise<{ unchanged: true } | { unchanged: false; body: unknown; etag: string | null }> {
+  const response = await request(PLUGIN_MARKET_INDEX_URL, { redirect: 'manual', headers: { Accept: 'application/json', ...(etag ? { 'If-None-Match': etag } : {}) } }, 20_000)
+  if (response.status === 304 && etag) {
+    await response.body?.cancel()
+    return { unchanged: true }
+  }
+  if (response.status >= 300 && response.status < 400) {
+    await response.body?.cancel()
+    throw new Error('插件市场索引的地址发生了跳转，已拒绝')
+  }
+  if (!response.ok) {
+    await response.body?.cancel()
+    throw new Error(`获取插件市场索引失败：HTTP ${response.status}`)
+  }
+  const body: unknown = JSON.parse((await read(PLUGIN_MARKET_INDEX_URL, response, MAX_INDEX_BYTES)).toString('utf8'))
+  return { unchanged: false, body, etag: response.headers.get('etag') }
 }

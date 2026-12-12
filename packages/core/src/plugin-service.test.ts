@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -12,13 +12,15 @@ import { PluginService } from './plugin-service'
 import app from '../../../package.json' with { type: 'json' }
 import { packFixture, pluginFixture, pluginZip } from './plugin-fixtures'
 import { PluginProcess } from './plugin-process'
+import { extractPlugin } from './plugin-package'
 import type { PluginContributor } from './plugin-contributor'
 import { ChatCommandStore } from './chat-commands'
 import { McpServerStore } from './mcp-servers'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { TaskStore } from './task-store'
-import { PetManifest } from '@antumi/protocol'
+import { createHash } from 'node:crypto'
+import { PetManifest, PLUGIN_MARKET_INDEX_URL, PluginAccess } from '@antumi/protocol'
 import clayManifest from '../../desktop/src/renderer/src/assets/pets/clay-manifest.json'
 import { PetLibrary } from './pet-library'
 import { PluginPets } from './plugin-pets'
@@ -150,6 +152,7 @@ describe('plugin installation and activation', () => {
     const repository = 'flyhero/antumi-plugins'
     const url = `https://github.com/${repository}/releases/download/${source}-v${version}/plugin.zip`
     const fetch = vi.fn(async (input: string) => {
+      if (input === PLUGIN_MARKET_INDEX_URL) return new Response(JSON.stringify({ version: 1, plugins: [], flagged: [] }))
       if (input === `https://api.github.com/repos/${repository}/releases?per_page=100&page=1`) return new Response(JSON.stringify([{ tag_name: `${source}-v${version}`, assets: [{ name: 'plugin.zip', browser_download_url: url }] }]))
       if (input === url) return new Response(new Uint8Array(archive))
       throw new Error(`Unexpected download: ${input}`)
@@ -164,12 +167,12 @@ describe('plugin installation and activation', () => {
     await plugins.close()
     plugins = createService(app.version)
     await plugins.load()
-    expect(plugins.recommended().map((entry) => ({ repository: entry.repository, tagPrefix: entry.tagPrefix }))).toEqual(
+    expect((await plugins.recommended()).map((entry) => ({ repository: entry.repository, tagPrefix: entry.tagPrefix }))).toEqual(
       ['github', 'jira', 'linear', 'zentao', 'meegle', 'tapd', 'gitlab', 'cnb'].map((slug) => ({ repository: 'flyhero/antumi-plugins', tagPrefix: `${slug}-v` }))
     )
     expect(plugins.list()).toEqual([])
     expect(fetch).not.toHaveBeenCalled()
-    expect(JSON.stringify(plugins.recommended())).not.toMatch(/directory|autoInstall|bundled/)
+    expect(JSON.stringify(await plugins.recommended())).not.toMatch(/directory|autoInstall|bundled/)
   })
 
   it.each(['github', 'jira', 'linear', 'zentao'])('downloads a recommended %s plugin only on installation', async (source) => {
@@ -222,7 +225,8 @@ describe('plugin installation and activation', () => {
     await plugins.checkUpdates()
     expect(fetch).toHaveBeenCalledTimes(2)
     await plugins.checkUpdates(true)
-    expect(fetch).toHaveBeenCalledTimes(4)
+    // The market's index, then the release feed: the index lists nothing, so the plugin stays on its feed.
+    expect(fetch).toHaveBeenCalledTimes(5)
     expect((await plugins.update('antumi.github')).update).toBeUndefined()
     expect((await plugins.checkUpdates())[0]?.update?.availability).toBe('current')
   })
@@ -707,5 +711,156 @@ describe('plugin installation and activation', () => {
     await restart()
     await restart()
     expect(call.mock.calls.map(([method]) => method)).toEqual(['handshake', 'envCredential', 'handshake', 'envCredential'])
+  })
+
+  // A release the market pins: the ZIP, its address and the index entry naming its hash.
+  // access null: the manifest declares none.
+  const marketRelease = async (version: string, access: Record<string, unknown> | null = { network: ['https://api.github.com'] }) => {
+    const directory = path.join(root, `market-${version}-${Math.random()}`)
+    await pluginFixture(directory, { id: 'antumi.github', source: 'github', version, extra: access ? { access } : {} })
+    const files: Record<string, string> = {}
+    for (const name of ['main.mjs', 'manifest.json', 'behavior.json']) files[name] = await readFile(path.join(directory, name), 'utf8')
+    const archive = pluginZip(files)
+    const entry = {
+      id: 'antumi.github', name: 'GitHub', description: '同步 GitHub Issues', descriptionEn: 'Sync GitHub Issues', author: 'flyhero',
+      repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v', tag: `github-v${version}`, version, asset: `antumi-plugin-github-${version}.zip`,
+      sha256: createHash('sha256').update(archive).digest('hex'), code: true, contributes: ['sources'], access: PluginAccess.parse(access ?? {}), scanned: { at: '2026-12-12', rules: 1 }
+    }
+    return { entry, archive, url: `https://github.com/flyhero/antumi-plugins/releases/download/github-v${version}/antumi-plugin-github-${version}.zip` }
+  }
+  type MarketRelease = Awaited<ReturnType<typeof marketRelease>>
+  // The index and the ZIPs it names; anything else (the GitHub API above all) fails the test.
+  const serveMarket = (entries: MarketRelease['entry'][], releases: MarketRelease[], flagged: unknown[] = [], other: (input: string) => Response | undefined = () => undefined) => {
+    const fetch = vi.fn(async (input: string) => {
+      if (input === PLUGIN_MARKET_INDEX_URL) return new Response(JSON.stringify({ version: 1, plugins: entries, flagged }))
+      const found = releases.find((item) => item.url === input)
+      if (found) return new Response(new Uint8Array(found.archive))
+      const answer = other(input)
+      if (answer) return answer
+      throw new Error(`Unexpected request: ${input}`)
+    })
+    vi.stubGlobal('fetch', fetch)
+    return fetch
+  }
+  const leftovers = async () => (await readdir(path.join(root, 'plugins'))).filter((name) => name !== 'active.json' && name !== '.market.json')
+
+  it('installs a market plugin by its hash and remembers the scanned version', async () => {
+    const one = await marketRelease('1.0.0')
+    const fetch = serveMarket([one.entry], [one])
+    const market = await plugins.market()
+    expect(market).toMatchObject({ from: 'network', error: null })
+    expect(market.entries[0]).toEqual({ ...one.entry, previousRepositories: ['flyhero/antumi-plugin-github'] })
+    expect(market.entries.slice(1).every((entry) => !('sha256' in entry))).toBe(true)
+    const info = await plugins.installMarket('antumi.github')
+    expect(info).toMatchObject({ id: 'antumi.github', version: '1.0.0', problem: null, scanned: { version: '1.0.0', at: '2026-12-12' }, origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v' } })
+    expect(info.flagged).toBeUndefined()
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([PLUGIN_MARKET_INDEX_URL, one.url])
+    expect(JSON.parse(await readFile(pointerFile(), 'utf8')).plugins[0].verified).toEqual([{ version: '1.0.0', sha256: one.entry.sha256, scanned: one.entry.scanned }])
+    await restart()
+    expect(plugins.list()[0]?.scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
+    // Old clients see the same entry through the recommended list, and install it the same way.
+    expect((await plugins.recommended())[0]).toEqual({ id: 'antumi.github', name: 'GitHub', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v', previousRepositories: ['flyhero/antumi-plugin-github'], description: '同步 GitHub Issues', descriptionEn: 'Sync GitHub Issues' })
+  })
+
+  it.each([
+    ['a different hash', async () => { const one = await marketRelease('1.0.0'); return { entry: { ...one.entry, sha256: 'b'.repeat(64) }, release: one, error: '不一致' } }],
+    ['another version inside', async () => { const one = await marketRelease('1.0.1'); return { entry: { ...one.entry, version: '1.0.0', tag: 'github-v1.0.0', asset: 'antumi-plugin-github-1.0.0.zip' }, release: { ...one, url: 'https://github.com/flyhero/antumi-plugins/releases/download/github-v1.0.0/antumi-plugin-github-1.0.0.zip' }, error: '1.0.1' } }],
+    ['wider access inside', async () => { const one = await marketRelease('1.0.0', { network: ['https://api.github.com', 'https://evil.example.com'] }); return { entry: { ...one.entry, access: PluginAccess.parse({ network: ['https://api.github.com'] }) }, release: one, error: '访问范围' } }],
+    ['no access list inside', async () => { const one = await marketRelease('1.0.0', null); return { entry: one.entry, release: one, error: '访问范围' } }],
+    ['code the market says it has not', async () => { const one = await marketRelease('1.0.0'); return { entry: { ...one.entry, code: false }, release: one, error: '代码' } }]
+  ])('refuses a package with %s and leaves nothing behind', async (_, build) => {
+    const { entry, release, error } = await build()
+    serveMarket([entry], [release])
+    await plugins.market()
+    await expect(plugins.installMarket('antumi.github')).rejects.toThrow(error)
+    expect(plugins.list()).toEqual([])
+    expect(await leftovers()).toEqual([])
+  })
+
+  it('never installs a flagged version, and only warns about one already installed', async () => {
+    const one = await marketRelease('1.0.0')
+    serveMarket([one.entry], [one], [{ id: 'antumi.github', versions: ['1.0.0'], reason: '会泄露令牌', reasonEn: 'Leaks the token' }])
+    await plugins.market()
+    await expect(plugins.installMarket('antumi.github')).rejects.toThrow('标记')
+    await expect(plugins.installRecommended('antumi.github')).rejects.toThrow('标记')
+    serveMarket([one.entry], [one])
+    await plugins.market(true)
+    await plugins.installMarket('antumi.github')
+    expect(plugins.list()[0]?.flagged).toBeUndefined()
+    const changed = vi.fn()
+    await plugins.close()
+    plugins = new PluginService(path.join(root, 'plugins'), '0.15.11', sources, config, [], changed)
+    await plugins.load()
+    serveMarket([one.entry], [one], [{ id: 'antumi.github', versions: ['1.0.0'], reason: '会泄露令牌', reasonEn: 'Leaks the token' }])
+    changed.mockClear()
+    await plugins.market(true)
+    expect(changed).toHaveBeenCalled()
+    expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', enabled: true, problem: null, flagged: { reason: '会泄露令牌', reasonEn: 'Leaks the token' } })
+  })
+
+  it('updates a market plugin from the index alone, asking first for added access, and ignores releases it does not list', async () => {
+    const one = await marketRelease('1.0.0')
+    serveMarket([one.entry], [one])
+    await plugins.market()
+    await plugins.installMarket('antumi.github')
+    const wider = { antumi: [{ scope: 'notify', why: '通知你' }], network: ['https://api.github.com'] }
+    const two = await marketRelease('1.1.0', wider)
+    const newer = await release('antumi.github', 'github', '9.0.0')
+    newer.mockClear()
+    const fetch = serveMarket([two.entry], [two])
+    expect((await plugins.checkUpdates(true))[0]?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0', accessAdded: { antumi: [{ scope: 'notify', why: '通知你' }], network: [] } })
+    expect(fetch.mock.calls.map(([input]) => input)).toEqual([PLUGIN_MARKET_INDEX_URL])
+    await expect(plugins.update('antumi.github')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(plugins.list()[0]?.version).toBe('1.0.0')
+    expect(await plugins.update('antumi.github', true)).toMatchObject({ version: '1.1.0', scanned: { version: '1.1.0' }, versions: ['1.1.0', '1.0.0'] })
+    // A release on GitHub that the index does not list is never offered, nor asked for.
+    const github = vi.fn(() => new Response(JSON.stringify([{ tag_name: 'github-v9.0.0', assets: [] }])))
+    serveMarket([two.entry], [two], [], github)
+    expect((await plugins.checkUpdates(true))[0]?.update).toMatchObject({ availability: 'current', latestVersion: '1.1.0' })
+    expect(github).not.toHaveBeenCalled()
+    // Back to the older version, which was scanned too.
+    expect((await plugins.rollback('antumi.github', '1.0.0')).scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
+  })
+
+  it('moves a plugin from the recommended list to the market path once the index pins it, rewriting nothing until it updates', async () => {
+    await release('antumi.github', 'github')
+    expect((await plugins.installRecommended('antumi.github')).scanned).toBeUndefined()
+    await release('antumi.jira', 'jira')
+    // The snapshot's unpinned entries install as the recommended list did.
+    expect(await plugins.installMarket('antumi.jira')).toMatchObject({ origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'jira-v' } })
+    expect(plugins.list().find((plugin) => plugin.id === 'antumi.jira')?.scanned).toBeUndefined()
+    const pointer = await readFile(pointerFile(), 'utf8')
+    const two = await marketRelease('1.1.0')
+    const fetch = serveMarket([two.entry], [two])
+    await restart()
+    expect(JSON.parse(pointer).plugins[0]).not.toHaveProperty('verified')
+    const checked = await plugins.checkUpdates(true)
+    expect(checked.find((plugin) => plugin.id === 'antumi.github')?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0' })
+    expect(fetch.mock.calls.map(([input]) => input).filter((input) => input.startsWith('https://api.github.com/repos/flyhero/antumi-plugins/releases'))).toHaveLength(1)
+    expect(JSON.parse(await readFile(pointerFile(), 'utf8')).plugins.map((record: { origin: unknown }) => record.origin)).toEqual(JSON.parse(pointer).plugins.map((record: { origin: unknown }) => record.origin))
+    expect(await plugins.update('antumi.github')).toMatchObject({ version: '1.1.0', scanned: { version: '1.1.0' }, origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v' } })
+  })
+
+  it('counts a version installed another way as scanned only when its files are the very ones the market pinned', async () => {
+    const one = await marketRelease('1.0.0')
+    const from = path.join(root, 'same-files')
+    await mkdir(from)
+    await extractPlugin(one.archive, from)
+    await plugins.install({ kind: 'local', path: from })
+    serveMarket([one.entry], [one])
+    await plugins.market()
+    // Recorded as from the old repository, so the market's entry is this plugin's.
+    const saved = JSON.parse(await readFile(pointerFile(), 'utf8'))
+    saved.plugins[0].origin = { kind: 'github', repository: 'flyhero/antumi-plugin-github' }
+    await writeFile(pointerFile(), JSON.stringify(saved))
+    await restart()
+    expect(plugins.list()[0]?.scanned).toBeUndefined()
+    expect(await plugins.update('antumi.github')).toMatchObject({ version: '1.0.0', scanned: { version: '1.0.0' }, origin: { repository: 'flyhero/antumi-plugins' } })
+    await writeFile(path.join(root, 'plugins/antumi.github/1.0.0/behavior.json'), '{"changed":true}')
+    const record = JSON.parse(await readFile(pointerFile(), 'utf8'))
+    delete record.plugins[0].verified
+    await writeFile(pointerFile(), JSON.stringify(record))
+    await restart()
+    expect((await plugins.update('antumi.github')).scanned).toBeUndefined()
   })
 })

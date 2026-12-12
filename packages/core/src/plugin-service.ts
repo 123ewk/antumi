@@ -3,24 +3,27 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, PluginInfo, type PluginInspection, PluginManifest, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, type PluginSkipped, RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
-import { githubPluginPackages, packagePath, readManifest, stagePlugin } from './plugin-package'
+import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
+import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameMarketAccess } from './plugin-market'
 import { PluginProcess } from './plugin-process'
 import { sourceRejection } from './source-error'
 import { Rejection } from './rejection'
 import type { SourceProvider } from './source-provider'
 import type { SourceService } from './source-service'
 import type { SourceConfigStore } from './source-config'
-import recommended from './plugins-recommended.json' with { type: 'json' }
+import snapshot from './plugins-market-snapshot.json' with { type: 'json' }
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import type { PluginContributor } from './plugin-contributor'
 
 // handshakeVersion: the version whose handshake last passed, so core need not start it again at
 // startup to know it speaks the protocol. Absent in records from before it, which start once to set it.
-const Installed = z.object({ manifest: PluginManifest, enabled: z.boolean(), versions: z.array(PluginVersion), origin: PluginInfo.shape.origin, update: PluginInfo.shape.update, handshakeVersion: PluginVersion.optional() })
+// verified: the kept versions installed from the market's index, with the hash their ZIP matched.
+const Verified = z.object({ version: PluginVersion, sha256: z.string().regex(/^[0-9a-f]{64}$/), scanned: PluginMarketScan })
+const Installed = z.object({ manifest: PluginManifest, enabled: z.boolean(), versions: z.array(PluginVersion), origin: PluginInfo.shape.origin, update: PluginInfo.shape.update, handshakeVersion: PluginVersion.optional(), verified: z.array(Verified).optional() })
 type Installed = z.infer<typeof Installed>
 const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()) })
 type Registry = z.infer<typeof Registry>
@@ -41,7 +44,7 @@ export class PluginService {
   private pending: Promise<unknown> = Promise.resolve()
   private checking: Promise<PluginInfo[]> | null = null
   private closing = false
-  private readonly catalog = recommended.map((entry) => RecommendedPlugin.parse(entry))
+  private readonly index: PluginMarketIndex
 
   constructor(
     private readonly root: string,
@@ -51,7 +54,10 @@ export class PluginService {
     private readonly builtins: readonly SourceProvider[],
     private readonly changed: (plugins: PluginInfo[]) => void = () => {},
     private readonly browser?: Pick<BrowserService, 'pluginSession'>
-  ) {}
+  ) {
+    // A new index can flag or clear an installed version.
+    this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
+  }
 
   private save(registry: Registry): Promise<void> {
     return writePrivateJson(this.pointer, { ...registry, plugins: [...registry.plugins, ...this.unread] })
@@ -137,26 +143,59 @@ export class PluginService {
     }
   }
 
-  recommended(): RecommendedPlugin[] {
-    return this.catalog.map((entry) => ({ ...entry }))
+  market(refresh = false): Promise<PluginMarket> {
+    return this.index.market(refresh)
+  }
+
+  // For clients from before the market: its entries, as the recommended list showed them.
+  async recommended(): Promise<RecommendedPlugin[]> {
+    await this.index.ready()
+    return this.index.current().entries.map((entry) => ({
+      id: entry.id, name: entry.name, repository: entry.repository, description: entry.description, descriptionEn: entry.descriptionEn,
+      ...(entry.tagPrefix ? { tagPrefix: entry.tagPrefix } : {}),
+      ...(!isPinnedPluginEntry(entry) && entry.asset ? { asset: entry.asset } : {}),
+      ...(entry.previousRepositories ? { previousRepositories: entry.previousRepositories } : {})
+    }))
   }
 
   installRecommended(id: string): Promise<PluginInfo> {
     return this.serialize(async () => {
-      const entry = this.recommendation(id)
+      await this.index.ready()
+      const entry = this.marketEntry(id, '这个插件不在推荐列表中')
       if (this.registry.plugins.some((record) => record.manifest.id === id)) return this.info(id)
-      return this.installInner(this.recommendedSource(entry), id)
+      return isPinnedPluginEntry(entry) ? this.installPinned(entry) : this.installInner(this.recommendedSource(entry), id)
     })
   }
 
-  private recommendation(id: string): RecommendedPlugin {
-    const entry = this.catalog.find((entry) => entry.id === id)
-    if (!entry) throw new Error('这个插件不在推荐列表中')
+  // An installed plugin moves to the listed release as any update would, unless it came from
+  // elsewhere (a fork), which the market's entry is not.
+  installMarket(id: string, acceptAccess = false): Promise<PluginInfo> {
+    return this.serialize(async () => {
+      await this.index.ready()
+      const entry = this.marketEntry(id, '这个插件不在插件市场中')
+      const record = this.registry.plugins.find((plugin) => plugin.manifest.id === id)
+      if (!isPinnedPluginEntry(entry)) return record ? this.info(id) : this.installInner(this.recommendedSource(entry), id)
+      if (record && !marketEntryFor(id, record.origin, [entry])) return this.info(id)
+      return this.installPinned(entry, acceptAccess)
+    })
+  }
+
+  private marketEntry(id: string, missing: string): PluginMarketEntry {
+    const entry = this.index.current().entries.find((entry) => entry.id === id)
+    if (!entry) throw new Error(missing)
     return entry
   }
 
-  private recommendedSource(entry: RecommendedPlugin): PluginInstallSource {
+  private recommendedSource(entry: PluginMarketEntry): PluginInstallSource {
+    if (isPinnedPluginEntry(entry)) return { kind: 'github', repository: entry.repository, ...(entry.tagPrefix ? { tagPrefix: entry.tagPrefix } : { asset: entry.asset }) }
     return { kind: 'github', repository: entry.repository, ...(entry.tagPrefix ? { tagPrefix: entry.tagPrefix } : {}), ...(entry.asset ? { asset: entry.asset } : {}) }
+  }
+
+  // The origin stays a GitHub source like any other, so it reads the same to an older client or
+  // core; that the files are the scanned ones is kept in verified.
+  private installPinned(entry: PinnedPluginEntry, acceptAccess = false): Promise<PluginInfo> {
+    if (flagFor(entry.id, entry.version, this.index.current().flagged)) throw new Error(`${entry.name} ${entry.version} 被插件市场标记为有问题，不能安装`)
+    return this.installInner(this.recommendedSource(entry), entry.id, acceptAccess, entry)
   }
 
   private page(id: string, page: string) {
@@ -235,8 +274,11 @@ export class PluginService {
   }
 
   list(): PluginInfo[] {
+    const { flagged } = this.index.current()
     return this.registry.plugins.map((record) => {
       const skipped = record.enabled ? this.skipped.get(record.manifest.id) : undefined
+      const verified = record.verified?.find((entry) => entry.version === record.manifest.version)
+      const flag = flagFor(record.manifest.id, record.manifest.version, flagged)
       return {
         id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
         enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
@@ -244,7 +286,9 @@ export class PluginService {
         ...(record.update ? { update: record.update } : {}),
         ...this.described(record.manifest),
         contributions: pluginContributions(record.manifest),
-        ...(skipped ? { skipped } : {})
+        ...(skipped ? { skipped } : {}),
+        ...(verified ? { scanned: { version: verified.version, at: verified.scanned.at } } : {}),
+        ...(flag ? { flagged: { reason: flag.reason, reasonEn: flag.reasonEn } } : {})
       }
     })
   }
@@ -281,8 +325,10 @@ export class PluginService {
 
   update(id: string, acceptAccess = false): Promise<PluginInfo> {
     return this.serialize(async () => {
+      await this.index.ready()
       const record = this.record(id)
-      return this.installInner(this.updateSource(record), id, acceptAccess)
+      const pinned = marketEntryFor(id, record.origin, this.index.current().entries)
+      return pinned ? this.installPinned(pinned, acceptAccess) : this.installInner(this.updateSource(record), id, acceptAccess)
     })
   }
 
@@ -293,18 +339,30 @@ export class PluginService {
     return this.checking
   }
 
+  // The index is fetched only on refresh; without it the copy already known answers.
   private async inspectUpdates(refresh: boolean): Promise<PluginInfo[]> {
+    if (refresh) await this.index.market(true)
+    else await this.index.ready()
+    const { entries, flagged } = this.index.current()
     const installed = [...this.registry.plugins]
     const records: Installed[] = []
     for (const record of installed) {
       if (this.closing) break
+      // A plugin the market lists updates from the index alone: never a release it has not scanned.
+      const pinned = marketEntryFor(record.manifest.id, record.origin, entries)
+      if (pinned) {
+        const update = marketUpdate(record.manifest, pinned, flagged, Date.now())
+        const same = record.update && isDeepStrictEqual({ ...record.update, checkedAt: 0 }, { ...update, checkedAt: 0 })
+        records.push(same ? record : { ...record, update })
+        continue
+      }
       const ttl = record.update?.error ? 5 * 60_000 : 60 * 60_000
       if (!refresh && record.update && Date.now() - record.update.checkedAt < ttl) {
         records.push(record)
         continue
       }
       let update: NonNullable<Installed['update']>
-      if (record.origin.kind === 'local' || (record.origin.kind === 'bundled' && !this.catalog.some((entry) => entry.id === record.manifest.id))) {
+      if (record.origin.kind === 'local' || (record.origin.kind === 'bundled' && !entries.some((entry) => entry.id === record.manifest.id))) {
         update = { availability: 'manual', latestVersion: null, checkedAt: Date.now(), error: null }
       } else {
         const staging = await mkdtemp(path.join(this.root, '.check-'))
@@ -339,9 +397,9 @@ export class PluginService {
 
   private updateSource(record: Installed): PluginInstallSource {
     const origin = record.origin
-    if (origin.kind === 'bundled') return this.recommendedSource(this.recommendation(record.manifest.id))
+    if (origin.kind === 'bundled') return this.recommendedSource(this.marketEntry(record.manifest.id, '这个插件不在推荐列表中'))
     if (origin.kind === 'local') return origin
-    const entry = this.catalog.find((entry) => entry.id === record.manifest.id)
+    const entry = this.index.current().entries.find((entry) => entry.id === record.manifest.id)
     // Only known addresses migrate; forks and local installs stay theirs.
     if (entry && (entry.previousRepositories?.includes(origin.repository) || (entry.repository === origin.repository && !origin.tagPrefix))) return this.recommendedSource(entry)
     return { ...origin, tag: undefined }
@@ -408,22 +466,27 @@ export class PluginService {
     return next
   }
 
-  private async installInner(source: PluginInstallSource, expectedId?: string, acceptAccess = false): Promise<PluginInfo> {
+  // pinned: the market's entry the package must be, byte for byte and in what its manifest says.
+  private async installInner(source: PluginInstallSource, expectedId?: string, acceptAccess = false, pinned?: PinnedPluginEntry): Promise<PluginInfo> {
     const origin: Installed['origin'] = source
     const staging = await mkdtemp(path.join(this.root, '.install-'))
     let installedPath: string | undefined
     let installedVersion: { id: string; version: string } | undefined
     try {
-      await stagePlugin(source, staging)
+      if (pinned) await stagePinnedPlugin(pinned, staging)
+      else await stagePlugin(source, staging)
       const manifest = await readManifest(staging, this.antumiVersion)
+      if (pinned) this.checkPinned(manifest, pinned)
       if (expectedId && manifest.id !== expectedId) throw new Error('更新包的插件 ID 不匹配')
       this.checkOwners(manifest)
       const current = this.registry.plugins.find((entry) => entry.manifest.id === manifest.id)
       if (expectedId && current && rcompare(manifest.version, current.manifest.version) > 0) throw new Error('发布版本早于当前版本，请使用版本切换回退')
       if (current?.versions.includes(manifest.version)) {
         if (expectedId && current.manifest.version === manifest.version) {
-          if (!isDeepStrictEqual(current.origin, origin)) {
-            const next = { ...this.registry, plugins: this.registry.plugins.map((record) => record.manifest.id === manifest.id ? { ...record, origin } : record) }
+          // Files installed some other way count as scanned only when they are the very same.
+          const verified = pinned && await sameFiles(staging, path.join(this.root, manifest.id, manifest.version)) ? withVerified(current, pinned) : current.verified
+          if (!isDeepStrictEqual(current.origin, origin) || !isDeepStrictEqual(current.verified, verified)) {
+            const next = { ...this.registry, plugins: this.registry.plugins.map((record) => record.manifest.id === manifest.id ? { ...record, origin, ...(verified ? { verified } : {}) } : record) }
             await this.save(next)
             this.registry = next
             this.publish([])
@@ -449,7 +512,8 @@ export class PluginService {
       installedPath = destination
       installedVersion = { id: manifest.id, version: manifest.version }
       const candidate = await this.prepare(destination)
-      const record: Installed = { manifest, enabled: current?.enabled ?? true, versions: [...(current?.versions ?? []), manifest.version], origin }
+      const verified = pinned ? withVerified(current, pinned) : current?.verified
+      const record: Installed = { manifest, enabled: current?.enabled ?? true, versions: [...(current?.versions ?? []), manifest.version], origin, ...(verified ? { verified } : {}) }
       await this.activate(record, record.enabled ? candidate : undefined, candidate)
       return this.info(manifest.id)
     } finally {
@@ -467,6 +531,13 @@ export class PluginService {
     if (!manifest.entry) return { manifest, providers: [], handshaken: false }
     const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main))
     return deferred ? { manifest, process, providers: process.deferredProviders(), handshaken: false } : { manifest, process, providers: await process.providers(), handshaken: true }
+  }
+
+  // What the market showed is what gets installed; the hash already held the bytes to the scanned ZIP.
+  private checkPinned(manifest: PluginManifest, entry: PinnedPluginEntry): void {
+    if (manifest.id !== entry.id || manifest.version !== entry.version) throw new Error(`插件包是 ${manifest.id} ${manifest.version}，与插件市场的 ${entry.id} ${entry.version} 不一致，已拒绝安装`)
+    if (!sameMarketAccess(manifest.access, entry.access)) throw new Error('插件包声明的访问范围与插件市场显示的不一致，已拒绝安装')
+    if ((manifest.entry !== undefined) !== entry.code) throw new Error('插件包是否含代码与插件市场显示的不一致，已拒绝安装')
   }
 
   // A version that asks for more than the running one waits for the user to accept the difference.
@@ -543,4 +614,29 @@ export class PluginService {
   }
 
   private message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+}
+
+function withVerified(current: Installed | undefined, entry: PinnedPluginEntry): NonNullable<Installed['verified']> {
+  return [...(current?.verified ?? []).filter((item) => item.version !== entry.version), { version: entry.version, sha256: entry.sha256, scanned: entry.scanned }]
+}
+
+async function sameFiles(a: string, b: string): Promise<boolean> {
+  const files = async (root: string) => {
+    const names = (await readdir(root, { recursive: true })).sort()
+    const kinds = await Promise.all(names.map(async (name) => {
+      const info = await lstat(path.join(root, name))
+      return info.isFile() ? 'file' : info.isDirectory() ? 'dir' : 'other'
+    }))
+    return names.map((name, index) => `${kinds[index]}:${name.split(path.sep).join('/')}`)
+  }
+  try {
+    const [left, right] = await Promise.all([files(a), files(b)])
+    if (!isDeepStrictEqual(left, right) || left.some((entry) => entry.startsWith('other:'))) return false
+    for (const entry of left) {
+      if (!entry.startsWith('file:')) continue
+      const name = entry.slice('file:'.length)
+      if (!(await readFile(path.join(a, name))).equals(await readFile(path.join(b, name)))) return false
+    }
+    return true
+  } catch { return false }
 }
