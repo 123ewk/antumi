@@ -138,8 +138,8 @@ describe('prompt context through real plugin processes', () => {
     expect(await calls(info.id)).toHaveLength(6)
   }, 15_000)
 
-  it('counts each ask toward the plugin\'s hourly message limit, skipping it past the limit', async () => {
-    context = make(new PluginRateLimits(Date.now, { ...PLUGIN_RATE_LIMITS, message: 1 }))
+  it('counts each ask toward the plugin\'s own hourly limit, not the message limit, skipping it past it', async () => {
+    context = make(new PluginRateLimits(Date.now, { ...PLUGIN_RATE_LIMITS, promptContext: 1, message: 100 }))
     context.rebuild()
     const info = await install('acme.tracker')
     expect(await context.prepare('c1', 'fix ABC-1')).not.toBeNull()

@@ -8,7 +8,7 @@ import { rehypeMath, remarkFileGenerics, remarkMathSyntax, remarkPlugins } from 
 import { codeBlockOf } from '../markdown-code-block'
 import { showChatFile } from '../file-actions'
 import type { FileScope } from '../file-tabs'
-import type { MarkdownThemePack } from '../markdown-theme-packs'
+import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { ChatDiagram } from './ChatDiagram'
 import { CopyButton } from './CopyButton'
 import { MarkdownSurface } from './MarkdownSurface'
@@ -54,7 +54,7 @@ const pre: Components['pre'] = ({ node, ...props }) => {
   )
 }
 
-export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemePack[]; reading?: ReadingPreferences }) {
+export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemeChoice[]; reading?: ReadingPreferences }) {
   useLocale((state) => state.locale)
   return <MarkdownSurface className="file-markdown" theme={theme} packs={packs} reading={reading}>
     <Markdown remarkPlugins={fileRemarkPlugins} rehypePlugins={fileRehypePlugins} components={{

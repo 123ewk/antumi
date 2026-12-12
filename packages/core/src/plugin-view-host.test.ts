@@ -153,7 +153,7 @@ describe('chat cards', () => {
     const host = new PluginHost()
     host.register(pluginCardMethods({
       chats: { get: lookup, addPluginCard: async (id, each) => { added.push({ id, card: each }); return `plugin-card:${added.length}` } },
-      limits: new PluginRateLimits(Date.now, { message: 2, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
+      limits: new PluginRateLimits(Date.now, { message: 2, promptContext: 120, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
     }))
     const view = { children: [{ type: 'actions', actions: [{ label: 'Fix', command: 'fix-ci' }] }] }
     const sender = call(['conversations:send'])
@@ -174,7 +174,7 @@ describe('chat cards', () => {
     const host = new PluginHost()
     host.register(pluginCardMethods({
       chats: { get: lookup, addPluginCard: async () => { throw new Rejection('conversation-not-started', '这个会话还没有开始，没有地方放卡片；等用户发出第一条消息、会话开始后再试') } },
-      limits: new PluginRateLimits(Date.now, { message: 10, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
+      limits: new PluginRateLimits(Date.now, { message: 10, promptContext: 120, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
     }))
     const sender = call(['conversations:send'])
     const form = { children: [{ type: 'form', fields: [{ key: 'a', type: 'text', label: 'A', required: false }], submit: { label: 'Go', command: 'fix-ci' } }] }

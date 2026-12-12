@@ -4,9 +4,10 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, SERVED_CONTRIBUTION_KINDS, type PluginStyleFiles, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
+import { readStyleFiles } from './plugin-style-files'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameMarketAccess } from './plugin-market'
 import { PluginProcess } from './plugin-process'
@@ -227,7 +228,7 @@ export class PluginService {
       try { skipped.push(...await contributor.apply(plugin)) }
       catch (error) { skipped.push(...declared.filter((item) => item.kind === contributor.kind).map((item) => ({ ...item, reason: this.message(error) }))) }
     }
-    skipped.push(...declared.filter((item) => !this.contributors.some((contributor) => contributor.kind === item.kind)).map((item) => ({ ...item, reason: '当前版本的 Antumi 还不支持这类贡献' })))
+    skipped.push(...declared.filter((item) => !SERVED_CONTRIBUTION_KINDS.includes(item.kind) && !this.contributors.some((contributor) => contributor.kind === item.kind)).map((item) => ({ ...item, reason: '当前版本的 Antumi 还不支持这类贡献' })))
     if (skipped.length > 0) this.skipped.set(id, skipped)
     else this.skipped.delete(id)
   }
@@ -314,6 +315,12 @@ export class PluginService {
     const runtime = loaded?.process
     if (!runtime) throw new Error(this.problems.get(id) ?? '插件未加载')
     return { record, declaration, runtime }
+  }
+
+  // The themes and palettes the plugin declares, for a client to take in (feature plugin-styles).
+  async styleFiles(id: string): Promise<PluginStyleFiles> {
+    const record = this.record(id)
+    return readStyleFiles(this.directoryOf(record), record.manifest.contributes)
   }
 
   async pageFiles(id: string, page: string): Promise<PluginPageFiles> {

@@ -5482,6 +5482,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 /* The palettes, each as a card in its own colours, light side and dark side. */
+.palette-picker-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.palette-refused { margin: 0; max-width: 64ch; text-align: left; font-size: 12px; color: var(--warning-text); overflow-wrap: anywhere; }
 .palette-picker { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .palette-option {
   display: flex;
@@ -5498,6 +5500,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   cursor: pointer;
 }
 .palette-option:hover { color: var(--text); }
+/* Whose a plugin's palette is, under its name. */
+.palette-origin { max-width: 72px; overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .palette-option[aria-checked='true'] { color: var(--text); font-weight: 500; }
 .palette-option:focus-visible { outline: 2px solid var(--focus); }
 .palette-swatch {

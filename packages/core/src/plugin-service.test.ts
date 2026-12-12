@@ -486,6 +486,26 @@ describe('plugin installation and activation', () => {
   }
   const unsupported = '当前版本的 Antumi 还不支持这类贡献'
 
+  it('serves a plugin\'s themes and palettes without taking them in, and refuses a package with a bad palette', async () => {
+    const palette = { format: 'antumi-palette', version: 1, id: 'sea', name: 'Sea', light: { '--text': '#111111' }, dark: { '--text': '#eeeeee' } }
+    const from = path.join(root, 'pack-look')
+    await packFixture(from, { id: 'demo.look', extra: { contributes: { palettes: [{ path: 'looks/sea.json' }], markdownThemes: [{ path: 'looks/calm.json' }] } } })
+    await mkdir(path.join(from, 'looks'), { recursive: true })
+    await writeFile(path.join(from, 'looks/sea.json'), JSON.stringify(palette))
+    await writeFile(path.join(from, 'looks/calm.json'), JSON.stringify({ format: 'antumi-markdown-theme', version: 1, name: 'Calm', css: '' }))
+    const info = await plugins.install({ kind: 'local', path: from })
+    expect(info.contributions).toEqual([{ kind: 'markdownTheme', name: 'looks/calm.json' }, { kind: 'palette', name: 'looks/sea.json' }])
+    expect(info.skipped).toBeUndefined()
+    expect(await plugins.styleFiles('demo.look')).toEqual({ themes: [{ path: 'looks/calm.json', theme: expect.objectContaining({ name: 'Calm' }) }], palettes: [{ path: 'looks/sea.json', palette }] })
+    await expect(plugins.styleFiles('demo.none')).rejects.toThrow('插件未安装')
+
+    const bad = path.join(root, 'pack-bad-look')
+    await packFixture(bad, { id: 'demo.bad', extra: { contributes: { palettes: [{ path: 'looks/bad.json' }] } } })
+    await mkdir(path.join(bad, 'looks'), { recursive: true })
+    await writeFile(path.join(bad, 'looks/bad.json'), JSON.stringify({ ...palette, light: { '--text': 'url(https://x.example/a.png)' } }))
+    await expect(plugins.install({ kind: 'local', path: bad })).rejects.toThrow()
+  })
+
   it('installs, switches and removes a package of data alone without ever starting a process', async () => {
     const call = vi.spyOn(PluginProcess.prototype, 'call')
     const info = await installPack()

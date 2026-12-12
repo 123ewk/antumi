@@ -5,6 +5,9 @@ import { getLocale, t } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
 import { pluginRunsLines } from '../plugin-events-view'
+import { usePluginLooks } from '../plugin-looks'
+import type { PluginPalette } from '../plugin-palettes'
+import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { pluginDescription, pluginName } from '../plugin-name'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
@@ -14,8 +17,10 @@ import { PluginSettingsDialog } from './PluginSettingsDialog'
 import { Toggle } from './SettingsControls'
 
 // A pet shows under the name the library has for it; a skill needs none (its folder is its name).
-function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[]): (item: PluginContribution) => string | undefined {
+function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[], looks: { themes: readonly MarkdownThemeChoice[]; palettes: readonly PluginPalette[] }): (item: PluginContribution) => string | undefined {
   return (item) => {
+    if (item.kind === 'markdownTheme') return looks.themes.find((theme) => theme.plugin?.id === plugin.id && theme.id === item.name)?.name
+    if (item.kind === 'palette') return looks.palettes.find((palette) => palette.plugin === plugin.id && palette.path === item.name)?.name
     if (item.kind !== 'pet') return undefined
     const pet = pets.find((each) => each.plugin?.id === plugin.id && each.plugin.path === item.name)
     return pet ? pet.name[getLocale() === 'en' ? 'en' : 'zh'] : undefined
@@ -50,8 +55,11 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   const [settingsOpen, setSettingsOpen] = useState(false)
   const settingsOn = useCore((state) => state.rpc?.features.includes('plugin-settings') ?? false) && plugin.settings !== undefined
   const eventsOn = useCore((state) => state.rpc?.features.includes('plugin-events') ?? false)
+  const looks = usePluginLooks((state) => state)
   const asksAboutData = plugin.hasData === true
-  const runs = eventsOn ? pluginRunsLines(plugin) : []
+  const promptContextOn = useCore((state) => state.rpc?.features.includes('plugin-prompt-context') ?? false)
+  const mentionsOn = useCore((state) => state.rpc?.features.includes('plugin-mentions') ?? false)
+  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, mentions: mentionsOn })
   const at = { pluginId: plugin.id }
   const name = pluginName(plugin)
   const description = pluginDescription(plugin)
@@ -87,13 +95,17 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           </span>
         </div>
         {description && <p className="settings-row-description plugin-row-description">{description}</p>}
-        <PluginAccessDetails marks={marks} access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={accessOn} known={contributionName(plugin, pets)} runs={runs} />
+        <PluginAccessDetails marks={marks} access={plugin.access ?? (plugin.code === false ? { antumi: [], network: [], files: [], processes: [] } : undefined)} contributions={plugin.contributions} skipped={plugin.skipped} summarize={accessOn} known={contributionName(plugin, pets, looks)} runs={runs} />
         {flag && <p className="update-error" role="status">{t('PluginMarket.flagged', { reason: flag })}</p>}
         {plugin.update?.error && <p className="update-error" role="status">{t('Updates.checkFailed')} · {plugin.update.error}</p>}
         {plugin.problem && <p className="settings-status" role="status">{plugin.problem}</p>}
         {eventsOn && plugin.eventsPaused && <div className="plugin-paused" role="status">
           <span className="update-error">{t('PluginEvents.paused', { error: plugin.eventsPaused.error })}</span>
           <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumeEvents', { id: plugin.id }), t('PluginEvents.resumed'), at)}>{t('PluginEvents.resume')}</button>
+        </div>}
+        {promptContextOn && plugin.promptContextPaused && <div className="plugin-paused" role="status">
+          <span className="update-error">{t('PluginPromptContext.paused', { error: plugin.promptContextPaused.error })}</span>
+          <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumePromptContext', { id: plugin.id }), t('PluginPromptContext.resumed'), at)}>{t('PluginEvents.resume')}</button>
         </div>}
         {updating && <p className="plugin-updating" role="status"><span className="chat-spinner" aria-hidden="true" />{t('PluginSettings.checkingAndUpdating')}</p>}
         {status && <p className="settings-status plugin-update-status" role="status" data-ok>{status}</p>}

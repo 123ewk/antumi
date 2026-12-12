@@ -7,16 +7,13 @@ import { PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginInstallSource } fro
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
+import { packageEntry, packagePath } from './plugin-package-path'
+import { checkStyleFiles } from './plugin-style-files'
+
+export { packagePath }
 
 const MAX_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 2048
-
-export function packagePath(root: string, name: string): string {
-  if (!name || name.includes('\\') || name.includes(':') || name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '.' || /[. ]$/.test(part))) throw new Error('插件包包含不安全的路径')
-  const resolved = path.resolve(root, name)
-  if (!resolved.startsWith(`${path.resolve(root)}${path.sep}`)) throw new Error('插件路径越界')
-  return resolved
-}
 
 // Text and images only. Skills carry the scripts and data an agent reads or runs (py, sh, ts, yaml,
 // toml, csv, xml), all plain text written without an executable bit; pets are json and webp.
@@ -60,26 +57,13 @@ export async function readManifest(root: string, antumiVersion: string): Promise
   for (const pet of pets) {
     if (!(await packageEntry(root, pet.path))?.isDirectory()) throw new Error(`找不到插件宠物目录 ${pet.path}`)
   }
+  await checkStyleFiles(root, manifest.contributes)
   pluginEnvironment(manifest.env, {})
   if (!manifest.entry) return manifest
   if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
   const main = packagePath(root, manifest.entry.main)
   if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
   return manifest
-}
-
-// What a declared path names inside the package, or null when it is missing; no part of it may be a link.
-async function packageEntry(root: string, name: string) {
-  packagePath(root, name)
-  let current = root
-  let info = null
-  for (const part of name.split('/')) {
-    current = path.join(current, part)
-    info = await lstat(current).catch(() => null)
-    if (!info) return null
-    if (info.isSymbolicLink()) throw new Error('插件包不允许符号链接')
-  }
-  return info
 }
 
 export async function copyPlugin(from: string, to: string): Promise<void> {

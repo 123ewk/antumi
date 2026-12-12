@@ -111,6 +111,12 @@ it('bounds names and contributions', () => {
   expect(contributes({ skills: [{ path: 'a' }, { path: 'a' }] })).toBe(false)
   expect(contributes({ skills: Array.from({ length: 17 }, (_, index) => ({ path: `skills/${index}` })) })).toBe(false)
   expect(contributes({ pets: [{ path: 'p' }, { path: 'p' }] })).toBe(false)
+  // Themes and palettes: JSON files, up to 8 each, distinct, and no entry needed.
+  expect(contributes({ markdownThemes: [{ path: 'themes/a.json' }], palettes: [{ path: 'palettes/a.json' }] })).toBe(true)
+  expect(contributes({ palettes: [{ path: 'palettes/a.css' }] })).toBe(false)
+  expect(contributes({ markdownThemes: [{ path: 'a.json' }, { path: 'a.json' }] })).toBe(false)
+  expect(contributes({ palettes: Array.from({ length: 9 }, (_, index) => ({ path: `p/${index}.json` })) })).toBe(false)
+  expect(contributes({ palettes: Array.from({ length: 8 }, (_, index) => ({ path: `p/${index}.json` })) })).toBe(true)
   expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs' }, { name: 'docs', url: 'https://example.com' }] })).toBe(false)
   expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs', url: 'https://example.com' }] })).toBe(false)
   expect(contributes({ mcpServers: [{ name: 'docs', url: 'http://example.com' }] })).toBe(false)
@@ -171,4 +177,10 @@ it('checks `@` and context answers by their limits, and a handshake\'s events', 
   expect(pluginSchemas.context.result.safeParse(null).success).toBe(true)
   expect(pluginSchemas.context.result.safeParse({ text: 'x'.repeat(4001) }).success).toBe(false)
   expect(pluginSchemas.handshake.result.parse({ protocolVersion: 1, id: 'demo.plugin', version: '1.0.0', sources: [], events: ['task.created'] }).events).toEqual(['task.created'])
+})
+
+it('lists a plugin\'s themes and palettes as contributions, and leaves out a kind it does not know', () => {
+  const manifest = PluginManifest.parse({ ...pack, contributes: { markdownThemes: [{ path: 'themes/a.json' }], palettes: [{ path: 'palettes/a.json' }] } })
+  expect(pluginContributions(manifest)).toEqual([{ kind: 'markdownTheme', name: 'themes/a.json' }, { kind: 'palette', name: 'palettes/a.json' }])
+  expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', code: false, sources: [], pages: [], contributions: [{ kind: 'palette', name: 'a' }, { kind: 'someday', name: 'b' }] }).contributions).toEqual([{ kind: 'palette', name: 'a' }])
 })

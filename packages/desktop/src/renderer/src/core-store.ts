@@ -81,6 +81,7 @@ import { emitPluginPageEvents } from './plugin-page-event-bus'
 import { emitPluginViewChanged } from './plugin-view-events'
 import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { forgetPluginPageFiles } from './plugin-page-files'
+import { syncPluginLooks } from './plugin-looks'
 import { receiveChatDelta, receiveChatItems } from './chat-state'
 import { forgetDiffCommentDrafts } from './diff-comment-drafts'
 import { EMPTY_DISCUSSION_DRAFT, saveDiscussionComposerDraft } from './discussion-composer-drafts'
@@ -1202,6 +1203,8 @@ export function receivePlugins(plugins: PluginInfo[]): void {
   })
   const { pluginPage } = useCore.getState()
   if (pluginPage && !findPluginPage(plugins, pluginPage)) leavePluginPage()
+  // The themes and palettes they ship, which this window holds rather than core.
+  void syncPluginLooks(plugins, useCore.getState().rpc)
 }
 
 export function usePluginPagesSupported(): boolean {
@@ -2784,6 +2787,8 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           }
         })
         initialized = true
+        // A core with no plugins has no themes or palettes of theirs to keep.
+        if (!rpc.features.includes('plugins')) void syncPluginLooks([], null)
         await closed
       } catch (error) {
         // A connection that failed while loading stays open otherwise, one more for every retry.

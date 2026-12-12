@@ -133,7 +133,7 @@ export class PluginPromptContext {
 
   // A timeout or an error adds nothing and counts toward pausing it; an empty answer adds nothing.
   private async ask(entry: Entry, conversationId: string, text: string): Promise<{ title?: string; text: string } | null> {
-    try { this.deps.limits.take(entry.id, 'message') }
+    try { this.deps.limits.take(entry.id, 'promptContext') }
     catch (error) { this.log(`plugin ${entry.id}: prompt context skipped: ${error instanceof Error ? error.message : String(error)}`); return null }
     let breaker = this.breakers.get(entry.id)
     if (!breaker) this.breakers.set(entry.id, breaker = new EventBreaker())

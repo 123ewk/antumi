@@ -46,17 +46,19 @@ const KIND_TEXT = {
   skill: 'PluginAccess.kindSkill',
   chatCommand: 'PluginAccess.kindChatCommand',
   mcpServer: 'PluginAccess.kindMcpServer',
-  pet: 'PluginAccess.kindPet'
+  pet: 'PluginAccess.kindPet',
+  markdownTheme: 'PluginAccess.kindMarkdownTheme',
+  palette: 'PluginAccess.kindPalette'
 } as const satisfies Record<PluginContributionKind, MessageKey>
 
 export type ContributionRow = { id: string; kind: string; name: string; skipped?: string }
 
-// A skill or a pet is declared by its package path, which is not what a person calls it. A skill's
-// name is its folder's; `known` supplies a pet's own name when the library has it.
+// A skill, pet, theme or palette is declared by its package path, which is not what a person calls
+// it. A skill's name is its folder's; `known` supplies the name a pet, theme or palette has when it is there.
 export function contributionRows(contributions: readonly PluginContribution[], skipped: readonly PluginSkipped[] = [], known?: (item: PluginContribution) => string | undefined): ContributionRow[] {
   return contributions.map((item) => {
     const why = skipped.find((entry) => entry.kind === item.kind && entry.name === item.name)?.reason
-    const name = item.kind === 'skill' || item.kind === 'pet' ? known?.(item) ?? item.name.split('/').filter(Boolean).pop() ?? item.name : item.name
+    const name = item.kind === 'skill' || item.kind === 'pet' || item.kind === 'markdownTheme' || item.kind === 'palette' ? known?.(item) ?? item.name.split('/').filter(Boolean).pop() ?? item.name : item.name
     return { id: `${item.kind}:${item.name}`, kind: t(KIND_TEXT[item.kind]), name, ...(why !== undefined ? { skipped: why } : {}) }
   })
 }

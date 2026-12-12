@@ -6,6 +6,8 @@ const HOUR = 60 * 60_000
 // (docs/PLUGIN-SYSTEM-PLAN.md, 写操作的约束). Everything else a plugin does is free.
 export const PLUGIN_RATE_LIMITS = {
   message: 30,
+  // Context added to messages people send: ordinary use matches many an hour, and it costs no one's quota.
+  promptContext: 120,
   conversation: 10,
   task: 60,
   model: 60,

@@ -16,6 +16,7 @@ import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
+import { MAX_PLUGIN_STYLE_FILES } from './plugin-styles'
 import { PluginPromptContextAnswer, PluginPromptContextDeclaration, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_CONTEXT_SCOPES } from './plugin-prompt-context'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
@@ -62,7 +63,12 @@ export const PluginMcpServer = z.union([
 ])
 export type PluginMcpServer = z.infer<typeof PluginMcpServer>
 export const PluginPet = z.object({ path: PackagePath })
-export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet'] as const
+// A JSON file in the package: a Markdown theme or an interface palette (plugin-styles.ts). Core takes
+// neither in: the desktop reads them through plugins.styleFiles.
+export const PluginStyleFile = z.object({ path: PackagePath.refine((path) => path.endsWith('.json'), { message: 'A theme or palette is a .json file' }) })
+export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet', 'markdownTheme', 'palette'] as const
+// Kinds clients are served rather than core taking them into a library of its own.
+export const SERVED_CONTRIBUTION_KINDS: readonly PluginContributionKind[] = ['markdownTheme', 'palette']
 export const PluginContributionKind = z.enum(PLUGIN_CONTRIBUTION_KINDS)
 export type PluginContributionKind = z.infer<typeof PluginContributionKind>
 const MAX_CONTRIBUTIONS = 16
@@ -81,6 +87,8 @@ export const PluginManifest = z.object({
     chatCommands: z.array(PluginChatCommand).max(MAX_CONTRIBUTIONS).refine((commands) => distinct(commands.map((command) => command.name))).optional(),
     mcpServers: z.array(PluginMcpServer).max(MAX_CONTRIBUTIONS).refine((servers) => distinct(servers.map((server) => server.name))).optional(),
     pets: z.array(PluginPet).max(MAX_CONTRIBUTIONS).refine((pets) => distinct(pets.map((pet) => pet.path))).optional(),
+    markdownThemes: z.array(PluginStyleFile).max(MAX_PLUGIN_STYLE_FILES).refine((files) => distinct(files.map((file) => file.path))).optional(),
+    palettes: z.array(PluginStyleFile).max(MAX_PLUGIN_STYLE_FILES).refine((files) => distinct(files.map((file) => file.path))).optional(),
     // Declarations whose code runs in the backend when they fire (docs/PLUGIN-SYSTEM-PLAN.md, 运行模型).
     settings: z.array(PluginSettingField).max(32).refine((fields) => distinct(fields.map((field) => field.key))).optional(),
     events: z.array(PluginEventName).max(PLUGIN_EVENTS.length).refine(distinct).optional(),
@@ -131,13 +139,20 @@ export function pluginHasCode(manifest: { entry?: unknown; contributes: { mcpSer
 // The contributions a manifest declares that run no code, by the name a list shows them under.
 export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
 export type PluginContribution = z.infer<typeof PluginContribution>
-export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets'> }): PluginContribution[] {
-  const { skills = [], chatCommands = [], mcpServers = [], pets = [] } = manifest.contributes
+// A kind a newer core adds is left out of a client's listing rather than failing the whole answer.
+const readableContributions = z.array(z.unknown()).transform((items) => items.flatMap((item) => {
+  const parsed = PluginContribution.safeParse(item)
+  return parsed.success ? [parsed.data] : []
+}))
+export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets' | 'markdownThemes' | 'palettes'> }): PluginContribution[] {
+  const { skills = [], chatCommands = [], mcpServers = [], pets = [], markdownThemes = [], palettes = [] } = manifest.contributes
   return [
     ...skills.map((skill) => ({ kind: 'skill' as const, name: skill.path })),
     ...chatCommands.map((command) => ({ kind: 'chatCommand' as const, name: command.name })),
     ...mcpServers.map((server) => ({ kind: 'mcpServer' as const, name: server.name })),
-    ...pets.map((pet) => ({ kind: 'pet' as const, name: pet.path }))
+    ...pets.map((pet) => ({ kind: 'pet' as const, name: pet.path })),
+    ...markdownThemes.map((file) => ({ kind: 'markdownTheme' as const, name: file.path })),
+    ...palettes.map((file) => ({ kind: 'palette' as const, name: file.path }))
   ]
 }
 // A contribution Antumi did not take in, and why: a name the user already has, a contributor that
@@ -192,8 +207,11 @@ export const PluginInfo = z.object({
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
   code: z.boolean().optional(),
-  contributions: z.array(PluginContribution).optional(),
-  skipped: z.array(PluginSkipped).optional(),
+  contributions: readableContributions.optional(),
+  skipped: z.array(z.unknown()).transform((items) => items.flatMap((item) => {
+    const parsed = PluginSkipped.safeParse(item)
+    return parsed.success ? [parsed.data] : []
+  })).optional(),
   // The running version was installed from the market's index, its ZIP matching the scanned one
   // (feature plugin-market); absent when it came from anywhere else.
   scanned: z.object({ version: PluginVersion, at: z.string().max(10) }).optional(),
@@ -242,7 +260,7 @@ export const PluginInspection = z.object({
   id: PluginId, version: PluginVersion,
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   access: PluginAccess.optional(), code: z.boolean(),
-  sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: z.array(PluginContribution)
+  sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: readableContributions
 })
 export type PluginInspection = z.infer<typeof PluginInspection>
 export const RecommendedPlugin = z.object({

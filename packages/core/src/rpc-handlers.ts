@@ -720,6 +720,7 @@ export function createRpcHandlers(
     'plugins.rollback': ({ id, version, acceptAccess }) => pluginService().rollback(id, version, acceptAccess),
     'plugins.uninstall': async ({ id, deleteData }) => { await pluginService().uninstall(id, deleteData); return OK },
     'plugins.pageFiles': ({ id, page }) => pluginService().pageFiles(id, page),
+    'plugins.styleFiles': ({ id }) => pluginService().styleFiles(id),
     'plugins.pageCall': ({ id, page, method, params, locale }, connection) => pluginService().pageCall(id, page, method, params, (tabId) => connection.notify('browser.showTab', { tabId }), locale),
     'plugins.subscribe': ({ id, page, events }, connection) => {
       if (!pageEvents) throw new Rejection('plugins-unavailable')
