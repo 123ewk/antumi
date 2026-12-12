@@ -219,7 +219,7 @@ export function PluginSettings() {
           <p className="settings-list-count" role="status">{t('PluginSettings.filteredCount', { count: marketVisible.length, total: market?.entries.length ?? 0 })}</p>
         </div>}
         <SettingsGroup title={t('PluginMarket.title')} icon={<StarIcon />}>
-          {market?.error && <p className="update-error" role="status">{t('PluginMarket.failed', { error: market.error })}{market.from !== 'network' ? ` ${market.from === 'cache' ? t('PluginMarket.fromCache') : t('PluginMarket.fromSnapshot')}` : ''}</p>}
+          {market?.error && <p className={market.from === 'network' ? 'update-error' : 'update-hint'} role="status">{t('PluginMarket.failed', { error: market.error })}{market.from !== 'network' ? ` ${market.from === 'cache' ? t('PluginMarket.fromCache') : t('PluginMarket.fromSnapshot')}` : ''}</p>}
           <div className="plugin-actions"><button type="button" className="button ghost" disabled={marketLoading} onClick={() => void loadMarket(true)}>{marketLoading ? t('PluginMarket.refreshing') : t('PluginMarket.refresh')}</button></div>
           {market === null && <p className="muted">{t('PluginMarket.loading')}</p>}
           {market !== null && market.entries.length === 0 && <p className="muted">{t('PluginMarket.empty')}</p>}

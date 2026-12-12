@@ -257,14 +257,13 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
       {probe ? <ProbeResult probe={probe} /> : <p className="settings-note">{t('McpSettingsSection.notTested')}</p>}
       <div className="settings-inline-actions">
         <button type="button" className="button" disabled={busy || probe === 'running'} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
-        {server.pluginId
-          // Only enabled and the agents are the user's; the rest is the plugin's and core refuses a change to it.
-          ? <AgentChoices value={server.agents} onChange={(agents) => void run(() => perform((rpc) => rpc.call('mcpServers.save', { ...inputOf(draftOf(server)), agents })))} />
-          : <>
+        {!server.pluginId && <>
             <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
             <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>
           </>}
       </div></div>
+      {/* Only enabled and the agents are the user's; the rest is the plugin's and core refuses a change to it. The twenty choices need a row of their own. */}
+      {server.pluginId && <AgentChoices value={server.agents} onChange={(agents) => void run(() => perform((rpc) => rpc.call('mcpServers.save', { ...inputOf(draftOf(server)), agents })))} />}
       {removing && <div className="account-remove-confirm">
             <span className="settings-note">{t('McpSettingsSection.afterDeletionAgentsLoseTheseToolsAtTheir')}</span>
             <button type="button" className="button" disabled={busy} onClick={() => void run(() => perform((rpc) => rpc.call('mcpServers.remove', { name: server.name })))}>{t('McpSettingsSection.confirmDeletion')}</button>

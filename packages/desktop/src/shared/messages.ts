@@ -8196,7 +8196,7 @@ export const MESSAGES = {
     "zh": "安装插件",
     "en": "Install plugin"
   },
-  "PluginSettings.notAgentPlugins": {"zh": "这里是 Antumi 的插件，用来从 GitHub、Jira 等导入任务。Agent 自己的插件不在这里，照常生效，在 Agent 里管理（Claude Code 用 /plugin）；它们的全局技能见「技能 → 本机技能」。", "en": "These are Antumi's plugins, which import tasks from GitHub, Jira and the like. An agent's own plugins are not here and work as ever; manage them in the agent (/plugin in Claude Code). Their global skills are under Skills → On this machine."},
+  "PluginSettings.notAgentPlugins": {"zh": "这里是 Antumi 的插件，用来从 GitHub、Jira 等导入任务，也可以带来技能、命令、MCP 服务和宠物。Agent 自己的插件不在这里，照常生效，在 Agent 里管理（Claude Code 用 /plugin）；它们的全局技能见「技能 → 本机技能」。", "en": "These are Antumi's plugins, which import tasks from GitHub, Jira and the like, and can bring skills, commands, MCP servers and pets. An agent's own plugins are not here and work as ever; manage them in the agent (/plugin in Claude Code). Their global skills are under Skills → On this machine."},
   "PluginSettings.loadingPlugins": {
     "zh": "正在读取插件…",
     "en": "Loading plugins…"
@@ -9868,8 +9868,8 @@ export const MESSAGES = {
     "en": "Panel"
   },
   "SettingsPage.taskSourcePluginsConfigureSignInAndFilters": {
-    "zh": "任务来源插件。登录和筛选在对应的集成页设置。",
-    "en": "Task source plugins. Configure sign-in and filters on each integration page."
+    "zh": "任务来源、技能、斜杠命令、MCP 服务和宠物。来源的登录和筛选在对应的集成页设置。",
+    "en": "Task sources, skills, slash commands, MCP servers and pets. Configure a source's sign-in and filters on its integration page."
   },
   "SettingsPage.syncIssuesAssignedToYouInToThe": {
     "zh": "把 {value1} 里分给你的 issue 同步到收件箱，挑选后导入为任务。",
@@ -16365,7 +16365,7 @@ export const MESSAGES = {
   "PluginMarket.loading": {"zh": "正在读取插件市场…", "en": "Loading the plugin market…"},
   "PluginMarket.refresh": {"zh": "刷新市场", "en": "Refresh market"},
   "PluginMarket.refreshing": {"zh": "正在刷新…", "en": "Refreshing…"},
-  "PluginMarket.failed": {"zh": "没能更新插件市场：{error}", "en": "Could not update the plugin market: {error}"},
+  "PluginMarket.failed": {"zh": "没能更新插件市场（{error}）。", "en": "Could not update the plugin market ({error})."},
   "PluginMarket.fromCache": {"zh": "下面是上次保存的列表。", "en": "Showing the list saved last time."},
   "PluginMarket.fromSnapshot": {"zh": "下面是应用自带的列表。", "en": "Showing the list built into the app."},
   "PluginMarket.pinnedBody": {"zh": "版本 {version} · {code}\n此版本已于 {at} 扫描", "en": "Version {version} · {code}\nThis version was scanned on {at}"},
