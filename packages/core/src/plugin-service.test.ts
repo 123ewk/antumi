@@ -13,6 +13,11 @@ import app from '../../../package.json' with { type: 'json' }
 import { packFixture, pluginFixture, pluginZip } from './plugin-fixtures'
 import { PluginProcess } from './plugin-process'
 import type { PluginContributor } from './plugin-contributor'
+import { ChatCommandStore } from './chat-commands'
+import { McpServerStore } from './mcp-servers'
+import { PluginChatCommands } from './plugin-chat-commands'
+import { PluginMcpServers } from './plugin-mcp-servers'
+import { TaskStore } from './task-store'
 
 describe('plugin installation and activation', () => {
   let root: string
@@ -546,6 +551,30 @@ describe('plugin installation and activation', () => {
     await plugins.setEnabled('demo.pack', false)
     expect((await plugins.setEnabled('demo.pack', true)).skipped).toContainEqual({ kind: 'chatCommand', name: 'review', reason: '你已有同名命令' })
     await expect(plugins.uninstall('demo.pack')).resolves.toBeUndefined()
+  })
+
+  it('shows a pack\'s slash commands and MCP servers while it is enabled, and takes them away when it is not', async () => {
+    const tasks = new TaskStore(path.join(root, 'antumi.db'))
+    const commands = new ChatCommandStore(path.join(root, 'antumi.db'), () => {})
+    const servers = new McpServerStore(path.join(root, 'mcp.json'), credentials)
+    await servers.load()
+    const contributions = { chatCommands: [{ name: 'review', description: 'Review', prompt: 'Review $ARGUMENTS' }], mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] }
+    try {
+      await restart([new PluginChatCommands(commands), new PluginMcpServers(servers)])
+      const info = await installPack('1.0.0', { contributes: contributions })
+      expect(info.skipped).toBeUndefined()
+      expect(commands.list()).toMatchObject([{ name: 'review', pluginId: 'demo.pack' }])
+      expect(servers.list()).toMatchObject([{ name: 'docs', pluginId: 'demo.pack', enabled: true }])
+      await plugins.setEnabled('demo.pack', false)
+      expect([commands.list(), servers.list()]).toEqual([[], []])
+      await plugins.setEnabled('demo.pack', true)
+      expect([commands.list().length, servers.list().length]).toEqual([1, 1])
+      await plugins.uninstall('demo.pack')
+      expect([commands.list(), servers.list()]).toEqual([[], []])
+    } finally {
+      commands.close()
+      tasks.close()
+    }
   })
 
   it('refuses an update or a switch that widens access until the user accepts it, keeping the old version running', async () => {

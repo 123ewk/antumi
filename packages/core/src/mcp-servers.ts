@@ -1,11 +1,20 @@
+import { isDeepStrictEqual } from 'node:util'
 import path from 'node:path'
 import { z } from 'zod'
-import { McpServer, type AgentKind, type McpImportCandidate, type McpImportItem, type McpProbe, type McpSecretInput, type McpServerInput, type McpTransport } from '@antumi/protocol'
+import { AGENT_KINDS, agentDescriptor, McpServer, type AgentKind, type McpImportCandidate, type McpImportItem, type McpProbe, type McpSecretInput, type McpServerInput, type McpTransport } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import type { CredentialStore } from './credential-store'
 import { findAgentMcpServers, importCandidate, importInput, type FoundMcpServer } from './mcp-import'
 import { probeMcpServer } from './mcp-probe'
 import { Rejection } from './rejection'
+
+const PLUGIN_OWNED = '这个服务器来自插件，只能开关或选择共享给哪些智能体；停用或卸载插件时它会一起移除'
+// A plugin's script runs on the Node that runs plugin backends. Its path is not saved, so an app
+// update that moves the binary leaves the record valid; `command` only names it for display.
+export const PLUGIN_MCP_COMMAND = 'node'
+
+// What a server the user adds is handed to until they pick otherwise (the settings form's default).
+const TAKERS = AGENT_KINDS.filter((kind) => agentDescriptor(kind).capabilities.userMcp)
 
 const Saved = z.object({ version: z.literal(1), servers: z.array(McpServer) })
 
@@ -70,7 +79,9 @@ export class McpServerStore {
     return {
       name: server.name,
       transport: transport.type === 'stdio'
-        ? { type: 'stdio', command: transport.command, args: transport.args, cwd: transport.cwd, env: pick(transport.envKeys, envKey) }
+        ? server.pluginId
+          ? { type: 'stdio', command: process.execPath, args: transport.args, cwd: transport.cwd, env: { ELECTRON_RUN_AS_NODE: '1' } }
+          : { type: 'stdio', command: transport.command, args: transport.args, cwd: transport.cwd, env: pick(transport.envKeys, envKey) }
         : { type: 'http', url: transport.url, headers: pick(transport.headerKeys, headerKey) }
     }
   }
@@ -124,6 +135,7 @@ export class McpServerStore {
       if (input.name !== input.previousName && this.servers.some((each) => each.name === input.name)) {
         throw new Rejection('mcp-name-taken', '已经有同名的 MCP 服务器')
       }
+      if (previous?.pluginId) return this.saveChoices(previous, input)
       const stored = previous ? this.credentials.get(PROVIDER, previous.name)?.payload ?? {} : {}
       const secrets: Record<string, string> = {}
       const take = (entries: readonly McpSecretInput[], key: (name: string) => string): string[] => {
@@ -161,6 +173,50 @@ export class McpServerStore {
     })
   }
 
+  // A plugin's server stays as the plugin declared it: an edit that changes nothing but enabled and
+  // the agents is taken, any other is refused.
+  private async saveChoices(previous: McpServer, input: McpServerInput): Promise<McpServer> {
+    const given = input.transport
+    const same = input.name === previous.name && (given.type === 'http'
+      ? previous.transport.type === 'http' && previous.transport.url === given.url && given.headers.length === 0
+      : previous.transport.type === 'stdio' && previous.transport.command === given.command && isDeepStrictEqual(previous.transport.args, given.args) && previous.transport.cwd === (given.cwd || null) && given.env.length === 0)
+    if (!same) throw new Rejection('mcp-from-plugin', PLUGIN_OWNED)
+    const server: McpServer = { ...previous, enabled: input.enabled, agents: [...new Set(input.agents)], updatedAt: Date.now() }
+    await this.write(this.servers.map((each) => (each.name === previous.name ? server : each)))
+    return server
+  }
+
+  // Makes the plugin's servers exactly `desired`. One already taken keeps whether it is on and which
+  // agents get it; a name the user or another plugin holds is left alone and returned with why.
+  // Nothing is written when nothing differs.
+  applyPlugin(pluginId: string, desired: readonly { name: string; transport: McpTransport }[]): Promise<{ name: string; reason: string }[]> {
+    return this.serially(async () => {
+      const skipped: { name: string; reason: string }[] = []
+      const next: McpServer[] = this.servers.filter((each) => each.pluginId !== pluginId || desired.some((want) => want.name === each.name))
+      const now = Date.now()
+      for (const want of desired) {
+        const at = next.findIndex((each) => each.name === want.name)
+        const held = next[at]
+        if (held && held.pluginId !== pluginId) {
+          skipped.push({ name: want.name, reason: held.pluginId ? `插件 ${held.pluginId} 已经有同名的 MCP 服务器了` : '你已经有同名的 MCP 服务器了，没有覆盖' })
+        } else if (held) {
+          if (!isDeepStrictEqual(held.transport, want.transport)) next[at] = { ...held, transport: want.transport, updatedAt: now }
+        } else {
+          next.push({ name: want.name, enabled: true, agents: TAKERS.slice(), transport: want.transport, createdAt: now, updatedAt: now, pluginId })
+        }
+      }
+      if (!isDeepStrictEqual(next, this.servers)) await this.write(next)
+      return skipped
+    })
+  }
+
+  retainPlugins(keep: ReadonlySet<string>): Promise<void> {
+    return this.serially(async () => {
+      const next = this.servers.filter((each) => !each.pluginId || keep.has(each.pluginId))
+      if (next.length !== this.servers.length) await this.write(next)
+    })
+  }
+
   // Takes in a server from a configuration file, which names its keys but never their values: the
   // ones this home already holds under the same names are kept, and one missing any is saved
   // disabled for the user to fill in. A new or changed transport is saved disabled too: the file's
@@ -170,6 +226,7 @@ export class McpServerStore {
   importServer(input: Pick<McpServer, 'name' | 'enabled' | 'agents' | 'transport'> & { incomplete?: boolean }): Promise<{ server: McpServer; missing: string[] }> {
     return this.serially(async () => {
       const previous = this.servers.find((each) => each.name === input.name) ?? null
+      if (previous?.pluginId) throw new Rejection('mcp-from-plugin', PLUGIN_OWNED)
       const plan = this.planImport(input)
       const now = Date.now()
       const server: McpServer = {
@@ -222,7 +279,7 @@ export class McpServerStore {
 
   remove(name: string): Promise<void> {
     return this.serially(async () => {
-      this.require(name)
+      if (this.require(name).pluginId) throw new Rejection('mcp-from-plugin', PLUGIN_OWNED)
       await this.write(this.servers.filter((each) => each.name !== name))
       if (this.credentials.get(PROVIDER, name)) await this.credentials.delete(PROVIDER, name)
     })

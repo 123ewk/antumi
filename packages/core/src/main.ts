@@ -57,6 +57,8 @@ import { BrowserService, WATCH_ALL } from './browser-service'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
 import { PluginService } from './plugin-service'
+import { PluginChatCommands } from './plugin-chat-commands'
+import { PluginMcpServers } from './plugin-mcp-servers'
 import { ProjectStar } from './project-star'
 import { PullRequestStore } from './pull-request-store'
 import type { PullRequestService } from './pull-request-service'
@@ -1028,6 +1030,7 @@ delegationDelivery = delivery
 const terminalCommands = new TerminalCommandStore(paths.database, (commands) => server?.broadcast('terminalCommands.changed', { commands }))
 const bookmarks = new BookmarkStore(paths.database, (list) => server?.broadcast('bookmarks.changed', { bookmarks: list }))
 const chatCommands = new ChatCommandStore(paths.database, (commands) => server?.broadcast('chatCommands.changed', { commands }))
+plugins.addContributor(new PluginChatCommands(chatCommands))
 const codingRuleStore = new CodingRuleStore(paths.database)
 const codingRules = new CodingRuleService(codingRuleStore, {
   changed: (rules) => server?.broadcast('codingRules.changed', { rules }),
@@ -1073,6 +1076,7 @@ const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('ski
 await skills.load()
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
+plugins.addContributor(new PluginMcpServers(mcpServers))
 // Built before the store it reads, which tells it of every change: a provider saved with a new key
 // is read at once.
 const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))

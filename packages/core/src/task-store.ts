@@ -670,7 +670,9 @@ export const MIGRATIONS = [
   `ALTER TABLE scheduled_runs ADD COLUMN limit_retired INTEGER NOT NULL DEFAULT 0;
    CREATE INDEX scheduled_runs_retryable_limit ON scheduled_runs(json_extract(target, '$.conversationId'), created_at)
      WHERE limit_retired = 0 AND status <> 'started'
-       AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`
+       AND (json_extract(target, '$.kind') = 'resume' OR json_type(target, '$.resumes') = 'object');`,
+  // The plugin a command was taken from (PluginChatCommands); null, the user's own.
+  `ALTER TABLE chat_commands ADD COLUMN plugin_id TEXT;`
 ]
 
 

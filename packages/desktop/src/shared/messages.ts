@@ -7600,6 +7600,7 @@ export const MESSAGES = {
     "zh": "值只存在本机 Antumi 的凭据文件里，之后这里只显示键名；Agent 的配置、命令行和 Antumi 的日志里都不会出现。",
     "en": "Values are stored only in Antumi's local credentials file. Only key names are shown afterward; values never appear in Agent config, command lines, or Antumi logs."
   },
+  "PluginOriginPill.fromPlugin": {"zh": "来自插件 {name}", "en": "From plugin {name}"},
   "McpSettingsSection.shareWithAgents": {
     "zh": "交给哪些 Agent",
     "en": "Share with Agents"
