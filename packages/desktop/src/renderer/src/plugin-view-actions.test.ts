@@ -15,7 +15,13 @@ describe('what an action runs its command with', () => {
     expect(actionCommandArgs({}, null, undefined, { kind: 'conversation', id: 'c1' })).toEqual({ target: { kind: 'conversation', id: 'c1' } })
   })
 
-  it('carries the action\'s own args, but never lets them name the target or the view', () => {
-    expect(actionCommandArgs({ args: { job: 'test', target: { kind: 'task', id: 'x' }, view: 'other' } }, 'ci', undefined, { kind: 'conversation', id: 'c1' })).toEqual({ job: 'test', view: { id: 'ci' }, target: { kind: 'conversation', id: 'c1' } })
+  it('carries the action\'s own args as params, apart from the target and the view', () => {
+    expect(actionCommandArgs({ args: { job: 'test', target: { kind: 'task', id: 'x' }, view: 'other' } }, 'ci', undefined, { kind: 'conversation', id: 'c1' })).toEqual({
+      params: { job: 'test', target: { kind: 'task', id: 'x' }, view: 'other' }, view: { id: 'ci' }, target: { kind: 'conversation', id: 'c1' }
+    })
+  })
+
+  it('sends no params for an action without args', () => {
+    expect(actionCommandArgs({ args: {} }, 'ci', undefined, null)).toEqual({ view: { id: 'ci' } })
   })
 })

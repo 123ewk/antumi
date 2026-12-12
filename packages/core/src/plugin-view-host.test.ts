@@ -169,6 +169,22 @@ describe('chat cards', () => {
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view, fallback: 'x' })).toMatchObject({ error: { code: 'rate-limited' } })
     expect(added).toHaveLength(1)
   })
+
+  it('refuses a card with a form, saying why, and tells a conversation that has not started apart', async () => {
+    const host = new PluginHost()
+    host.register(pluginCardMethods({
+      chats: { get: lookup, addPluginCard: async () => { throw new Rejection('conversation-not-started', '这个会话还没有开始，没有地方放卡片；等用户发出第一条消息、会话开始后再试') } },
+      limits: new PluginRateLimits(Date.now, { message: 10, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
+    }))
+    const sender = call(['conversations:send'])
+    const form = { children: [{ type: 'form', fields: [{ key: 'a', type: 'text', label: 'A', required: false }], submit: { label: 'Go', command: 'fix-ci' } }] }
+    expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: form, fallback: 'x' })).toMatchObject({ error: { code: 'invalid-params', message: expect.stringContaining('cannot hold a form') } })
+    const nested = { children: [{ type: 'section', children: [form.children[0]] }] }
+    expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: nested, fallback: 'x' })).toMatchObject({ error: { code: 'invalid-params' } })
+    expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: { children: [{ type: 'actions', actions: [{ label: 'Fix', command: 'fix-ci', args: { job: 'test' } }] }] }, fallback: 'x' })).toMatchObject({
+      result: { ok: false, reason: 'conversation-not-started', message: expect.stringContaining('还没有开始') }
+    })
+  })
 })
 
 describe('the reads clients name', () => {

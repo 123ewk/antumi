@@ -16438,5 +16438,4 @@ export const MESSAGES = {
   "PluginView.moreBadges": {"zh": "另有 {count} 个标记", "en": "{count} more badges"},
   "PluginView.cardFrom": {"zh": "来自「{name}」的卡片", "en": "Card from {name}"},
   "PluginView.cardGone": {"zh": "插件已不可用", "en": "Plugin unavailable"},
-  "PluginView.formInCard": {"zh": "聊天卡片里的表单暂时不能提交", "en": "A form in a chat card cannot be submitted yet"},
 } as const

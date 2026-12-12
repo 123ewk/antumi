@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PluginCommandId } from './plugin-commands'
+import { PluginCommandId, PluginCommandParams } from './plugin-commands'
 import { pluginWriteResult } from './plugin-host-records'
 import { PluginSettingField, PluginSettingKey, PluginSettingValue } from './plugin-settings'
 
@@ -50,8 +50,10 @@ export const PLUGIN_VIEW_LIMITS = {
   actions: 8,
   fields: 32
 } as const
-// A chat card is a small view: it sits among the messages.
-export const PLUGIN_CARD_LIMITS = { nodes: 40, bytes: 16 * 1024 } as const
+// A chat card is a small view: it sits among the messages. It has no forms (a form's values go
+// to its command with the id of a declared view, which a card has none of); its buttons carry
+// their params and the conversation as target.
+export const PLUGIN_CARD_LIMITS: { nodes: number; bytes: number; forms: false } = { nodes: 40, bytes: 16 * 1024, forms: false }
 export const MAX_PLUGIN_CARD_FALLBACK = 500
 
 type Json = z.output<ReturnType<typeof z.json>>
@@ -82,7 +84,7 @@ const Text = z.string().max(TEXT)
 const tone = (lenient: boolean) => lenient ? z.enum(PLUGIN_VIEW_TONES).catch('neutral') : z.enum(PLUGIN_VIEW_TONES)
 const icon = (lenient: boolean) => lenient ? z.enum(PLUGIN_VIEW_ICONS).optional().catch(undefined) : z.enum(PLUGIN_VIEW_ICONS).optional()
 const action = (lenient: boolean) => z.object({
-  label: Title.min(1), command: PluginCommandId, args: z.record(z.string().max(64), z.json()).optional(),
+  label: Title.min(1), command: PluginCommandId, args: PluginCommandParams.optional(),
   tone: tone(lenient).optional(), confirm: Text.optional()
 })
 // A form's fields are a plugin setting's, less secrets: what is typed in goes to the plugin's
@@ -123,9 +125,10 @@ const ShownChildren: z.ZodType<PluginViewShownNode[]> = z.lazy(() => z.array(z.u
 })))
 const ShownNode: z.ZodType<PluginViewShownNode> = z.lazy(() => z.discriminatedUnion('type', [section(ShownChildren), ...leaves(true)]))
 
-type Limits = { nodes: number; bytes: number }
-// What is wrong with a tree past its shape: too many nodes, too deep, too large as JSON, or an
-// action naming a command the plugin does not declare (commands, where known). Null when nothing is.
+type Limits = { nodes: number; bytes: number; forms?: false }
+// What is wrong with a tree past its shape: too many nodes, too deep, too large as JSON, a form
+// where limits allow none, or an action naming a command the plugin does not declare (commands,
+// where known). Null when nothing is.
 export function pluginViewProblem(view: PluginView, limits: Limits = PLUGIN_VIEW_LIMITS, commands?: ReadonlySet<string>): string | null {
   let nodes = 0
   let problem: string | null = null
@@ -135,6 +138,7 @@ export function pluginViewProblem(view: PluginView, limits: Limits = PLUGIN_VIEW
       nodes += 1
       if (nodes > limits.nodes) { problem = `A view has at most ${limits.nodes} nodes`; return }
       if (depth > PLUGIN_VIEW_LIMITS.depth) { problem = `A view nests at most ${PLUGIN_VIEW_LIMITS.depth} deep`; return }
+      if (node.type === 'form' && limits.forms === false) { problem = 'A chat card cannot hold a form: a form submits through a declared view, and a card has none. Use buttons (actions) with params instead'; return }
       if (node.type === 'section') visit(node.children, depth + 1)
       const named = node.type === 'list' ? node.items.flatMap((item) => item.actions ?? []) : node.type === 'actions' ? node.actions : node.type === 'form' ? [node.submit] : []
       const unknown = commands && named.find((each) => !commands.has(each.command))

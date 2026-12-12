@@ -4022,7 +4022,7 @@ export class ConversationService {
     return this.serially(id, async () => {
       const conversation = this.get(id)
       const stage = this.store.stages(id).at(-1)
-      if (!stage || stage.rewoundAt != null) throw new Rejection('conversation-not-started', '会话还没有可以放卡片的地方，等它开始后再试')
+      if (!stage || stage.rewoundAt != null) throw new Rejection('conversation-not-started', '这个会话还没有开始，没有地方放卡片；等用户发出第一条消息、会话开始后再试')
       const itemId = `plugin-card:${randomUUID()}`
       this.chats.addItem(this.chatStage(conversation, stage), { id: itemId, stageId: stage.id, revision: 1, at: Date.now(), kind: 'pluginCard', plugin: card.plugin, view: card.view, fallback: card.fallback })
       return itemId

@@ -25,7 +25,7 @@ describe('events and schedules through real plugin processes', () => {
       }
     }, () => events?.rebuild())
     events = new PluginEvents({
-      targets: () => backend.plugins.eventTargets(), deliverEvents: (id, batch, signal) => backend.plugins.deliverEvents(id, batch, signal),
+      targets: () => backend.plugins.eventTargets(), manifestOf: (id) => backend.plugins.enabledManifest(id), deliverEvents: (id, batch, signal) => backend.plugins.deliverEvents(id, batch, signal),
       deliverSchedule: (id, schedule) => backend.plugins.deliverSchedule(id, schedule), changed: () => backend.plugins.refresh()
     }, () => Date.now(), () => {}, 300)
   })
@@ -110,6 +110,31 @@ describe('events and schedules through real plugin processes', () => {
     expect(backend.plugins.list()[0]!.eventsPaused).toBeUndefined()
   })
 
+  it('delivers to a subscribed page without starting the plugin, and drops it with the plugin', async () => {
+    const info = await install('acme.page', { events: ['task.created'], pages: [{ id: 'live', label: 'Live', entry: 'live/index.html' }] })
+    await backend.close()
+    let current = events
+    backend = await backendService(root, {}, () => current.rebuild())
+    current = new PluginEvents({
+      targets: () => backend.plugins.eventTargets(), manifestOf: (id) => backend.plugins.enabledManifest(id), deliverEvents: (id, batch, signal) => backend.plugins.deliverEvents(id, batch, signal),
+      deliverSchedule: (id, schedule) => backend.plugins.deliverSchedule(id, schedule), changed: () => backend.plugins.refresh()
+    })
+    current.rebuild()
+    // After a restart the plugin has not been started (its SDK has announced nothing): a subscription asks for no process.
+    const started = () => backend.plugins.eventTargets().map((target) => target.features)
+    expect(started()).toEqual([undefined])
+    const notify = vi.fn()
+    expect(current.subscribePage({ notify }, info.id, 'live', ['task.created', 'turn.ended'])).toEqual({ granted: ['task.created'], refused: ['turn.ended'] })
+    current.emit('task.created', () => ({ key: 't1', data: { taskId: 't1' } }))
+    await until(async () => notify.mock.calls.length === 1)
+    expect(started()).toEqual([undefined])
+    expect(await log(info.id)).toEqual([])
+    await backend.plugins.setEnabled(info.id, false)
+    current.rebuild()
+    expect(current.listening('task.created')).toBe(false)
+    current.close()
+  })
+
   it('tells a plugin it was installed, and updated with the version it came from', async () => {
     await install('acme.life', { events: ['plugin.installed', 'plugin.updated'] })
     await until(async () => (await names('acme.life')).includes('plugin.installed'))
@@ -143,7 +168,7 @@ describe('events and schedules through real plugin processes', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
     const info = await install('acme.quiet', { events: ['plugin.installed'] })
     const before = vi.getTimerCount()
-    const quiet = new PluginEvents({ targets: () => backend.plugins.eventTargets(), deliverEvents: async () => {}, deliverSchedule: async () => {}, changed: () => {} })
+    const quiet = new PluginEvents({ targets: () => backend.plugins.eventTargets(), manifestOf: () => null, deliverEvents: async () => {}, deliverSchedule: async () => {}, changed: () => {} })
     quiet.rebuild()
     expect(vi.getTimerCount()).toBe(before)
     quiet.close()

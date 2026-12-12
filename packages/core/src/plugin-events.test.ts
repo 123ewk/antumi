@@ -39,7 +39,7 @@ function harness(targets: PluginEventTarget[], deliver?: (id: string, events: Pl
   const changed = vi.fn()
   const logs: string[] = []
   const host: PluginEventHost = {
-    targets: () => targets,
+    targets: () => targets, manifestOf: (id) => targets.find((entry) => entry.id === id)?.manifest ?? null,
     deliverEvents: async (id, events) => { calls.push({ id, names: events.map((event) => event.name), events }); await deliver?.(id, events) },
     deliverSchedule: async (id, schedule) => { schedules.push([id, schedule]); await deliver?.(id, []) },
     changed

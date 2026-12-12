@@ -33,8 +33,13 @@ export const PluginCommandTarget = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('file'), path: z.string().min(1).max(4096) })
 ])
 export type PluginCommandTarget = z.infer<typeof PluginCommandTarget>
+// params: the args of the action that ran it (PluginViewAction.args), as the plugin wrote them.
+export const MAX_PLUGIN_COMMAND_PARAMS = 32
+export const MAX_PLUGIN_COMMAND_ARGS_BYTES = 16 * 1024
+export const PluginCommandParams = z.record(z.string().max(64), z.json()).refine((params) => Object.keys(params).length <= MAX_PLUGIN_COMMAND_PARAMS, { message: `At most ${MAX_PLUGIN_COMMAND_PARAMS} params` })
 export const PluginCommandArgs = z.object({
   target: PluginCommandTarget.optional(), text: z.string().max(PLUGIN_COMMAND_TEXT_MAX).optional(),
-  view: z.object({ id: z.string().min(1).max(32), values: z.record(PluginSettingKey, PluginSettingValue).refine((values) => Object.keys(values).length <= 32).optional() }).optional()
-})
+  view: z.object({ id: z.string().min(1).max(32), values: z.record(PluginSettingKey, PluginSettingValue).refine((values) => Object.keys(values).length <= 32).optional() }).optional(),
+  params: PluginCommandParams.optional()
+}).refine((args) => new TextEncoder().encode(JSON.stringify(args)).length <= MAX_PLUGIN_COMMAND_ARGS_BYTES, { message: `Command args are at most ${MAX_PLUGIN_COMMAND_ARGS_BYTES} bytes of JSON` })
 export type PluginCommandArgs = z.infer<typeof PluginCommandArgs>

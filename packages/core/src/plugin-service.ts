@@ -446,6 +446,12 @@ export class PluginService {
     })
   }
 
+  // An enabled plugin's manifest, started or not.
+  enabledManifest(id: string): PluginManifest | null {
+    const record = this.registry.plugins.find((entry) => entry.manifest.id === id)
+    return record?.enabled ? record.manifest : null
+  }
+
   // The listing changed without the service changing it (a plugin's events were paused).
   refresh(): void {
     if (!this.closing) this.changed(this.list())

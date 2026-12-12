@@ -4,7 +4,7 @@ import { PLUGIN_ANSWERED_METHODS, PLUGIN_PROTOCOL_VERSION, PluginAnswer, PluginB
 import { PluginBrowserRequest, PluginBrowserResult } from '../../protocol/src/plugin-browser.js'
 import { PLUGIN_HOST_FEATURE, PluginHostAnswer, type PluginCallContext } from '../../protocol/src/plugin-host.js'
 import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol/src/plugin-events.js'
-import type { PluginCommandResult } from '../../protocol/src/plugin-commands.js'
+import type { PluginCommandArgs, PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import type { UiLocale } from '../../protocol/src/localization.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
@@ -33,8 +33,9 @@ type HandlerOf<N extends PluginEventName> = (event: PluginEventOf<N>, context: P
 export type PluginEvents = { [N in PluginEventName]?: HandlerOf<N> }
 export type PluginScheduleHandler = (context: PluginCallFields) => unknown | Promise<unknown>
 export type PluginSchedules = Record<string, PluginScheduleHandler>
-// args: what the place it ran from says, such as a menu's task.
-export type PluginCommandHandler = (args: Record<string, unknown> | undefined, context: PluginCallFields) => PluginCommandResult | void | Promise<PluginCommandResult | void>
+// args: what the place it ran from says, such as a menu's task; params: the args of the view
+// action that ran it.
+export type PluginCommandHandler = (args: PluginCommandArgs | undefined, context: PluginCallFields) => PluginCommandResult | void | Promise<PluginCommandResult | void>
 export type PluginCommands = Record<string, PluginCommandHandler>
 // target: the task or conversation a panel follows; absent for an overview card.
 export type PluginViewFields = PluginCallFields & { target: PluginViewTarget | undefined }

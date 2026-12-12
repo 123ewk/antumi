@@ -18,7 +18,7 @@ import './plugin-view.css'
 // What a view's buttons need to know: whose command they run, with what, and whether they may.
 export type PluginViewContext = {
   plugin: string
-  // The declared view this tree is; null for a chat card, which belongs to none.
+  // The declared view this tree is; null for a chat card, which belongs to none (and has no forms).
   view: string | null
   target: PluginViewTarget | null
   // In a chat card: tighter, and the tree does not fetch again.
@@ -127,11 +127,9 @@ function FormNode({ node }: { node: Extract<PluginViewShownNode, { type: 'form' 
 
 function SubmitButton({ node, values, onInvalid, onRan }: { node: Extract<PluginViewShownNode, { type: 'form' }>; values: FormValues; onInvalid: (errors: Record<string, string>) => void; onRan: () => void }) {
   const { run, busy, disabled } = useAction()
-  // A form's values go to the command with the view's id; a card has none to name.
-  const inView = useContext(ViewContext)?.view != null
   const working = busy(node.submit)
   return <div className="pv-form-footer">
-    <button type="submit" className="button primary pv-button" disabled={disabled || working || !inView} aria-busy={working || undefined} title={inView ? undefined : t('PluginView.formInCard')}
+    <button type="submit" className="button primary pv-button" disabled={disabled || working} aria-busy={working || undefined}
       onClick={() => {
         const found = formErrors(node.fields, values)
         onInvalid(found)

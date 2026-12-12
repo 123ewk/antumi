@@ -7,6 +7,8 @@ import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { findFramedSurface, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
 import { pluginPageFiles } from '../plugin-page-files'
+import { pluginPageHub } from '../plugin-page-hub'
+import { idlePageSubscription, stepPageSubscription, type PageSubscriptionChange } from '../plugin-page-subscription'
 import { snapshotPluginPageTheme } from '../plugin-page-theme'
 import { openWebPage } from '../browser-state'
 import { runShortcutChord } from '../panel-shortcuts'
@@ -71,6 +73,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
     let pageUrl: string | null = null
     let opened = 0
     let keyed = 0
+    let unsubscribeEvents = () => {}
     setSrc(null); setError(null)
     void pluginPageFiles(rpc, ref, version).then(async (files) => {
       if (canceled) return
@@ -98,7 +101,24 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
         (failure: unknown) => { if (!canceled) post({ kind: 'response', id: message.id, error: reason(failure) }) }
       )
     }
+    // Core delivers a frame's events only while it is on screen: hold on show, let go on hide.
+    let subscription = idlePageSubscription(shown.current)
+    let hold: ReturnType<typeof pluginPageHub.hold> | null = null
+    const subscribe = (change: PageSubscriptionChange) => {
+      const next = stepPageSubscription(subscription, change)
+      subscription = next.state
+      if (next.action?.kind === 'release') { hold?.release(); hold = null }
+      else if (next.action?.kind === 'hold') {
+        if (hold) hold.update(next.action.events)
+        else hold = pluginPageHub.hold(ref, next.action.events, {
+          event: (event) => { if (ready && shown.current) post({ kind: 'event', event }) },
+          subscribed: (granted, refused, unsupported) => { if (ready) post({ kind: 'subscribed', granted, refused, ...(unsupported ? { unsupported } : {}) }) }
+        })
+      }
+    }
+    unsubscribeEvents = () => subscribe({ end: true })
     sendVisibility.current = () => {
+      subscribe({ visible: shown.current })
       if (ready) post({ kind: 'visibility', visible: shown.current })
       if (!shown.current) return
       const now = Date.now()
@@ -123,6 +143,9 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
       } else if (message.kind === 'call') {
         if (shown.current) call(message)
         else held.push({ message, at: Date.now() })
+      } else if (message.kind === 'subscribe' || message.kind === 'unsubscribe') {
+        // Kept while hidden, held only once shown.
+        subscribe({ wanted: message.kind === 'subscribe' ? message.events : null })
       } else if (!shown.current) {
         // Hidden, it is not the page the user is looking at: what it asks of the app waits for nothing.
       } else if (message.kind === 'open') {
@@ -151,6 +174,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
     appearance.addEventListener('change', onAppearance)
     return () => {
       canceled = true
+      unsubscribeEvents()
       sendTheme.current = null
       sendVisibility.current = null
       window.removeEventListener('message', onMessage)

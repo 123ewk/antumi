@@ -34,6 +34,15 @@ describe('running a plugin command through a real plugin process', () => {
     expect(await backend.host.call({ manifest: PluginManifest.parse(JSON.parse(await readFile(path.join(root, 'plugins', info.id, '1.0.0', 'manifest.json'), 'utf8'))), signal: AbortSignal.timeout(2000) }, 'storage.get', { key: 'ran' })).toEqual({ result: { value: 1 } })
   })
 
+  it('hands the plugin an action\'s params, parsed from what a client sent', async () => {
+    const info = await install('acme.cmd')
+    const sent = { params: { job: 'test', retries: 2, tags: ['a'] }, target: { kind: 'conversation', id: 'c1' }, ignored: 1 }
+    const args = PluginCommandArgs.parse(sent)
+    await backend.plugins.command(info.id, 'open-it', args, 'en')
+    const [call] = await log(info.id)
+    expect(call?.params.args).toEqual({ params: { job: 'test', retries: 2, tags: ['a'] }, target: { kind: 'conversation', id: 'c1' } })
+  })
+
   it('gives calls with no client the language a client last used, across a restart', async () => {
     const info = await install('acme.cmd', { features: ['command', 'schedule'] })
     // The one the machine does not speak, so the system's fallback cannot pass for it.

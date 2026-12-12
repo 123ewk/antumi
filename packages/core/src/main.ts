@@ -719,7 +719,7 @@ const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
 await plugins.load()
 pluginEvents = new PluginEvents({
-  targets: () => plugins.eventTargets(), deliverEvents: (id, events, signal) => plugins.deliverEvents(id, events, signal),
+  targets: () => plugins.eventTargets(), manifestOf: (id) => plugins.enabledManifest(id), deliverEvents: (id, events, signal) => plugins.deliverEvents(id, events, signal),
   deliverSchedule: (id, schedule) => plugins.deliverSchedule(id, schedule), changed: () => plugins.refresh()
 })
 pluginEvents.rebuild()
@@ -1670,7 +1670,7 @@ server = await startRpcServer({
         const pullRequests = links.map((link) => ({ number: link.number, state: link.status?.state ?? null, draft: link.status?.draft ?? null }))
         return { key: taskId, data: { taskId, pullRequests }, same: JSON.stringify(pullRequests) }
       })
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins, pluginBadges)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginOrigins, pluginBadges, pluginEvents)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

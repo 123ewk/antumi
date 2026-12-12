@@ -124,6 +124,9 @@ describe('what a view adds elsewhere', () => {
   it('gives a command the view and form values it ran from, and lets it ask for a refresh', () => {
     expect(PluginCommandArgs.parse({ view: { id: 'ci', values: { branch: 'main', force: true } } })).toEqual({ view: { id: 'ci', values: { branch: 'main', force: true } } })
     expect(PluginCommandArgs.safeParse({ view: { id: 'ci', values: Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`k${index}`, 'v'])) } }).success).toBe(false)
+    expect(PluginCommandArgs.parse({ params: { job: 'test', n: 1, nested: { a: [true, null] } } })).toEqual({ params: { job: 'test', n: 1, nested: { a: [true, null] } } })
+    expect(PluginCommandArgs.safeParse({ params: Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`k${index}`, 1])) }).success).toBe(false)
+    expect(PluginCommandArgs.safeParse({ params: { big: 'x'.repeat(16 * 1024) } }).success).toBe(false)
     expect(PluginCommandResult.parse({ notice: 'ok', refresh: true })).toEqual({ notice: 'ok', refresh: true })
     expect(PluginCommandResult.parse({})).toEqual({})
   })

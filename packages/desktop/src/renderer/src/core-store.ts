@@ -15,6 +15,7 @@ import {
   PLUGIN_BADGES_READ,
   PLUGIN_CHAT_CARDS_READ,
   PLUGIN_NOTIFICATIONS_READ,
+  PLUGIN_PAGE_EVENTS_READ,
   PLUGIN_VIEWS_READ,
   type PluginBadgesChange,
   type PluginNotification,
@@ -76,6 +77,7 @@ import {
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
 import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { emitPluginPageEvents } from './plugin-page-event-bus'
 import { emitPluginViewChanged } from './plugin-view-events'
 import { withoutGonePluginPanels } from './plugin-view-surfaces'
 import { forgetPluginPageFiles } from './plugin-page-files'
@@ -2410,7 +2412,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
       let opened: RpcConnection | null = null
       try {
         useCore.setState({ connection: 'connecting' })
-        const rpc = await connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ] : [])
+        const rpc = await connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ] : [])
         opened = rpc
         let disconnected = false
         const closed = rpc.closed.then(() => {
@@ -2517,6 +2519,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
         if (full && rpc.features.includes('plugin-host')) rpc.on('plugins.notification', (pluginNotification) => useCore.setState({ pluginNotification }))
         if (full && rpc.features.includes('plugin-views')) rpc.on('plugins.viewChanged', emitPluginViewChanged)
+        if (full && rpc.features.includes('plugin-page-events')) rpc.on('plugins.pageEvents', emitPluginPageEvents)
         if (full && rpc.features.includes('plugin-badges')) {
           // What changes while the first listing is on its way is applied after it, not lost under it.
           let listed = false
