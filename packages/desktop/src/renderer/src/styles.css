@@ -10779,6 +10779,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .dashboard-models thead th { font-weight: 500; color: var(--text-muted); }
 .dashboard-models tbody tr { border-top: 1px solid var(--border); }
 .dashboard-models tbody th { font-weight: 500; }
+.dashboard-model-plugin { font-weight: 400; color: var(--text-muted); }
 .dashboard-model-name { display: inline-flex; align-items: center; gap: 8px; }
 .dashboard-model-name svg { width: 14px; height: 14px; }
 .dashboard-model-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }

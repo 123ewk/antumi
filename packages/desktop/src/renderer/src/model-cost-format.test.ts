@@ -53,6 +53,7 @@ describe('small-model display', () => {
     const rows = smallModelRows(stats, (id) => id === 'a.one' ? '评审提醒' : id)
     expect(rows.map((row) => row.label)).toEqual(['翻译', '小助手', '评审提醒'])
     expect(rows[0]?.totals).toMatchObject({ count: 1, tokens: 600, measured: 0, priced: 0, estimated: 1, costUsd: null, savedUsd: 0.01 })
+    expect(rows.map((row) => row.plugin)).toEqual([undefined, undefined, true])
     expect(rows[1]?.totals).toMatchObject(totals)
     expect(smallModelRows({ ...stats, plugins: undefined }, (id) => id)[0]?.totals).toMatchObject(totals)
     expect(renderToStaticMarkup(createElement(Breakdown, { stats }))).toContain('a.one')

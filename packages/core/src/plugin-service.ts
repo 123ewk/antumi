@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -65,7 +65,8 @@ const watchDirectory: DevWatch = (directory, onChange, onError) => {
   watcher.on('error', onError)
   return watcher
 }
-const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()) })
+// locale: the interface language a client last used (see rememberLocale).
+const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocaleSchema.optional() })
 type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: SourceProvider[]; handshaken: boolean }
@@ -87,6 +88,7 @@ export class PluginService {
   private closing = false
   private readonly index: PluginMarketIndex
   private developerMode = false
+  private lastLocale?: UiLocale
   private readonly devWatchers = new Map<string, DevWatcher>()
   private readonly devTimers = new Map<string, NodeJS.Timeout>()
   private readonly watchDev: DevWatch
@@ -119,7 +121,7 @@ export class PluginService {
 
   private save(registry: Registry): Promise<void> {
     const stored = registry.plugins.map((record) => record.dev ? { dev: true, manifest: record.manifest, enabled: record.enabled, origin: record.origin } : record)
-    return writePrivateJson(this.pointer, { ...registry, plugins: [...stored, ...this.unread] })
+    return writePrivateJson(this.pointer, { ...registry, ...(this.lastLocale ? { locale: this.lastLocale } : {}), plugins: [...stored, ...this.unread] })
   }
 
   async load(): Promise<void> {
@@ -136,6 +138,7 @@ export class PluginService {
         else this.unread.push(record)
       }
       if (this.unread.length > 0) console.error(`[plugins] ${this.unread.length} saved plugin record(s) could not be read and are left as they are`)
+      this.lastLocale = saved.locale
       this.registry = { ...saved, plugins }
     }
     const marked = new Set<string>()
@@ -395,15 +398,24 @@ export class PluginService {
     }
   }
 
+  // Core has no interface language of its own: events and schedules involve no client, so the
+  // language is the one a client last sent, kept in the registry file to survive a restart.
+  private rememberLocale(locale: UiLocale | undefined): void {
+    if (!locale || locale === this.lastLocale) return
+    this.lastLocale = locale
+    void this.save(this.registry).catch((error: unknown) => console.error(`[plugins] could not record the interface language: ${this.message(error)}`))
+  }
+
   // What every call of a plugin's backend carries (PluginCallContext); none without the stores.
   private async callContext(manifest: PluginManifest, locale?: UiLocale): Promise<PluginCallContext | undefined> {
     if (!this.data || !this.settingsStore) return undefined
+    this.rememberLocale(locale)
     const fields = manifest.contributes.settings ?? []
     return {
       settings: this.settingsStore.values(manifest.id, fields),
       secrets: fields.some((field) => field.type === 'secret') ? this.settingsStore.secrets(manifest.id) : {},
-      // Core keeps no interface language of its own: a client's, else the system's where core runs.
-      locale: locale ?? resolveUiLocale('system', [Intl.DateTimeFormat().resolvedOptions().locale]),
+      // A client's, else the last one seen, else the system's where core runs.
+      locale: locale ?? this.lastLocale ?? resolveUiLocale('system', [Intl.DateTimeFormat().resolvedOptions().locale]),
       dataDir: await this.data.filesDirectory(manifest.id)
     }
   }
@@ -467,7 +479,7 @@ export class PluginService {
     }
   }
 
-  // No client is involved, so the context's locale is the system's (callContext). The call is
+  // No client is involved, so the context's locale is the last one a client used (callContext). The call is
   // bounded by the process's own limit for backend calls.
   private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: UiLocale): Promise<T> {
     if (this.closing) throw new Error('插件服务正在关闭')

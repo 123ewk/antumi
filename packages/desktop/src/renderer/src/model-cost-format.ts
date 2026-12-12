@@ -36,14 +36,15 @@ function without(row: SmallModelTotals, taken: readonly SmallModelTotals[]): Sma
   }
 }
 
-export type SmallModelRow = { key: string; label: string; totals: SmallModelTotals }
+// plugin: the row is a plugin's, shown under its own name after a plugin marker.
+export type SmallModelRow = { key: string; label: string; totals: SmallModelTotals; plugin?: true }
 
 // The table's rows: by purpose, then each plugin by name. A plugin's asks are counted as
 // translation by core, so with the breakdown the translation row gives them up.
 export function smallModelRows(stats: SmallModelStats, pluginName: (id: string) => string): SmallModelRow[] {
   const plugins = stats.plugins ?? []
   const kinds = stats.kinds.map((row): SmallModelRow => ({ key: row.kind, label: SMALL_MODEL_LABELS[row.kind], totals: row.kind === 'translation' ? without(row, plugins) : row }))
-  return [...kinds, ...plugins.map((row): SmallModelRow => ({ key: `plugin:${row.plugin}`, label: pluginName(row.plugin), totals: row }))]
+  return [...kinds, ...plugins.map((row): SmallModelRow => ({ key: `plugin:${row.plugin}`, label: pluginName(row.plugin), totals: row, plugin: true }))]
 }
 
 export function coverage(totals: SmallModelTotals): string {

@@ -25,7 +25,7 @@ describe('plugin small-model requests', () => {
     expect(answer).toMatchObject({ result: { truncated: true, model: 'haiku' } })
     expect(ask).toHaveBeenCalledWith('claude', 'summarize', 'haiku', expect.objectContaining({ kind: PLUGIN_ASK_KIND, conversationId: null, plugin: 'acme.board' }), undefined, expect.objectContaining({ timeoutMs: PLUGIN_ASK_TIMEOUT_MS }))
     expect(await host.call(caller(['model:quick']), 'model.ask', { prompt: 'x'.repeat(16_001) })).toMatchObject({ error: { code: 'invalid-params' } })
-    expect(await host.call(caller(['notify']), 'model.ask', { prompt: 'x' })).toMatchObject({ error: { code: 'access-denied' } })
+    expect(await host.call(caller(['notify']), 'model.ask', { prompt: 'x' })).toMatchObject({ error: { code: 'access-denied', message: '插件没有在访问清单里声明「使用你的模型额度」（model:quick）' } })
   })
 
   it('keeps which plugin a small-model job was for, under an existing kind', () => {

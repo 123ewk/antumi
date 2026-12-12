@@ -1,24 +1,8 @@
-import type { PluginAccess, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
+import { pluginAccessScopeText, type PluginAccess, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
 import { getLocale, t, type MessageKey } from './i18n'
 
-// Typed against the protocol's list, so a scope added there fails the build until it has wording.
-const SCOPE_TEXT = {
-  'tasks:read': 'PluginAccess.scopeTasksRead',
-  'tasks:write': 'PluginAccess.scopeTasksWrite',
-  'conversations:read': 'PluginAccess.scopeConversationsRead',
-  'conversations:content': 'PluginAccess.scopeConversationsContent',
-  'conversations:send': 'PluginAccess.scopeConversationsSend',
-  'workspace:read': 'PluginAccess.scopeWorkspaceRead',
-  'sources:read': 'PluginAccess.scopeSourcesRead',
-  'agents:read': 'PluginAccess.scopeAgentsRead',
-  'usage:read': 'PluginAccess.scopeUsageRead',
-  'routines:run': 'PluginAccess.scopeRoutinesRun',
-  'model:quick': 'PluginAccess.scopeModelQuick',
-  'notify': 'PluginAccess.scopeNotify'
-} as const satisfies Record<PluginAccessScope, MessageKey>
-
 export function scopeText(scope: PluginAccessScope): string {
-  return t(SCOPE_TEXT[scope])
+  return pluginAccessScopeText(scope, getLocale())
 }
 
 export type AccessLine = { id: string; text: string; why?: string }

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PluginCommandArgs, PluginManifest, type PluginInfo } from '@antumi/protocol'
+import { PluginCommandArgs, PluginManifest, resolveUiLocale, type PluginInfo, type UiLocale } from '@antumi/protocol'
 import { backendService, pluginFixture } from './plugin-fixtures'
 
 const ACCESS = { antumi: [{ scope: 'tasks:read' }] }
@@ -32,6 +32,19 @@ describe('running a plugin command through a real plugin process', () => {
     const [call] = await log(info.id)
     expect(call).toMatchObject({ method: 'command', params: { id: 'open-it', args, context: { locale: 'en', dataDir: expect.any(String) } } })
     expect(await backend.host.call({ manifest: PluginManifest.parse(JSON.parse(await readFile(path.join(root, 'plugins', info.id, '1.0.0', 'manifest.json'), 'utf8'))), signal: AbortSignal.timeout(2000) }, 'storage.get', { key: 'ran' })).toEqual({ result: { value: 1 } })
+  })
+
+  it('gives calls with no client the language a client last used, across a restart', async () => {
+    const info = await install('acme.cmd', { features: ['command', 'schedule'] })
+    // The one the machine does not speak, so the system's fallback cannot pass for it.
+    const seen: UiLocale = resolveUiLocale('system', [Intl.DateTimeFormat().resolvedOptions().locale]) === 'en' ? 'zh-CN' : 'en'
+    await backend.plugins.command(info.id, 'open-it', undefined, seen)
+    await backend.plugins.deliverSchedule(info.id, 'tick')
+    await backend.close()
+    backend = await backendService(root)
+    await backend.plugins.deliverSchedule(info.id, 'tock')
+    const locales = (await log(info.id)).map((call) => call.params.context.locale)
+    expect(locales).toEqual([seen, seen, seen])
   })
 
   it('returns what the handler answers', async () => {

@@ -89,7 +89,7 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
       // The page shows its own failures; the app's error toast stays out of it.
       const connection = useCore.getState().rpc
       if (!connection) { post({ kind: 'response', id: message.id, error: t('coreStore.notConnectedToAntumiCore') }); return }
-      connection.call('plugins.pageCall', { id: plugin, page, method: message.method, params: message.params }).then(
+      connection.call('plugins.pageCall', { id: plugin, page, method: message.method, params: message.params, locale: getLocale() }).then(
         (answer) => { if (!canceled) post({ kind: 'response', id: message.id, result: answer.result }) },
         (failure: unknown) => { if (!canceled) post({ kind: 'response', id: message.id, error: reason(failure) }) }
       )

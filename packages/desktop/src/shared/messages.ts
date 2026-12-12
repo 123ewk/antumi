@@ -10060,6 +10060,10 @@ export const MESSAGES = {
     "zh": "约省",
     "en": "Estimated savings"
   },
+  "SmallModelStats.pluginRow": {
+    "zh": "插件",
+    "en": "Plugin"
+  },
   "SmallModelStats.unavailable": {
     "zh": "未提供",
     "en": "Unavailable"
@@ -16273,18 +16277,6 @@ export const MESSAGES = {
   "CodingRules.trashNativeCoreUnavailable": {"zh": "暂时无法连接核心服务校验该文件，请稍后重试。", "en": "Could not verify the file with core. Try again in a moment."},
   "CodingRules.trashNativeFailed": {"zh": "移入系统回收站失败：{detail}", "en": "Failed to move file to Trash: {detail}"},
   "CodingRules.trashNativeFailedGeneric": {"zh": "移入系统回收站失败，请检查文件是否被其他程序占用后重试。", "en": "Failed to move file to Trash. Check whether another program is using it and try again."},
-  "PluginAccess.scopeTasksRead": {"zh": "读取任务", "en": "Read tasks"},
-  "PluginAccess.scopeTasksWrite": {"zh": "创建和启动任务", "en": "Create and start tasks"},
-  "PluginAccess.scopeConversationsRead": {"zh": "读取会话列表和状态", "en": "Read the conversation list and status"},
-  "PluginAccess.scopeConversationsContent": {"zh": "读取会话内容", "en": "Read conversation content"},
-  "PluginAccess.scopeConversationsSend": {"zh": "向智能体发消息，让它执行操作", "en": "Message agents, which can then act"},
-  "PluginAccess.scopeWorkspaceRead": {"zh": "读取代码改动和 PR", "en": "Read code changes and pull requests"},
-  "PluginAccess.scopeSourcesRead": {"zh": "读取任务来源的事项", "en": "Read items from task sources"},
-  "PluginAccess.scopeAgentsRead": {"zh": "读取智能体配置", "en": "Read agent configuration"},
-  "PluginAccess.scopeUsageRead": {"zh": "读取用量", "en": "Read usage"},
-  "PluginAccess.scopeRoutinesRun": {"zh": "运行例程", "en": "Run routines"},
-  "PluginAccess.scopeModelQuick": {"zh": "使用你的模型额度", "en": "Use your model quota"},
-  "PluginAccess.scopeNotify": {"zh": "发送通知", "en": "Send notifications"},
   "PluginAccess.antumiHeading": {"zh": "Antumi 里的数据", "en": "Data in Antumi"},
   "PluginAccess.antumiHint": {"zh": "Antumi 强制执行，没列出的一律拒绝", "en": "Enforced by Antumi: anything not listed is refused"},
   "PluginAccess.antumiNone": {"zh": "不读写 Antumi 里的数据", "en": "Does not read or write data in Antumi"},

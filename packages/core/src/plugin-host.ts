@@ -1,4 +1,4 @@
-import { isPluginHostMethod, pluginHostSchemas, type PluginHostErrorCode, type PluginHostMethod, type PluginManifest } from '@antumi/protocol'
+import { isPluginHostMethod, pluginAccessScopeText, pluginHostSchemas, type PluginHostErrorCode, type PluginHostMethod, type PluginManifest } from '@antumi/protocol'
 import type { z } from 'zod'
 
 // A refusal a handler means the plugin to read, by its code; any other error reads as failed.
@@ -49,7 +49,7 @@ export class PluginHost {
     const scope = pluginHostSchemas[method].scope
     // A plugin that lists no access at all gets nothing (docs/PLUGIN-SYSTEM-PLAN.md, 和现有插件体系的关系).
     if (!caller.manifest.access) return refusal('access-denied', '插件没有声明访问清单')
-    if (scope && !caller.manifest.access.antumi.some((grant) => grant.scope === scope)) return refusal('access-denied', `插件没有在访问清单里声明 ${scope}`)
+    if (scope && !caller.manifest.access.antumi.some((grant) => grant.scope === scope)) return refusal('access-denied', `插件没有在访问清单里声明「${pluginAccessScopeText(scope, 'zh-CN')}」（${scope}）`)
     try {
       caller.signal.throwIfAborted()
       return { result: await dispatch(params, caller) }

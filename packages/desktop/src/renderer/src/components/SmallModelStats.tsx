@@ -16,8 +16,8 @@ export function SmallModelStats({ stats }: { stats: Stats }) {
     <p className="dashboard-panel-note">{tr('SmallModelStats.savingsAreCalculatedPerRequestAndFlooredAt', { value1: coverage(stats.current) })}</p>
     <table className="dashboard-models">
       <thead><tr><th scope="col">{t('SmallModelStats.purpose')}</th><th scope="col">{t('DailyBars.count')}</th><th scope="col">token</th><th scope="col">{t('SmallModelStats.cost')}</th><th scope="col">{t('SmallModelStats.estimatedSavings')}</th></tr></thead>
-      <tbody>{rows.map(({ key, label, totals: row }) => <tr key={key} title={coverage(row)}>
-        <th scope="row">{label}</th><td>{row.count}</td><td>{row.measured ? compact(row.tokens) : row.count ? t('SmallModelStats.unavailable') : '—'}</td><td>{dollars(row.costUsd)}</td><td>{dollars(row.savedUsd)}</td>
+      <tbody>{rows.map(({ key, label, totals: row, plugin }) => <tr key={key} title={coverage(row)}>
+        <th scope="row">{plugin ? <span className="dashboard-model-plugin">{t('SmallModelStats.pluginRow')} </span> : null}{label}</th><td>{row.count}</td><td>{row.measured ? compact(row.tokens) : row.count ? t('SmallModelStats.unavailable') : '—'}</td><td>{dollars(row.costUsd)}</td><td>{dollars(row.savedUsd)}</td>
       </tr>)}</tbody>
     </table>
     <p className="dashboard-panel-note">{t('SmallModelStats.translationCountsOnlyTheModelPriceDifferenceCommit')}</p>
