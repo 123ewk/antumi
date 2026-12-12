@@ -48,6 +48,13 @@ lines.on('line', (line) => {
   if (behavior.mode === 'oversize') { process.stdout.write('x'.repeat(9 * 1024 * 1024)); return }
   if (behavior.mode === 'callback') { send({ type: 'prompt', id: 'unauthorized', prompt: { kind: 'secret', label: 'Token' } }); return }
   // event and schedule calls are logged to calls.log, then answered after eventDelay ms, or fail with eventError.
+  if (method === 'command') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    const reply = () => behavior.commandError ? send({ type: 'error', id, error: { code: 'request-failed', message: behavior.commandError } }) : runHostCalls(id, method) || send({ type: 'result', id, result: behavior.commandResult ?? {} })
+    if (behavior.commandDelay) setTimeout(reply, behavior.commandDelay)
+    else reply()
+    return
+  }
   if (method === 'event' || method === 'schedule') {
     appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
     if (behavior.eventDelay) { setTimeout(() => answerEvent(id, method), behavior.eventDelay); return }

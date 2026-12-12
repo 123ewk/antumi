@@ -680,7 +680,9 @@ export const MIGRATIONS = [
   `ALTER TABLE tasks ADD COLUMN plugin_id TEXT;
    ALTER TABLE conversations ADD COLUMN plugin_id TEXT;
    CREATE TABLE plugin_messages (conversation_id TEXT NOT NULL, ref TEXT NOT NULL, plugin_id TEXT NOT NULL, at INTEGER NOT NULL,
-     PRIMARY KEY (conversation_id, ref));`
+     PRIMARY KEY (conversation_id, ref));`,
+  // The plugin command a plugin's slash command runs instead of expanding its prompt (SavedChatCommand.run).
+  `ALTER TABLE chat_commands ADD COLUMN run TEXT;`
 ]
 
 

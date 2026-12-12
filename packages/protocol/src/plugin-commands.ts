@@ -18,3 +18,16 @@ export const PluginCommandResult = z.object({
   }).optional()
 })
 export type PluginCommandResult = z.infer<typeof PluginCommandResult>
+
+// What the user acted on when they ran a command (plugins.command): ids and a path only, so a plugin
+// reads the rest through the host, under its scopes. text is the words typed after a slash command.
+export const PLUGIN_COMMAND_TEXT_MAX = 4000
+export const PluginCommandTarget = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('task'), id: z.string().min(1).max(200) }),
+  z.object({ kind: z.literal('conversation'), id: z.string().min(1).max(200) }),
+  z.object({ kind: z.literal('message'), id: z.string().min(1).max(200), conversationId: z.string().min(1).max(200) }),
+  z.object({ kind: z.literal('file'), path: z.string().min(1).max(4096) })
+])
+export type PluginCommandTarget = z.infer<typeof PluginCommandTarget>
+export const PluginCommandArgs = z.object({ target: PluginCommandTarget.optional(), text: z.string().max(PLUGIN_COMMAND_TEXT_MAX).optional() })
+export type PluginCommandArgs = z.infer<typeof PluginCommandArgs>

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { MAX_CHAT_COMMANDS, PluginManifest, type SavedChatCommand } from '@antumi/protocol'
+import { MAX_CHAT_COMMANDS, PluginManifest, SavedChatCommand } from '@antumi/protocol'
 import { ChatCommandStore } from './chat-commands'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { TaskStore } from './task-store'
@@ -125,5 +125,46 @@ describe('slash commands from plugins', () => {
   it('reads a command saved before plugins existed as the user\'s own', () => {
     store.save({ name: 'old', description: '', prompt: 'x', projectPath: null })
     expect(store.list()[0]?.pluginId ?? null).toBeNull()
+  })
+})
+
+describe('slash commands that run a plugin command', () => {
+  let root: string
+  let tasks: TaskStore
+  let store: ChatCommandStore
+  beforeEach(() => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'antumi-plugin-run-'))
+    const database = path.join(root, 'antumi.db')
+    tasks = new TaskStore(database)
+    store = new ChatCommandStore(database, () => {})
+  })
+  afterEach(() => { store.close(); tasks.close(); rmSync(root, { recursive: true, force: true }) })
+  const manifest = (chatCommands: unknown[]) => PluginManifest.safeParse({ id: 'a.run', version: '1.0.0', engines: { antumi: '>=0.15.0 <1.0.0' }, entry: { runtime: 'node', main: 'main.mjs' }, contributes: { commands: [{ id: 'go', title: 'Go' }], chatCommands } })
+
+  it('reads either a prompt or a declared command to run, and refuses an undeclared one', () => {
+    expect(manifest([{ name: 'go', description: 'Go now', run: 'go' }, { name: 'ask', description: '', prompt: 'Ask' }]).success).toBe(true)
+    expect(manifest([{ name: 'go', description: 'Go now', run: 'missing' }]).success).toBe(false)
+    expect(manifest([{ name: 'go', description: 'Go now' }]).success).toBe(false)
+  })
+
+  it('saves the run beside a prompt an older client would insert, and changes it with the plugin', () => {
+    store.applyPlugin('a.run', [{ name: 'go', description: 'Go now', run: 'go' }, { name: 'bare', description: '', run: 'go' }])
+    const [go, bare] = store.list()
+    expect(go).toMatchObject({ name: 'go', run: 'go', prompt: 'Go now', pluginId: 'a.run' })
+    expect(bare).toMatchObject({ prompt: '/bare', run: 'go' })
+    // A client from before run keeps only what it knows, and still has a prompt to insert.
+    const old = SavedChatCommand.omit({ run: true }).parse(go)
+    expect(old.prompt).toBe('Go now')
+    expect('run' in old).toBe(false)
+    store.applyPlugin('a.run', [{ name: 'go', description: 'Go now', prompt: 'Do it' }])
+    expect(store.list()).toHaveLength(1)
+    expect(store.list()[0]).toMatchObject({ prompt: 'Do it' })
+    expect(store.list()[0]?.run).toBeUndefined()
+  })
+
+  it('loads a record saved before run existed without one', () => {
+    const own = store.save({ name: 'mine', description: '', prompt: 'x', projectPath: null })
+    expect(own.run).toBeUndefined()
+    expect(SavedChatCommand.safeParse({ id: own.id, name: 'mine', description: '', prompt: 'x', projectPath: null, createdAt: 1 }).success).toBe(true)
   })
 })

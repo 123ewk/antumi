@@ -9553,6 +9553,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-queue .link-button { margin-left: 0; }
 /* Beside the send button while the agent works: the message goes in now rather than waiting. */
 .chat-steer-button { height: 24px; padding: 0 8px; font-size: 12px; }
+/* Which plugin sent a message, above its text like the label below. */
+.chat-user-origin { display: block; margin-bottom: 4px; }
+.chat-user-origin .settings-state-pill { font-size: 11px; padding: 0 8px; border-radius: 999px; }
+
 /* A label on a message: put into a running turn rather than starting it, or sent by a routine. */
 .chat-user-steer {
   display: block;
@@ -11939,6 +11943,30 @@ button.squad-member-main { cursor: pointer; }
 .plugin-market-detail .plugin-access { max-height: none; }
 .plugin-recommended-list .settings-row + .settings-row { border-top: 1px solid var(--border); }
 .modal.plugin-install-dialog { width: min(560px, calc(100vw - 32px)); }
+.modal.plugin-settings-dialog { width: min(520px, calc(100vw - 32px)); }
+.plugin-settings-dialog .modal-body { max-height: min(720px, calc(100vh - 64px)); overflow-y: auto; }
+.plugin-setting-required { color: var(--danger); }
+.plugin-setting-error { color: var(--danger); }
+.plugin-setting-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+.plugin-setting-toggle-text { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.plugin-secret { display: flex; align-items: center; gap: 8px; }
+.plugin-secret-input { flex: 1; min-width: 0; }
+.plugin-secret-state { flex: 1; min-width: 0; color: var(--text-muted); }
+.plugin-secret-state[data-cleared] { color: var(--warning); }
+.plugin-tag-button { border: 0; font-family: inherit; cursor: pointer; }
+.plugin-tag-button:hover { background: color-mix(in srgb, var(--fill-2), currentColor 10%); }
+.plugin-tag-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.plugin-paused { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12px; }
+.plugin-paused .update-error { flex: 1 1 24ch; min-width: 0; overflow-wrap: anywhere; }
+.plugin-data-choice { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 0; border: 0; font-size: 13px; }
+.plugin-data-choice legend { padding: 0; margin-bottom: 6px; font-weight: 500; }
+.plugin-data-choice label { display: flex; align-items: center; gap: 8px; }
+.plugin-data-choice input { margin: 0; }
+.plugin-data-hint { font-size: 12px; color: var(--text-muted); }
+.plugin-command-toast { pointer-events: auto; }
+.plugin-command-toast .toast-icon { color: var(--status-done); }
+.plugin-command-toast .toast-message { min-width: 0; overflow-wrap: anywhere; }
+.menu-label.plugin-menu-label { padding-top: 6px; }
 
 /* The helper gives the inspector's height to the chat's own list and dock. */
 .inspector-body:has(> .helper-panel) { display: flex; overflow: hidden; padding: 0; }

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, type PluginCallContext, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, resolveUiLocale, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -37,6 +37,7 @@ type Installed = z.infer<typeof Installed> & { dev?: true }
 const DevStored = z.object({ dev: z.literal(true), manifest: PluginManifest, enabled: z.boolean(), origin: z.object({ kind: z.literal('local'), path: z.string().min(1).max(4096) }) })
   .transform((record): Installed => ({ ...record, versions: [], update: undefined }))
 const MAX_DEV_PLUGINS = 8
+const MAX_PLUGIN_COMMANDS = 2
 // Several files change in a burst when a bundler writes.
 const DEV_DEBOUNCE_MS = 250
 export type DevWatcher = { close(): void }
@@ -75,6 +76,7 @@ export class PluginService {
   private readonly loaded = new Map<string, Loaded>()
   private readonly problems = new Map<string, string>()
   private readonly pageCalls = new Map<string, number>()
+  private readonly commandCalls = new Map<string, number>()
   private readonly contributors: PluginContributor[] = []
   private readonly skipped = new Map<string, PluginSkipped[]>()
   private loadedOnce = false
@@ -434,24 +436,48 @@ export class PluginService {
   }
 
   deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {
-    return this.backendCall(id, (runtime, context, host) => runtime.call('event', { events, context }, signal, undefined, undefined, host))
+    return this.backendCall(id, async (runtime, context, host) => { await runtime.call('event', { events, context }, signal, undefined, undefined, host) })
   }
 
   deliverSchedule(id: string, schedule: string): Promise<void> {
-    return this.backendCall(id, (runtime, context, host) => runtime.call('schedule', { id: schedule, context }, undefined, undefined, undefined, host))
+    return this.backendCall(id, async (runtime, context, host) => { await runtime.call('schedule', { id: schedule, context }, undefined, undefined, undefined, host) })
+  }
+
+  // A command the user ran: one of those the plugin declares, with what they acted on, at most
+  // two at a time per plugin. Its refusals reach the user as its message.
+  async command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: UiLocale): Promise<PluginCommandResult> {
+    let counted = false
+    try {
+      const record = this.record(id)
+      if (!record.enabled) throw new Error('插件已停用')
+      if (!record.manifest.contributes.commands?.some((each) => each.id === command)) throw new Error('插件没有声明这个命令')
+      if (!this.loaded.get(id)?.process?.announced?.includes('command')) throw new Error('这个插件的版本不处理命令，请更新插件')
+      const running = this.commandCalls.get(id) ?? 0
+      if (running >= MAX_PLUGIN_COMMANDS) throw new Error(`插件同时运行的命令不能超过 ${MAX_PLUGIN_COMMANDS} 个，请稍后重试`)
+      this.commandCalls.set(id, running + 1)
+      counted = true
+      return await this.backendCall(id, (runtime, context, host) => runtime.call('command', { id: command, ...(args ? { args } : {}), context }, undefined, undefined, undefined, host), locale)
+    } catch (error) { throw sourceRejection(error) }
+    finally {
+      if (counted) {
+        const remaining = (this.commandCalls.get(id) ?? 1) - 1
+        if (remaining) this.commandCalls.set(id, remaining)
+        else this.commandCalls.delete(id)
+      }
+    }
   }
 
   // No client is involved, so the context's locale is the system's (callContext). The call is
   // bounded by the process's own limit for backend calls.
-  private async backendCall(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<unknown>): Promise<void> {
+  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: UiLocale): Promise<T> {
     if (this.closing) throw new Error('插件服务正在关闭')
     const record = this.record(id)
     if (!record.enabled) throw new Error('插件已停用')
     const runtime = this.loaded.get(id)?.process
     if (!runtime) throw new Error(this.problems.get(id) ?? '插件未加载')
-    const context = await this.callContext(record.manifest)
+    const context = await this.callContext(record.manifest, locale)
     if (!context) throw new Error('插件设置不可用')
-    try { await call(runtime, context, this.hostFor(record.manifest)) }
+    try { return await call(runtime, context, this.hostFor(record.manifest)) }
     finally { void this.data?.refresh([id]).catch(() => {}) }
   }
 

@@ -107,8 +107,9 @@ export type RpcConnection = RpcClient & {
 
 const CONNECT_TIMEOUT_MS = 15_000
 
-// client: what the connection is to be held to from its first call on (see system.hello).
-export function connectRpc(url: string, client?: RpcParams<'system.hello'>['client']): Promise<RpcConnection> {
+// client: what the connection is to be held to from its first call on (see system.hello). reads:
+// what this client reads on top of CLIENT_READS, for one that shows what only it can (a notification).
+export function connectRpc(url: string, client?: RpcParams<'system.hello'>['client'], reads: readonly string[] = []): Promise<RpcConnection> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url)
     const rpc = createRpcClient((frame) => socket.send(frame))
@@ -141,7 +142,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
       if (ended) return
       opened = true
       try {
-        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS], ...(client ? { client } : {}) })
+        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, ...reads], ...(client ? { client } : {}) })
         if (hello.protocolVersion !== PROTOCOL_VERSION) {
           throw new Error(
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`

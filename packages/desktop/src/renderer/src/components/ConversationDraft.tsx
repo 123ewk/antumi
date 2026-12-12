@@ -327,7 +327,7 @@ export function ConversationDraft() {
     ...(providerId ? { modelProvider: providerId } : {}),
     ...(pickedAccount ? { account: pickedAccount } : {})
   } : null, commandQuery(text, mentionMenu.caret, value.mentions) !== null)
-  const commandEntries = useMemo(() => [...antumiEntries(chatCommands, projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], [chatCommands, projectPaths, discoveredCommands.commands, getLocale()])
+  const commandEntries = useMemo(() => [...antumiEntries(chatCommands.filter((command) => !command.run), projectPaths), ...agentEntries(discoveredCommands.commands ?? [])], [chatCommands, projectPaths, discoveredCommands.commands, getLocale()])
   const commandMenu = useChatCommandMenu({ text, caret: mentionMenu.caret, mentions: value.mentions, entries: commandEntries, agentLabel: agent ? agentLabel(agent) : '', input: mentionMenu.inputProps.input, completeOnly: true, loading: discoveredCommands.loading, sendCommand: () => {} })
   // An issue's note goes with the conversation's start, so a long paste in it stays text.
   const files = useComposerFiles({

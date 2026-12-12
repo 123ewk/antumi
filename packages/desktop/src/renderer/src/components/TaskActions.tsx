@@ -40,6 +40,7 @@ import { OtherProjectsHint } from './OtherProjectsHint'
 import { PickerItem } from './ChatPicker'
 import { effortLabel, modeLabel, modeOptions } from './ChatOptionsBar'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
+import { PluginCommandMenuItems } from './PluginCommandMenuItems'
 import { ArrowUpIcon, ChatIcon, CheckIcon, ChevronDownIcon, ClockIcon, CloseIcon, CopyIcon, DocumentIcon, DownloadIcon, FolderRemoveIcon, InspectorIcon, LinkIcon, MergeIcon, MoreIcon, PencilIcon, PinIcon, PlayIcon, RefreshIcon, ReopenIcon, SubmitIcon, TrashIcon } from './icons'
 import { CreatePullRequestDialog } from './CreatePullRequestDialog'
 import { livePullRequests, openPullRequest, pullRequestsHost, refreshPullRequests, unlinkPullRequests, usePullRequests, usePullRequestsSupported } from '../pull-requests'
@@ -916,6 +917,7 @@ export function TaskContextMenu({ task, at, onClose, onRename, chat = null, onOp
       <MenuItem label={t('TaskActions.copyTaskId_2008')} icon={<CopyIcon />} hint={`${shortTaskId(task.id)}…`} onSelect={pick(() => copyTaskId(task.id))} />
       {clean && <MenuItem label={t('TaskActions.cleanWorktree_2009')} icon={<FolderRemoveIcon />} hint={t('TaskActions.branchKept')} onSelect={pick(clean)} />}
       {cancelling && <MenuItem label={cancelling.label} icon={<cancelling.Icon />} onSelect={pick(cancelling.run)} />}
+      <PluginCommandMenuItems place="task" target={{ kind: 'task', id: task.id }} onClose={onClose} />
       <div className="menu-separator" role="separator" />
       <MenuItem label={t('TaskActions.deleteTask_2010')} icon={<TrashIcon />} danger onSelect={pick(() => void deleteTask(task))} />
     </ContextMenu>

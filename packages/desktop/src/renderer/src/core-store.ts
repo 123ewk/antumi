@@ -12,6 +12,8 @@ import {
   USAGE_WINDOW_KINDS,
   connectRpc,
   coreUrl,
+  PLUGIN_NOTIFICATIONS_READ,
+  type PluginNotification,
   type AgentCliStatus,
   type AgentKind,
   type AgentProxyStatus,
@@ -130,6 +132,8 @@ export type CoreState = {
   connectionError: string | null
   rpc: RpcConnection | null
   quotaAlert: QuotaAlert | null
+  // The last system notification a plugin asked for, told once by notifications.ts.
+  pluginNotification: PluginNotification | null
   // New API provider quota alerts not yet seen in-app, one per provider and window, newest last
   // (agent quota stays visible in UsageBar). Core tells of each change once, so none may be dropped.
   providerQuotaAlerts: QuotaAlert[]
@@ -326,6 +330,7 @@ export const useCore = create<CoreState>()(() => ({
   connectionError: null,
   rpc: null,
   quotaAlert: null,
+  pluginNotification: null,
   providerQuotaAlerts: [],
   workFailure: null,
   sourceRunStopped: null,
@@ -2378,7 +2383,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
       let opened: RpcConnection | null = null
       try {
         useCore.setState({ connection: 'connecting' })
-        const rpc = await connectRpc(coreUrl(endpoint))
+        const rpc = await connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ] : [])
         opened = rpc
         let disconnected = false
         const closed = rpc.closed.then(() => {
@@ -2483,6 +2488,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           })
         })
         if (full && rpc.features.includes('quota-alerts')) rpc.on('quota.alert', receiveQuotaAlert)
+        if (full && rpc.features.includes('plugin-host')) rpc.on('plugins.notification', (pluginNotification) => useCore.setState({ pluginNotification }))
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState({ workFailure }))
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))

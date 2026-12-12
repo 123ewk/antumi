@@ -8,8 +8,11 @@ const PLUGIN_OWNED = '这条命令来自插件，不能修改或删除；停用�
 
 type Fields = Pick<SavedChatCommand, 'name' | 'description' | 'prompt' | 'projectPath'>
 
-const SELECT = `SELECT id, name, description, prompt, project_path AS projectPath, created_at AS createdAt, pinned_at AS pinnedAt, plugin_id AS pluginId
+const SELECT = `SELECT id, name, description, prompt, project_path AS projectPath, created_at AS createdAt, pinned_at AS pinnedAt, plugin_id AS pluginId, run
   FROM chat_commands ORDER BY created_at, rowid`
+
+// A command that runs a plugin command keeps a prompt a client from before run would insert: its description.
+const promptOf = (command: { name: string; description: string; prompt?: string }) => command.prompt ?? (command.description || `/${command.name}`)
 
 // Rows live in `chat_commands`, which TaskStore's migrations create.
 export class ChatCommandStore {
@@ -29,7 +32,7 @@ export class ChatCommandStore {
   }
 
   list(): SavedChatCommand[] {
-    return this.db.prepare(SELECT).all().map((row) => SavedChatCommand.parse(row))
+    return this.db.prepare(SELECT).all().map((row) => SavedChatCommand.parse(row.run === null ? { ...row, run: undefined } : row))
   }
 
   // createWithId: an import keeps the id it came with; one that is not here yet is created under
@@ -85,7 +88,7 @@ export class ChatCommandStore {
   // Makes the plugin's commands exactly `commands`, for every conversation. A command already taken
   // under its name keeps its id and its pin; one the user or another plugin holds under that name is
   // left alone and returned with why. Nothing is written when nothing differs.
-  applyPlugin(pluginId: string, commands: readonly Pick<SavedChatCommand, 'name' | 'description' | 'prompt'>[]): { name: string; reason: string }[] {
+  applyPlugin(pluginId: string, commands: readonly (Pick<SavedChatCommand, 'name' | 'description'> & { prompt?: string; run?: string })[]): { name: string; reason: string }[] {
     const all = this.list()
     const mine = all.filter((each) => each.pluginId === pluginId)
     const names = new Set(commands.map((command) => command.name.toLowerCase()))
@@ -101,7 +104,7 @@ export class ChatCommandStore {
       const lower = command.name.toLowerCase()
       const own = mine.find((each) => each.name.toLowerCase() === lower)
       if (own) {
-        if (own.name !== command.name || own.description !== command.description || own.prompt !== command.prompt) update.push({ id: own.id, command })
+        if (own.name !== command.name || own.description !== command.description || own.prompt !== promptOf(command) || (own.run ?? null) !== (command.run ?? null)) update.push({ id: own.id, command })
         continue
       }
       const holder = all.find((each) => each.projectPath === null && each.name.toLowerCase() === lower)
@@ -120,11 +123,11 @@ export class ChatCommandStore {
     this.db.exec('BEGIN')
     try {
       for (const each of drop) this.db.prepare('DELETE FROM chat_commands WHERE id = ?').run(each.id)
-      for (const { id, command } of update) this.db.prepare('UPDATE chat_commands SET name = ?, description = ?, prompt = ? WHERE id = ?').run(command.name, command.description, command.prompt, id)
+      for (const { id, command } of update) this.db.prepare('UPDATE chat_commands SET name = ?, description = ?, prompt = ?, run = ? WHERE id = ?').run(command.name, command.description, promptOf(command), command.run ?? null, id)
       for (const command of insert) {
         this.db
-          .prepare('INSERT INTO chat_commands (id, name, description, prompt, project_path, created_at, plugin_id, pinned_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)')
-          .run(randomUUID(), command.name, command.description, command.prompt, this.now(), pluginId, pins.get(command.name.toLowerCase()) ?? null)
+          .prepare('INSERT INTO chat_commands (id, name, description, prompt, project_path, created_at, plugin_id, pinned_at, run) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)')
+          .run(randomUUID(), command.name, command.description, promptOf(command), this.now(), pluginId, pins.get(command.name.toLowerCase()) ?? null, command.run ?? null)
       }
       this.db.exec('COMMIT')
     } catch (error) {

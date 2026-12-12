@@ -1,3 +1,4 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { SourceUpdatesPanel } from './SourceUpdatesPanel'
 import { SourceWritebackPanel } from './SourceWritebackPanel'
 import { localized, t, tr } from '../i18n'
@@ -105,6 +106,7 @@ function TaskDetailBody({ task }: { task: Task }) {
         <span className="muted mono">{shortTaskId(task.id)}</span>
         <TaskAlerts task={task} />
         <SourceLink source={task.source} />
+        {task.plugin && <PluginOriginPill pluginId={task.plugin} />}
         <SaveIndicator taskId={task.id} />
         <TaskToolbar task={task} view="detail" />
       </header>

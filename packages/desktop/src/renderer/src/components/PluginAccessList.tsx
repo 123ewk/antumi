@@ -43,17 +43,30 @@ export function PluginContributionList({ contributions, skipped, known }: { cont
   </div>
 }
 
+// When a plugin runs by itself (what it subscribes to, its schedules), in words.
+export function PluginRunsList({ lines }: { lines: readonly string[] }) {
+  if (lines.length === 0) return null
+  return <div className="plugin-access">
+    <section>
+      <h3>{t('PluginEvents.heading')}</h3>
+      <ul className="plugin-access-lines">{lines.map((line) => <li key={line}>{line}</li>)}</ul>
+    </section>
+  </div>
+}
+
 // What a settings row shows of a plugin after its marks: a one-line summary that opens into the
 // full list. `marks` leads the same line.
-export function PluginAccessDetails({ marks, access, contributions, skipped, summarize, known }: { marks?: ReactNode; access: PluginAccess | undefined; contributions?: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; summarize: boolean; known?: (item: PluginContribution) => string | undefined }) {
+export function PluginAccessDetails({ marks, access, contributions, skipped, summarize, known, runs = [] }: { runs?: readonly string[]; marks?: ReactNode; access: PluginAccess | undefined; contributions?: readonly PluginContribution[]; skipped?: readonly PluginSkipped[]; summarize: boolean; known?: (item: PluginContribution) => string | undefined }) {
   const hasContributions = (contributions?.length ?? 0) > 0
-  const opens = hasContributions || (summarize && access)
-  if (!marks && !summarize && !hasContributions) return null
+  const hasRuns = runs.length > 0
+  const opens = hasContributions || hasRuns || (summarize && access)
+  if (!marks && !summarize && !hasContributions && !hasRuns) return null
   // Nothing to open: the line stands as it is.
   if (!opens) return <div className="plugin-details">{marks}{summarize && <span className="plugin-access-empty">{accessSummary(access)}</span>}</div>
   return <div className="plugin-details">{marks}<details>
-    <summary>{summarize ? accessSummary(access) : t('PluginAccess.contributionsHeading')}</summary>
+    <summary>{summarize ? accessSummary(access) : hasContributions ? t('PluginAccess.contributionsHeading') : t('PluginEvents.heading')}</summary>
     {summarize && access && <PluginAccessList access={access} />}
+    <PluginRunsList lines={runs} />
     {hasContributions && <PluginContributionList contributions={contributions ?? []} skipped={skipped} known={known} />}
   </details></div>
 }

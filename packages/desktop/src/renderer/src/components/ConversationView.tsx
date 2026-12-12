@@ -1,3 +1,4 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { useSourceUpdateSummary } from '../source-updates'
 import { useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { t, tr } from '../i18n'
@@ -153,6 +154,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         <ChatRulesChip conversation={conversation} onOpen={showConversationRules} />
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
+        {conversation.plugin && <PluginOriginPill pluginId={conversation.plugin} />}
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
         {conversation.channel && <span className="muted conversation-origin"><ChannelOrigin conversation={conversation} full /></span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}

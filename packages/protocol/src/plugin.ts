@@ -44,7 +44,13 @@ export const PluginTextTranslations = z.object({ en: z.object({ name: z.string()
 export type PluginTextTranslations = z.infer<typeof PluginTextTranslations>
 // Contributions that run no plugin code: Antumi takes them in as its own records, owned by the plugin.
 export const PluginSkill = z.object({ path: PackagePath })
-export const PluginChatCommand = ChatCommandFields.omit({ projectPath: true })
+// A slash command either expands a prompt or runs one of the plugin's own commands (run); a record
+// naming both is taken as run.
+const PluginChatCommandFields = ChatCommandFields.omit({ projectPath: true, prompt: true })
+export const PluginChatCommand = z.union([
+  PluginChatCommandFields.extend({ run: PluginCommandId }),
+  PluginChatCommandFields.extend({ prompt: ChatCommandFields.shape.prompt })
+])
 export type PluginChatCommand = z.infer<typeof PluginChatCommand>
 // Strict, so a server names exactly one of a script in the package or a remote address.
 export const PluginMcpServer = z.union([
@@ -93,6 +99,9 @@ export const PluginManifest = z.object({
   for (const event of events) {
     const scope = PLUGIN_EVENT_SCOPES[event]
     if (scope && !manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'events'], message: `${event} needs ${scope} in access.antumi` })
+  }
+  for (const command of manifest.contributes.chatCommands ?? []) {
+    if ('run' in command && !commands.some((each) => each.id === command.run)) context.addIssue({ code: 'custom', path: ['contributes', 'chatCommands'], message: `Slash command ${command.name} runs undeclared command ${command.run}` })
   }
   for (const place of PLUGIN_MENU_PLACES) {
     for (const id of menus[place] ?? []) if (!commands.some((command) => command.id === id)) context.addIssue({ code: 'custom', path: ['contributes', 'menus', place], message: `Menu names undeclared command ${id}` })

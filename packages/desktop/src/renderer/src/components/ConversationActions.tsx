@@ -9,6 +9,7 @@ import { offerDraft } from '../chat-drafts'
 import { saidText } from '../chat-state'
 import { confirmQuota } from './AgentQuota'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
+import { PluginCommandMenuItems } from './PluginCommandMenuItems'
 import { ArchiveIcon, ArrowUpIcon, ContinueIcon, CopyIcon, HandoffIcon, PencilIcon, PinIcon, SplitIcon, SquadIcon, StopIcon, TrashIcon } from './icons'
 import { conversationFailureKeys, dismissPetFailures } from '../pet-dismissed-failures'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
@@ -364,6 +365,7 @@ export function ConversationContextMenu({ conversation, at, onClose, onRename, o
         )}
         {conversation.sessionId && <MenuItem label={t('ConversationActions.stopConversation')} icon={<StopIcon />} onSelect={pick(() => void stopConversation(conversation.id))} />}
       </>}
+      <PluginCommandMenuItems place="conversation" target={{ kind: 'conversation', id: conversation.id }} onClose={onClose} />
       <div className="menu-separator" role="separator" />
       {archivable && (
         <MenuItem
