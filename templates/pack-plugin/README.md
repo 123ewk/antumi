@@ -5,7 +5,7 @@
 复制到独立仓库，改 manifest.json 的插件 ID、名称、说明，技能目录名要与 SKILL.md 里的 `name` 一致；技能、斜杠命令、MCP 服务和宠物各写在 `contributes` 对应的键里。字段和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「数据贡献」。
 
 ```sh
-npm install ./vendor/antumi-plugin-sdk-0.9.0.tgz   # SDK 发布到 npm 前；之后 npm install 即可
+npm install ./vendor/antumi-plugin-sdk-0.10.0.tgz   # SDK 发布到 npm 前；之后 npm install 即可
 npm run check
 ```
 

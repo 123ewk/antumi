@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginMessage } from '../../protocol/src/plugin'
 import { runPlugin, runSourcePlugin, type PluginPages } from './plugin-runtime'
 import { SourceError } from './source-error'
+import { PluginError } from './plugin-error'
 import type { SourcePlugin } from './source-plugin'
 
 const manifest = PluginManifest.parse({
@@ -366,6 +367,19 @@ describe('plugin SDK host channel', () => {
     expect(await hostHarness(handlers).run('command', { id: 'run', args: { taskId: 't' }, context: callContext })).toEqual({ type: 'result', id: 'call', result: { notice: '{"taskId":"t"} t' } })
     expect(seen).toEqual([[{ n: 1 }, 'en'], [{ n: 2 }, 'en'], [{ loud: true }, '/data/test.source/files']])
     expect(await hostHarness({ ...handlers, commands: { run: () => undefined } }).run('command', { id: 'run', context: callContext })).toMatchObject({ result: {} })
+  })
+
+  it('shows a PluginError message as written from a command, an event and a source method', async () => {
+    const failing = (error: Error) => ({ events: { 'plugin.installed': () => { throw error } }, schedules: { sync: () => {} }, commands: { run: () => { throw error } } })
+    const error = new PluginError('Set the webhook first', 'invalid-settings')
+    expect(await hostHarness(failing(error)).run('command', { id: 'run', context: callContext })).toMatchObject({ type: 'error', error: { code: 'invalid-settings', message: 'Set the webhook first' } })
+    expect(await hostHarness(failing(new PluginError('Set the webhook first'))).run('event', { events: [{ name: 'plugin.installed', at: 1, data: {} }], context: callContext })).toMatchObject({ type: 'error', error: { code: 'request-failed', message: 'Set the webhook first' } })
+    expect(error).toBeInstanceOf(SourceError)
+    const h = harness({ list: async () => { throw new PluginError('Tracker is read-only', 'forbidden') } })
+    await h.hello()
+    h.call('list', { source: 'demo', settings: {}, credential: { kind: 'token', payload: {} } })
+    await h.tick()
+    expect(h.messages[1]).toMatchObject({ type: 'error', error: { code: 'forbidden', message: 'Tracker is read-only' } })
   })
 
   it('lets every event of a batch run and fails the call with the first failure', async () => {

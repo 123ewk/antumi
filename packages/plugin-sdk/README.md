@@ -1,6 +1,6 @@
 # Antumi Plugin SDK
 
-为独立 Node 任务来源插件提供通信、协议校验、登录问答和标准错误。SDK 版本独立于 Antumi；目前使用插件协议 v1，适配支持该协议的 Antumi（插件自身在 manifest 中声明具体版本范围）。
+为独立 Node 插件提供通信、协议校验、登录问答和标准错误：任务来源、自带页面，以及（0.10.0 起）读写 Antumi 数据、响应事件和命令的后台。SDK 版本独立于 Antumi；目前使用插件协议 v1，适配支持该协议的 Antumi（插件自身在 manifest 中声明具体版本范围）。
 
 ```ts
 import { runSourcePlugin } from '@antumi/plugin-sdk'
@@ -35,7 +35,7 @@ runSourcePlugin({ manifest, sources: [source] })
 
 ## 错误和日志
 
-预期错误使用 `SourceError`，支持的 `SourceFailure` 类型由 SDK 导出。错误消息会显示给用户，不能包含 Token、密码或完整响应正文。来源的非预期错误统一显示通用消息；页面处理器的 Error 消息会传给页面。
+预期错误使用 `SourceError`，支持的 `SourceFailure` 类型由 SDK 导出；SDK 0.10.0 起命令、事件等处理函数里更适合用名字更贴切的 `PluginError`（见下）。错误消息会显示给用户，不能包含 Token、密码或完整响应正文。来源方法的非预期错误统一显示通用消息，只有 `SourceError` 和 `PluginError` 的消息会原样送达；页面、事件、定时和命令处理器里的任何 `Error`，消息都会原样送达页面或用户，所以那里更要自己把握消息里写什么。
 
 stdout 专供协议使用；日志使用 stderr（例如 `console.error`），同样不得输出凭据。每个进程只执行握手及其后的一个操作，登录的所有问答共享这个进程；不要依赖跨操作的内存状态。
 
@@ -58,13 +58,45 @@ SDK 0.9.0 的 `PluginManifest` 与宿主同步，新增这些可选字段，`run
 
 字段和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「访问清单」和「数据贡献」，最小例子是主仓库的 `templates/pack-plugin`。
 
+## 0.10.0：设置、宿主、事件、定时和命令
+
+SDK 0.10.0 让插件的后台在被调用的过程中回头向 Antumi 要数据，并响应事件、定时和命令。字段和限制的完整说明见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「插件后台」，能直接改着用的例子是主仓库的 `templates/event-plugin`。`runPlugin` 多了三个可选参数 `events`、`schedules`、`commands`，原有的 `sources`、`pages` 不变，`runSourcePlugin` 保持原样。
+
+```ts
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  events: {
+    async 'task.statusChanged'(event, { host, secrets, signal }) {
+      if (event.data.after !== 'review') return
+      const { task } = await host.call('tasks.get', { id: event.data.taskId })
+      await fetch(secrets.webhookUrl ?? '', { method: 'POST', body: JSON.stringify({ text: task.title }), signal })
+    }
+  },
+  schedules: { sync: async ({ host }) => { await host.storage.set('lastRun', Date.now()) } },
+  commands: { hello: async (_args, { settings }) => ({ notice: String(settings.greeting) }) }
+})
+```
+
+- **处理函数的参数**：每个处理函数收到 `PluginCallFields`：`signal`（调用的取消信号，事件、定时和命令最长 55 秒）、`host`、`settings`、`secrets`（密钥，只在后台能看到）、`locale` 和 `dataDir`（插件自己的文件目录）。页面方法的 `context` 在此之上多一个 `browser`。
+- **宿主**：`host.call(方法, 参数)` 的方法名、参数和结果都有类型，来自协议的方法表（`PluginHostMethod`、`PluginHostParams`、`PluginHostResult`）；`host.storage` 是键值存储的简写。每个方法要求的范围要写在 manifest 的 `access.antumi` 里。被拒绝或失败时抛出 `PluginHostError`，`code` 是 `access-denied`、`unknown-method`、`invalid-params`、`rate-limited`、`storage-full`、`not-found`、`failed`，或 SDK 在旧 Antumi 上给的 `unsupported`。一次调用里同时最多 4 个未完成的宿主请求，SDK 把多发的排队；整次调用最多 64 个。处理函数返回前所有宿主请求必须已经完成。
+- **事件**：`events` 的键是 manifest 里订阅的事件名，`event.data` 有对应事件的类型（`PluginEventOf<'task.statusChanged'>` 等，也导出 `PluginEventName`、`PluginEventData`）。一批事件里每个都会交给处理函数，第一个失败作为整次调用的失败。
+- **定时**：`schedules` 的键是 manifest 里每个定时的 `id`。
+- **命令**：`commands` 的键是命令 `id`，处理函数收到 `args`（`{ target?, text? }`，`target` 是用户点的任务、会话、消息或文件，没有时是 `undefined`），返回 `{ notice?, open? }` 或什么都不返回（`PluginCommandResult`）。
+- **精确对应**：manifest 里声明的事件、定时和命令，必须与 `events`、`schedules`、`commands` 的键一一对应，否则 `runPlugin` 启动时抛出错误，和页面的做法一样。
+- **`PluginError`**：给用户看的错误。`new PluginError('webhook 返回了 404，请检查地址')`，可选第二个参数是 `SourceFailure` 的代码（默认 `request-failed`）。它是 `SourceError` 的子类，来源方法里和各种处理函数里都照 `SourceError` 的方式把消息原样送到用户面前，`SourceError` 继续可用。消息会被用户看到，所以绝不能包含密钥或第三方的原始响应；处理函数里捕获底层错误后，抛一个自己写的 `PluginError` 比直接抛出去更稳妥。
+
+**和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
+
 ## 维护与发布 SDK
 
 在 Antumi 主仓库运行：
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.9.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.10.0.tgz
 pnpm verify:plugin-sdk
 ```
 
@@ -72,7 +104,7 @@ pnpm verify:plugin-sdk
 
 `verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
-初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.9.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
+初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.10.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
 
 SDK API 遵循语义化版本。只重构 SDK 不改变插件协议；更改协议时必须同步宿主支持和 `PLUGIN_PROTOCOL_VERSION`，不得让已经发布的 v1 插件失效。
 

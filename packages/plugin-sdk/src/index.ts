@@ -7,6 +7,7 @@ export type { PluginEvent, PluginEventData, PluginEventName, PluginEventOf } fro
 export type { PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 export type { PluginBrowserRequest, PluginBrowserResult, PluginBrowserResponse } from '../../protocol/src/plugin-browser.js'
 export { SourceError } from './source-error.js'
+export { PluginError } from './plugin-error.js'
 export type { SourcePlugin, SourceSettings, SourceCredential, SourceIssueDetail, SourceFetchOptions, LoginSession } from './source-plugin.js'
 export { PLUGIN_PROTOCOL_VERSION, PluginManifest } from '../../protocol/src/plugin.js'
 export { MAX_ATTACHMENT_BYTES, MAX_TASK_IMAGES } from '../../protocol/src/attachments.js'
