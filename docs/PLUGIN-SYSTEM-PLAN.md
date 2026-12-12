@@ -1,6 +1,6 @@
 # 插件系统重新设计
 
-> 状态：设计提案，尚未实施（2026-12-12）。已交付的插件能力见 [PLUGINS.md](PLUGINS.md)；本文说的是在它之上要加什么、按什么顺序加。文中的数量上限都是初值，实施时可以调。
+> 状态：第一期已实现（2026-12-12），第二期起尚未开始。已交付的插件能力见 [PLUGINS.md](PLUGINS.md)；本文说的是在它之上要加什么、按什么顺序加。文中的数量上限都是初值，实施时可以调。
 
 ## 结论
 
@@ -166,7 +166,7 @@ pets/<名字>/…
 
 ### Antumi 里的数据（强制）
 
-插件只能通过宿主 API 和事件碰这些数据，所以 core 能逐次检查。没列的范围，调用被拒绝，事件不投递。
+插件只能通过宿主 API 和事件碰这些数据，所以 core 能逐次检查。没列的范围，调用被拒绝，事件不投递。宿主 API 和事件在第二期才有：第一期里这部分清单只用于展示和确认，插件还没有任何途径读写这些数据。
 
 | 范围 | 允许 | 界面上的说法 |
 |---|---|---|
@@ -201,7 +201,7 @@ pets/<名字>/…
 ### 安装和更新时
 
 - 安装前展示完整的访问清单，每一项带插件写的理由（`why`）。纯数据包显示「不含代码」。
-- 更新后的清单比原来多了任何一项（两部分都算），新版本先不启用，把新增的几项列给用户确认。理由变了不算多；已经能写的目录改成只读不算多。
+- 更新后的清单比原来多了任何一项（两部分都算），core 拒绝切换到新版本，原来的版本继续运行，直到用户看过新增的几项并确认。理由变了不算多；已经能写的目录改成只读不算多。
 - 从来没有访问清单的旧插件，第一次补上自述部分不算扩大：它以前不是没有访问，只是没有说。这时只有新增的 Antumi 数据范围才需要确认。
 - 从插件市场安装的显示「已扫描 vX.Y.Z」；其他位置安装的显示「未经扫描，由你自行负责」，沿用现在的确认信任步骤。
 - core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界面上说明。
@@ -520,7 +520,7 @@ runPlugin({
 - 现有的 8 个来源插件和页面插件不用改。`runSourcePlugin` 和 `runPlugin` 的签名不变。
 - 新插件装到旧 Antumi 上：`engines.antumi` 不满足，安装被拒绝。
 - 降级：旧 core 读不了的安装记录会原样保留（`PluginService.load` 已经这么做），升回来后继续可用。
-- 新的 RPC：`plugins.view`、`plugins.command`、`plugins.access`、`plugins.market`、`plugins.installDev`。现有的 `plugins.recommended` 和 `plugins.installRecommended` 保留给旧客户端，返回市场快照里的条目。新的通知：`plugins.viewChanged`、`plugins.badgesChanged`。能力标记：`plugin-packs`、`plugin-access`、`plugin-events`、`plugin-views`、`plugin-commands`、`plugin-market`。
+- 新的 RPC：第一期的 `plugins.inspect`（安装前读出包的清单）、`plugins.market`、`plugins.installMarket`、`plugins.installDev`、`plugins.inspectDev`、`plugins.reloadDev`，以后各期的 `plugins.view`、`plugins.command`。现有的 `plugins.recommended` 和 `plugins.installRecommended` 保留给旧客户端，返回市场快照里的条目。新的通知：`plugins.viewChanged`、`plugins.badgesChanged`。能力标记：`plugin-packs`、`plugin-access`、`plugin-events`、`plugin-views`、`plugin-commands`、`plugin-market`、`plugin-dev`。
 - 手机：第三期之前都不加进 `MOBILE_METHODS`。之后只加 `plugins.view`（查看）和 `plugins.command`（操作）。
 - MCP 服务、斜杠命令记录上新增的 `plugin` 字段是可选的，旧客户端忽略它。
 

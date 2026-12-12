@@ -405,9 +405,9 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 ### 任务来源与收件箱
 
 
-任务除了手写，也可以从 issue 系统导入。每种系统是一个**任务来源**，GitHub、Jira、Linear 和禅道都通过独立来源插件接入，在「设置 → 插件」推荐列表选择，从对应插件的 GitHub Release 下载后安装；新安装的 Antumi 不预装任务来源。插件除了来源还可以自带页面（在隔离的 iframe 里显示，侧栏多一个入口），不扩展 Agent，见 [插件](PLUGINS.md)。
+任务除了手写，也可以从 issue 系统导入。每种系统是一个**任务来源**，GitHub、Jira、Linear 和禅道都通过独立来源插件接入，在「设置 → 插件」的插件市场选择，从对应插件的 GitHub Release 下载后安装；新安装的 Antumi 不预装任务来源。插件除了来源还可以自带页面（在隔离的 iframe 里显示，侧栏多一个入口），或只带数据：技能、斜杠命令、MCP 服务和宠物，不运行插件代码；安装和更新前会列出插件的访问清单让用户确认，不扩展 Agent，见 [插件](PLUGINS.md)。
 
-四个来源的源码统一在 `flyhero/antumi-plugins` 的 `plugins/<slug>` 目录，插件保持独立版本和 ZIP，主仓库只维护 `plugins-recommended.json` 中的推荐名称、说明、仓库地址与标签前缀，不附带来源插件的 ZIP 或程序。core 在用户点击安装时从对应插件标签前缀下版本最高的正式 Release 下载 ZIP，校验 ID 与协议后安装；查看列表、启动和构建都不会下载来源插件。旧版已安装的插件继续可用，旧 Jira 配置在主动安装独立插件后继续使用。SDK 在 `packages/plugin-sdk` 维护，协议唯一来源为 `packages/protocol`，来源图片通过可选字段传输。
+八个来源的源码统一在 `flyhero/antumi-plugins` 的 `plugins/<slug>` 目录，插件保持独立版本和 ZIP。市场的索引也在这个仓库（`market/plugins.json`），列出钉住了版本和 ZIP 哈希、并经过自动扫描的发布；主仓库只在 `packages/core/src/plugins-market-snapshot.json` 里放一份快照，供离线时显示，并列出还没有钉住版本的八个来源插件，不附带来源插件的 ZIP 或程序。core 只在客户端打开市场或检查更新时读索引并缓存，启动时不读；用户点击安装时，索引里的条目按钉住的 ZIP 下载并先核对哈希，快照里未钉版本的条目从对应标签前缀下版本最高的正式 Release 下载，校验 ID 与协议后安装；查看列表、启动和构建都不会下载来源插件。启动时 core 也不再为每个插件起进程，需要时才启动。旧版已安装的插件继续可用，旧 Jira 配置在主动安装独立插件后继续使用。SDK 在 `packages/plugin-sdk` 维护，协议唯一来源为 `packages/protocol`，来源图片通过可选字段传输。
 
 1. **设置**：在 设置 → 集成 → Jira 里填站点（如 `your-team.atlassian.net`）和 JQL（默认是分给你、还没完成的 issue），保存。
 2. **登录**：点「登录」，按提示输入邮箱和 [API token](https://id.atlassian.com/manage-profile/security/api-tokens)（只需要读权限）。登录流程由来源驱动，界面按来源给出的提示一步步渲染。
