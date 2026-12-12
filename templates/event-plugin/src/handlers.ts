@@ -14,9 +14,10 @@ async function taskTitle(context: PluginCallFields, id: string): Promise<string 
 export function createHandlers(post: Post = postJson()) {
   // Without a webhook an event has nowhere to go and is dropped; a command says what is missing.
   const send = async (context: PluginCallFields, message: string): Promise<void> => {
-    const url = webhookUrl(context.secrets)
-    if (!url) throw new PluginError(text(context, '请先在「设置 → 插件」里填写 webhook 地址（https）', 'Set an https webhook URL in Settings → Plugins first'))
-    await post(url, message, context.signal)
+    const hook = webhookUrl(context.secrets)
+    if (hook === 'none') throw new PluginError(text(context, '请先在「设置 → 插件」里填写 webhook 地址', 'Set a webhook URL in Settings → Plugins first'))
+    if (hook === 'refused') throw new PluginError(text(context, '这个 webhook 地址不被接受：必须是 https，或本机的 http', 'This webhook URL is not accepted: it must be https, or http on this machine'))
+    await post(hook.url, message, context.signal)
   }
 
   return {
@@ -25,7 +26,7 @@ export function createHandlers(post: Post = postJson()) {
       async 'task.statusChanged'(event: PluginEventOf<'task.statusChanged'>, context: PluginCallFields) {
         const { taskId, after } = event.data
         if (after !== 'review' && !(after === 'done' && context.settings.alsoDone === true)) return
-        if (!webhookUrl(context.secrets)) return
+        if (typeof webhookUrl(context.secrets) === 'string') return
         const title = await taskTitle(context, taskId)
         if (title === null) return
         await send(context, after === 'review'

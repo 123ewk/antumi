@@ -12,12 +12,42 @@
 ## 使用
 
 ```sh
-npm install ./vendor/antumi-plugin-sdk-0.10.0.tgz   # SDK 发布到 npm 前；之后 npm install 即可
-npm install
+# 在 Antumi 主仓库里打出 SDK 包（SDK 发布到 npm 前都这样做）
+git clone https://github.com/flyhero/antumi.git && cd antumi
+pnpm install --frozen-lockfile
+mkdir -p work
+pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.10.0.tgz
+cd ..
+
+# 复制模板，把 SDK 包放进它的 vendor/
+cp -R antumi/templates/event-plugin my-plugin && cd my-plugin
+mkdir -p vendor
+cp ../antumi/work/antumi-plugin-sdk-0.10.0.tgz vendor/
+npm install ./vendor/antumi-plugin-sdk-0.10.0.tgz
 npm run check
 ```
 
-`vendor/` 里的 SDK 包从 Antumi 主仓库生成，做法见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。`npm run check` 依次做类型检查、测试（用假的宿主和假的 `fetch`，不联网）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。在「设置 → 插件 → 从其他位置安装」选其一安装，到插件的设置里填 webhook 地址，再在搜索面板运行「发送测试消息」。
+`npm install ./vendor/…` 会把 package.json 里 `@antumi/plugin-sdk` 的依赖改写成 `file:vendor/antumi-plugin-sdk-0.10.0.tgz` 并生成 package-lock.json；SDK 发布到 npm 后可改回版本号。
+
+`npm run check` 依次做类型检查、测试（用假的宿主和假的 `fetch`，不联网）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 包的更多说明见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。在「设置 → 插件 → 从其他位置安装」选 `dist/plugin/` 或 ZIP 安装，到插件的设置里填 webhook 地址，再在搜索面板运行「发送测试消息」。
+
+webhook 地址要用 https；只有本机（`127.0.0.1`、`::1`、`localhost`）可以用 http，方便本地试。
+
+## 本地试一下
+
+不想先找一个真的 webhook，就在本机起一个监听。存成 `listen.mjs`，用 `node listen.mjs` 运行：
+
+```js
+import { createServer } from 'node:http'
+
+createServer((request, response) => {
+  let body = ''
+  request.on('data', (chunk) => { body += chunk })
+  request.on('end', () => { console.log(body); response.end('ok') })
+}).listen(8787, '127.0.0.1', () => console.log('listening on http://127.0.0.1:8787'))
+```
+
+安装插件后，把 `http://127.0.0.1:8787/hook` 填进插件设置的「Webhook 地址」，在搜索面板运行「发送测试消息」。监听的终端里应出现 `{"text":"Antumi 的测试消息：webhook 可用"}`（界面是英文时为英文），Antumi 里提示「测试消息已发送」。把任务移到「评审」，会再收到一条「任务…等待评审」。
 
 ## 改成你自己的
 

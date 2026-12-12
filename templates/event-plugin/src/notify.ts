@@ -2,11 +2,18 @@ import { PluginError, type PluginCallFields } from '@antumi/plugin-sdk'
 
 export type Post = (url: string, text: string, signal: AbortSignal) => Promise<void>
 
+const LOOPBACK = new Set(['127.0.0.1', '[::1]', 'localhost'])
+
 // The webhook address is a secret: it must never reach an error message, a notice or a log line.
-export function webhookUrl(secrets: PluginCallFields['secrets']): string | null {
+// https anywhere; http only on this machine, so an author can try the plugin against a local listener.
+// 'none' is no address at all, 'refused' one that is set but not accepted.
+export function webhookUrl(secrets: PluginCallFields['secrets']): { url: string } | 'none' | 'refused' {
   const value = secrets.webhookUrl?.trim()
-  if (!value) return null
-  try { return new URL(value).protocol === 'https:' ? value : null } catch { return null }
+  if (!value) return 'none'
+  try {
+    const url = new URL(value)
+    return url.protocol === 'https:' || (url.protocol === 'http:' && LOOPBACK.has(url.hostname)) ? { url: value } : 'refused'
+  } catch { return 'refused' }
 }
 
 export function postJson(fetchImpl: typeof fetch = fetch): Post {

@@ -57,7 +57,17 @@ describe('review notice', () => {
     const { posts, commands } = setup()
     expect(await commands.sendTest(undefined, context())).toEqual({ notice: 'Test message sent' })
     expect(posts).toHaveLength(1)
-    await expect(commands.sendTest(undefined, context({ secrets: { webhookUrl: 'http://insecure.test/x' } }))).rejects.toThrow('Set an https webhook URL')
+    await expect(commands.sendTest(undefined, context({ secrets: {} }))).rejects.toThrow('Set a webhook URL')
+    await expect(commands.sendTest(undefined, context({ secrets: { webhookUrl: 'http://insecure.test/x' } }))).rejects.toThrow('not accepted')
+    await expect(commands.sendTest(undefined, context({ secrets: { webhookUrl: 'not a url' } }))).rejects.toThrow('not accepted')
+  })
+
+  it('accepts http only on this machine', async () => {
+    for (const local of ['http://127.0.0.1:8787/hook', 'http://localhost:8787/hook', 'http://[::1]:8787/hook']) {
+      const { posts, commands } = setup()
+      await commands.sendTest(undefined, context({ secrets: { webhookUrl: local } }))
+      expect(posts.map((post) => post.url)).toEqual([local])
+    }
   })
 
   it('notifies about the task a menu was opened on, and explains from the palette', async () => {
