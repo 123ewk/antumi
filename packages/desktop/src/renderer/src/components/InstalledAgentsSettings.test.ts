@@ -146,4 +146,27 @@ describe('InstalledAgentsSettings', () => {
     useCore.setState({ environment: antigravityEnv('managed-acp', ['managed-acp']), chatSettings: withBackends({}) })
     expect(render()).not.toContain('检测到本机已安装 agy 原生 ACP')
   })
+
+  it('hides the default model control on older cores and reflects follow-default vs override when supported', () => {
+    useCore.setState({
+      environment: check('codex'),
+      chatSettings: { promptSuggestions: true }
+    })
+    expect(render()).not.toContain('默认模型')
+
+    useCore.setState({
+      chatSettings: { promptSuggestions: true, agentDefaultModels: {} }
+    })
+    const followHtml = render()
+    expect(followHtml).toContain('默认模型')
+    expect(followHtml).toContain('未单独指定时，使用该工具自身的默认模型。')
+
+    useCore.setState({
+      chatSettings: { promptSuggestions: true, agentDefaultModels: { codex: { model: 'gpt-6.3-astra', effort: 'high' } } }
+    })
+    const overrideHtml = render()
+    expect(overrideHtml).toContain('gpt-6.3-astra')
+    expect(overrideHtml).toContain('高')
+    expect(overrideHtml).toContain('仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。')
+  })
 })
