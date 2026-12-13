@@ -74,8 +74,10 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const targetProviderId = picked?.modelProvider !== undefined ? picked.modelProvider : conversation.modelProvider ?? null
   const catalog = useAgentCatalog(picked?.agent ?? null, modelsSupported, targetProvider)
   const agentDefault = agentDefaultModelChoice(picked?.agent, targetProviderId, agentDefaultModels)
-  const { model } = resolveModel(catalog, resolveEffectiveModelChoice(picked ?? {}, agentDefault))
-  const { modelId, effort } = resolveModel(catalog, picked ?? {})
+  const resolved = resolveModel(catalog, resolveEffectiveModelChoice(picked ?? {}, agentDefault))
+  const { model } = resolved
+  const { modelId } = resolveModel(catalog, picked ?? {})
+  const effort = picked?.effort ? resolved.effort : undefined
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   const dependencies = task ? task.dependsOn.map((other) => tasks[other]).filter((dependency) => dependency !== undefined) : []
   const found = task ? checkTaskHandoff(task, dependencies, turn) : null
@@ -191,7 +193,7 @@ export function HandoffModelPicker({ conversationId, agent }: { conversationId: 
         const efforts = catalog?.models.find((each) => each.id === model)?.efforts ?? []
         chooseHandoffModel(conversationId, { model, ...(pending?.effort && efforts.includes(pending.effort) ? { effort: pending.effort } : {}) })
       }}
-      onEffort={(next) => chooseHandoffModel(conversationId, { model: shown ?? undefined, effort: next })}
+      onEffort={(next) => chooseHandoffModel(conversationId, { ...(pending?.model ? { model: pending.model } : {}), effort: next })}
     />
   )
 }

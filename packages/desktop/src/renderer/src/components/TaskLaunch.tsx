@@ -47,9 +47,18 @@ export function useTaskLaunch(task: Task, dependencies: readonly Task[], enabled
     ? resolveEffectiveModelChoice({ model: profile.model ?? undefined, effort: profile.effort ?? undefined }, agentDefault)
     : agentDefault
   const explicitChoice: ModelChoice = { model: task.launch.model ?? undefined, effort: task.launch.effort ?? undefined }
-  const effective = resolveEffectiveModelChoice(explicitChoice, defaultSelection)
-  const resolved = resolveModel(catalog, effective)
   const explicitResolved = resolveModel(catalog, explicitChoice)
+  const catalogLoaded = Boolean(catalog?.models.length)
+  const explicitModelId = explicitChoice.model
+    ? (catalogLoaded ? explicitResolved.modelId : explicitChoice.model)
+    : undefined
+  const effective = resolveEffectiveModelChoice({ model: explicitModelId, effort: explicitChoice.effort }, defaultSelection)
+  const resolved = resolveModel(catalog, effective)
+  const explicitEffort = !explicitChoice.effort
+    ? undefined
+    : explicitChoice.model
+      ? (catalogLoaded ? (explicitResolved.modelId ? explicitResolved.effort : undefined) : explicitChoice.effort)
+      : (catalogLoaded ? resolved.effort : explicitChoice.effort)
   const offered = startModes(task.agent, resolved.model, activeBackend, Boolean(activeProvider))
   const wanted = task.launch.permissionMode ?? (profile ? heldMode(profile, offered) : null) ?? 'plan'
   // Auto depends on the model, so the task's mode stands until the catalog says otherwise.
@@ -62,10 +71,8 @@ export function useTaskLaunch(task: Task, dependencies: readonly Task[], enabled
     mode,
     planOnly: checkStartMode(dependencies, 'ask') !== null,
     given: Boolean(task.profileId),
-    explicitModelId: explicitChoice.model ? (explicitResolved.modelId ?? explicitChoice.model) : undefined,
-    explicitEffort: explicitChoice.model
-      ? (explicitResolved.effort ?? (explicitResolved.modelId ? undefined : explicitChoice.effort))
-      : explicitChoice.effort,
+    explicitModelId,
+    explicitEffort,
     defaultSelection
   }
 }
@@ -123,9 +130,9 @@ export function TaskModelPicker({ task, launch }: { task: Task; launch: TaskLaun
       size="large"
       onModel={(model) => {
         const efforts = catalog?.models.find((each) => each.id === model)?.efforts ?? []
-        save({ model, effort: launch.effort && efforts.includes(launch.effort) ? launch.effort : null })
+        save({ model, effort: task.launch.effort && efforts.includes(task.launch.effort) ? task.launch.effort : null })
       }}
-      onEffort={(effort) => save(task.profileId && !task.launch.model ? { effort } : { model: shown, effort })}
+      onEffort={(effort) => save(task.launch.model ? { model: task.launch.model, effort } : { effort })}
     /> : null}
     </>
   )

@@ -2,13 +2,17 @@ import { createElement, isValidElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProfile, createRpcClient, Task, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
+import { Discussion, createRpcClient, AgentProfile, Task, type ChatCatalog, type ModelProvider, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { AgentModelPicker } from './AgentModelPicker'
 import { DelegationDialog } from './AgentDelegation'
-import { launchOptions, type TaskLaunch } from './TaskLaunch'
+import { ChatModelPicker } from './ChatPicker'
+import { DiscussionMemberCard } from './DiscussionMemberCard'
+import { MemberForm } from './DiscussionMemberForm'
+import { ScheduleButton } from './TaskActions'
+import { launchOptions, TaskModelPicker, useTaskLaunch, type TaskLaunch } from './TaskLaunch'
 import { TaskLaunchDialog } from './TaskLaunchDialog'
 
 const state = vi.hoisted(() => ({
@@ -365,5 +369,265 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     const providerHtml = renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     expect(providerHtml).toContain('Proxy Default')
     expect(providerHtml).not.toContain('Claude Sonnet')
+  })
+
+  it('keeps effort-only overrides dynamic and drops retired saved models in TaskLaunchDialog, TaskLaunch, and DelegationDialog', async () => {
+    const sent: Array<{ method: string; params: Record<string, unknown> }> = []
+    const client = createRpcClient((frame) => {
+      const request = JSON.parse(frame)
+      sent.push(request)
+      if (request.method === 'agentCalls.targets') {
+        client.receive(JSON.stringify({
+          jsonrpc: '2.0',
+          id: request.id,
+          result: [{ profileId: null, name: 'Claude Code', description: '', agent: 'claude', capability: null, readOnly: true, quota: { state: 'ok', window: null, stale: false }, modelProvider: null }]
+        }))
+        return
+      }
+      client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {} }))
+    })
+    const rpc: RpcConnection = {
+      ...client,
+      features: ['task-launch', 'task-launch-options', 'model-providers', 'chat-options', 'direct-agent-calls', 'provider-selection-v2', 'schedules'],
+      close() {},
+      closed: new Promise(() => {})
+    }
+    const maxCatalog: ChatCatalog = {
+      models: [
+        { id: 'haiku', label: 'Claude Haiku', description: null, efforts: ['low'], isDefault: true },
+        { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high', 'max'], isDefault: false },
+        { id: 'sonnet', label: 'Claude Sonnet', description: null, efforts: ['low', 'high'], isDefault: false }
+      ]
+    }
+    state.catalogs['claude|'] = maxCatalog
+
+    const task = Task.parse({
+      id: 'task-effort', title: 'Effort override', details: '', repos: [{ path: '/repo', branch: null, worktreePath: null, reference: false }], dependsOn: [],
+      status: 'pending', agent: 'claude', createdAt: 1, updatedAt: 1
+    })
+    useCore.setState({
+      ...useCore.getInitialState(),
+      rpc,
+      tasks: { [task.id]: task },
+      environment: { checkedAt: 1, searchPath: [], checks: [{ tool: 'claude', status: 'ok', signedIn: true, version: '1.0.0', path: '/bin/claude' }], detectedAgents: [] },
+      chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'opus', effort: 'high' } } }
+    }, true)
+
+    // 1. TaskLaunchDialog: changing only effort keeps model null; changing model drops inherited effort.
+    renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
+    const dialogPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    if (!isValidElement<{ onChange: (next: { model?: string; effort?: string }) => void }>(dialogPicker)) throw new Error('missing AgentModelPicker')
+    const chatPicker = AgentModelPicker(dialogPicker.props as Parameters<typeof AgentModelPicker>[0])
+    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(chatPicker)) throw new Error('missing ChatModelPicker')
+    chatPicker.props.onEffort('max')
+    renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
+    const effortForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+    if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(effortForm)) throw new Error('missing form')
+    effortForm.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.start')).toBe(true))
+    expect(sent.at(-1)?.params).toMatchObject({ id: task.id, model: null, effort: 'max' })
+
+    sent.length = 0
+    hookState.values.clear()
+    renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
+    const freshDialogPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    if (!isValidElement(freshDialogPicker)) throw new Error('missing AgentModelPicker')
+    const freshChatPicker = AgentModelPicker(freshDialogPicker.props as Parameters<typeof AgentModelPicker>[0])
+    if (!isValidElement<{ onModel: (model: string) => void }>(freshChatPicker)) throw new Error('missing ChatModelPicker')
+    freshChatPicker.props.onModel('sonnet')
+    renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
+    const modelForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+    if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(modelForm)) throw new Error('missing form')
+    modelForm.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.start')).toBe(true))
+    expect(sent.at(-1)?.params).toMatchObject({ id: task.id, model: 'sonnet', effort: null })
+
+    // 2. TaskLaunchDialog & useTaskLaunch: retired saved task model falls back to default (null) once catalog is loaded.
+    sent.length = 0
+    hookState.values.clear()
+    const retiredTask = Task.parse({
+      ...task,
+      id: 'task-retired',
+      launch: { model: 'retired-model', effort: 'high' }
+    })
+    useCore.setState({ tasks: { [retiredTask.id]: retiredTask } })
+    renderStateful(() => createElement(TaskLaunchDialog, { taskId: retiredTask.id }))
+    const retiredForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+    if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(retiredForm)) throw new Error('missing form')
+    retiredForm.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.start')).toBe(true))
+    expect(sent.at(-1)?.params).toMatchObject({ id: retiredTask.id, model: null, effort: null })
+
+    let computedLaunch: TaskLaunch | null = null
+    renderStateful(() => {
+      computedLaunch = useTaskLaunch(retiredTask, [], true)
+      return createElement('div')
+    })
+    expect(launchOptions(computedLaunch!)).toEqual({ permissionMode: 'plan', model: null, effort: null })
+
+    // TaskModelPicker: changing effort without explicit task.launch.model omits model; picking model ignores agentDefault effort.
+    sent.length = 0
+    let unpickedLaunch: TaskLaunch | null = null
+    renderStateful(() => {
+      unpickedLaunch = useTaskLaunch(task, [], true)
+      return createElement('div')
+    })
+    renderStateful(() => createElement(TaskModelPicker, { task, launch: unpickedLaunch! }))
+    const inlinePicker = state.elements.find((el) => isValidElement(el) && el.type === ChatModelPicker)
+    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(inlinePicker)) throw new Error('missing TaskModelPicker ChatModelPicker')
+    inlinePicker.props.onEffort('max')
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.update')).toBe(true))
+    expect(sent.at(-1)?.params.launch).toMatchObject({ effort: 'max' })
+    expect(sent.at(-1)?.params.launch).not.toHaveProperty('model')
+
+    sent.length = 0
+    inlinePicker.props.onModel('sonnet')
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.update')).toBe(true))
+    expect(sent.at(-1)?.params.launch).toMatchObject({ model: 'sonnet', effort: null })
+
+    // 3. DelegationDialog: changing only effort omits model; picking a different model omits inherited effort.
+    sent.length = 0
+    hookState.values.clear()
+    const conversation = {
+      id: '22222222-2222-4222-8222-222222222222', title: 'Main', titleLocked: false, agent: 'claude' as const,
+      workspacePath: '/w', projectPaths: [], managedWorkspace: true, sessionId: null, createdAt: 0, updatedAt: 0
+    }
+    useCore.setState({ conversations: { [conversation.id]: conversation } })
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    for (const effect of hookState.effects) effect()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    const delPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    if (!isValidElement(delPicker)) throw new Error('missing DelegationDialog AgentModelPicker')
+    const delChatPicker = AgentModelPicker(delPicker.props as Parameters<typeof AgentModelPicker>[0])
+    if (!isValidElement<{ onEffort: (effort: string) => void; onModel: (model: string) => void }>(delChatPicker)) throw new Error('missing DelegationDialog ChatModelPicker')
+    delChatPicker.props.onEffort('max')
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    const delEffortForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+    if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(delEffortForm)) throw new Error('missing form')
+    delEffortForm.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'agentCalls.dispatch')).toBe(true))
+    const effortDispatch = sent.find((each) => each.method === 'agentCalls.dispatch')!
+    expect(effortDispatch.params.model).toBeUndefined()
+    expect(effortDispatch.params.effort).toBe('max')
+
+    sent.length = 0
+    hookState.values.clear()
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    for (const effect of hookState.effects) effect()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    const delPicker2 = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    if (!isValidElement(delPicker2)) throw new Error('missing DelegationDialog AgentModelPicker')
+    const delChatPicker2 = AgentModelPicker(delPicker2.props as Parameters<typeof AgentModelPicker>[0])
+    if (!isValidElement<{ onModel: (model: string) => void }>(delChatPicker2)) throw new Error('missing DelegationDialog ChatModelPicker')
+    delChatPicker2.props.onModel('sonnet')
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    const delModelForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+    if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(delModelForm)) throw new Error('missing form')
+    delModelForm.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'agentCalls.dispatch')).toBe(true))
+    const modelDispatch = sent.find((each) => each.method === 'agentCalls.dispatch')!
+    expect(modelDispatch.params.model).toBe('sonnet')
+    expect(modelDispatch.params.effort).toBeUndefined()
+  })
+
+  it('aligns ScheduleButton, DiscussionMemberCard, and DiscussionMemberForm with agentDefaultModels', async () => {
+    const sent: Array<{ method: string; params: Record<string, unknown> }> = []
+    const client = createRpcClient((frame) => {
+      const request = JSON.parse(frame)
+      sent.push(request)
+      client.receive(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {} }))
+    })
+    const rpc: RpcConnection = {
+      ...client,
+      features: ['task-launch', 'task-launch-options', 'schedules', 'discussion-model-providers', 'discussion-member-modes'],
+      close() {},
+      closed: new Promise(() => {})
+    }
+    state.catalogs['claude|'] = {
+      models: [
+        { id: 'haiku', label: 'Claude Haiku', description: null, efforts: ['low'], isDefault: true },
+        { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high', 'max'], isDefault: false }
+      ]
+    }
+    const task = Task.parse({
+      id: 'task-schedule', title: 'Schedule me', details: '', repos: [{ path: '/repo', branch: null, worktreePath: null, reference: false }], dependsOn: [],
+      status: 'pending', agent: 'claude', createdAt: 1, updatedAt: 1
+    })
+    useCore.setState({
+      ...useCore.getInitialState(),
+      rpc,
+      tasks: { [task.id]: task },
+      environment: { checkedAt: 1, searchPath: [], checks: [{ tool: 'claude', status: 'ok', signedIn: true, version: '1.0.0', path: '/bin/claude' }], detectedAgents: [] },
+      chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'opus', effort: 'high' } } }
+    }, true)
+
+    // ScheduleButton opens SchedulePicker showing Antumi default (Claude Opus · 高), not CLI default (Haiku).
+    renderStateful(() => createElement(ScheduleButton, { task, dependencies: [], labelled: true }))
+    const openBtn = state.elements.find((el) => isValidElement<{ onClick?: () => void }>(el) && el.type === 'button' && typeof el.props.onClick === 'function')
+    if (!isValidElement<{ onClick: () => void }>(openBtn)) throw new Error('missing ScheduleButton trigger')
+    openBtn.props.onClick()
+    const scheduleHtml = renderStateful(() => createElement(ScheduleButton, { task, dependencies: [], labelled: true }))
+    expect(scheduleHtml).toContain('Claude Opus · 高')
+    expect(scheduleHtml).not.toContain('Claude Haiku')
+
+    // DiscussionMemberCard shows Antumi default (Claude Opus) rather than CLI default (Claude Haiku).
+    hookState.values.clear()
+    const cardHtml = renderStateful(() => createElement(DiscussionMemberCard, {
+      member: { key: 'm1', agent: 'claude', name: null, role: '' },
+      index: 0,
+      name: 'Claude',
+      role: 'chair',
+      lead: null,
+      agents: ['claude'],
+      takenProfiles: [],
+      busy: false,
+      removable: true,
+      editing: false,
+      onEdit() {},
+      onClose() {},
+      onChange() {},
+      onRemove() {},
+      onLead() {}
+    }))
+    expect(cardHtml).toContain('Claude Opus')
+    expect(cardHtml).not.toContain('Claude Haiku')
+
+    // DiscussionMemberForm (MemberForm): selecting only effort 'max' (supported by Opus, not Haiku) survives submission.
+    hookState.values.clear()
+    const discussion = Discussion.parse({
+      id: '33333333-3333-4333-8333-333333333333',
+      title: 'Review',
+      topic: 'Review',
+      projectPaths: [],
+      members: [
+        { id: '44444444-4444-4444-8444-444444444444', agent: 'claude', model: null, effort: null, conversationId: '55555555-5555-4555-8555-555555555555', name: 'A', role: '' }
+      ],
+      chairId: '44444444-4444-4444-8444-444444444444',
+      format: 'roundtable',
+      maxRounds: 2,
+      anonymous: false,
+      state: 'done',
+      step: null,
+      round: 1,
+      lastRound: 1,
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    renderStateful(() => createElement(MemberForm, { discussion, onDone() {} }))
+    const memberPicker = state.elements.find((el) => isValidElement(el) && el.type === ChatModelPicker)
+    if (!isValidElement<{ onEffort: (effort: string) => void }>(memberPicker)) throw new Error('missing MemberForm ChatModelPicker')
+    memberPicker.props.onEffort('max')
+    renderStateful(() => createElement(MemberForm, { discussion, onDone() {} }))
+    const memberForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+    if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(memberForm)) throw new Error('missing MemberForm form')
+    memberForm.props.onSubmit({ preventDefault() {} })
+    await vi.waitFor(() => expect(sent.some((each) => each.method === 'discussions.addMember')).toBe(true))
+    const addCall = sent.find((each) => each.method === 'discussions.addMember')!
+    expect((addCall.params.member as Record<string, unknown>).model).toBeUndefined()
+    expect((addCall.params.member as Record<string, unknown>).effort).toBe('max')
   })
 })

@@ -331,4 +331,14 @@ describe('ChatSettingsStore', () => {
       claude: { model: 'opus' }
     })
   })
+
+  it('keeps known agentDefaultModels when an unknown agent key is saved on disk', async () => {
+    writeFileSync(file, JSON.stringify({
+      version: 1,
+      promptSuggestions: true,
+      agentDefaultModels: { claude: { model: 'opus', effort: 'max' }, 'agent-from-later': { model: 'future-1' } }
+    }))
+    const loaded = await new ChatSettingsStore(file, () => {}).load()
+    expect(loaded.agentDefaultModels).toEqual({ claude: { model: 'opus', effort: 'max' } })
+  })
 })

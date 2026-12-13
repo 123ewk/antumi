@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isAgentKind, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { isAgentKind, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -1217,6 +1217,16 @@ export class ConversationService {
     return this.store.chatOptions(id).allowBypass ?? false
   }
 
+  // The catalog entry a start validates or derives modes against: explicit model if named, else
+  // the agent's configured default on its own account, falling back to the catalog's own default.
+  private catalogModel(agent: AgentKind, models: readonly ChatModel[], model: string | null | undefined, onProvider: boolean, adapter?: AgentAdapter): ChatModel | undefined {
+    if (model != null) {
+      return models.find((each) => each.id === model) ?? (onProvider ? adapter?.matchProviderModel?.(model, models) : undefined)
+    }
+    const configured = !onProvider ? this.agentDefaultModels[agent]?.model : undefined
+    return (configured ? models.find((each) => each.id === configured) : undefined) ?? models.find((each) => each.isDefault)
+  }
+
   async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null; serviceTier?: string | null; requirePermissionMode?: boolean }, providerId?: string): Promise<void> {
     const { permissionMode, model, effort, serviceTier } = options
     const adapter = adapterOf(agent)
@@ -1224,7 +1234,7 @@ export class ConversationService {
     const onProvider = Boolean(configured && providerEndpoint(configured, agent))
     const backend = await adapter.resolveBackend?.(onProvider)
     const allowedModes = adapter.permissionModesFor?.(backend, onProvider) ?? adapter.permissionModes
-    if (permissionMode && !allowedModes.includes(permissionMode)) {
+    if (permissionMode && !allowedModes.includes(restorePermissionMode(agent, permissionMode))) {
       throw new Rejection('chat-option-invalid', `${agent} has no permission mode ${permissionMode}`)
     }
     if (serviceTier && (!agentDescriptor(agent).capabilities.serviceTiers || onProvider)) {
@@ -1234,9 +1244,7 @@ export class ConversationService {
     if (model || effort || serviceTier || checkAuto) {
       // An agent the provider does not serve runs on its own account (decideRoute).
       const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
-      const picked = model == null
-        ? models.find((each) => each.isDefault)
-        : models.find((each) => each.id === model) ?? (onProvider ? adapter.matchProviderModel?.(model, models) : undefined)
+      const picked = this.catalogModel(agent, models, model, onProvider, adapter)
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
       if (effort && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
       // With no list to go by, the start's own check (Codex confirming the tier) still holds.
@@ -2314,6 +2322,8 @@ export class ConversationService {
     // collecting tasks), on a server of their own beside Antumi's full one.
     const platformTools = current.channel && !locked && this.channelTools?.tools(id).length ? this.channelTools : null
     if (platformTools) userMcp = [...userMcp, { name: CHANNEL_MCP_SERVER_NAME, type: 'stdio', ...platformTools.mcp(id) }]
+    const previousMode = this.store.chatOptions(id).permissionMode
+    const retiredMode = Object.entries(agentDescriptor(agent).legacyPermissionModes ?? {}).find(([mode, replacement]) => mode === previousMode && replacement === null)
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills)
     const { launch } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
@@ -2465,6 +2475,8 @@ export class ConversationService {
       if (pending) pending.opening = null
       const retired = this.rememberedOnProvider(this.store.chatOptions(id)[agent], opened.options.providerModels, adapterOf(agent))
       if (retired.dropped) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', id: `provider-model:${stage.id}`, text: `服务商不再提供上次用的模型 ${retired.dropped}，这次改用它的默认模型 ${retired.instead ?? ''}`.trim() })
+      if (retiredMode) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'warning',
+        text: '旧的「自动」权限已停用。当前使用 workspace-write，请在权限菜单确认或重新选择。' })
       if (recoveryFailure && recovery) this.chats.updateNotice(opened, { dir: 'note', at: Date.now(), level: 'info', text: recovery.notice })
       this.store.markLaunchPending(stage.id, null)
       if (handoff && !handoff.deferred) {
@@ -2695,14 +2707,18 @@ export class ConversationService {
     const mcp = locked ? this.channelTools?.mcp(conversation.id) : this.mcp?.(conversation.id)
     let permissionMode = isHelper(conversation) && chosen.permissionMode && !helperAllowsMode(chosen.permissionMode) ? 'ask' : chosen.permissionMode
     const adapter = adapterOf(stage.agent)
+    if (permissionMode) permissionMode = restorePermissionMode(stage.agent, permissionMode)
     const { fallbackMode, launch, providerModels } = adapter
     // A member read-only by its instructions runs as its caller does, bypass included.
     const fenced = hasReadOnlyFence(conversation)
     const protectedReferences = agentDescriptor(stage.agent).bypassWithReferences === false &&
       Boolean(conversation.discussionId || conversation.referencePaths?.length || knowledgeBase?.write === false)
-    const allowBypass = !stage.planOnly && !fenced && !protectedReferences && (chosen.allowBypass ?? false)
+    const allowBypass = !locked && !stage.planOnly && !fenced && !protectedReferences && (chosen.allowBypass ?? false)
     const permissionModes = adapter.permissionModesFor?.(stage.backend, Boolean(stage.route)) ?? adapter.permissionModes
-    if (protectedReferences && permissionMode === 'bypass') {
+    const descriptor = agentDescriptor(stage.agent)
+    const nativeAuto = permissionMode === 'auto' && descriptor.runtimeAutoMode
+    if ((permissionMode === agentBypassMode(stage.agent) || nativeAuto) &&
+        (protectedReferences || (descriptor.bypassMode && !allowBypass))) {
       permissionMode = unattendedPermission(stage.agent, 'acceptEdits', permissionModes) ?? fallbackMode ?? 'ask'
     }
     const restartModes: readonly string[] = adapter.restartForModes?.(stage.backend) ?? []
@@ -2722,7 +2738,7 @@ export class ConversationService {
     const remembered = this.rememberedOnProvider(stageChoice, onProvider, adapter)
     // Auto only where the model on this route takes it (a run nobody watches chose it by the
     // agent's own catalog, not knowing the route): the next mode such a run would take instead.
-    if (permissionMode === 'auto' && onProvider) {
+    if (permissionMode === 'auto' && onProvider && !nativeAuto) {
       const offered = startModes(stage.agent, onProvider.find((each) => remembered.preferred.model ? each.id === remembered.preferred.model : each.isDefault), stage.backend, true)
       if (!offered.includes('auto')) permissionMode = unattendedPermission(stage.agent, 'acceptEdits', offered) ?? fallbackMode ?? 'ask'
     }
@@ -2820,6 +2836,7 @@ export class ConversationService {
       this.changed(this.get(id))
       return
     }
+    if (option === 'permissionMode') value = restorePermissionMode(agent, value)
     if (this.chats.activity(id) === null) {
       await this.chooseForNextStart(conversation, option, value)
       return
@@ -2943,16 +2960,18 @@ export class ConversationService {
     const backendModes: readonly string[] | undefined = onProvider && agentDescriptor(agent).providerModes
       ? agentDescriptor(agent).providerModes
       : backend ? agentDescriptor(agent).backendModes?.[backend] : undefined
-    const permissionModes = !backendModes && state?.permissionModes.length
-      ? state.permissionModes
-      : conversation.planOnly ? ['plan'] : startModes(agent, models.find((each) => each.isDefault), backend, onProvider)
-    const canBypass = backendModes ? backendModes.includes('bypass') : agentDescriptor(agent).capabilities.bypass
     const chosen = this.store.chatOptions(id)
     const current = chosen[agent] ?? {}
     const model = (name: string | null | undefined) => models.find((each) => each.id === name)
+    const effectiveModel = current.model ?? state?.model ? model(current.model ?? state?.model) : this.catalogModel(agent, models, null, onProvider)
+    const permissionModes = !backendModes && state?.permissionModes.length
+      ? state.permissionModes
+      : conversation.planOnly ? ['plan'] : startModes(agent, effectiveModel, backend, onProvider)
+    const bypass = agentBypassMode(agent)
+    const canBypass = backendModes ? backendModes.includes(bypass) : agentDescriptor(agent).capabilities.bypass
     if (option === 'permissionMode') {
       // Bypass is for the start to allow, which asks the user's setting again.
-      if ((value !== 'bypass' || !canBypass) && !permissionModes.includes(value)) throw new Rejection('chat-option-invalid', `${agent} offers no permission mode ${value}`)
+      if ((value !== bypass || !canBypass || agentDescriptor(agent).bypassMode) && !permissionModes.includes(value)) throw new Rejection('chat-option-invalid', `${agent} offers no permission mode ${value}`)
       this.store.setChatOptions(id, { permissionMode: value })
     } else if (option === 'model') {
       const picked = model(value)
@@ -2961,10 +2980,10 @@ export class ConversationService {
       const effort = current.effort && picked.efforts.includes(current.effort) ? current.effort : undefined
       this.store.setChatOptions(id, { [agent]: { ...current, model: value, effort, serviceTier: keptServiceTier(picked, current.serviceTier) } })
     } else if (option === 'serviceTier') {
-      if (!offersServiceTier(model(current.model ?? state?.model ?? models.find((each) => each.isDefault)?.id), value)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${value}`)
+      if (!offersServiceTier(effectiveModel, value)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${value}`)
       this.store.setChatOptions(id, { [agent]: { ...current, serviceTier: value } })
     } else {
-      if (!model(current.model ?? state?.model ?? models.find((each) => each.isDefault)?.id)?.efforts.includes(value)) throw new Rejection('chat-option-invalid', `the model takes no effort ${value}`)
+      if (!effectiveModel?.efforts.includes(value)) throw new Rejection('chat-option-invalid', `the model takes no effort ${value}`)
       this.store.setChatOptions(id, { [agent]: { ...current, effort: value } })
     }
     this.changed(conversation)
@@ -3756,9 +3775,10 @@ export class ConversationService {
     const onProvider = Boolean(configured && providerEndpoint(configured, agent))
     const backend = await adapterOf(agent).resolveBackend?.(onProvider)
     // Whether it can allow everything takes no catalog: only auto hangs on the model.
-    if (mode === 'bypass' && startModes(agent, undefined, backend, onProvider).includes('bypass')) return 'bypass'
+    const bypass = agentBypassMode(agent)
+    if (mode === 'bypass' && startModes(agent, undefined, backend, onProvider).includes(bypass)) return bypass
     const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
-    const permission = unattendedPermission(agent, mode, startModes(agent, models.find((each) => model ? each.id === model : each.isDefault), backend, onProvider))
+    const permission = unattendedPermission(agent, mode, startModes(agent, this.catalogModel(agent, models, model, onProvider), backend, onProvider))
     if (!permission) throw new Rejection('chat-option-invalid', `${agent} has no mode an unattended run can work in`)
     return permission
   }
@@ -3773,7 +3793,7 @@ export class ConversationService {
     const backend = await adapterOf(agent).resolveBackend?.(onProvider)
     if (model === undefined || !needsCatalogForMode(agent, 'auto', backend, onProvider)) return startModes(agent, undefined, backend, onProvider)
     const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined).catch(() => null))?.models ?? []
-    return startModes(agent, models.find((each) => model ? each.id === model : each.isDefault), backend, onProvider)
+    return startModes(agent, this.catalogModel(agent, models, model, onProvider), backend, onProvider)
   }
 
   async interactiveRepairMode(agent: AgentKind): Promise<ChatPermissionMode> {

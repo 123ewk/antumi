@@ -53,7 +53,7 @@ describe('Antigravity model choices', () => {
     picker({ model: 'neon' }, changed).props.onEffort('xhigh')
     expect(changed).toHaveBeenLastCalledWith({ model: 'neon', effort: 'xhigh' })
     picker({}, changed).props.onEffort('high')
-    expect(changed).toHaveBeenLastCalledWith({ model: 'flash', effort: 'high' })
+    expect(changed).toHaveBeenLastCalledWith({ effort: 'high' })
   })
 
   it('shows a saved model the catalog no longer lists, so picking the default changes it', () => {
@@ -138,6 +138,15 @@ describe('Antigravity model choices', () => {
     })
     overriding.props.onDefault?.()
     expect(changed).toHaveBeenCalledWith({})
+  })
+
+  it('keeps inherited defaults out of explicit choices when changing only effort or picking a model', () => {
+    const changed = vi.fn<(next: ModelChoice) => void>()
+    const options = { catalog, defaultSelection: { model: 'neon', effort: 'xhigh' } }
+    picker({}, changed, options).props.onEffort('low')
+    expect(changed).toHaveBeenLastCalledWith({ effort: 'low' })
+    picker({}, changed, options).props.onModel('flash')
+    expect(changed).toHaveBeenLastCalledWith({ model: 'flash' })
   })
 
   it.each([undefined, null, { models: [] }])('can clear a saved choice without a model list (%j)', (catalog) => {

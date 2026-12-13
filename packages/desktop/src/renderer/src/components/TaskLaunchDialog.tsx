@@ -97,19 +97,23 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
   const defaultSelection = profile
     ? resolveEffectiveModelChoice({ model: profile.model ?? undefined, effort: profile.effort ?? undefined }, agentDefault)
     : agentDefault
-  const effectiveChoice = resolveEffectiveModelChoice(picked, defaultSelection)
-  const { model } = resolveModel(catalog, effectiveChoice)
   const pickedResolved = resolveModel(catalog, picked)
-  const explicitModel = picked.model ? pickedResolved.modelId ?? picked.model : null
-  const explicitEffort = picked.model
-    ? (pickedResolved.effort ?? (pickedResolved.modelId ? null : picked.effort ?? null))
-    : (picked.effort ?? null)
+  const catalogLoaded = Boolean(catalog?.models.length)
+  const explicitModel = picked.model ? (catalogLoaded ? pickedResolved.modelId ?? null : picked.model) : null
+  const effectiveChoice = resolveEffectiveModelChoice({ model: explicitModel ?? undefined, effort: picked.effort }, defaultSelection)
+  const effectiveResolved = resolveModel(catalog, effectiveChoice)
+  const { model } = effectiveResolved
+  const explicitEffort = !picked.effort
+    ? null
+    : picked.model
+      ? (catalogLoaded ? (pickedResolved.modelId ? pickedResolved.effort ?? null : null) : picked.effort)
+      : (catalogLoaded ? (effectiveResolved.effort ?? null) : picked.effort)
   const offered = agent ? startModes(agent, model, activeBackend, Boolean(provider)) : []
   const requestedMode = (agent ? modes[key] : undefined) ?? (profile ? heldMode(profile, offered) : null) ?? 'plan'
   const mode = supported && offered.includes(requestedMode) && !checkStartMode(dependencies, requestedMode) ? requestedMode : 'plan'
   const options = agent ? modeOptions(agent, ['plan', ...offered.filter((each) => each !== 'plan')]) : []
   const blocker = checkStart({ ...task, agent, profileId }, dependencies, profileId ? profile : undefined)
-  const label = mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' ? t('TaskActions.startAnalysis') : t('TaskActions.startExecution')
+  const label = mode === 'plan' ? t('SquadLaunchDialog.startPlanning') : mode === 'readOnly' || mode === 'read-only' ? t('TaskActions.startAnalysis') : t('TaskActions.startExecution')
   const choose = (next: ModelChoice) => {
     if (agent) setChoices((known) => ({ ...known, [key]: next }))
   }
@@ -199,7 +203,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
           {checkStartMode(dependencies, 'ask') ? t('TaskLaunchDialog.dependenciesAreUnfinishedOnlyPlanningIsAvailableNow') : options.find((each) => each.value === mode)?.description ?? t('TaskLaunchDialog.planFirstThenExecuteAfterApproval')}
         </p>
         {profile && <p className="task-launch-description muted">{t('TaskLaunchDialog.runsAsAgent', { name: profile.name })}</p>}
-        {inPlace && mode !== 'plan' && mode !== 'readOnly' && <p className="task-launch-description muted">{t('SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges')}</p>}
+        {inPlace && mode !== 'plan' && mode !== 'readOnly' && mode !== 'read-only' && <p className="task-launch-description muted">{t('SquadLaunchDialog.thisProjectIsNotAGitRepositoryChanges')}</p>}
         <OtherProjectsHint agent={agent} projectCount={task.repos.length} />
         {agent && !providerId && <AgentQuotaHint agent={agent} model={modelText(model)} />}
         {blocker && <p className="modal-error">{reasonText(blocker, blocker)}</p>}

@@ -20,7 +20,8 @@ export type ChatTurnActivity = z.infer<typeof ChatTurnActivity>
 // these names do not imply an OS sandbox. Others: ask: confirm each call · acceptEdits: file edits go through (Codex:
 // on-request) · plan: read and plan only · auto: the agent's own judgement · readOnly: a read-only
 // sandbox · bypass: nothing asked, nothing sandboxed.
-export const CHAT_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass'] as const
+export const COMMON_PERMISSION_MODES = ['ask', 'acceptEdits', 'plan', 'auto', 'readOnly', 'bypass'] as const
+export const CHAT_PERMISSION_MODES = [...COMMON_PERMISSION_MODES, 'dontAsk', 'fullAccess', 'workspace-write', 'read-only', 'danger-full-access'] as const
 export const ChatPermissionMode = z.enum(CHAT_PERMISSION_MODES)
 export type ChatPermissionMode = z.infer<typeof ChatPermissionMode>
 
@@ -38,6 +39,13 @@ export type TitleNaming = z.infer<typeof TitleNaming>
 
 export const AgentDefaultModel = z.object({ model: z.string().trim().min(1).max(200), effort: z.string().trim().min(1).max(40).optional() })
 export type AgentDefaultModel = z.infer<typeof AgentDefaultModel>
+
+// Default model and effort new conversations, delegations and tasks start on when none is picked
+// explicitly and no provider is used. Any key is taken and kinds this build does not know are
+// dropped, so a core or saved file with agents added later never makes settings unreadable.
+export const AgentDefaultModels = z.record(z.string(), z.unknown())
+  .transform((models) => Object.fromEntries(Object.entries(models).filter(([kind]) => isAgentKind(kind))))
+  .pipe(z.partialRecord(AgentKind, AgentDefaultModel.nullable()))
 
 // How chats run on this machine, whichever window asks; core keeps them.
 // How many processes of one agent may run at once where the user set no limit for it.
@@ -73,14 +81,14 @@ export const ChatSettings = z.object({
   // The permission mode new ordinary conversations start in when the chosen agent supports it;
   // null keeps each agent's existing default rule. Nullable so a client can clear it through a
   // partial update. Older cores omit it.
-  defaultPermissionMode: ChatPermissionMode.nullable().optional(),
+  defaultPermissionMode: z.enum(COMMON_PERMISSION_MODES).nullable().optional(),
   // The backend new conversations of an agent with several run on, or auto (agent-backend.ts).
   // Older cores omit it.
   agentBackends: z.partialRecord(AgentKind, z.string().trim().min(1).max(40)).optional(),
   // Default model and effort new conversations, delegations and tasks of an external agent start
   // on when none is picked explicitly and no provider is used; null clears a choice through a
   // partial update. Older cores omit it.
-  agentDefaultModels: z.partialRecord(AgentKind, AgentDefaultModel.nullable()).optional(),
+  agentDefaultModels: AgentDefaultModels.optional(),
   // Applies to live agent processes, including one awaiting the user's approval. Older cores
   // omit both limits, and send every agent's limit; this one only those the user changed.
   maxConcurrentAgents: z.number().int().min(1).max(50).optional(),

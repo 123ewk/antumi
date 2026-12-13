@@ -56,7 +56,7 @@ const Saved = z.object({
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
   unattendedWidened: z.boolean().catch(DEFAULTS.unattendedWidened),
-  defaultPermissionMode: ChatPermissionMode.nullable().catch(DEFAULTS.defaultPermissionMode),
+  defaultPermissionMode: ChatSettings.shape.defaultPermissionMode.unwrap().catch(DEFAULTS.defaultPermissionMode),
   agentBackends: ChatSettings.shape.agentBackends.unwrap().catch(DEFAULTS.agentBackends),
   agentDefaultModels: ChatSettings.shape.agentDefaultModels.unwrap().catch(DEFAULTS.agentDefaultModels),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),

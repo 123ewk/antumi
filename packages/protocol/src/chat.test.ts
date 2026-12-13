@@ -33,4 +33,18 @@ describe('per-agent limits in the settings', () => {
     expect(ChatSettings.safeParse({ promptSuggestions: true, agentConcurrency: { claude: 0 } }).success).toBe(false)
     expect(ChatSettings.parse({ promptSuggestions: true }).agentConcurrency).toBeUndefined()
   })
+
+  it('drops unknown agent keys in agentDefaultModels while validating known ones', () => {
+    expect(ChatSettings.parse({
+      promptSuggestions: true,
+      agentDefaultModels: { claude: { model: 'opus', effort: 'high' }, 'agent-from-later': { model: 'future-1' } }
+    }).agentDefaultModels).toEqual({ claude: { model: 'opus', effort: 'high' } })
+    expect(ChatSettings.partial().parse({
+      agentDefaultModels: { claude: null, 'agent-from-later': { model: 'future-1' } }
+    }).agentDefaultModels).toEqual({ claude: null })
+    expect(ChatSettings.safeParse({
+      promptSuggestions: true,
+      agentDefaultModels: { claude: { model: '' } }
+    }).success).toBe(false)
+  })
 })
