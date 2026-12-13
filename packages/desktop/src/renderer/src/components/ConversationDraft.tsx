@@ -34,6 +34,7 @@ import { DraftBranchPicker, useNonGitProjects, useProjectBranches } from './Draf
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { inboxKey, investigationMode, rememberInvestigationProjects } from '../source-inboxes'
 import { draftChoiceFor, providerChoiceKey, rememberedPick, type DraftChoice } from '../draft-choices'
+import { agentDefaultModelChoice, type ModelChoice } from '../agent-models'
 import { catalogKey, providerFor } from '../model-provider-choice'
 import { ProviderPicker } from './ProviderPicker'
 import { AccountPicker } from './AccountPicker'
@@ -52,13 +53,35 @@ export function initialDraftPicks(initial: ConversationConfiguration | undefined
   } : profile ? { [`${profile.agent}|${providerId ?? ''}`]: { model: profile.model ?? undefined, effort: profile.effort ?? undefined } } : carry?.agent && carry.model ? { [`${carry.agent}|${providerId ?? ''}`]: { model: carry.model } } : {}
 }
 
-export function resolveDraftModel(picks: DraftPicks, agent: AgentKind | null, providerId: string | null, profile: AgentProfile | null, remembered: DraftChoice | undefined, catalog: ChatCatalog | null | undefined) {
+export function resolveDraftModel(
+  picks: DraftPicks,
+  agent: AgentKind | null,
+  providerId: string | null,
+  profile: AgentProfile | null,
+  remembered: DraftChoice | undefined,
+  catalog: ChatCatalog | null | undefined,
+  agentDefault?: ModelChoice
+) {
   const pickKey = agent ? `${agent}|${providerId ?? ''}` : null
+  const defaultChoice = providerId ? undefined : agentDefault
   const profilePick = profile ? { model: profile.model ?? undefined, effort: profile.effort ?? undefined } : undefined
-  const pick: DraftPicks[string] = (pickKey ? picks[pickKey] : undefined) ?? profilePick ?? rememberedPick(remembered, catalog?.models)
+  // An installed-agent default takes precedence over stale draftChoices (like global default
+  // permission mode), while page-level picks and explicit profile models still win.
+  const pick: DraftPicks[string] = (pickKey ? picks[pickKey] : undefined)
+    ?? profilePick
+    ?? (defaultChoice ? {} : rememberedPick(remembered, catalog?.models))
   const selectedModel = pick.model && (!catalog || catalog.models.some((each) => each.id === pick.model)) ? pick.model : null
-  const modelId = selectedModel ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
-  return { pick, selectedModel, modelId }
+  const effectiveModel = selectedModel ?? defaultChoice?.model
+  const modelId = effectiveModel ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
+  const activeModel = catalog?.models.find((each) => each.id === modelId)
+  const effectiveEffort = selectedModel ? pick.effort : pick.effort ?? defaultChoice?.effort
+  const effort = effectiveEffort && (!catalog || (activeModel ? activeModel.efforts.includes(effectiveEffort) : effectiveModel === defaultChoice?.model))
+    ? effectiveEffort
+    : null
+  const selectedEffort = pick.effort && (!catalog || (activeModel ? activeModel.efforts.includes(pick.effort) : false))
+    ? pick.effort
+    : null
+  return { pick, selectedModel, modelId, effort, selectedEffort }
 }
 
 export type DraftPermissionResolution = {
@@ -258,9 +281,11 @@ export function ConversationDraft() {
   const remembered = agent && !profile && (!providerId || rememberedProvider)
     ? draftChoiceFor(agent, rememberedProvider, draftChoices, providerDraftChoices)
     : undefined
-  const { pick, selectedModel, modelId } = resolveDraftModel(picks, agent, providerId, profile, remembered, catalog)
+  const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels)
+  const { pick, selectedModel, modelId, effort, selectedEffort } = resolveDraftModel(picks, agent, providerId, profile, remembered, catalog, agentDefault)
   const model = catalog?.models.find((each) => each.id === modelId)
-  const efforts = model?.efforts ?? []
+  const unlistedModel = modelId && catalog && !model ? modelId : null
   // A mode the model or settings no longer allow falls back to that agent's available default.
   const activeBackend = useAgentBackend(agent, onProvider)
   const offeredModes = agent ? startModes(agent, model, activeBackend, onProvider) : []
@@ -318,7 +343,6 @@ export function ConversationDraft() {
           }
         : null
     : null
-  const effort = pick.effort && (!catalog || efforts.includes(pick.effort)) ? pick.effort : null
   // Codex's speed tier, on its own account; unpicked follows Codex's default.
   const tiersSupported = useCore((s) => s.rpc?.features.includes('chat-service-tier') ?? false)
   const tierOptions = agent && !profile ? serviceTierOptions(tiersSupported, agent, Boolean(providerId), model) : null
@@ -347,7 +371,8 @@ export function ConversationDraft() {
   const modelFor = (kind: AgentKind) => {
     const found = catalogs[catalogKey(kind, providerOf(kind))]
     const models = found && typeof found !== 'string' ? found.models : []
-    const id = (kind === agent ? selectedModel : picks[`${kind}|${providerId ?? ''}`]?.model) ?? models.find((each) => each.isDefault)?.id
+    const id = (kind === agent ? modelId : picks[`${kind}|${providerId ?? ''}`]?.model ?? agentDefaultModelChoice(kind, providerId, agentDefaultModels)?.model)
+      ?? models.find((each) => each.isDefault)?.id
     return modelText(models.find((each) => each.id === id))
   }
   const remember = (choice: DraftChoice) => {
@@ -356,7 +381,11 @@ export function ConversationDraft() {
       const route = providerChoiceKey(agent, rememberedProvider)
       setPreference('providerDraftChoices', { ...providerDraftChoices, [route]: { ...providerDraftChoices[route], ...choice } })
     } else if (!providerId) {
-      setPreference('draftChoices', { ...draftChoices, [agent]: { ...draftChoices[agent], ...choice } })
+      // While an installed-agent default model is configured, keep one-off draft model/effort picks
+      // scoped to this draft instead of stashing them in draftChoices.
+      const next = agentDefault ? (choice.mode !== undefined ? { mode: choice.mode } : null) : choice
+      if (!next) return
+      setPreference('draftChoices', { ...draftChoices, [agent]: { ...draftChoices[agent], ...next } })
     }
   }
   const choose = (next: { model?: string; effort?: string; serviceTier?: string }) => {
@@ -374,7 +403,7 @@ export function ConversationDraft() {
   const groupBlocked = issue ? t('DraftModeSwitch.issueBlocks') : profile ? t('DraftModeSwitch.profileBlocks') : null
 
   const chosen = {
-    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(selectedModel ? { model: selectedModel } : {}), ...(effort ? { effort } : {}) } : {}),
+    ...(optionsSupported ? { permissionMode: mode ?? undefined, ...(selectedModel ? { model: selectedModel } : {}), ...(selectedEffort ? { effort: selectedEffort } : {}) } : {}),
     ...(providerId ? { modelProvider: providerId } : {}),
     ...(pickedAccount ? { account: pickedAccount } : {}),
     ...(profile ? { profileId: profile.id } : {})
@@ -636,7 +665,10 @@ export function ConversationDraft() {
                     {catalog && (
                       <ChatModelPicker
                         lead={<BrainIcon />}
-                        models={catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
+                        models={[
+                          ...(unlistedModel ? [{ value: unlistedModel, label: unlistedModel, description: t('AgentModelPicker.unlisted'), efforts: effort ? [{ value: effort, label: effortLabel(effort) }] : [] }] : []),
+                          ...catalog.models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))
+                        ]}
                         model={modelId}
                         effort={effort}
                         disabled={busy}

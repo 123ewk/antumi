@@ -1,7 +1,7 @@
 import { t, tr } from '../i18n'
 import { useCallback, useState } from 'react'
 import { checkAddDiscussionMember, MAX_DISCUSSION_MEMBERS, type AgentKind, type AgentProfile, type ChatPermissionMode, type Discussion } from '@antumi/protocol'
-import { resolveModel, useAgentCatalog } from '../agent-models'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog } from '../agent-models'
 import { addDiscussionMember, defaultMemberName } from '../discussions'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
@@ -42,9 +42,12 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
   const modesSupported = useDiscussionMemberModesSupported()
   const profilesSupported = useDiscussionProfilesSupported()
   const providers = useCore((state) => state.modelProviders)
+  const agentDefaultModels = useCore((state) => state.chatSettings?.agentDefaultModels)
   const provider = providersSupported ? providerFor(providers, modelProvider, agent) : null
   const catalog = useAgentCatalog(agent, true, provider, modelProvider)
-  const resolved = resolveModel(catalog, { model, effort })
+  const agentDefault = agentDefaultModelChoice(agent, modelProvider, agentDefaultModels)
+  const resolved = resolveModel(catalog, resolveEffectiveModelChoice({ model, effort }, agentDefault))
+  const explicitResolved = resolveModel(catalog, { model, effort })
   const names = discussion.members.map((member) => member.name)
   const shownName = profile?.name ?? name ?? freeName(defaultMemberName(agent, model ?? null), names)
   const taken = names.some((each) => each.toLowerCase() === shownName.trim().toLowerCase())
@@ -55,7 +58,7 @@ function MemberForm({ discussion, onDone }: { discussion: Discussion; onDone: ()
       ...(profile ? { profileId: profile.id } : {}),
       agent, name: shownName.trim(), role: role.trim(),
       ...(modelProvider ? { modelProvider } : {}),
-      ...(model ? { model } : {}), ...(resolved.effort ? { effort: resolved.effort } : {}),
+      ...(model ? { model } : {}), ...(effort && explicitResolved.effort ? { effort: explicitResolved.effort } : {}),
       ...(modesSupported && permissionMode ? { permissionMode } : {})
     })
     setBusy(false)

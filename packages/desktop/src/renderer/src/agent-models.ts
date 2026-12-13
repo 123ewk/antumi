@@ -1,10 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { activeAccount, agentDescriptor, type AgentKind, type ChatCatalog, type ChatModel, type ModelProvider } from '@antumi/protocol'
+import { activeAccount, agentDescriptor, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
 
 // A model and effort picked for an agent to start in; absent is its default.
 export type ModelChoice = { model?: string; effort?: string }
+
+// Configured per-agent default model for Antumi runs on the agent's own account; ignored on model
+// provider routes so a native default never leaks onto a provider.
+export function agentDefaultModelChoice(
+  agent: AgentKind | null | undefined,
+  providerId: string | null | undefined,
+  agentDefaultModels: ChatSettings['agentDefaultModels'] | undefined
+): ModelChoice | undefined {
+  if (!agent || providerId) return undefined
+  const configured = agentDefaultModels?.[agent]
+  return configured ? { model: configured.model, ...(configured.effort ? { effort: configured.effort } : {}) } : undefined
+}
+
+// Effective model and effort matching core's ConversationService.chatStage: an explicit model wins
+// without inheriting the fallback's effort; an explicit effort alone overrides the fallback's effort
+// while keeping the fallback's model.
+export function resolveEffectiveModelChoice(explicit: ModelChoice, fallback?: ModelChoice): ModelChoice {
+  if (explicit.model) return explicit
+  if (!fallback?.model) return explicit
+  return {
+    model: fallback.model,
+    ...(explicit.effort ? { effort: explicit.effort } : fallback.effort ? { effort: fallback.effort } : {})
+  }
+}
 
 export type AgentCatalogState = {
   catalog: ChatCatalog | null | undefined

@@ -2,7 +2,7 @@ import { isValidElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatCatalog } from '@antumi/protocol'
-import { resolveModel, type ModelChoice } from '../agent-models'
+import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, type ModelChoice } from '../agent-models'
 import { setLocale } from '../i18n'
 import { AgentModelPicker } from './AgentModelPicker'
 import { ChatModelPicker } from './ChatPicker'
@@ -153,5 +153,19 @@ describe('Antigravity model choices', () => {
     const inherited = picker({}, () => {}, { catalog: null, defaultSelection: { model: 'neon', effort: 'xhigh' } })
     expect(inherited.props).toMatchObject({ disabled: true, model: null, resolvedModel: 'neon', effort: 'xhigh' })
     expect(renderToStaticMarkup(inherited)).toContain('neon')
+  })
+
+  it('resolves installed agent default models on own account only and merges explicit overrides like core', () => {
+    const defaults = { claude: { model: 'sonnet', effort: 'high' } }
+    expect(agentDefaultModelChoice('claude', null, defaults)).toEqual({ model: 'sonnet', effort: 'high' })
+    expect(agentDefaultModelChoice('claude', 'provider-1', defaults)).toBeUndefined()
+    expect(agentDefaultModelChoice('codex', null, defaults)).toBeUndefined()
+    expect(agentDefaultModelChoice(null, null, defaults)).toBeUndefined()
+
+    const fallback = { model: 'sonnet', effort: 'high' }
+    expect(resolveEffectiveModelChoice({}, fallback)).toEqual({ model: 'sonnet', effort: 'high' })
+    expect(resolveEffectiveModelChoice({ model: 'haiku' }, fallback)).toEqual({ model: 'haiku' })
+    expect(resolveEffectiveModelChoice({ effort: 'low' }, fallback)).toEqual({ model: 'sonnet', effort: 'low' })
+    expect(resolveEffectiveModelChoice({ effort: 'low' }, undefined)).toEqual({ effort: 'low' })
   })
 })

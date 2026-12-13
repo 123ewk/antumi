@@ -77,6 +77,19 @@ function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: Environm
   )
 }
 
+// Changing or clearing an installed agent's default model drops any remembered new-chat model/effort
+// for that agent (keeping its remembered permission mode), so old draftChoices neither override the
+// new default nor resurface after resetting back to the external default.
+export function clearDraftModelChoice(kind: AgentKind): void {
+  const { draftChoices } = usePreferences.getState()
+  const current = draftChoices[kind]
+  if (!current || (current.model === undefined && current.effort === undefined)) return
+  const next = { ...draftChoices }
+  if (current.mode !== undefined) next[kind] = { mode: current.mode }
+  else delete next[kind]
+  setPreference('draftChoices', next)
+}
+
 // Default model Antumi starts an external agent on when no conversation, profile or delegation
 // picks one explicitly; unset follows the agent's own default and shows it by name.
 function DefaultModelControl({ kind, fetchCatalog }: { kind: AgentKind; fetchCatalog: boolean }) {
@@ -124,14 +137,19 @@ function DefaultModelControl({ kind, fetchCatalog }: { kind: AgentKind; fetchCat
             }}
             align="start"
             placement="below"
-            onDefault={() => void setChatSettings({ agentDefaultModels: { [kind]: null } })}
+            onDefault={() => {
+              clearDraftModelChoice(kind)
+              void setChatSettings({ agentDefaultModels: { [kind]: null } })
+            }}
             onModel={(model) => {
               const efforts = models.find((each) => each.id === model)?.efforts ?? []
               const effort = saved?.effort && efforts.includes(saved.effort) ? saved.effort : undefined
+              clearDraftModelChoice(kind)
               void setChatSettings({ agentDefaultModels: { [kind]: { model, ...(effort ? { effort } : {}) } } })
             }}
             onEffort={(effort) => {
               if (!resolved) return
+              clearDraftModelChoice(kind)
               void setChatSettings({ agentDefaultModels: { [kind]: { model: resolved, effort } } })
             }}
           />
