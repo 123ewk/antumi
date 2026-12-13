@@ -6,11 +6,13 @@ import { accountUsage, connectRpc, coreUrl, PROTOCOL_VERSION, usageReadable, typ
 import { AgentAccountStore, type AccountDeps } from './agent-accounts'
 import { agentCliAccess } from './agent-cli-access'
 import * as adapters from './agents'
+import * as antigravityBackend from './agents/antigravity/antigravity-backend'
+import { refreshHash, writePrivateJson } from './agents/antigravity/antigravity-credentials'
 import type { CredentialRecord } from './credential-store'
-import type { Session } from './agents/workbuddy/workbuddy-signin'
+import type { BrowserSignInFlow, Session } from './agents/browser-sign-in'
 import { readableUsage, UsageService } from './usage-service'
 import { startRpcServer, type RpcHandlers, type RpcServer } from './rpc-server'
-import type { UsageReading } from './usage-source'
+import { UsageFetchError, type UsageReading } from './usage-source'
 import { writeTestNodeCommand } from './test-node-command'
 
 const originalAdapterOf = adapters.adapterOf
@@ -101,6 +103,47 @@ describe('AgentAccountStore', () => {
     expect(await accounts.launch('cursor')).toBeNull()
   })
 
+  it('starts Cursor’s own sign-in through the verified CLI and refreshes after it exits', async () => {
+    writeTestNodeCommand(bin, 'cursor-agent', "console.log('grok 2.0.7')")
+    const cursor = writeTestNodeCommand(bin, 'agent', "console.log(process.argv[2] === '--version' ? '2026.12.02-5c6ebdc' : process.argv[2] === 'acp' ? 'Usage: agent acp' : 'Cursor Agent CLI')")
+    const accounts = store()
+    await expect(accounts.login('cursor', 'other')).rejects.toMatchObject({ reason: 'account-unsupported' })
+    const terminal = await accounts.login('cursor', 'default')
+    expect(signIns).toEqual([expect.objectContaining({ command: cursor, args: ['login'] })])
+    expect(accounts.loginTerminal('cursor', 'default')).toBe(terminal.id)
+    await expect(accounts.login('cursor', 'default')).rejects.toMatchObject({ reason: 'account-login-running' })
+    exits[0]!()
+    await vi.waitFor(() => {
+      expect(touched).toEqual([['cursor', 'default', false]])
+      expect(accounts.loginTerminal('cursor', 'default')).toBeNull()
+    })
+  })
+
+  it('keeps the native Antigravity email when the default account has no saved record', async () => {
+    vi.spyOn(antigravityBackend, 'activeAntigravityBackend').mockResolvedValue('agy-cli')
+    const accounts = store()
+    await accounts.load()
+    const defaultAccount = (source: AgentAccountStore) =>
+      source.list().accounts.find((account) => account.agent === 'antigravity' && account.id === 'default')
+    expect(defaultAccount(accounts)).toMatchObject({ signedIn: false, email: null })
+    await writePrivateJson(antigravityBackend.agyCliTokenFile(), { token: { refresh_token: 'refresh' } })
+    const email = 'agy@example.com'
+    await writePrivateJson(antigravityBackend.antigravityMetaFile(), {
+      version: 1, verified: { sub: 'google-id', email, refreshHash: refreshHash('refresh') }, updatedAt: NOW
+    })
+
+    await accounts.refreshIdentity('antigravity', 'default')
+    expect(defaultAccount(accounts)).toMatchObject({ signedIn: true, email })
+    expect(changes.at(-1)?.accounts).toContainEqual(expect.objectContaining({ agent: 'antigravity', id: 'default', email }))
+    expect(JSON.parse(readFileSync(path.join(root, 'agent-accounts.json'), 'utf8'))).toMatchObject({
+      accounts: expect.arrayContaining([expect.objectContaining({ agent: 'antigravity', id: 'default', email })])
+    })
+
+    const reloaded = store()
+    await reloaded.load()
+    expect(defaultAccount(reloaded)).toMatchObject({ signedIn: true, email })
+  })
+
   it('moves off a WorkBuddy account that is out of credits to the other site\'s account, with no balance reading to go by', async () => {
     vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
     const kept = new Map<string, CredentialRecord>()
@@ -174,7 +217,7 @@ describe('AgentAccountStore', () => {
   describe('WorkBuddy browser sign-in', () => {
     const SITE_HEADERS = { 'X-Product': 'SaaS', 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Version': '5.9.3' }
     const session = (n: number, over: Partial<Session> = {}): Session => ({ access: `acc-${n}`, refresh: `ref-${n}`, expires: Date.now() + 28 * 86_400_000, refreshExpiresAt: Date.now() + 30 * 86_400_000, domain: 'www.workbuddy.cn', uid: 'u-9', enterpriseId: '', name: '小明', ...over })
-    const make = async (flow: Partial<NonNullable<AccountDeps['browserSignIn']>> = {}) => {
+    const make = async (flow: Partial<BrowserSignInFlow> = {}) => {
       vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
       const kept = new Map<string, CredentialRecord>()
       const credentials = {
@@ -183,7 +226,7 @@ describe('AgentAccountStore', () => {
         delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
       }
       const browserSignIn = { begin: vi.fn(async () => ({ url: 'https://www.workbuddy.cn/login?state=s1', state: 's1' })), complete: vi.fn(async () => session(1)), renew: vi.fn(async (_edition: string, current: Session) => session(Number(current.access.slice(4)) + 1)), headers: () => SITE_HEADERS, ...flow }
-      const accounts = store({ credentials, browserSignIn })
+      const accounts = store({ credentials, browserSignIn: { workbuddy: browserSignIn } })
       await accounts.load()
       const cn = (await accounts.add('workbuddy', '国内', { apiKey: 'wb-key', edition: 'china' })).account.id
       return { accounts, kept, browserSignIn, cn }
@@ -301,7 +344,7 @@ describe('AgentAccountStore', () => {
         set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
         delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
       }
-      const again = store({ credentials, browserSignIn: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } })
+      const again = store({ credentials, browserSignIn: { workbuddy: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } } })
       await again.load()
       expect(again.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false })
     })
@@ -418,7 +461,7 @@ describe('AgentAccountStore', () => {
         set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
         delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
       }
-      const again = store({ credentials, browserSignIn: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } })
+      const again = store({ credentials, browserSignIn: { workbuddy: { begin: async () => ({ url: '', state: '' }), complete: async () => session(1), renew: async () => session(2), headers: () => SITE_HEADERS } } })
       await again.load()
       expect(again.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: true, creditsFrom: 'browser' })
     })
@@ -453,6 +496,85 @@ describe('AgentAccountStore', () => {
     })
   })
 
+  // CodeBuddy signs in in the browser as its CLI does, with no credits: the same store, its own flow.
+  describe('CodeBuddy browser sign-in', () => {
+    const session = (n: number, over: Partial<Session> = {}): Session => ({ access: `acc-${n}`, refresh: `ref-${n}`, expires: Date.now() + 30_000, refreshExpiresAt: Date.now() + 30 * 86_400_000, domain: 'www.codebuddy.ai', uid: 'cb-7', enterpriseId: '', name: '小红', ...over })
+    const make = async () => {
+      vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
+      const kept = new Map<string, CredentialRecord>()
+      const credentials = {
+        get: (provider: string, instance: string) => kept.get(`${provider}/${instance}`) ?? null,
+        set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
+        delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
+      }
+      const flow = {
+        begin: vi.fn(async () => ({ url: 'https://www.codebuddy.ai/login?state=s1', state: 's1' })),
+        complete: vi.fn(async () => session(1)),
+        renew: vi.fn(async (_edition: string, current: Session) => session(Number(current.access.slice(4)) + 1, { expires: Date.now() + 28 * 86_400_000 })),
+        headers: () => ({})
+      }
+      const accounts = store({ credentials, browserSignIn: { codebuddy: flow } })
+      await accounts.load()
+      return { accounts, flow }
+    }
+    const done = async (accounts: AgentAccountStore, id: string) => { for (let i = 0; i < 50 && accounts.browserSignInState('codebuddy', id).state === 'waiting'; i++) await new Promise((resolve) => setTimeout(resolve, 2)) }
+
+    it('adds an account by signing in in the browser, and runs the CLI on that login', async () => {
+      const { accounts, flow } = await make()
+      const id = (await accounts.add('codebuddy', '国际', undefined, undefined, 'international')).account.id
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ edition: 'international', signedIn: false })
+      await expect(accounts.launch('codebuddy', id)).rejects.toThrow(/在浏览器里登录/)
+      expect(await accounts.beginBrowserSignIn('codebuddy', id)).toEqual({ url: 'https://www.codebuddy.ai/login?state=s1' })
+      expect(flow.begin).toHaveBeenCalledWith('international')
+      await done(accounts, id)
+      const listed = accounts.list().accounts.find((account) => account.id === id)!
+      expect(listed).toMatchObject({ signedIn: true, creditsFrom: 'browser' })
+      // No credits, no check-in: that is WorkBuddy's.
+      expect(listed.credits).toBeUndefined()
+      expect(listed.checkin).toBeUndefined()
+      expect(accounts.creditsAuth('codebuddy', id)).toBeNull()
+      expect(await accounts.activeSignedIn('codebuddy')).not.toBe(true)
+      await accounts.activate('codebuddy', id)
+      expect(await accounts.activeSignedIn('codebuddy')).toBe(true)
+      // Its own account stays the terminal login.
+      expect(accounts.list().accounts.some((account) => account.agent === 'codebuddy' && account.id === 'default')).toBe(true)
+      const env = (await accounts.launch('codebuddy', id))?.env ?? {}
+      // Due (the token was minted to live 30 s): renewed before the start, and run on the new token.
+      expect(flow.renew).toHaveBeenCalledTimes(1)
+      expect(env).toMatchObject({ CODEBUDDY_AUTH_TOKEN: 'acc-2', CODEBUDDY_API_KEY: '', CODEBUDDY_INTERNET_ENVIRONMENT: '', CODEBUDDY_CUSTOM_HEADERS: 'X-User-Id: cb-7' })
+      expect(env.CODEBUDDY_CONFIG_DIR).toContain(id)
+      expect(JSON.stringify(env)).not.toContain('ref-')
+    })
+
+    it('signs in on the China site, takes iOA by key only, and still takes keys', async () => {
+      const { accounts, flow } = await make()
+      const cn = (await accounts.add('codebuddy', null, undefined, undefined, 'china')).account.id
+      await accounts.beginBrowserSignIn('codebuddy', cn)
+      expect(flow.begin).toHaveBeenCalledWith('china')
+      await done(accounts, cn)
+      expect((await accounts.launch('codebuddy', cn))?.env).toMatchObject({ CODEBUDDY_INTERNET_ENVIRONMENT: 'internal' })
+      await expect(accounts.add('codebuddy', null, undefined, undefined, 'ioa')).rejects.toMatchObject({ reason: 'account-browser-unsupported' })
+      const ioa = (await accounts.add('codebuddy', null, { apiKey: 'ioa-key', edition: 'ioa' })).account.id
+      await expect(accounts.beginBrowserSignIn('codebuddy', ioa)).rejects.toMatchObject({ reason: 'account-credits-unsupported' })
+      expect((await accounts.launch('codebuddy', ioa))?.env).toMatchObject({ CODEBUDDY_API_KEY: 'ioa-key', CODEBUDDY_INTERNET_ENVIRONMENT: 'ioa' })
+      await expect(accounts.beginBrowserSignIn('codebuddy', 'default')).rejects.toMatchObject({ reason: 'account-credits-unsupported' })
+    })
+
+    it('renews its sign-ins in the background with every agent’s, and signs one out the service says is gone', async () => {
+      const { accounts, flow } = await make()
+      const id = (await accounts.add('codebuddy', null, undefined, undefined, 'international')).account.id
+      await accounts.beginBrowserSignIn('codebuddy', id)
+      await done(accounts, id)
+      await accounts.renewSignIns()
+      expect(flow.renew).toHaveBeenCalledTimes(1)
+      await accounts.renewSignIns()
+      expect(flow.renew).toHaveBeenCalledTimes(1)
+      flow.renew.mockImplementationOnce(async () => { throw Object.assign(new Error('CodeBuddy：invalid_grant（401）'), { refused: true }) })
+      await accounts.renewSignIns(Date.now() + 29 * 86_400_000)
+      expect(accounts.list().accounts.find((account) => account.id === id)).toMatchObject({ signedIn: false, loginNote: 'ended' })
+    })
+  })
+
   it('keeps a token the user gave a WorkBuddy account apart from its key, hands it only to what reads credits, and drops it with the account', async () => {
     vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
     const kept = new Map<string, CredentialRecord>()
@@ -474,6 +596,13 @@ describe('AgentAccountStore', () => {
     await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
     expect(accounts.creditsAuth('workbuddy', cn)).toEqual({ origin: 'https://copilot.tencent.com', token: 'tok-cn', userId: 'user-7' })
     expect(accounts.list().accounts.find((account) => account.id === cn)).toMatchObject({ credits: true })
+    const firstStamp = accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt
+    expect(firstStamp).toBeTypeOf('number')
+    // Another user's token in the same slot is another identity, even within the same millisecond, so a page reading the old one
+    // can tell it must ask again.
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-other', userId: 'user-9' })
+    expect(accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt).not.toBe(firstStamp)
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
     // Neither the token nor the id is in the accounts file, nor does it reach the agent's launch.
     const listed = readFileSync(path.join(root, 'agent-accounts.json'), 'utf8')
     expect(listed).not.toContain('tok-cn')
@@ -493,6 +622,7 @@ describe('AgentAccountStore', () => {
     // Taken away, it reads nothing and nothing of it stays.
     await accounts.clearCredits('workbuddy', cn)
     expect(accounts.creditsAuth('workbuddy', cn)).toBeNull()
+    expect(accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt).toBeUndefined()
     expect([...kept.values()].some((record) => record.payload.token === 'tok-cn')).toBe(false)
     // Removing the account takes its token with it.
     await accounts.remove('workbuddy', intl)
@@ -1352,5 +1482,87 @@ describe('AgentAccountStore', () => {
     expect(accounts.activeOf('claude')).toBe('default')
     expect(touched.at(-1)).toEqual(['claude', 'work', true])
     await expect(accounts.remove('claude', 'default')).rejects.toMatchObject({ reason: 'account-default' })
+  })
+
+  it('reads today’s WorkBuddy check-in for the account, caches it for the day, and claims it once', async () => {
+    vi.stubEnv('CODEBUDDY_CONFIG_DIR', path.join(root, 'own-codebuddy'))
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse('2026-12-08T16:30:00Z'))
+    const kept = new Map<string, CredentialRecord>()
+    const credentials = {
+      get: (provider: string, instance: string) => kept.get(`${provider}/${instance}`) ?? null,
+      set: async (provider: string, instance: string, record: CredentialRecord) => { kept.set(`${provider}/${instance}`, record) },
+      delete: async (provider: string, instance: string) => { kept.delete(`${provider}/${instance}`) }
+    }
+    const adapter = adapters.adapterOf('workbuddy')
+    let claimed = false
+    const status = vi.fn(async () => ({ active: true, checkedIn: claimed, streakDays: claimed ? 4 : 3 }))
+    const claimToday = vi.fn(async () => {
+      claimed = true
+      return { claimed: true as const, credit: 100, streakDays: 4 }
+    })
+    vi.spyOn(adapters, 'adapterOf').mockImplementation((agent) => agent === 'workbuddy'
+      ? {
+          ...adapter,
+          accounts: {
+            ...adapter.accounts!,
+            checkin: {
+              timezone: 'Asia/Shanghai',
+              status,
+              claim: claimToday
+            }
+          }
+        }
+      : originalAdapterOf(agent))
+    const accounts = new AgentAccountStore(path.join(root, 'agent-accounts.json'), path.join(root, 'agent-accounts'), {
+      signIn: async () => ({ id: 'sign-in' } as unknown as Terminal), waitForExit: async () => 0, accountChanged: () => {},
+      changed: () => {}, newId: () => ids.shift() ?? 'extra', signOut: async () => {}, credentials
+    })
+    await accounts.load()
+    const cn = (await accounts.add('workbuddy', '国内', { apiKey: 'wb-cn-key', edition: 'china' })).account.id
+    const intl = (await accounts.add('workbuddy', 'Intl', { apiKey: 'wb-intl-key', edition: 'international' })).account.id
+    // No token: nothing to read, and the international site has no check-in at all.
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'missing', day: null, timezone: 'Asia/Shanghai' })
+    expect(await accounts.checkinStatus('workbuddy', intl)).toMatchObject({ state: 'unsupported', day: null, timezone: 'Asia/Shanghai' })
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn', userId: 'user-7' })
+    const today = await accounts.checkinStatus('workbuddy', cn)
+    expect(today).toMatchObject({ state: 'available', day: '2026-12-09', timezone: 'Asia/Shanghai', streakDays: 3 })
+    // The same day and token answers from the reading already held; a new token asks again.
+    expect(await accounts.checkinStatus('workbuddy', cn)).toBe(today)
+    expect(status).toHaveBeenCalledTimes(1)
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-7' })
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'available' })
+    expect(status).toHaveBeenCalledTimes(2)
+    claimToday.mockRejectedValueOnce(new UsageFetchError('request-failed', 'private-token', { serviceCode: 5000 }))
+    const failed = await accounts.claimCheckin('workbuddy', cn)
+    expect(failed).toMatchObject({ outcome: 'failed', status: { error: 'request-failed', serviceCode: 5000 } })
+    expect(JSON.stringify(failed)).not.toContain('private-token')
+    expect(status).toHaveBeenCalledTimes(2)
+    const claim = await accounts.claimCheckin('workbuddy', cn)
+    expect(claim).toMatchObject({ outcome: 'claimed', credit: 100, status: { state: 'checked-in', day: '2026-12-09', streakDays: 4 } })
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'checked-in' })
+
+    // An old response must not refill the cache after the account's credentials change.
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-8' })
+    let release = () => {}
+    const started = new Promise<void>((resolve) => {
+      status.mockImplementationOnce(async () => {
+        await new Promise<void>((finish) => { release = finish; resolve() })
+        return { active: true, checkedIn: true, streakDays: 99 }
+      })
+    })
+    const oldRead = accounts.checkinStatus('workbuddy', cn)
+    await started
+    await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-2', userId: 'user-9' })
+    release()
+    await oldRead
+    status.mockResolvedValueOnce({ active: true, checkedIn: false, streakDays: 1 })
+    expect(await accounts.checkinStatus('workbuddy', cn)).toMatchObject({ state: 'available', streakDays: 1 })
+    const replacedAt = accounts.list().accounts.find((account) => account.id === cn)?.creditsUpdatedAt
+    await accounts.clearCredits('workbuddy', cn)
+    const restored = await accounts.setCredits('workbuddy', cn, { token: 'tok-cn-3', userId: 'user-10' })
+    expect(restored.creditsUpdatedAt).not.toBe(replacedAt)
+    await settled(accounts)
+    vi.useRealTimers()
   })
 })

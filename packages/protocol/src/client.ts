@@ -1,7 +1,9 @@
+import { PET_PNG_READ } from './pet'
 import { CLIENT_READS } from './pull-request'
 import {
   PROTOCOL_VERSION,
   RpcFrame,
+  UnknownAgentCliChange,
   isRpcNotificationName,
   rpcNotificationSchemas,
   rpcSchemas,
@@ -84,6 +86,7 @@ export function createRpcClient(send: (frame: string) => void): RpcClient {
         pending.delete(msg.id)
       } else if (!('id' in msg) && isRpcNotificationName(msg.method)) {
         // Unknown notifications are dropped so an older client survives a newer core.
+        if (msg.method === 'system.agentCliChanged' && UnknownAgentCliChange.safeParse(msg.params).success) return
         listeners.get(msg.method)?.forEach((listener) => listener(msg.params))
       }
     },
@@ -141,7 +144,7 @@ export function connectRpc(url: string, client?: RpcParams<'system.hello'>['clie
       if (ended) return
       opened = true
       try {
-        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS], ...(client ? { client } : {}) })
+        const hello = await rpc.call('system.hello', { protocolVersion: PROTOCOL_VERSION, reads: [...CLIENT_READS, PET_PNG_READ], ...(client ? { client } : {}) })
         if (hello.protocolVersion !== PROTOCOL_VERSION) {
           throw new Error(
             `protocol mismatch: client ${PROTOCOL_VERSION}, core ${hello.protocolVersion}`

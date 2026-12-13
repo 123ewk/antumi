@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' } }))
+vi.mock('react-native', () => ({ AppState: {}, Platform: { OS: 'android' }, Appearance: { setColorScheme: vi.fn() } }))
 vi.mock('expo-application', () => ({}))
 vi.mock('expo-device', () => ({}))
 vi.mock('expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }))
 vi.mock('./android-connection', () => ({}))
 vi.mock('./storage', () => ({ saveSettings: vi.fn() }))
+vi.mock('./ssh', () => ({ sshError: () => null, openSshTunnel: vi.fn(), closeSshTunnel: vi.fn(async () => {}) }))
 vi.mock('./push', () => ({ forgetPush: vi.fn(), onPushChanged: () => () => {}, stopPush: vi.fn(), syncPush: vi.fn() }))
 
 import { setDraft, submitDraft, restoreDelivery, useSession, rememberProvider } from './session'

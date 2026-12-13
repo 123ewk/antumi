@@ -31,9 +31,13 @@ export const AgentAccount = z.object({
   // For an agent that reads the credits of an account with a token the user gave it (WorkBuddy's): whether it holds one,
   // and whether it claims the day's check-in by itself. Never the token. Older cores leave both out.
   credits: z.boolean().optional(),
-  // Where the token came from: a sign-in in the browser (renewed by Antumi), or one the user gave.
+  // Where the token came from: a sign-in in the browser (renewed by Antumi), or one the user gave. Also set, alone, on an account of
+  // an agent that signs in in the browser without reading credits (its descriptor's accountBrowserSignIn).
   creditsFrom: z.enum(['browser', 'token']).optional(),
-  // Of a browser sign-in: 'ended' when WorkBuddy says it is gone (sign in again), else why its last renewal failed. Absent when well.
+  // When the token it reads credits with was last changed (its credential's update time): a page drops a reading of the token it
+  // replaced. Not the token, and older cores leave it out.
+  creditsUpdatedAt: z.number().optional(),
+  // Of a browser sign-in: 'ended' when the service says it is gone (sign in again), else why its last renewal failed. Absent when well.
   loginNote: z.string().max(300).optional(),
   checkin: z.boolean().optional()
 })
@@ -43,6 +47,32 @@ export type AgentAccount = z.infer<typeof AgentAccount>
 // sent back.
 export const AccountCredits = z.object({ token: z.string().trim().min(1).max(8000), userId: z.string().trim().min(1).max(200) })
 export type AccountCredits = z.infer<typeof AccountCredits>
+
+// A missing or ambiguous service response never makes check-in available.
+export const ACCOUNT_CHECKIN_STATES = ['checked-in', 'available', 'not-eligible', 'ended', 'unsupported', 'missing', 'error'] as const
+export const AccountCheckinState = z.enum(ACCOUNT_CHECKIN_STATES)
+export type AccountCheckinState = z.infer<typeof AccountCheckinState>
+
+export const AccountCheckin = z.object({
+  state: AccountCheckinState,
+  // The service's own day the answer is for (YYYY-MM-DD), and the zone it counts days in; null where nothing was read.
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
+  timezone: z.string().max(64).nullable(),
+  // The service's streak, where it said one; null where it did not.
+  streakDays: z.number().int().nonnegative().nullable(),
+  error: z.enum(['auth-expired', 'request-failed']).nullable(),
+  httpStatus: z.int().min(300).max(599).optional(),
+  serviceCode: z.int().optional(),
+  checkedAt: z.number()
+})
+export type AccountCheckin = z.infer<typeof AccountCheckin>
+
+export const AccountCheckinClaim = z.object({
+  outcome: z.enum(['claimed', 'already-claimed', 'not-eligible', 'event-ended', 'failed']),
+  credit: z.number().nullable(),
+  status: AccountCheckin
+})
+export type AccountCheckinClaim = z.infer<typeof AccountCheckinClaim>
 
 // Where an account's browser sign-in stands: none begun, waiting for the user to finish in the browser, done, or failed (error says why).
 export const BrowserSignInState = z.object({ state: z.enum(['none', 'waiting', 'done', 'failed']), error: z.string().nullable() })

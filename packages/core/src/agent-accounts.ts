@@ -8,14 +8,15 @@ import type { AccountAuthCommand } from './agent-command'
 import { z } from 'zod'
 import {
   AGENT_KINDS, AgentAccountId, AgentKind, DEFAULT_ACCOUNT, accountsSupported, activeAccount, agentDescriptor, pickAccount, quotaVerdict, accountUsage,
-  type AccountCredits, type AccountKey, type AgentAccount, type AgentAccounts, type AgentUsage, type BrowserSignInState, type Terminal
+  type AccountCheckin, type AccountCheckinClaim, type AccountCredits, type AccountKey, type AgentAccount, type AgentAccounts, type AgentUsage, type BrowserSignInState, type Terminal
 } from '@antumi/protocol'
 import { planLaunch, readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
-import type { AccountSession as Session, AccountSupport, CreditsAuth } from './agents/agent-adapter'
+import type { AccountSession as Session, AccountSupport, CheckinReading, CreditsAuth } from './agents/agent-adapter'
+import { renewalDue, sessionEnded, type BrowserSignInFlow } from './agents/browser-sign-in'
 import type { CredentialStore } from './credential-store'
 import { Rejection } from './rejection'
-import type { UsageIdentity } from './usage-source'
+import { UsageFetchError, type UsageIdentity } from './usage-source'
 
 // What the file keeps of an account; whether it is signed in is read again at each load.
 const Saved = z.object({
@@ -63,14 +64,9 @@ export type AccountDeps = {
   accountSessions?(agent: AgentKind, id: string): readonly string[]
   // Where an account's API key is kept, never in the accounts file.
   credentials?: Pick<CredentialStore, 'get' | 'set' | 'delete'>
-  // The browser sign-in of an agent whose service has one (WorkBuddy), by the edition of the account: asks for the page to open,
-  // waits for the user to finish there, renews a session, and gives the headers of the official client its reads go out with.
-  browserSignIn?: {
-    begin(edition: string): Promise<{ url: string; state: string }>
-    complete(edition: string, state: string): Promise<Session>
-    renew(edition: string, session: Session, now: number): Promise<Session>
-    headers(edition: string, session: Session): Record<string, string>
-  }
+  // The browser sign-in of each agent whose service has one (its adapter's accounts.browserSignIn), by the edition of the account:
+  // asks for the page to open, waits for the user to finish there, renews a session, and gives the headers of the client it was made as.
+  browserSignIn?: Partial<Record<AgentKind, BrowserSignInFlow>>
 }
 
 const KEY_CREDENTIAL = 'agent-account'
@@ -113,6 +109,11 @@ function keyEdition(agent: AgentKind, edition: string): string {
   return edition
 }
 
+// Whether accounts of this edition may sign in in the browser, as the agent's descriptor says.
+function signsInInBrowser(agent: AgentKind, edition: string | null | undefined): boolean {
+  return Boolean(edition) && (agentDescriptor(agent).accountBrowserSignIn?.editions ?? []).includes(edition!)
+}
+
 function support(agent: AgentKind): AccountSupport {
   const accounts = adapterOf(agent).accounts
   if (!accountsSupported(agent) || !accounts) throw new Rejection('account-unsupported', `${agentDescriptor(agent).label} 不支持多账号`)
@@ -153,8 +154,12 @@ export class AgentAccountStore {
   private readonly browserSignIns = new Map<string, BrowserSignInState>()
   private readonly renewals = new Map<string, Promise<void>>()
   private readonly renewalErrors = new Map<string, string>()
-  // Browser sign-ins WorkBuddy said are gone: signed out until signed in again, and not asked to renew again.
+  // Browser sign-ins the service said are gone: signed out until signed in again, and not asked to renew again.
   private readonly ended = new Set<string>()
+  // The day's check-in each account last read successfully, by its token and the service's day: not carried into another
+  // account's slot, another token, or another day.
+  private readonly checkins = new Map<string, { creditsUpdatedAt: number; day: string; at: number; read: AccountCheckin }>()
+  private lastCreditsStamp = 0
 
   constructor(
     private readonly file: string,
@@ -182,8 +187,18 @@ export class AgentAccountStore {
     return {
       accounts: accounts.map((account): AgentAccount => {
         const reads = Boolean(agentDescriptor(account.agent).accountCredits)
+        const browser = Boolean(agentDescriptor(account.agent).accountBrowserSignIn)
         const { checkin, ...rest } = account
-        return { ...rest, signedIn: this.signedIn.get(key(account.agent, account.id)) ?? false, ...(reads ? { credits: this.creditsAuth(account.agent, account.id) !== null, ...(this.creditsFrom(account.agent, account.id) ? { creditsFrom: this.creditsFrom(account.agent, account.id)! } : {}), ...(this.loginNote(account.agent, account.id) ? { loginNote: this.loginNote(account.agent, account.id)! } : {}), checkin: Boolean(checkin) && this.creditsAuth(account.agent, account.id) !== null } : {}) }
+        const auth = reads ? this.creditsAuth(account.agent, account.id) : null
+        const from = this.creditsFrom(account.agent, account.id)
+        const note = this.loginNote(account.agent, account.id)
+        const updatedAt = auth ? this.creditsUpdatedAt(account.agent, account.id) : undefined
+        return {
+          ...rest,
+          signedIn: this.signedIn.get(key(account.agent, account.id)) ?? false,
+          ...(reads ? { credits: auth !== null, ...(from ? { creditsFrom: from } : {}), ...(auth && updatedAt !== undefined ? { creditsUpdatedAt: updatedAt } : {}), ...(note ? { loginNote: note } : {}), checkin: Boolean(checkin) && auth !== null }
+            : browser ? { ...(from ? { creditsFrom: from } : {}), ...(note ? { loginNote: note } : {}) } : {})
+        }
       }),
       active: Object.fromEntries(AGENT_KINDS.filter(accountsSupported).map((agent) => [agent, this.activeOf(agent)])),
       autoSwitch: this.autoSwitch
@@ -209,7 +224,7 @@ export class AgentAccountStore {
     const adapter = adapterOf(agent)
     if (accountsSupported(agent)) {
       const id = this.activeOf(agent)
-      if (this.find(agent, id)?.edition) return Boolean(this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id)))
+      if (this.find(agent, id)?.edition) return Boolean(this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) || this.browserLoginGood(agent, id)
       return adapter.signedIn ? adapter.signedIn(this.home(agent, id)) : null
     }
     return adapter.signedIn ? adapter.signedIn(undefined) : null
@@ -238,12 +253,13 @@ export class AgentAccountStore {
     if (!edition) return {}
     const apiKey = this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))?.payload.apiKey
     if (!apiKey && this.browserLoginGood(agent, id)) {
-      // Signed in in the browser: the agent runs on that login, as WorkBuddy's own app does, and so spends the account's own credits.
+      // Signed in in the browser: the agent runs on that login, as the service's own client does, and so spends the account's own plan.
       const session = sessionOf(this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload ?? {})
-      if (accounts.loginToken && this.deps.browserSignIn) // The CLI names the user `anonymous` unless told: the service counts the credits to the id the login was made as.
-      return accounts.loginToken(session.access, edition, { ...this.deps.browserSignIn.headers(edition, session), 'X-User-Id': encodeURIComponent(session.uid) })
+      const flow = this.deps.browserSignIn?.[agent]
+      if (accounts.loginToken && flow) // The CLI names the user `anonymous` unless told: the service counts the use to the id the login was made as.
+      return accounts.loginToken(session.access, edition, { ...flow.headers(edition, session), 'X-User-Id': encodeURIComponent(session.uid) })
     }
-    if (!apiKey || !accounts.keys) throw new Rejection('account-key-missing', this.find(agent, id)?.edition && agentDescriptor(agent).accountCredits ? (this.creditsFrom(agent, id) === 'browser' ? '这个账号的登录已失效，请在设置 → 账号里重新在浏览器里登录' : '这个账号还没有登录，请在设置 → 账号里点「在浏览器里登录」') : '这个账号没有 API Key，请在设置 → 账号里重新填写')
+    if (!apiKey || !accounts.keys) throw new Rejection('account-key-missing', this.creditsFrom(agent, id) === 'browser' ? '这个账号的登录已失效，请在设置 → 账号里重新在浏览器里登录' : signsInInBrowser(agent, edition) ? '这个账号还没有登录，请在设置 → 账号里点「在浏览器里登录」' : '这个账号没有 API Key，请在设置 → 账号里重新填写')
     return accounts.keys(apiKey, edition)
   }
 
@@ -297,16 +313,17 @@ export class AgentAccountStore {
   }
 
   // With a key, signed in with it at once; without, in a terminal, unless the agent takes only keys.
-  // With `browserEdition` instead of a key, for an agent whose service has a sign-in in the browser (accountCredits): the account is
+  // With `browserEdition` instead of a key, for an agent whose service has a sign-in in the browser (accountBrowserSignIn): the account is
   // made signed out, for beginBrowserSignIn to sign in; no terminal.
   async add(agent: AgentKind, label: string | null, given?: AccountKey, site?: string, browserEdition?: string): Promise<{ account: AgentAccount; terminal?: Terminal }> {
     const accounts = support(agent)
     const chosenSite = siteOf(agent, site)
     const keys = agentDescriptor(agent).accountKeys
     if (given && !(keys && accounts.keys)) throw new Rejection('account-key-unsupported', `${agentDescriptor(agent).label} 不支持 API Key 账号`)
-    const browser = !given && browserEdition !== undefined && Boolean(agentDescriptor(agent).accountCredits) && Boolean(this.deps.browserSignIn)
+    const browser = !given && browserEdition !== undefined && Boolean(this.deps.browserSignIn?.[agent])
     if (!given && !browser && keys?.only) throw new Rejection('account-key-required', `${agentDescriptor(agent).label} 的其他账号要用 API Key 添加`)
     const edition = given ? keyEdition(agent, given.edition) : browser ? keyEdition(agent, browserEdition!) : null
+    if (browser && !signsInInBrowser(agent, edition)) throw new Rejection('account-browser-unsupported', `${agentDescriptor(agent).label} 的这个版本不能在浏览器里登录，请用 API Key 添加`)
     return this.serially(async () => {
       const id = this.deps.newId?.() ?? randomBytes(4).toString('hex')
       const home = this.home(agent, id)!
@@ -352,7 +369,8 @@ export class AgentAccountStore {
     if (!origin || !payload?.token || !payload.userId) return null
     const edition = this.find(agent, id)?.edition
     const session = payload.source === 'browser' ? sessionOf(payload) : null
-    return { origin, token: payload.token, userId: payload.userId, ...(session && edition && this.deps.browserSignIn ? { client: this.deps.browserSignIn.headers(edition, session) } : {}) }
+    const flow = this.deps.browserSignIn?.[agent]
+    return { origin, token: payload.token, userId: payload.userId, ...(session && edition && flow ? { client: flow.headers(edition, session) } : {}) }
   }
 
   // The sign-in a WorkBuddy account draws with, renewed first if it is due: the account's own, never another's, and only a browser
@@ -368,7 +386,18 @@ export class AgentAccountStore {
   private browserLoginGood(agent: AgentKind, id: string): boolean {
     if (this.creditsFrom(agent, id) !== 'browser' || this.ended.has(key(agent, id))) return false
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
-    return !payload || !adapterOf(agent).accounts?.credits?.sessionEnded(sessionOf(payload), Date.now())
+    return !payload || !sessionEnded(sessionOf(payload), Date.now())
+  }
+
+  private creditsUpdatedAt(agent: AgentKind, id: string): number | undefined {
+    return this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.updatedAt
+  }
+
+  // Distinguish credential changes even in the same millisecond.
+  private creditsStamp(agent: AgentKind, id: string): number {
+    const previous = this.creditsUpdatedAt(agent, id) ?? 0
+    this.lastCreditsStamp = Math.max(Date.now(), previous + 1, this.lastCreditsStamp + 1)
+    return this.lastCreditsStamp
   }
 
   // Where the token an account reads its credits with came from: a sign-in in the browser, which Antumi renews, or one the user gave.
@@ -392,20 +421,21 @@ export class AgentAccountStore {
     return this.renewalErrors.get(key(agent, id)) ?? null
   }
 
-  // Begins the browser sign-in as WorkBuddy's own app does it: the page for the user to open is returned at once, and the session is
-  // kept when the user has finished there. A newer sign-in takes the place of one still waiting.
+  // Begins the browser sign-in as the service's own client does it: the page for the user to open is returned at once, and the session
+  // is kept when the user has finished there. A newer sign-in takes the place of one still waiting.
   async beginBrowserSignIn(agent: AgentKind, id: string): Promise<{ url: string }> {
-    this.creditsSupported(agent, id)
-    const flow = this.deps.browserSignIn
+    support(agent)
+    const flow = this.deps.browserSignIn?.[agent]
     const edition = this.find(agent, id)?.edition
-    if (!flow || !edition || !this.deps.credentials) throw new Rejection('account-credits-unsupported', '这个版本不能在浏览器里登录')
+    if (!edition) throw new Rejection('account-credits-unsupported', `${agentDescriptor(agent).label} 的这个账号不能在浏览器里登录`)
+    if (!flow || !signsInInBrowser(agent, edition) || !this.deps.credentials) throw new Rejection('account-credits-unsupported', '这个版本不能在浏览器里登录')
     const started = await flow.begin(edition)
     const mine: BrowserSignInState = { state: 'waiting', error: null }
     this.browserSignIns.set(key(agent, id), mine)
     void flow.complete(edition, started.state).then(
       async (session) => {
         if (this.browserSignIns.get(key(agent, id)) !== mine) return
-        if (!session.uid) throw new Error('WorkBuddy 没有给出账号 ID，登录没有保存')
+        if (!session.uid) throw new Error(`${agentDescriptor(agent).label} 没有给出账号 ID，登录没有保存`)
         await this.keepSession(agent, id, session)
         // An agent whose own account holds no login (WorkBuddy's) cannot run on it: the first account signed in becomes the one it
         // runs as, rather than leaving it on one that cannot start. One the user chose, or a later one, is left as it is.
@@ -419,13 +449,14 @@ export class AgentAccountStore {
   }
 
   // Spends the refresh token of a browser sign-in that is due for it, once however many ask at the same time, and keeps what it gave.
-  // A failure leaves the session as it was, and is said by renewalError; a token the user gave is never renewed.
+  // A failure leaves the session as it was, and is said by renewalError; a token the user gave is never renewed. Any agent's sign-in,
+  // whether or not it reads credits.
   async renewCredits(agent: AgentKind, id: string, now = Date.now()): Promise<void> {
-    const flow = this.deps.browserSignIn
+    const flow = this.deps.browserSignIn?.[agent]
     const edition = this.find(agent, id)?.edition
     const payload = this.deps.credentials?.get(CREDITS_CREDENTIAL, keyInstance(agent, id))?.payload
     const session = payload?.source === 'browser' ? sessionOf(payload) : null
-    if (!flow || !edition || !session || this.ended.has(key(agent, id)) || !adapterOf(agent).accounts?.credits?.renewalDue(session, now)) return
+    if (!flow || !edition || !session || this.ended.has(key(agent, id)) || !renewalDue(session, now)) return
     const running = this.renewals.get(key(agent, id))
     if (running) return running
     const work = (async () => {
@@ -434,7 +465,7 @@ export class AgentAccountStore {
         this.renewalErrors.delete(key(agent, id))
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
-        // WorkBuddy refusing the refresh token is the sign-in being gone: the account is signed out until it is signed in again, so
+        // The service refusing the refresh token is the sign-in being gone: the account is signed out until it is signed in again, so
         // nothing runs on a login that cannot work and auto-switching moves off it. Any other failure leaves it as it is.
         if ((error as { refused?: boolean } | null)?.refused === true && !this.sessionStillGood(session, now)) {
           this.ended.add(key(agent, id))
@@ -458,13 +489,20 @@ export class AgentAccountStore {
   private keepSession(agent: AgentKind, id: string, session: Session): Promise<void> {
     return this.serially(async () => {
       this.checkTokens.delete(key(agent, id))
-      await this.deps.credentials?.set(CREDITS_CREDENTIAL, keyInstance(agent, id), { kind: 'credits-token', payload: payloadOf(session), account: null, updatedAt: Date.now() })
+      await this.deps.credentials?.set(CREDITS_CREDENTIAL, keyInstance(agent, id), { kind: 'credits-token', payload: payloadOf(session), account: null, updatedAt: this.creditsStamp(agent, id) })
       this.ended.delete(key(agent, id))
       this.renewalErrors.delete(key(agent, id))
+      this.checkins.delete(key(agent, id))
       this.signedIn.set(key(agent, id), true)
       this.deps.accountChanged(agent, id, false)
       this.deps.changed(this.list())
     })
+  }
+
+  // Renews every browser sign-in that is due, of every agent: run in the background, so one nobody uses for a while does not run out
+  // its refresh token.
+  async renewSignIns(now = Date.now()): Promise<void> {
+    for (const account of this.saved) if (account.edition && this.deps.browserSignIn?.[account.agent]) await this.renewCredits(account.agent, account.id, now)
   }
 
   // Whether the account claims each day's check-in by itself: on the service that has one, with a token held, and the user's say.
@@ -477,7 +515,8 @@ export class AgentAccountStore {
     this.creditsSupported(agent, id)
     return this.serially(async () => {
       if (!this.deps.credentials) throw new Rejection('account-credits-unsupported', '无法保存令牌')
-      await this.deps.credentials.set(CREDITS_CREDENTIAL, keyInstance(agent, id), { kind: 'credits-token', payload: { token: given.token, userId: given.userId }, account: null, updatedAt: Date.now() })
+      await this.deps.credentials.set(CREDITS_CREDENTIAL, keyInstance(agent, id), { kind: 'credits-token', payload: { token: given.token, userId: given.userId }, account: null, updatedAt: this.creditsStamp(agent, id) })
+      this.checkins.delete(key(agent, id))
       this.deps.accountChanged(agent, id, false)
       this.deps.changed(this.list())
       return this.require(agent, id)
@@ -489,10 +528,12 @@ export class AgentAccountStore {
     return this.serially(async () => {
       // Taking the token is a sign-out: a check that read the old one must not sign it back in.
       this.checkTokens.delete(key(agent, id))
+      this.lastCreditsStamp = Math.max(this.lastCreditsStamp, this.creditsUpdatedAt(agent, id) ?? 0)
       await this.deps.credentials?.delete(CREDITS_CREDENTIAL, keyInstance(agent, id))
       this.browserSignIns.delete(key(agent, id))
       this.renewalErrors.delete(key(agent, id))
       this.ended.delete(key(agent, id))
+      this.checkins.delete(key(agent, id))
       // A login taken away leaves a key-less account signed out; one with a key goes on running on it.
       if (!this.deps.credentials?.get(KEY_CREDENTIAL, keyInstance(agent, id))) this.signedIn.set(key(agent, id), false)
       // No token, no check-in: the choice is kept off with it, so a token given later does not start claiming unasked.
@@ -516,6 +557,72 @@ export class AgentAccountStore {
     })
   }
 
+  // The check-in service of an account's edition, where its descriptor says that edition has one.
+  private checkinOf(agent: AgentKind, id: string): NonNullable<AccountSupport['checkin']> | null {
+    const editions = agentDescriptor(agent).accountCredits?.checkinEditions ?? []
+    const edition = this.find(agent, id)?.edition
+    const checkin = adapterOf(agent).accounts?.checkin
+    return edition && checkin && editions.includes(edition) ? checkin : null
+  }
+
+  async checkinStatus(agent: AgentKind, id: string): Promise<AccountCheckin> {
+    this.require(agent, id)
+    const now = Date.now()
+    const checkin = this.checkinOf(agent, id)
+    const timezone = adapterOf(agent).accounts?.checkin?.timezone ?? null
+    if (!checkin) return checkinState('unsupported', null, timezone, now)
+    await this.renewCredits(agent, id)
+    const auth = this.creditsAuth(agent, id)
+    const creditsUpdatedAt = this.creditsUpdatedAt(agent, id)
+    if (!auth || creditsUpdatedAt === undefined) return checkinState('missing', null, timezone, now)
+    const day = dayIn(checkin.timezone, now)
+    const slot = key(agent, id)
+    const held = this.checkins.get(slot)
+    // Settled results last for the day. Availability is cached briefly.
+    const settled = held?.read.state === 'checked-in' || held?.read.state === 'not-eligible' || held?.read.state === 'ended'
+    if (held && held.creditsUpdatedAt === creditsUpdatedAt && held.day === day && (settled || now - held.at < CHECKIN_FRESH_MS)) return held.read
+    try {
+      const read = checkinFrom(await checkin.status(auth), day, checkin.timezone, now)
+      if (read.state !== 'error' && this.creditsUpdatedAt(agent, id) === creditsUpdatedAt && this.checkins.get(slot) === held) {
+        this.checkins.set(slot, { creditsUpdatedAt, day, at: now, read })
+      }
+      return read
+    } catch (error) {
+      return checkinFailure(error, timezone, now)
+    }
+  }
+
+  // Manual check-in claims directly. The caller refreshes the balance after a claim.
+  async claimCheckin(agent: AgentKind, id: string): Promise<AccountCheckinClaim> {
+    this.require(agent, id)
+    const now = Date.now()
+    const checkin = this.checkinOf(agent, id)
+    const timezone = adapterOf(agent).accounts?.checkin?.timezone ?? null
+    if (!checkin) return { outcome: 'failed', credit: null, status: checkinState('unsupported', null, timezone, now) }
+    await this.renewCredits(agent, id)
+    const auth = this.creditsAuth(agent, id)
+    const creditsUpdatedAt = this.creditsUpdatedAt(agent, id)
+    if (!auth || creditsUpdatedAt === undefined) return { outcome: 'failed', credit: null, status: checkinState('missing', null, timezone, now) }
+    const day = dayIn(checkin.timezone, now)
+    try {
+      const claim = await checkin.claim(auth)
+      if (claim.claimed) {
+        // A failed follow-up cannot undo the claim. Use the same credentials for both calls.
+        const read = this.creditsUpdatedAt(agent, id) === creditsUpdatedAt ? await checkin.status(auth).catch(() => null) : null
+        const at = Date.now()
+        const status: AccountCheckin = { state: 'checked-in', day, timezone, streakDays: read?.checkedIn ? read.streakDays ?? claim.streakDays : claim.streakDays, error: null, checkedAt: at }
+        if (this.creditsUpdatedAt(agent, id) === creditsUpdatedAt) this.checkins.set(key(agent, id), { creditsUpdatedAt, day, at, read: status })
+        return { outcome: 'claimed', credit: claim.credit, status }
+      }
+      const state = claim.reason === 'already-claimed' ? 'checked-in' : claim.reason === 'not-eligible' ? 'not-eligible' : 'ended'
+      const status: AccountCheckin = { state, day, timezone, streakDays: null, error: null, checkedAt: now }
+      if (this.creditsUpdatedAt(agent, id) === creditsUpdatedAt) this.checkins.set(key(agent, id), { creditsUpdatedAt, day, at: now, read: status })
+      return { outcome: claim.reason, credit: null, status }
+    } catch (error) {
+      return { outcome: 'failed', credit: null, status: checkinFailure(error, timezone, now) }
+    }
+  }
+
   // Only a key account of an agent that reads credits takes a token: not another agent's, and not the user's own, which has none.
   private creditsSupported(agent: AgentKind, id: string): void {
     support(agent)
@@ -528,10 +635,12 @@ export class AgentAccountStore {
   }
 
   async login(agent: AgentKind, id: string): Promise<Terminal> {
-    const accounts = support(agent)
-    this.require(agent, id)
     const home = this.home(agent, id)
-    if (home) await accounts.prepare(home, this.prepared(agent, id))
+    if (home) {
+      const accounts = support(agent)
+      this.require(agent, id)
+      await accounts.prepare(home, this.prepared(agent, id))
+    }
     return this.signIn(agent, id)
   }
 
@@ -596,6 +705,7 @@ export class AgentAccountStore {
         this.browserSignIns.delete(key(agent, id))
         this.renewalErrors.delete(key(agent, id))
         this.ended.delete(key(agent, id))
+        this.checkins.delete(key(agent, id))
       }
       else await agentCliAccess.use(agent, async () => {
         const command = await accounts.authCommand?.('logout', home) ?? { command: agentDescriptor(agent).cli, args: [...accounts.logout] }
@@ -681,8 +791,10 @@ export class AgentAccountStore {
   // user closed the terminal or the browser page, or it failed), the account is dropped again rather than left
   // as a name nobody signed in to. Signing in again to an account that exists keeps it whatever happens.
   private async signIn(agent: AgentKind, id: string, added = false): Promise<Terminal> {
-    const accounts = support(agent)
-    if (this.find(agent, id)?.edition) throw new Rejection('account-key-unsupported', '这个账号用 API Key 登录，请在设置 → 账号里更换 Key')
+    const nativeLogin = id === DEFAULT_ACCOUNT ? adapterOf(agent).nativeAccountLogin : undefined
+    const accounts = nativeLogin ? null : support(agent)
+    const name = accounts ? this.require(agent, id) : null
+    if (name?.edition) throw new Rejection('account-key-unsupported', '这个账号用 API Key 登录，请在设置 → 账号里更换 Key')
     const slot = key(agent, id)
     if (this.activeLogins.has(slot)) throw new Rejection('account-login-running', '该账号正在登录中，请先完成或关闭当前登录终端')
     // A check that started before this sign-in must not put the previous owner's name back after it.
@@ -690,24 +802,24 @@ export class AgentAccountStore {
     this.activeLogins.add(slot)
     try {
       const home = this.home(agent, id)
-      const name = this.require(agent, id)
-      const title = `登录 ${agentDescriptor(agent).label}${name.label ? `（${name.label}）` : ''}`
-      const folder = accounts.signInFolder ? path.join(this.root, agent, '.sign-in') : undefined
+      const title = `登录 ${agentDescriptor(agent).label}${name?.label ? `（${name.label}）` : ''}`
+      const folder = accounts?.signInFolder ? path.join(this.root, agent, '.sign-in') : undefined
       if (folder) await mkdir(folder, { recursive: true, mode: 0o700 })
       const { terminal, loginBackend } = await agentCliAccess.use(agent, async () => {
-        const command = await accounts.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...accounts.login] }
-        const loginBackend = 'backend' in command ? command.backend : undefined
+        const command: AccountAuthCommand = nativeLogin ? await nativeLogin() :
+          await accounts?.authCommand?.('login', home) ?? { command: agentDescriptor(agent).cli, args: [...(accounts?.login ?? [])] }
+        const loginBackend = command.backend
         await refreshActiveAgentProxy()
-        const site = name.site && accounts.site ? accounts.site(name.site) : { env: {}, unsetEnv: [] }
-        const proxy = applyActiveAgentProxy(agent, { ...(home ? accounts.env(home) : {}), ...site.env, ...command.env }, [...site.unsetEnv, ...(command.unsetEnv ?? [])])
+        const site = name?.site && accounts?.site ? accounts.site(name.site) : { env: {}, unsetEnv: [] }
+        const proxy = applyActiveAgentProxy(agent, { ...(home && accounts ? accounts.env(home) : {}), ...site.env, ...command.env }, [...site.unsetEnv, ...(command.unsetEnv ?? [])])
         const terminal = await this.deps.signIn(command, proxy.env, title, agent, folder, proxy.unsetEnv)
         this.loginTerminals.set(slot, terminal.id)
         return { terminal, loginBackend }
       })
       void this.deps.waitForExit(terminal.id).then(async (exitCode) => {
         try {
-          if (exitCode === 0) await accounts.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
-          const reading = await this.check(agent, id)
+          if (exitCode === 0) await accounts?.afterLogin?.(home, loginBackend).catch((error: unknown) => console.error('[antumi-core] post-login sync failed', error))
+          const reading = accounts ? await this.check(agent, id) : null
           if (added) {
             const same = this.signedIn.get(key(agent, id)) ? sameSignIn(this.list().accounts, this.require(agent, id), this.signedIn) : null
             // Only a reading that says it is not signed in drops it: one that could not tell (its CLI being
@@ -794,10 +906,11 @@ export class AgentAccountStore {
       await this.serially(async () => {
         if (this.checkTokens.get(slot) !== token) return
         const latest = this.find(agent, id)
-        // Only the name changes, into the record as it stands: a rename made meanwhile stays, and a
-        // record removed meanwhile is not brought back.
+        // Only the name changes, into the record as it stands: a rename made meanwhile stays, a
+        // record removed meanwhile is not brought back, and the user's own account, never kept
+        // before, is kept from now on.
         if (!latest || latest.email === email) return
-        await this.write(this.saved.map((each) => (each.agent === agent && each.id === id ? { ...each, email } : each)))
+        await this.write(this.upsert({ ...latest, email }))
       }).catch(() => {})
     } else if (changed) {
       this.deps.changed(this.list())
@@ -833,6 +946,35 @@ export class AgentAccountStore {
     this.saved = accounts
     this.deps.changed(this.list())
   }
+}
+
+const CHECKIN_FRESH_MS = 30_000
+
+// The service's own day, as it counts days, not this computer's.
+function dayIn(timeZone: string, at: number): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(at)
+}
+
+// A state core knows without asking the service: no token, no check-in on this edition, or no account of its own.
+function checkinState(state: AccountCheckin['state'], day: string | null, timezone: string | null, at: number): AccountCheckin {
+  return { state, day, timezone, streakDays: null, error: null, checkedAt: at }
+}
+
+// Availability requires both an open activity and an unclaimed day.
+function checkinFrom(reading: CheckinReading | null, day: string, timezone: string, at: number): AccountCheckin {
+  const state = reading?.checkedIn === true
+    ? 'checked-in'
+    : reading?.checkedIn === false
+      ? reading.active === true ? 'available' : reading.active === false ? 'ended' : 'error'
+      : 'error'
+  return state === 'error'
+    ? { state, day: null, timezone, streakDays: null, error: 'request-failed', checkedAt: at }
+    : { state, day, timezone, streakDays: reading?.streakDays ?? null, error: null, checkedAt: at }
+}
+
+function checkinFailure(error: unknown, timezone: string | null, at: number): AccountCheckin {
+  const failure = error instanceof UsageFetchError ? error : null
+  return { ...checkinState('error', null, timezone, at), error: failure?.code ?? 'request-failed', ...failure?.details }
 }
 
 function key(agent: AgentKind, id: string): string {

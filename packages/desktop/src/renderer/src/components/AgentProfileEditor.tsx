@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
-import { useAgentCatalog } from '../agent-models'
+import { agentDescriptor, agentMode, agentSupportsReadOnly, AgentProfileFields, DELEGATION_MODES, AGENT_KINDS, delegatesUnattended, forChannels, allowsChannels, heldMode, savesMemoryDirectly, takesWork, rerolledAvatar, type AgentKind, type AgentProfile, type DelegationMode, type SkillRef, type SkillRepo } from '@antumi/protocol'
+import { useAgentCatalogState } from '../agent-models'
 import { agentProfileTemplateModel, type AgentProfileTemplate } from '../agent-profile-templates'
 import { perform, useReadsByInstruction, useAgentAvatarSupported, useAgentCoordinatorSupported, useAgentMemorySupported, useAgentPermissionsSupported, useCodingRulesEnabled, useCore, useProfileDelegationModeSupported } from '../core-store'
 import { coordinatesNow, newlyCoordinating } from '../agent-coordinator-fields'
@@ -14,7 +14,6 @@ import { downloadAgentProfileMarkdown, type AgentProfileMarkdownWarning } from '
 import { askConfirm } from '../confirm-dialog'
 import { channelAgentChoices, channelBlocker, newlyAllowed, openChannelRun, withMemory, withMode, withUnattendedDelegation } from '../agent-permission-fields'
 import { MascotAvatar } from './AgentAvatar'
-import { rerolledAvatar } from './agent-mascots'
 import { AgentIcon, BoardIcon, BookmarkIcon, ChatIcon, CheckIcon, ClockIcon, DownloadIcon, GroupChatIcon, PersonIcon, PlugIcon, SlidersIcon } from './icons'
 import { hasWork, useAgentWork, useAgentWorkSupported, workCounts } from '../agent-work'
 import { agentPageSection, agentPageSections, type AgentPageSection } from '../agent-page-sections'
@@ -106,6 +105,8 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const groups = useCore((state) => state.agentGroups)
   const groupName = groups.find((group) => group.id === (profile ? profile.groupId : groupId))?.name ?? null
   const repos = useCore((state) => state.skillRepos)
+  // Only once the library has loaded: before, every picked skill would read as gone.
+  const skillsMissing = repos.length > 0 && !!fields.skills?.some((ref) => !repos.some((repo) => repo.id === ref.repo && repo.skills.some((skill) => skill.name === ref.skill && skill.problem === null)))
   const servers = useCore((state) => state.mcpServers)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === fields.modelProvider) ?? null)
   const hasProviders = agentDescriptor(fields.agent).capabilities.modelProviders.length > 0
@@ -128,7 +129,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   // A core that tells one that only reads to read takes any agent kind for it.
   const readsByInstruction = useReadsByInstruction()
   const readOnlyUnsupported = !readsByInstruction && !forChannels(fields) && fields.capability !== 'develop' && !agentSupportsReadOnly(fields.agent)
-  const catalog = useAgentCatalog(readOnlyUnsupported ? null : fields.agent, true, provider, fields.modelProvider)
+  const { catalog, refreshing, refreshFailed, refresh } = useAgentCatalogState(readOnlyUnsupported ? null : fields.agent, true, provider, fields.modelProvider)
   const quickPreference = usePreferences((state) => state.quickModels[fields.agent])
   const [modelPending, setModelPending] = useState(Boolean(template))
   // Only check imported model/effort while still targeting the imported engine/provider; if a
@@ -384,7 +385,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <section className="profile-editor-section"><header className="agent-card-head"><span className="agent-card-icon"><SlidersIcon /></span><div><h3>{t('AgentProfiles.sectionRuntime')}{lockedDown && <InfoTip text={t('AgentProfiles.channelsRunHint')} />}</h3></div></header>
       <div className="agent-profile-options"><div className="squad-field">{named(t('AgentProfiles.engine'), agentDescriptor(fields.agent).capabilities.keepsOwnMemory ? t('AgentProfiles.engineOwnMemory', { agent: agentLabel(fields.agent) }) : null)}<ChatPicker label={t('AgentProfiles.engine')} value={fields.agent} placeholder="" size="field" placement="below" options={channelAgentChoices(fields, agents, opens).map(({ agent, blocker: unfit }) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} />, ...(channelsEnabled && unfit ? { disabled: agent !== fields.agent, description: t(ownedChannels.length > 0 ? 'ProfileEditor.agentUnfitForConnections' : 'labels.agentNoLockdown') } : {}) }))} onChange={(value) => { const agent = agents.find((item) => item === value); if (agent) { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) } }} /></div>
         {hasProviders && <div className="squad-field">{t('ProviderPicker.provider')}<ProviderPicker agent={fields.agent} value={fields.modelProvider ?? null} size="field" placement="below" onChange={(modelProvider) => { setImportedModelCheck(false); setFields({ ...fields, modelProvider, model: null, effort: null }); setModelPending(Boolean(template)) }} /></div>}
-        <div className="squad-field">{named(t('AgentModelPicker.model'), template ? t('AgentTemplates.modelHint') : null)}<AgentModelPicker catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} size="field" onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} /></div>
+        <div className="squad-field">{named(t('AgentModelPicker.model'), template ? t('AgentTemplates.modelHint') : null)}<AgentModelPicker catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} size="field" disabled={busy || readOnlyUnsupported} onRefresh={busy || readOnlyUnsupported ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed} onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} /></div>
         {!lockedDown && <div className="squad-field">{named(t('Squads.capability_1905'), readOnlyUnsupported ? null : capabilityTip)}<ChatPicker label={t('Squads.capability_1905')} value={fields.capability ?? 'readOnly'} placeholder="" size="field" placement="below" options={[{ value: 'readOnly', label: t('Squads.readOnlyAnalysis') }, { value: 'develop', label: t('Squads.developmentTesting') }]} onChange={(value) => setFields(value === 'develop' ? { ...fields, capability: 'develop' } : permissionsSupported ? { ...withMode(fields, null), capability: 'readOnly' } : { ...fields, capability: 'readOnly', delegationMode: null })} /></div>}
         {modeSupported && !permissionsSupported && !lockedDown && fields.capability === 'develop' && <div className="squad-field">{t('AgentProfiles.delegationMode')}<ChatPicker label={t('AgentProfiles.delegationMode')} value={fields.delegationMode ?? CALLER_MODE} placeholder="" size="field" placement="below"
           options={[{ value: CALLER_MODE, label: t('AgentProfiles.delegationModeCaller') }, ...modeOptions(fields.agent, delegationModes(fields.agent))]}
@@ -430,10 +431,15 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
           </details>
         )}
         {!lockedDown && <>
-        <details className="profile-editor-resource"><summary>{t('AgentProfiles.skills')}<span>{fields.skills == null ? t('ProfileEditor.inherited') : fields.skills.length}</span></summary><div className="profile-editor-resource-body">
-          <label className="agent-profile-check"><input type="checkbox" checked={fields.skills == null} onChange={(event) => setFields({ ...fields, skills: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
-          {fields.skills != null && <GroupedChecklist groups={skillGroups(repos)} selected={fields.skills.map(skillId)} searchLabel={t('AgentProfiles.searchSkills')} onChange={(ids) => setFields({ ...fields, skills: skillRefs(ids, repos, fields.skills ?? []) })} />}
-        </div></details>
+        {/* A selection kept for an agent that cannot take skills would read as working: it is kept, not shown. */}
+        {agentDescriptor(fields.agent).capabilities.skills
+          ? <details className="profile-editor-resource" open={skillsMissing || undefined}><summary>{t('AgentProfiles.skills')}<span>{fields.skills == null ? t('ProfileEditor.inherited') : fields.skills.length}</span></summary><div className="profile-editor-resource-body">
+            <label className="agent-profile-check"><input type="checkbox" checked={fields.skills == null} onChange={(event) => setFields({ ...fields, skills: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
+            {fields.skills != null && <GroupedChecklist groups={skillGroups(repos)} selected={fields.skills.map(skillId)} searchLabel={t('AgentProfiles.searchSkills')} onChange={(ids) => setFields({ ...fields, skills: skillRefs(ids, repos, fields.skills ?? []) })} />}
+          </div></details>
+          : <details className="profile-editor-resource"><summary>{t('AgentProfiles.skills')}<span>{t('AgentProfiles.skillsUnsupportedShort')}</span></summary><div className="profile-editor-resource-body">
+            <p className="muted">{t('AgentProfiles.skillsUnsupported', { agent: agentLabel(fields.agent) })}</p>
+          </div></details>}
         <details className="profile-editor-resource"><summary>MCP<span>{fields.mcpServers == null ? t('ProfileEditor.inherited') : fields.mcpServers.length}</span></summary><div className="profile-editor-resource-body">
           <label className="agent-profile-check"><input type="checkbox" checked={fields.mcpServers == null} onChange={(event) => setFields({ ...fields, mcpServers: event.target.checked ? null : [] })} />{t('AgentProfiles.inherit')}</label>
           {fields.mcpServers != null && <GroupedChecklist groups={[{ id: 'mcp', label: '', items: servers.map((server) => ({ id: server.name, label: server.name })) }]} selected={fields.mcpServers} searchLabel={t('AgentProfiles.searchMcp')} onChange={(mcpServers) => setFields({ ...fields, mcpServers })} />}

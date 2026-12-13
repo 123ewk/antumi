@@ -81,7 +81,7 @@ describe('WorkBuddy on the published CodeBuddy CLI', () => {
 
   it('runs its models through its own dialect and registers as a kind of its own', () => {
     expect(workbuddy.kind).toBe('workbuddy')
-    expect(workbuddy.permissionModes).toEqual(['ask', 'acceptEdits', 'plan', 'auto', 'bypass'])
+    expect(workbuddy.permissionModes).toEqual(['ask', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypass', 'fullAccess'])
     expect(workbuddy.createDriver('stage', { cwd: '/work', extraDirs: [], resume: null })).not.toBe(codebuddy.createDriver('stage', { cwd: '/work', extraDirs: [], resume: null }))
   })
 })
@@ -121,8 +121,15 @@ setTimeout(() => process.exit(0), 8000)
     const catalog = await workbuddy.catalog?.(dir, { id: 'acct', home: path.join(dir, 'home'), env })
     expect(catalog?.models.map((model) => [model.id, model.costRate])).toEqual([['hy3', 'x0.00']])
     expect(JSON.parse(readFileSync(seen, 'utf8'))).toEqual({ token: 'acc-1', headers: 'X-IDE-Type: WorkBuddy', site: 'internal', config: path.join(dir, 'home') })
+    const sessions = path.join(dir, 'sessions')
+    mkdirSync(sessions)
+    const isolated = await workbuddy.catalog?.(sessions, { id: 'acct', env }, true)
+    expect(isolated?.models.map((model) => model.id)).toEqual(['hy3'])
+    expect(JSON.parse(readFileSync(seen, 'utf8'))).toMatchObject({
+      token: 'acc-1', config: path.join(dir, 'agent-homes', 'workbuddy', 'acct')
+    })
     // With no account given (core has none to run as), the same CLI lists nothing: the variables are what make the difference.
-    expect(await workbuddy.catalog?.(dir)).toBeNull()
+    await expect(workbuddy.catalog?.(dir)).rejects.toMatchObject({ reason: 'chat-catalog-failed' })
   }, 60_000)
 })
 

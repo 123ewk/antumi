@@ -6,6 +6,7 @@ import { refreshAgentCli, upgradeAgentCli, cancelAgentCliUpgrade, selectConversa
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText, cliCompatibilityText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
 import { agentLabel, reasonText } from '../labels'
+import { ProblemDetail } from './ProblemDetail'
 import { setPreference, usePreferences } from '../preferences'
 import { CopyButton } from './CopyButton'
 import { AgentIcon, RefreshIcon } from './icons'
@@ -13,6 +14,9 @@ import { Segmented, Toggle } from './SettingsControls'
 import { agentReadinessText } from '../agent-readiness-text'
 import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
+import { ClaudeRuntimeSettings } from './ClaudeRuntimeSettings'
+
+const agentRunSettings: Partial<Record<AgentKind, typeof ClaudeRuntimeSettings>> = { claude: ClaudeRuntimeSettings }
 
 // Turning one off takes it out of every choice of agent for new work; the last one on stays on.
 function setEnabled(kind: AgentKind, enabled: boolean): void {
@@ -33,13 +37,20 @@ function Fix({ label, command }: { label: string; command: string }) {
 }
 
 // For an agent with more than one backend: which new conversations run on (agent-backend.ts).
-function BackendControl({ kind, active }: { kind: AgentKind; active?: string | null }) {
+function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: EnvironmentCheck['runtime'] }) {
   const labelId = useId()
   const settings = useCore((s) => s.chatSettings)
   // An older core keeps no choice.
   if (!settings?.agentBackends) return null
-  const { backendNames } = agentDescriptor(kind, getLocale())
+  const { backendNames, legacyBackend } = agentDescriptor(kind, getLocale())
   const name = (backend: string) => backend === AUTO_BACKEND ? t('InstalledAgentsSettings.backendAuto') : backendNames?.[backend] ?? backend
+  const choices = backendChoices(kind)
+  const chosen = settings.agentBackends[kind]
+  const hasExplicitChoice = Boolean(chosen && choices.includes(chosen))
+  const active = runtime?.active
+  const preferred = !hasExplicitChoice && legacyBackend && active === legacyBackend
+    ? runtime?.available.find((candidate) => candidate !== legacyBackend) ?? null
+    : null
   return (
     <div>
       <div className="agent-install-actions">
@@ -47,13 +58,18 @@ function BackendControl({ kind, active }: { kind: AgentKind; active?: string | n
         <Segmented<string>
           labelId={labelId}
           value={backendChoice(settings, kind) ?? AUTO_BACKEND}
-          options={backendChoices(kind).map((value) => ({ value, label: name(value) }))}
+          options={choices.map((value) => ({ value, label: name(value) }))}
           onChange={(next) => void setChatSettings({ agentBackends: { [kind]: next } })}
         />
       </div>
       <p className="settings-row-description">
         {active ? t('InstalledAgentsSettings.backendActive', { active: name(active) }) : t('InstalledAgentsSettings.backendHint')}
       </p>
+      {preferred && (
+        <p className="settings-row-description" role="status">
+          {t('InstalledAgentsSettings.backendUpgradeHint', { preferred: name(preferred) })}
+        </p>
+      )}
     </div>
   )
 }
@@ -176,7 +192,7 @@ function CliMaintenance({ kind, check }: { kind: AgentKind; check: EnvironmentCh
   )
 }
 
-type NativeModelsCheck = { state: 'idle' } | { state: 'checking' } | { state: 'listed'; count: number } | { state: 'unavailable'; detail?: string }
+type NativeModelsCheck = { state: 'idle' } | { state: 'checking' } | { state: 'listed'; count: number } | { state: 'unavailable'; reason?: string; detail?: string }
 
 function nativeModelsBadge(check: NativeModelsCheck): { text: string; level?: 'ok' | 'warning' } {
   if (check.state === 'listed') return { text: t('InstalledAgentsSettings.nativeModelsListed', { count: check.count }), level: 'ok' }
@@ -211,7 +227,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
         return
       }
       const problem = await rpc.call('conversations.chatCatalogProblem', { agent: kind })
-      setNativeModels({ state: 'unavailable', detail: problem ? reasonText(problem.reason, problem.message) : undefined })
+      setNativeModels({ state: 'unavailable', ...(problem ? { reason: reasonText(problem.reason, problem.message), ...(problem.detail ? { detail: problem.detail } : {}) } : {}) })
     } catch {
       setNativeModels({ state: 'unavailable' })
     }
@@ -220,6 +236,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
     const cli = s.agentCli[kind]
     return cli?.path === check.path ? cli.currentVersion : null
   })
+  const RunSettings = agentRunSettings[kind]
   const version = check.requiresStandaloneCli ? null : currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   return (
     <div className="settings-row agent-row" data-off={!enabled || undefined}>
@@ -248,14 +265,16 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
             )}
             {!nativeBadge && nativeModels.state !== 'idle' && <span className="environment-pill" data-level={nativeStatus.level} aria-live="polite">{nativeStatus.text}</span>}
             <span className="settings-row-description" aria-live="polite">
-              {nativeModels.state === 'unavailable' ? nativeModels.detail ?? nativeHelp : canVerifyNative ? t('InstalledAgentsSettings.nativeModelsHint') : nativeHelp}
+              {nativeModels.state === 'unavailable' ? nativeModels.reason ?? nativeHelp : canVerifyNative ? t('InstalledAgentsSettings.nativeModelsHint') : nativeHelp}
+              {nativeModels.state === 'unavailable' && nativeModels.reason && nativeModels.detail && <ProblemDetail summary={nativeModels.reason} detail={nativeModels.detail} />}
             </span>
           </div>
         ) : (readiness.state === 'needs-account' || readiness.state === 'needs-provider' || readiness.state === 'unknown-auth' || readiness.state === 'authorize-on-use') && <Fix label={t('InstalledAgentsSettings.signIn')} command={agentDescriptor(kind, getLocale()).environment.signIn} />}
-        {backendChoices(kind).length > 0 && <BackendControl kind={kind} active={check.runtime?.active} />}
+        {backendChoices(kind).length > 0 && <BackendControl kind={kind} runtime={check.runtime} />}
         <CliMaintenance kind={kind} check={check} />
       </div>
       <div className="settings-row-control">
+        {RunSettings && !check.requiresStandaloneCli && <RunSettings />}
         <Toggle
           labelId={labelId}
           checked={enabled}
@@ -293,7 +312,7 @@ function MissingAgentRow({ kind, installation }: { kind: AgentKind; installation
           <span className="agent-row-pill">{environment.missing?.status ?? (appFound ? t('InstalledAgentsSettings.cliNotFound') : t('AgentPicker.notInstalled'))}</span>
         </div>
         <p className="settings-row-description">{environment.missing?.hint ?? (appFound ? t('InstalledAgentsSettings.appDetectedInstallItsCliToUseIt', { value1: agentLabel(kind) }) : environment.role)}</p>
-        {backendChoices(kind).length > 0 && <BackendControl kind={kind} active={null} />}
+        {backendChoices(kind).length > 0 && <BackendControl kind={kind} />}
         {!installation && <Fix label={t('InstalledAgentsSettings.install')} command={environment.install} />}
         {installation && (
           <div className="agent-install-actions">

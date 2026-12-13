@@ -1,14 +1,15 @@
-import { AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
+import { ANTUMI_TOOL_DEFAULTS, AgentProxySettings, DEFAULT_AGENT_PROXY_SETTINGS, antumiToolsOn, isAgentKind, validateAgentProxySettings } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import path from 'node:path'
 import { z } from 'zod'
-import { ChatPermissionMode, ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
+import { ChatSettings, DEFAULT_AGENT_CONCURRENCY, DEFAULT_WORKTREE_CLEAN_DAYS, KnowledgeBase, ProjectColors, TitleNaming, UnattendedMode, freshBackends, normalizeProjectColors } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 
 // Suggestions on, as in Claude Code itself; a title summed up after the first turn, since the first
 // message is rarely a good one; scheduled runs allowed everything, with nobody told of it
 // (unattendedWidened, see load); an agent that can drives the user's own browser; agents may read the user's
-// history in Antumi; no knowledge base until the user picks one; nothing archived on its own, while
+// history in Antumi, and have every group of Antumi's tools but managing Antumi itself
+// (ANTUMI_TOOL_DEFAULTS); no knowledge base until the user picks one; nothing archived on its own, while
 // worktrees that provably hold nothing go a week after their conversation was put away; the
 // resets services announce for everyone shown with the usage; every agent on until the desktop says
 // otherwise; worktrees under Antumi's home; every agent at the default limit, so none listed (see
@@ -25,9 +26,13 @@ const DEFAULTS = {
   maxConcurrentAgents: 20,
   agentConcurrency: {},
   wireLog: false,
+  claudeAutoCompactWindow: null,
   userBrowser: true,
   readHistory: true,
+  isolatedHistory: false,
+  isolatedHistoryByAgent: {},
   userTodos: true,
+  antumiTools: { ...ANTUMI_TOOL_DEFAULTS },
   knowledgeBase: null,
   autoArchiveDays: null,
   worktreeCleanDays: DEFAULT_WORKTREE_CLEAN_DAYS,
@@ -51,14 +56,19 @@ const Saved = z.object({
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
   unattendedWidened: z.boolean().catch(DEFAULTS.unattendedWidened),
-  defaultPermissionMode: ChatPermissionMode.nullable().catch(DEFAULTS.defaultPermissionMode),
+  defaultPermissionMode: ChatSettings.shape.defaultPermissionMode.unwrap().catch(DEFAULTS.defaultPermissionMode),
   agentBackends: ChatSettings.shape.agentBackends.unwrap().catch(DEFAULTS.agentBackends),
   maxConcurrentAgents: ChatSettings.shape.maxConcurrentAgents.unwrap().catch(DEFAULTS.maxConcurrentAgents),
   agentConcurrency: ChatSettings.shape.agentConcurrency.unwrap().catch(DEFAULTS.agentConcurrency),
   wireLog: z.boolean().catch(DEFAULTS.wireLog),
+  claudeAutoCompactWindow: ChatSettings.shape.claudeAutoCompactWindow.unwrap().catch(DEFAULTS.claudeAutoCompactWindow),
   userBrowser: z.boolean().catch(DEFAULTS.userBrowser),
   readHistory: z.boolean().catch(DEFAULTS.readHistory),
+  isolatedHistory: z.boolean().catch(DEFAULTS.isolatedHistory),
+  isolatedHistoryByAgent: ChatSettings.shape.isolatedHistoryByAgent.catch(undefined),
   userTodos: z.boolean().catch(DEFAULTS.userTodos),
+  // Each group falls back on its own.
+  antumiTools: z.record(z.string(), z.unknown()).transform(antumiToolsOn).catch(DEFAULTS.antumiTools),
   knowledgeBase: KnowledgeBase.nullable().catch(DEFAULTS.knowledgeBase),
   autoArchiveDays: ChatSettings.shape.autoArchiveDays.unwrap().catch(DEFAULTS.autoArchiveDays),
   worktreeCleanDays: ChatSettings.shape.worktreeCleanDays.unwrap().catch(DEFAULTS.worktreeCleanDays),
@@ -82,6 +92,7 @@ function changedLimits(limits: NonNullable<ChatSettings['agentConcurrency']>): N
 // Machine-level, like keeping the computer awake: every window and every chat goes by the same.
 export class ChatSettingsStore {
   private settings: Required<ChatSettings> = DEFAULTS
+  private writing: Promise<unknown> = Promise.resolve()
 
   constructor(
     private readonly file: string,
@@ -100,8 +111,14 @@ export class ChatSettingsStore {
       console.error('[antumi-core] unreadable chat settings; using the defaults', error)
     }
     const earlier = Earlier.parse(saved ?? {})
-    this.settings = Saved.parse(saved ?? {})
-    this.settings.agentConcurrency = changedLimits(this.settings.agentConcurrency)
+    const parsed = Saved.parse(saved ?? {})
+    const isolatedHistoryByAgent = parsed.isolatedHistoryByAgent ?? (parsed.isolatedHistory ? { codex: true } : {})
+    this.settings = {
+      ...parsed,
+      agentConcurrency: changedLimits(parsed.agentConcurrency),
+      isolatedHistory: isolatedHistoryByAgent.codex ?? false,
+      isolatedHistoryByAgent
+    }
     // A run nobody watches is allowed everything, whatever the file says. A home that kept such
     // runs careful, by choice or by the default from before a new install allowed everything (one
     // with no file yet too), is owed word of it once: unattendedWidened, until a client clears it.
@@ -118,7 +135,13 @@ export class ChatSettingsStore {
     return this.settings
   }
 
-  async update(patch: Partial<ChatSettings>): Promise<Required<ChatSettings>> {
+  update(patch: Partial<ChatSettings>): Promise<Required<ChatSettings>> {
+    const next = this.writing.then(() => this.write(patch))
+    this.writing = next.catch(() => {})
+    return next
+  }
+
+  private async write(patch: Partial<ChatSettings>): Promise<Required<ChatSettings>> {
     if (patch.agentProxy !== undefined) {
       const check = validateAgentProxySettings(patch.agentProxy)
       if (!check.ok) throw new Rejection(check.error, check.field + ': ' + check.error)
@@ -133,6 +156,11 @@ export class ChatSettingsStore {
       if (!this.checkWorktreeRoot) throw new Rejection('worktree-root-unsupported')
       worktreeRoot = await this.checkWorktreeRoot(worktreeRoot)
     }
+    const isolatedHistoryByAgent = {
+      ...this.settings.isolatedHistoryByAgent,
+      ...(patch.isolatedHistory !== undefined ? { codex: patch.isolatedHistory } : {}),
+      ...patch.isolatedHistoryByAgent
+    }
     const next: Required<ChatSettings> = {
       agentProxy: patch.agentProxy === undefined ? this.settings.agentProxy : AgentProxySettings.parse(patch.agentProxy),
       promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
@@ -146,9 +174,13 @@ export class ChatSettingsStore {
       maxConcurrentAgents: patch.maxConcurrentAgents ?? this.settings.maxConcurrentAgents,
       agentConcurrency: changedLimits({ ...this.settings.agentConcurrency, ...patch.agentConcurrency }),
       wireLog: patch.wireLog ?? this.settings.wireLog,
+      claudeAutoCompactWindow: patch.claudeAutoCompactWindow === undefined ? this.settings.claudeAutoCompactWindow : patch.claudeAutoCompactWindow,
       userBrowser: patch.userBrowser ?? this.settings.userBrowser,
       readHistory: patch.readHistory ?? this.settings.readHistory,
+      isolatedHistory: isolatedHistoryByAgent.codex ?? false,
+      isolatedHistoryByAgent,
       userTodos: patch.userTodos ?? this.settings.userTodos,
+      antumiTools: antumiToolsOn({ ...this.settings.antumiTools, ...patch.antumiTools }),
       knowledgeBase,
       autoArchiveDays: patch.autoArchiveDays === undefined ? this.settings.autoArchiveDays : patch.autoArchiveDays,
       worktreeCleanDays: patch.worktreeCleanDays === undefined ? this.settings.worktreeCleanDays : patch.worktreeCleanDays,
