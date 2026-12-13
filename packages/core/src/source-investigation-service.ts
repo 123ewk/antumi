@@ -26,6 +26,7 @@ type Deps = {
   capacity(config: AutoInvestigationConfig): boolean
   getConversation(id: string): Conversation | null
   idle(id: string): boolean
+  pendingDelivery?(id: string): boolean
   receipt(id: string, ref: string): 'submitted' | 'uncertain' | null
   launch(run: InvestigationRun): Promise<void>
   retry(run: InvestigationRun): Promise<void>
@@ -629,10 +630,14 @@ export class SourceInvestigationService {
       this.update(run, { status: 'retry-wait', reason: 'investigation-interrupted', retryAt: this.now() })
       return
     }
-    if (conversation.chat?.turn === 'awaiting' || conversation.chat?.request) {
+    if (conversation.chat?.turn === 'awaiting' || conversation.chat?.request || conversation.delegationDelivery || conversation.delegation?.awaiting) {
       this.update(run, { status: 'waiting-user', reason: 'user-input', canRetry: false }); return
     }
-    if (conversation.sessionId === null) {
+    // Delivery can release the idle caller, then wake it for the result. The call
+    // stops being open before that result reaches the caller.
+    const idle = conversation.sessionId !== null && this.deps.idle(run.id)
+    const delegating = conversation.delegation?.open || ((idle || conversation.sessionId === null) && this.deps.pendingDelivery?.(run.id))
+    if (conversation.sessionId === null && !delegating) {
       this.update(run, { status: 'failed', reason: 'agent-exited', canRetry: false }); return
     }
     if (run.imagesPending && !this.imageDownloads.has(run.id)) {
@@ -648,7 +653,7 @@ export class SourceInvestigationService {
       void this.sendContinue(run).catch((error: unknown) => console.error('[antumi-core] going on with an investigation failed:', error))
       return
     }
-    if (!run.imagesPending && this.deps.idle(run.id)) { this.finish(run); return }
+    if (!run.imagesPending && !delegating && idle) { this.finish(run); return }
     if (run.status === 'running') void this.check(run.id).catch((error: unknown) => console.error('[antumi-core] checking an investigation\'s issue failed:', error))
   }
   // The turn ended with the analysis's answer. One that needs input asks on the issue where the
@@ -834,7 +839,9 @@ export class SourceInvestigationService {
   // The run must still be the source's to automate; a conversation gone or exited is observe's to settle.
   private resume(run: InvestigationRun, retried = false): InvestigationRun {
     if (run.status !== 'waiting-user' || (run.reason !== 'user-input' && !(retried && run.reason === 'quota-exhausted'))) return run
-    const chat = this.deps.getConversation(run.id)?.chat
+    const conversation = this.deps.getConversation(run.id)
+    if (conversation?.delegationDelivery || conversation?.delegation?.awaiting) return run
+    const chat = conversation?.chat
     const setting = this.store.setting(run.provider, run.instance)
     if (chat?.turn === 'awaiting' || chat?.request || !setting?.config.enabled || setting.binding !== run.binding || setting.scope !== run.scope) return run
     return this.update(run, { status: 'running', reason: null, message: null })

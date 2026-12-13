@@ -1258,6 +1258,7 @@ sourceInvestigations = new SourceInvestigationService(new SourceInvestigationSto
   },
   getConversation: (id) => { try { return conversations.get(id) } catch { return null } },
   idle: (id) => conversations.agentIdle(id),
+  pendingDelivery: (id) => delivery.hasPending(id),
   receipt: (id, ref) => {
     const state = conversations.sourceDeliveryReceipt(id, ref, sourceInvestigations?.pending(id)?.submitted ? 'submitted' : 'uncertain')?.state
     return state === 'submitted' || state === 'uncertain' ? state : null

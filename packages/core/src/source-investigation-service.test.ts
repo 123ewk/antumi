@@ -26,6 +26,7 @@ describe('automatic source investigations', () => {
   let clock: number
   let snapshots: Map<string, InvestigationSnapshot>
   let conversations: Map<string, Conversation>
+  let pendingDelivery: Set<string>
   let idle: Set<string>
   let receipts: Map<string, 'submitted' | 'uncertain'>
   let capacity: boolean
@@ -72,6 +73,7 @@ describe('automatic source investigations', () => {
       validate: async () => { if (validation) await validation }, available: () => availability, capacity: () => capacity,
       hubProfile: (id) => profiles.get(id) ?? null,
       getConversation: (id) => conversations.get(id) ?? null,
+      pendingDelivery: (id) => pendingDelivery.has(id),
       idle: (id) => idle.has(id), receipt: (id) => receipts.get(id) ?? null,
       launch: async (run) => {
         launched.push(run)
@@ -164,6 +166,7 @@ describe('automatic source investigations', () => {
     clock = new Date(2026, 10, 11, 12).getTime()
     snapshots = new Map([['demo/default', { provider: 'demo', instance: 'default', binding: 'demo-account', scope: 'mine', issues: [issue('D-1')], handled: new Set(), healthy: true, refreshedAt: clock }]])
     profiles = new Map()
+    pendingDelivery = new Set()
     conversations = new Map(); idle = new Set(); receipts = new Map(); capacity = true; availability = null; validation = null; launched = []; retried = []; recoveredImages = []
     reports = new Map()
     onSnapshot = null
@@ -300,6 +303,60 @@ describe('automatic source investigations', () => {
       }
     }
   )
+
+  it('keeps analysis running through a delegated review and the turn processing its result', async () => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    reserveTask(id)
+    await begin(id)
+    idle.add(id)
+    edit(id, { chat: { turn: 'idle' }, delegation: { open: 1, awaiting: 0, writing: false } })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+
+    idle.delete(id)
+    edit(id, { sessionId: null, chat: undefined })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+    pendingDelivery.add(id)
+    edit(id, { delegation: undefined })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+    idle.add(id)
+    edit(id, { sessionId: 'resumed', chat: { turn: 'idle' } })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+
+    pendingDelivery.delete(id)
+    idle.delete(id)
+    edit(id, { chat: { turn: 'running' }, delegation: undefined })
+    await service.proposeTask(id, { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] })
+    expect(service.taskDraft(id)).toBeNull()
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+    idle.add(id)
+    edit(id, { chat: { turn: 'idle' } })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('completed')
+    expect(service.taskDraft(id)?.task.title).toBe('Fix API')
+  })
+
+  it('waits for a blocked delegation without blocking the next investigation', async () => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2', 'D-3')
+    const id = launched[0]!.id
+    await begin(id)
+    idle.add(id)
+    edit(id, { chat: { turn: 'idle' }, delegation: { open: 1, awaiting: 1, writing: false } })
+    await service.tick()
+    await service.tick()
+    expect(store.run(id)?.status).toBe('waiting-user')
+    expect(launched).toHaveLength(2)
+    edit(id, { delegation: undefined })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('completed')
+  })
 
   it('keeps tasks pending for incomplete conclusions and finishes when an answer arrives later', async () => {
     await service.save('demo', 'default', enabled)
