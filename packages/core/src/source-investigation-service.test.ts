@@ -358,6 +358,61 @@ describe('automatic source investigations', () => {
     expect(store.run(id)?.status).toBe('completed')
   })
 
+  it('yields the queue while a shared writer blocks a result and keeps the draft hidden until delivery finishes', async () => {
+    await service.save('demo', 'default', enabled)
+    await discover('D-1', 'D-2', 'D-3')
+    const id = launched[0]!.id
+    reserveTask(id)
+    await begin(id)
+    await service.proposeTask(id, { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] })
+
+    idle.add(id)
+    pendingDelivery.add(id)
+    edit(id, { chat: { turn: 'idle' }, delegationWaiting: {
+      callIds: ['member'], reason: 'agent-call-writing', writers: [{ name: 'Developer', roots: ['/project'] }]
+    } })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('waiting-user')
+    expect(launched).toHaveLength(2)
+    expect(service.taskDraft(id)).toBeNull()
+
+    edit(id, { delegationWaiting: null })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+    expect(service.taskDraft(id)).toBeNull()
+    pendingDelivery.delete(id)
+    idle.delete(id)
+    edit(id, { chat: { turn: 'running' } })
+    await service.tick()
+    expect(service.taskDraft(id)).toBeNull()
+
+    idle.add(id)
+    edit(id, { chat: { turn: 'idle' } })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('completed')
+    expect(service.taskDraft(id)?.task.title).toBe('Fix API')
+  })
+
+  it.each([false, true])('lets the caller propose a task while handling a member question (auto-fix %s)', async (autoFix) => {
+    await service.save('demo', 'default', { ...enabled, autoFix: { enabled: autoFix } })
+    await discover('D-1', 'D-2')
+    const id = launched[0]!.id
+    reserveTask(id)
+    await begin(id)
+    idle.add(id)
+    edit(id, { chat: { turn: 'idle' }, delegation: { open: 1, awaiting: 1, writing: false } })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('waiting-user')
+
+    idle.delete(id)
+    edit(id, { chat: { turn: 'running' } })
+    await expect(service.proposeTask(id, { title: 'Fix API', details: 'Repair and test.', agent: 'claude', repos: [{ path: '/api' }] }))
+      .resolves.toMatchObject({ kind: autoFix ? 'task' : 'draft' })
+    await service.tick()
+    expect(store.run(id)?.status).toBe('running')
+    expect(service.taskDraft(id)).toBeNull()
+  })
+
   it('keeps tasks pending for incomplete conclusions and finishes when an answer arrives later', async () => {
     await service.save('demo', 'default', enabled)
     await discover('D-1', 'D-2')
