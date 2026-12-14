@@ -3336,9 +3336,41 @@ export const MESSAGES = {
     "zh": "原寸",
     "en": "100%"
   },
+  "ChatDiagram.actualSizeShortcut": {
+    "zh": "原寸 100% (1)",
+    "en": "Actual size 100% (1)"
+  },
   "ChatDiagram.fitWidth": {
     "zh": "适应",
     "en": "Fit"
+  },
+  "ChatDiagram.fitWindow": {
+    "zh": "适屏",
+    "en": "Fit"
+  },
+  "ChatDiagram.fitWindowShortcut": {
+    "zh": "适应窗口 (0)",
+    "en": "Fit to window (0)"
+  },
+  "ChatDiagram.fitWidthLabel": {
+    "zh": "适宽",
+    "en": "Fit width"
+  },
+  "ChatDiagram.fitWidthShortcut": {
+    "zh": "适应宽度并对齐顶部 (W)",
+    "en": "Fit width aligned to top (W)"
+  },
+  "ChatDiagram.downloadSvg": {
+    "zh": "导出 SVG",
+    "en": "Export SVG"
+  },
+  "ChatDiagram.minimapLabel": {
+    "zh": "缩略定位导航",
+    "en": "Diagram overview minimap"
+  },
+  "ChatDiagram.viewerHint": {
+    "zh": "滚轮缩放 · 拖拽或方向键平移 · 双击切换比例",
+    "en": "Wheel to zoom · Drag or arrow keys to pan · Double-click to cycle zoom"
   },
   "ChatDiagram.clickToZoom": {
     "zh": "点击放大查看（支持滚轮缩放与拖拽）",

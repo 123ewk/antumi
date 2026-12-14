@@ -7429,8 +7429,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .chat-code-actions { display: flex; align-items: center; gap: 2px; }
-/* Drawn diagrams (Mermaid and box-drawing): keep inline text legible without squishing wide charts,
-   scroll horizontally when needed, and open the fullscreen vector viewer on click. */
+/* Drawn diagrams (Mermaid and box-drawing): fit cleanly inside the reading column by default,
+   expand to 100% with horizontal scrolling on demand, and open the fullscreen vector viewer on click. */
+.chat-diagram-figure-wrap {
+  position: relative;
+}
 .chat-diagram-figure {
   padding: 12px 14px 14px;
   overflow-x: auto;
@@ -7443,8 +7446,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-diagram-figure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .chat-diagram-figure svg {
   display: inline-block;
-  width: min(var(--diagram-w, 100%), max(100%, calc(var(--diagram-w, 100%) * 0.8)));
-  max-width: none;
+  width: min(var(--diagram-w, 100%), 100%);
+  max-width: 100%;
   height: auto;
   vertical-align: top;
 }
@@ -7453,12 +7456,27 @@ div.inspector-empty > p { margin: 0 0 8px; }
   max-width: none;
   height: auto;
 }
-/* Box-drawing diagrams fit cleanly inside the reading column by default so wireframes never clip. */
-.chat-box-diagram-figure svg {
-  width: min(var(--diagram-w, 100%), max(100%, calc(var(--diagram-w, 100%) * 0.72)));
+.chat-diagram-zoom-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
 }
-.chat-box-diagram-figure[data-fit='actual'] svg {
-  width: var(--diagram-w, auto);
+.chat-diagram-figure-wrap:hover .chat-diagram-zoom-hint,
+.chat-diagram-figure-wrap:focus-within .chat-diagram-zoom-hint {
+  opacity: 0.94;
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-diagram-zoom-hint { transition: none; }
 }
 .chat-diagram-figure foreignObject,
 .chat-diagram-scratch foreignObject,
@@ -7470,6 +7488,21 @@ div.inspector-empty > p { margin: 0 0 8px; }
   padding: 0;
   font-size: 14px;
   line-height: 1.4;
+}
+/* Override Mermaid v11 state/flow edge-label dark fallback boxes so labels blend cleanly with --surface. */
+.chat-diagram-figure .edgeLabel rect,
+.diagram-viewer-canvas .edgeLabel rect {
+  fill: var(--surface) !important;
+  opacity: 0.96;
+}
+.chat-diagram-figure .edgeLabel .labelBkg,
+.diagram-viewer-canvas .edgeLabel .labelBkg,
+.chat-diagram-figure .edgeLabel span.edgeLabel,
+.diagram-viewer-canvas .edgeLabel span.edgeLabel {
+  background-color: var(--surface) !important;
+  color: var(--text) !important;
+  padding: 1px 4px;
+  border-radius: 3px;
 }
 .chat-diagram-error { margin: 0; padding: 2px 10px 4px; color: var(--text-3); font-size: 12px; }
 /* Where Mermaid lays a diagram out before it is shown: matching font metrics, never seen or scrolled to. */
@@ -7487,7 +7520,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
   line-height: 1.4;
 }
 /* Fullscreen interactive SVG lightbox for Mermaid and box-drawing diagrams, aligned with ImageViewer. */
-.diagram-viewer { width: min(1280px, calc(100vw - 40px)); }
+.diagram-viewer {
+  width: min(1800px, calc(100vw - 40px));
+  max-height: calc(100vh - 40px);
+}
+.diagram-viewer[open] {
+  height: calc(100vh - 40px);
+}
 .diagram-viewer-stage { background: var(--surface); }
 .diagram-viewer-canvas {
   position: absolute;
@@ -7513,6 +7552,53 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 .diagram-viewer-stage[data-movable] .diagram-viewer-canvas { cursor: grab; }
 .diagram-viewer-stage[data-dragging] .diagram-viewer-canvas { cursor: grabbing; transition: none; }
+.diagram-viewer-source-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px;
+  background: var(--bg);
+}
+.diagram-viewer-source {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre;
+}
+.diagram-viewer-minimap {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
+  overflow: hidden;
+  cursor: pointer;
+  user-select: none;
+}
+.diagram-viewer-minimap-svg {
+  width: 100%;
+  height: 100%;
+  opacity: 0.72;
+  pointer-events: none;
+}
+.diagram-viewer-minimap-svg svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.diagram-viewer-minimap-viewport {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  pointer-events: none;
+}
 /* Run sits before copy: a small labelled button and, for one line, a chevron for pasting instead. */
 .chat-code-run { display: inline-flex; align-items: center; }
 .chat-code-run-button,

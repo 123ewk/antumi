@@ -1,8 +1,10 @@
 import { t, tr } from '../i18n'
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { isDarkTheme, onThemeChange } from '../appearance'
 import { tokenColor } from '../css-color'
+import { isDiagramClickActivation } from '../diagram-view'
+import type { Point } from '../image-view'
 import { CopyButton } from './CopyButton'
 import { DiagramViewer } from './DiagramViewer'
 
@@ -11,6 +13,7 @@ type DiagramCssVars = CSSProperties & { '--diagram-w'?: string }
 
 const FALLBACK_DIAGRAM_SIZE = { width: 800, height: 480 }
 const WIDE_DIAGRAM_PX = 760
+const TALL_DIAGRAM_PX = 620
 
 let drawn = 0
 // Mermaid is configured globally, so one diagram is drawn at a time, each with the colours of now.
@@ -55,6 +58,12 @@ function draw(source: string): Promise<Drawn> {
   const next = queue.then(async (): Promise<Drawn> => {
     const { default: mermaid } = await import('mermaid')
     const font = getComputedStyle(document.body).fontFamily
+    const surface = tokenColor('--surface')
+    const fill = tokenColor('--fill')
+    const bg = tokenColor('--bg')
+    const border = tokenColor('--border')
+    const text = tokenColor('--text')
+    const textMuted = tokenColor('--text-muted')
     mermaid.initialize({
       startOnLoad: false,
       // A diagram that fails says so in the reply; Mermaid's own error picture would be left in <body>.
@@ -71,23 +80,40 @@ function draw(source: string): Promise<Drawn> {
         rankSpacing: 52,
         wrappingWidth: 320
       },
-      sequence: { useMaxWidth: false },
-      state: { useMaxWidth: false },
-      er: { useMaxWidth: false },
+      sequence: { useMaxWidth: false, actorMargin: 44, messageMargin: 36 },
+      state: { useMaxWidth: false, padding: 14 },
+      er: { useMaxWidth: false, entityPadding: 14 },
       class: { useMaxWidth: false },
       gantt: { useMaxWidth: false },
       themeVariables: {
         darkMode: isDarkTheme(),
         fontFamily: font,
         fontSize: '14px',
-        background: tokenColor('--surface'),
-        primaryColor: tokenColor('--surface'),
-        primaryTextColor: tokenColor('--text'),
-        primaryBorderColor: tokenColor('--text-muted'),
-        secondaryColor: tokenColor('--bg'),
-        tertiaryColor: tokenColor('--bg'),
-        lineColor: tokenColor('--text-muted'),
-        textColor: tokenColor('--text')
+        background: surface,
+        mainBkg: surface,
+        secondBkg: fill,
+        primaryColor: surface,
+        primaryTextColor: text,
+        primaryBorderColor: textMuted,
+        secondaryColor: fill,
+        secondaryTextColor: text,
+        secondaryBorderColor: border,
+        tertiaryColor: bg,
+        tertiaryTextColor: text,
+        lineColor: textMuted,
+        textColor: text,
+        edgeLabelBackground: surface,
+        labelBackground: surface,
+        clusterBkg: fill,
+        clusterBorder: border,
+        noteBkgColor: fill,
+        noteTextColor: text,
+        noteBorderColor: border,
+        actorBkg: surface,
+        actorBorder: textMuted,
+        actorTextColor: text,
+        signalColor: textMuted,
+        signalTextColor: text
       }
     })
     try {
@@ -103,14 +129,15 @@ function draw(source: string): Promise<Drawn> {
   return next
 }
 
-// A mermaid block in a reply, plan, or file preview, drawn; its source is a click away, wide
-// diagrams stay legible with 100%/fit toggle, and clicking opens the shared SVG zoom viewer.
+// A mermaid block in a reply, plan, or file preview, drawn; its source is a click away, large
+// diagrams offer 100%/fit toggle, and deliberate clicking opens the shared SVG zoom viewer.
 export function ChatDiagram({ source, code }: { source: string; code: ReactNode }) {
   const [rendered, setRendered] = useState<{ source: string; result: Drawn } | null>(null)
   const [showSource, setShowSource] = useState(false)
   const [actualSize, setActualSize] = useState(false)
   const [viewerOpen, setViewerOpen] = useState(false)
   const [theme, setTheme] = useState(0)
+  const pointerDownRef = useRef<Point | null>(null)
   useEffect(() => onThemeChange(() => setTheme((n) => n + 1)), [])
   useEffect(() => {
     let live = true
@@ -120,7 +147,7 @@ export function ChatDiagram({ source, code }: { source: string; code: ReactNode 
   const result = rendered?.source === source ? rendered.result : null
   const failed = result !== null && 'error' in result
   const ready = result !== null && 'svg' in result
-  const isWide = ready && result.width > WIDE_DIAGRAM_PX
+  const isLarge = ready && (result.width > WIDE_DIAGRAM_PX || result.height > TALL_DIAGRAM_PX)
   const figureStyle: DiagramCssVars | undefined = ready ? { '--diagram-w': `${result.width}px` } : undefined
   const openViewer = () => {
     window.getSelection()?.removeAllRanges()
@@ -137,7 +164,7 @@ export function ChatDiagram({ source, code }: { source: string; code: ReactNode 
               <button type="button" className="chat-diagram-toggle" onClick={openViewer}>
                 {t('ChatDiagram.zoomDiagram')}
               </button>
-              {isWide && (
+              {isLarge && (
                 <button type="button" className="chat-diagram-toggle" onClick={() => setActualSize((prev) => !prev)}>
                   {actualSize ? t('ChatDiagram.fitWidth') : t('ChatDiagram.actualSize')}
                 </button>
@@ -154,24 +181,41 @@ export function ChatDiagram({ source, code }: { source: string; code: ReactNode 
       </div>
       {ready && !showSource
         ? (
-          <div
-            className="chat-diagram-figure"
-            data-fit={actualSize ? 'actual' : 'readable'}
-            style={figureStyle}
-            role="button"
-            tabIndex={0}
-            title={t('ChatDiagram.clickToZoom')}
-            aria-label={`${t('ChatDiagram.mermaidDiagram')} · ${t('ChatDiagram.zoomDiagram')}`}
-            onClick={openViewer}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault()
-                openViewer()
-              }
-            }}
-            // Mermaid's own sanitizer (securityLevel strict) has cleaned it.
-            dangerouslySetInnerHTML={{ __html: result.svg }}
-          />
+          <div className="chat-diagram-figure-wrap">
+            <div
+              className="chat-diagram-figure"
+              data-fit={actualSize ? 'actual' : 'readable'}
+              style={figureStyle}
+              role="button"
+              tabIndex={0}
+              title={t('ChatDiagram.clickToZoom')}
+              aria-label={`${t('ChatDiagram.mermaidDiagram')} · ${t('ChatDiagram.zoomDiagram')}`}
+              onPointerDown={(event) => {
+                pointerDownRef.current = { x: event.clientX, y: event.clientY }
+              }}
+              onClick={(event) => {
+                const selected = window.getSelection()?.toString() ?? ''
+                const activated = isDiagramClickActivation(
+                  pointerDownRef.current,
+                  { x: event.clientX, y: event.clientY },
+                  selected
+                )
+                pointerDownRef.current = null
+                if (activated) openViewer()
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  openViewer()
+                }
+              }}
+              // Mermaid's own sanitizer (securityLevel strict) has cleaned it.
+              dangerouslySetInnerHTML={{ __html: result.svg }}
+            />
+            <span className="chat-diagram-zoom-hint" aria-hidden="true">
+              {t('ChatDiagram.zoomDiagram')}
+            </span>
+          </div>
         )
         : (
           <>
