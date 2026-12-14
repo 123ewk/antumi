@@ -103,6 +103,7 @@ export const WIKI_HEAT_SCORE_THRESHOLD = 5
 export const WIKI_QUIET_MS = 5 * 60_000
 export const WIKI_PAGE_COOLDOWN_MS = 30 * 60_000
 export const WIKI_DAILY_AUTO_LIMIT_DEFAULT = 6
+export const WIKI_DAILY_AUTO_LIMIT_UNLIMITED = 0
 export const WIKI_FAILURES_TO_PAUSE = 5
 export const WIKI_MAX_REVISIONS_PER_PAGE = 3
 export const WIKI_CROSS_MODULE_MIN_RATIO = 0.6
@@ -153,7 +154,8 @@ export const WikiGlobalSettings = z.object({
   defaultWritePolicy: WikiWritePolicy.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.defaultWritePolicy),
   defaultAutoMaintain: WikiAutoMaintain.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.defaultAutoMaintain),
   defaultAutomationMode: WikiAutomationMode.optional().catch(undefined),
-  dailyAutoLimit: z.number().int().min(1).max(50).catch(WIKI_DAILY_AUTO_LIMIT_DEFAULT),
+  // 0 means unlimited automatic maintenance runs per day.
+  dailyAutoLimit: z.number().int().min(0).max(50).catch(WIKI_DAILY_AUTO_LIMIT_DEFAULT),
   autoThresholds: WikiAutoThresholds.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.autoThresholds),
   maxPagesPerProject: z.number().int().min(10).max(80).catch(DEFAULT_WIKI_GLOBAL_SETTINGS.maxPagesPerProject),
   // Runtime-resolved local storage paths returned by core (optional so older cores/clients stay compatible).

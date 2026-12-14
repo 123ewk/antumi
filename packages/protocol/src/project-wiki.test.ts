@@ -18,6 +18,8 @@ import {
   resolveWikiAutomationMode,
   stripWikiForAgent,
   validateWikiBody,
+  WIKI_DAILY_AUTO_LIMIT_DEFAULT,
+  WikiGlobalSettings,
   wikiHintMessage,
   wikiPageKindOf,
   wikiScopeSpanOf,
@@ -466,5 +468,9 @@ describe('project-wiki protocol pure functions', () => {
     expect(formatted).toContain('modules/a [minor-drift:1 files tweaked]')
     expect(formatted).toContain('modules/b [stale:2 files changed]')
     expect(formatted).toContain('modules/c [stale:1 new files]')
+
+    // 7. dailyAutoLimit accepts 0 (unlimited) and falls back to default on negative values.
+    expect(WikiGlobalSettings.parse({ dailyAutoLimit: 0 }).dailyAutoLimit).toBe(0)
+    expect(WikiGlobalSettings.parse({ dailyAutoLimit: -1 }).dailyAutoLimit).toBe(WIKI_DAILY_AUTO_LIMIT_DEFAULT)
   })
 })

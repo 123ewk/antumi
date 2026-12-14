@@ -1168,6 +1168,23 @@ describe('ProjectWikiService end-to-end', () => {
     expect(await svc.flushQuietQueue(repoDir)).toEqual({ triggered: 0 })
     expect(modelCalls).toBe(2)
 
+    // Raising dailyAutoLimit mid-day immediately unlocks remaining quota for new runs on the same day.
+    svc.updateGlobalSettings({ dailyAutoLimit: 3 })
+    svc.observeToolItem(conv, makeEdit('src/auth/index.ts', 51))
+    await svc.onTurnDone(conv)
+    expect(await svc.flushQuietQueue(repoDir)).toEqual({ triggered: 1 })
+    expect(svc.listProjects()[0]?.autoRunsToday).toBe(3)
+    expect(modelCalls).toBe(3)
+
+    // Setting dailyAutoLimit = 0 (unlimited) bypasses the daily cap on the same day.
+    svc.updateGlobalSettings({ dailyAutoLimit: 0 })
+    nowMs += 31 * 60_000
+    svc.observeToolItem(conv, makeEdit('src/orders/order.ts', 52))
+    await svc.onTurnDone(conv)
+    expect(await svc.flushQuietQueue(repoDir)).toEqual({ triggered: 1 })
+    expect(svc.listProjects()[0]?.autoRunsToday).toBe(4)
+    expect(modelCalls).toBe(4)
+
     // 5 consecutive failures trip autoPausedReason, pausing background runs until resumeAuto: true.
     failModel = true
     for (let i = 0; i < 5; i++) {

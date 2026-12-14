@@ -8,6 +8,14 @@
   gap: 8px;
 }
 
+.wiki-limit-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 /* Settings page project list */
 .wiki-settings-projects {
   display: flex;

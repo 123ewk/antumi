@@ -1587,7 +1587,7 @@ export const rpcMethods = {
       defaultWritePolicy: WikiWritePolicy.optional(),
       defaultAutoMaintain: WikiAutoMaintain.optional(),
       defaultAutomationMode: WikiAutomationMode.optional(),
-      dailyAutoLimit: z.number().int().min(1).max(50).optional(),
+      dailyAutoLimit: z.number().int().min(0).max(50).optional(),
       autoThresholds: WikiAutoThresholds.partial().optional(),
       maxPagesPerProject: z.number().int().min(10).max(80).optional()
     }),

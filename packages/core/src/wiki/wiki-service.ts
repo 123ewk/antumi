@@ -1994,7 +1994,7 @@ export class ProjectWikiService {
       if (!this.enabled) break
       const freshProj = this.store.getProject(repoKey)
       if (!freshProj?.enabled || freshProj.autoPausedReason) break
-      if (this.store.dailyAutoRuns(repoKey) >= cfg.dailyAutoLimit) break
+      if (cfg.dailyAutoLimit > 0 && this.store.dailyAutoRuns(repoKey) >= cfg.dailyAutoLimit) break
       const files = [...entry.files]
       const resolved = resolveTargetWikiPage(files, reverse, entry.moduleDir)
       if (resolved.action === 'ambiguous') continue

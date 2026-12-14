@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   DEFAULT_WIKI_AUTO_THRESHOLDS,
   WIKI_DAILY_AUTO_LIMIT_DEFAULT,
+  WIKI_DAILY_AUTO_LIMIT_UNLIMITED,
   WIKI_MAX_PAGES_DEFAULT,
   resolveWikiAutomationMode,
   type WikiAutomationMode,
@@ -290,14 +291,29 @@ export function ProjectWikiSettings() {
                           label={t('ProjectWiki.dailyAutoLimit')}
                           onReset={() => void updateWikiGlobalSettings({ dailyAutoLimit: WIKI_DAILY_AUTO_LIMIT_DEFAULT })}
                         >
-                          <Stepper
-                            labelId={labelId}
-                            value={settings.dailyAutoLimit}
-                            min={1}
-                            max={30}
-                            unit={t('ProjectWiki.unitRunsPerDay')}
-                            onChange={(dailyAutoLimit) => void updateWikiGlobalSettings({ dailyAutoLimit })}
-                          />
+                          <div className="wiki-limit-control">
+                            <Segmented<'limited' | 'unlimited'>
+                              labelId={labelId}
+                              value={settings.dailyAutoLimit === WIKI_DAILY_AUTO_LIMIT_UNLIMITED ? 'unlimited' : 'limited'}
+                              options={[
+                                { value: 'limited', label: t('ProjectWiki.dailyAutoLimitLimited') },
+                                { value: 'unlimited', label: t('ProjectWiki.dailyAutoLimitUnlimited') }
+                              ]}
+                              onChange={(mode) => void updateWikiGlobalSettings({
+                                dailyAutoLimit: mode === 'unlimited' ? WIKI_DAILY_AUTO_LIMIT_UNLIMITED : WIKI_DAILY_AUTO_LIMIT_DEFAULT
+                              })}
+                            />
+                            {settings.dailyAutoLimit > WIKI_DAILY_AUTO_LIMIT_UNLIMITED && (
+                              <Stepper
+                                labelId={labelId}
+                                value={settings.dailyAutoLimit}
+                                min={1}
+                                max={50}
+                                unit={t('ProjectWiki.unitRunsPerDay')}
+                                onChange={(dailyAutoLimit) => void updateWikiGlobalSettings({ dailyAutoLimit })}
+                              />
+                            )}
+                          </div>
                         </Resettable>
                       )}
                     />

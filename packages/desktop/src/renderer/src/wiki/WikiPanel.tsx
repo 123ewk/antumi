@@ -1767,7 +1767,11 @@ export function WikiPanel() {
                       <span className="wiki-stat-label">{t('ProjectWiki.statAcceptance')}</span>
                     </div>
                     <div className="wiki-stat-tile">
-                      <span className="wiki-stat-value">{activeProject.autoRunsToday} / {settings.dailyAutoLimit}</span>
+                      <span className="wiki-stat-value">
+                        {settings.dailyAutoLimit === 0
+                          ? `${activeProject.autoRunsToday} / ${t('ProjectWiki.dailyAutoLimitUnlimited')}`
+                          : `${activeProject.autoRunsToday} / ${settings.dailyAutoLimit}`}
+                      </span>
                       <span className="wiki-stat-label">{t('ProjectWiki.statAutoRunsToday')}</span>
                     </div>
                   </div>
