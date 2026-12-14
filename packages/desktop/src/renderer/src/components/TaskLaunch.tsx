@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { checkStartMode, heldMode, type ChatCatalog, type ChatPermissionMode, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { checkStartMode, heldMode, isAuthoritativeCatalog, type ChatCatalog, type ChatPermissionMode, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog, type ModelChoice, type ResolvedModel } from '../agent-models'
 import { updateTask, useCore, useTaskLaunchSupported } from '../core-store'
 import { providerFor } from '../model-provider-choice'
@@ -42,23 +42,26 @@ export function useTaskLaunch(task: Task, dependencies: readonly Task[], enabled
   const activeBackend = useAgentBackend(task.agent ?? null, Boolean(activeProvider))
   const catalog = useProviderCatalog(task.agent, provider, supported && task.status === 'pending')
   if (!supported || !task.agent) return null
-  const agentDefault = agentDefaultModelChoice(task.agent, provider, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(task.agent, provider, agentDefaultModels, catalog)
   const defaultSelection = profile
     ? resolveEffectiveModelChoice({ model: profile.model ?? undefined, effort: profile.effort ?? undefined }, agentDefault)
     : agentDefault
   const explicitChoice: ModelChoice = { model: task.launch.model ?? undefined, effort: task.launch.effort ?? undefined }
   const explicitResolved = resolveModel(catalog, explicitChoice)
+  const authoritative = isAuthoritativeCatalog(catalog)
   const catalogLoaded = Boolean(catalog?.models.length)
   const explicitModelId = explicitChoice.model
-    ? (catalogLoaded ? explicitResolved.modelId : explicitChoice.model)
+    ? (authoritative ? explicitResolved.modelId : explicitChoice.model)
     : undefined
-  const effective = resolveEffectiveModelChoice({ model: explicitModelId, effort: explicitChoice.effort }, defaultSelection)
+  const retiredModel = Boolean(explicitChoice.model && authoritative && !explicitModelId)
+  const effective = resolveEffectiveModelChoice({ model: explicitModelId, effort: retiredModel ? undefined : explicitChoice.effort }, defaultSelection)
   const resolved = resolveModel(catalog, effective)
+  const effectiveKnown = Boolean(effective.model ? resolved.modelId : resolved.defaultModel)
   const explicitEffort = !explicitChoice.effort
     ? undefined
     : explicitChoice.model
-      ? (catalogLoaded ? (explicitResolved.modelId ? explicitResolved.effort : undefined) : explicitChoice.effort)
-      : (catalogLoaded ? resolved.effort : explicitChoice.effort)
+      ? (explicitResolved.modelId ? explicitResolved.effort : retiredModel ? undefined : explicitChoice.effort)
+      : (catalogLoaded && effectiveKnown ? resolved.effort : explicitChoice.effort)
   const offered = startModes(task.agent, resolved.model, activeBackend, Boolean(activeProvider))
   const wanted = task.launch.permissionMode ?? (profile ? heldMode(profile, offered) : null) ?? 'plan'
   // Auto depends on the model, so the task's mode stands until the catalog says otherwise.
@@ -78,10 +81,10 @@ export function useTaskLaunch(task: Task, dependencies: readonly Task[], enabled
 }
 
 // What a start sends: the mode it shows, and the task's own explicit model and effort as the catalog
-// takes them. Before the catalog is in, or for a task given to a saved agent, core uses the task's
+// takes them. Before the catalog is in, core uses the task's
 // own; inherited defaults (profile or agentDefaultModels) are never baked into the task launch.
 export function launchOptions(launch: TaskLaunch): TaskLaunchOptions {
-  return launch.catalog && !launch.given
+  return launch.catalog
     ? { permissionMode: launch.mode, model: launch.explicitModelId ?? null, effort: launch.explicitEffort ?? null }
     : { permissionMode: launch.mode }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { activeAccount, agentDescriptor, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
+import { activeAccount, agentDescriptor, isAuthoritativeCatalog, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
 
@@ -11,10 +11,12 @@ export type ModelChoice = { model?: string; effort?: string }
 export function agentDefaultModelChoice(
   agent: AgentKind | null | undefined,
   providerId: string | null | undefined,
-  agentDefaultModels: ChatSettings['agentDefaultModels'] | undefined
+  agentDefaultModels: ChatSettings['agentDefaultModels'] | undefined,
+  catalog?: ChatCatalog | null
 ): ModelChoice | undefined {
   if (!agent || providerId) return undefined
   const configured = agentDefaultModels?.[agent]
+  if (configured && isAuthoritativeCatalog(catalog) && !catalog!.models.some((model) => model.id === configured.model)) return undefined
   return configured ? { model: configured.model, ...(configured.effort ? { effort: configured.effort } : {}) } : undefined
 }
 
@@ -66,7 +68,11 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
     }
     const settle = (catalog: ChatCatalog | null) => {
       if (seqRef.current !== seq) return
-      setCatalogs((known) => (catalog === null && !providerId && known[key] ? known : { ...known, [key]: catalog }))
+      setCatalogs((known) => (
+        catalog === null && !providerId && known[key]
+          ? { ...known, [key]: { ...known[key], source: 'cache', complete: false } }
+          : { ...known, [key]: catalog }
+      ))
       if (forceRefresh) {
         refreshingRef.current = false
         setRefreshing(false)

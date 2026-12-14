@@ -14,6 +14,7 @@ import { MemberForm } from './DiscussionMemberForm'
 import { ScheduleButton } from './TaskActions'
 import { launchOptions, TaskModelPicker, useTaskLaunch, type TaskLaunch } from './TaskLaunch'
 import { TaskLaunchDialog } from './TaskLaunchDialog'
+import { useSourceRepair } from './SourceTaskDraftButton'
 
 const state = vi.hoisted(() => ({
   elements: [] as unknown[],
@@ -24,6 +25,7 @@ const state = vi.hoisted(() => ({
 const hookState = vi.hoisted(() => ({
   active: false,
   cursor: 0,
+  coreCalls: 0,
   values: new Map<number, unknown>(),
   effects: [] as Array<() => void | (() => void)>
 }))
@@ -67,7 +69,7 @@ vi.mock('zustand', async (load) => {
   const zustand = await load<typeof import('zustand')>()
   return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
     const store = zustand.create(initializer)
-    return Object.assign((selector: (s: T) => unknown) => selector(store.getState()), store)
+    return Object.assign((selector: (s: T) => unknown) => { if (hookState.active) hookState.coreCalls++; return selector(store.getState()) }, store)
   } }
 })
 
@@ -94,13 +96,18 @@ const claudeCatalog: ChatCatalog = {
     { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high'], isDefault: true },
     { id: 'sonnet', label: 'Claude Sonnet', description: null, efforts: ['low', 'high'], isDefault: false },
     { id: 'haiku', label: 'Claude Haiku', description: null, efforts: [], isDefault: false }
-  ]
+  ],
+  source: 'probe',
+  complete: true,
+  observedAt: Date.now()
 }
 const providerCatalog: ChatCatalog = {
   models: [
     { id: 'proxy-default', label: 'Proxy Default', description: null, efforts: ['medium'], isDefault: true },
     { id: 'proxy-fast', label: 'Proxy Fast', description: null, efforts: [], isDefault: false }
-  ]
+  ],
+  source: 'provider',
+  complete: true
 }
 const provider: ModelProvider = {
   id: 'gw',
@@ -145,6 +152,22 @@ beforeEach(() => {
 })
 
 describe('TaskLaunchDialog and DelegationDialog default model alignment', () => {
+  it('keeps repair subscriptions stable when a linked draft becomes available', () => {
+    const client = createRpcClient(() => {})
+    const rpc: RpcConnection = { ...client, features: ['source-start-repair', 'source-repair-permission'], close() {}, closed: new Promise(() => {}) }
+    const source = { provider: 'github' as const, instance: 'default', name: 'GitHub', key: 'repo/#42', title: 'Issue', url: 'https://example.test/42' }
+    const investigation = '22222222-2222-4222-8222-222222222222'
+    const task = Task.parse({ id: 'repair-task', title: 'Repair', details: '', repos: [], dependsOn: [], status: 'pending', agent: 'claude', createdAt: 1, updatedAt: 1, sourceInvestigationConversationId: investigation })
+    useCore.setState({ ...useCore.getInitialState(), rpc, tasks: {} }, true)
+    const renderRepair = () => renderStateful(() => { useSourceRepair(investigation, source, false, false, null); return createElement('div') })
+    hookState.coreCalls = 0
+    renderRepair()
+    const before = hookState.coreCalls
+    useCore.setState({ tasks: { [task.id]: task } })
+    hookState.coreCalls = 0
+    renderRepair()
+    expect(hookState.coreCalls).toBe(before)
+  })
   it('shows agentDefaultModels in TaskLaunchDialog without baking it into tasks.start, respects overrides and reset, and isolates providers', async () => {
     const sent: Array<{ method: string; params: Record<string, unknown> }> = []
     const client = createRpcClient((frame) => {
@@ -265,6 +288,9 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     }
     expect(launchOptions(inherited)).toEqual({ permissionMode: 'plan', model: null, effort: null })
     expect(launchOptions({ ...inherited, explicitModelId: 'haiku', explicitEffort: undefined })).toEqual({ permissionMode: 'plan', model: 'haiku', effort: null })
+    expect(launchOptions({ ...inherited, given: true })).toEqual({ permissionMode: 'plan', model: null, effort: null })
+    expect(launchOptions({ ...inherited, given: true, explicitModelId: 'haiku' })).toEqual({ permissionMode: 'plan', model: 'haiku', effort: null })
+    expect(launchOptions({ ...inherited, given: true, catalog: undefined })).toEqual({ permissionMode: 'plan' })
   })
 
   it('shows agentDefaultModels in DelegationDialog, omits unpicked model on dispatch, and respects explicit overrides and provider isolation', async () => {
@@ -307,6 +333,13 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     const html = renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
     expect(html).toContain('Claude Sonnet')
     expect(html).toContain('高')
+
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'retired', effort: 'high' } } } })
+    const retiredHtml = renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
+    expect(retiredHtml).toContain('Claude Opus')
+    expect(retiredHtml).not.toContain('retired')
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'sonnet', effort: 'high' } } } })
+    renderStateful(() => createElement(DelegationDialog, { conversation, onClose() {}, onHistory() {}, initial: { target: 'agent:claude', goal: 'Audit changes' } }))
 
     // Dispatching without explicit pick omits model/effort so core applies agentDefaultModels.
     const form = state.elements.find((el) => isValidElement(el) && el.type === 'form')
@@ -397,7 +430,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
         { id: 'haiku', label: 'Claude Haiku', description: null, efforts: ['low'], isDefault: true },
         { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high', 'max'], isDefault: false },
         { id: 'sonnet', label: 'Claude Sonnet', description: null, efforts: ['low', 'high'], isDefault: false }
-      ]
+      ],
+      source: 'probe',
+      complete: true,
+      observedAt: Date.now()
     }
     state.catalogs['claude|'] = maxCatalog
 
@@ -448,10 +484,13 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     const retiredTask = Task.parse({
       ...task,
       id: 'task-retired',
-      launch: { model: 'retired-model', effort: 'high' }
+      launch: { model: 'retired-model', effort: 'low' }
     })
     useCore.setState({ tasks: { [retiredTask.id]: retiredTask } })
     renderStateful(() => createElement(TaskLaunchDialog, { taskId: retiredTask.id }))
+    const retiredPicker = state.elements.find((el) => isValidElement(el) && el.type === AgentModelPicker)
+    if (!isValidElement<{ choice: unknown }>(retiredPicker)) throw new Error('missing retired task picker')
+    expect(retiredPicker.props.choice).toEqual({})
     const retiredForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
     if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(retiredForm)) throw new Error('missing form')
     retiredForm.props.onSubmit({ preventDefault() {} })
@@ -464,6 +503,42 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
       return createElement('div')
     })
     expect(launchOptions(computedLaunch!)).toEqual({ permissionMode: 'plan', model: null, effort: null })
+    expect(computedLaunch!.effort).toBe('high')
+
+    const profile = AgentProfile.parse({ id: '11111111-1111-4111-8111-111111111111', name: 'Dev', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const assigned = { ...retiredTask, profileId: profile.id }
+    useCore.setState({ agentProfiles: { [profile.id]: profile } })
+    renderStateful(() => {
+      computedLaunch = useTaskLaunch(assigned, [], true)
+      return createElement('div')
+    })
+    expect(computedLaunch!.given).toBe(true)
+    expect(launchOptions(computedLaunch!)).toEqual({ permissionMode: 'plan', model: null, effort: null })
+
+    // Non-authoritative (live-but-incomplete, stale, stage-reused, cached) catalogs must NOT silently
+    // clear a saved task model or its effort on either TaskLaunchDialog or task-detail launch.
+    for (const nonAuth of [
+      { ...maxCatalog, complete: false },
+      { ...maxCatalog, observedAt: Date.now() - 10 * 60_000 },
+      { ...maxCatalog, source: 'stage' as const, complete: false },
+      { ...maxCatalog, source: 'cache' as const, complete: false }
+    ]) {
+      state.catalogs['claude|'] = nonAuth
+      renderStateful(() => {
+        computedLaunch = useTaskLaunch(assigned, [], true)
+        return createElement('div')
+      })
+      expect(launchOptions(computedLaunch!)).toEqual({ permissionMode: 'plan', model: 'retired-model', effort: 'low' })
+      sent.length = 0
+      hookState.values.clear()
+      renderStateful(() => createElement(TaskLaunchDialog, { taskId: retiredTask.id }))
+      const keptForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')
+      if (!isValidElement<{ onSubmit: (event: { preventDefault(): void }) => void }>(keptForm)) throw new Error('missing form')
+      keptForm.props.onSubmit({ preventDefault() {} })
+      await vi.waitFor(() => expect(sent.some((each) => each.method === 'tasks.start')).toBe(true))
+      expect(sent.at(-1)?.params).toMatchObject({ id: retiredTask.id, model: 'retired-model', effort: 'low' })
+    }
+    state.catalogs['claude|'] = maxCatalog
 
     // TaskModelPicker: changing effort without explicit task.launch.model omits model; picking model ignores agentDefault effort.
     sent.length = 0
@@ -549,7 +624,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
       models: [
         { id: 'haiku', label: 'Claude Haiku', description: null, efforts: ['low'], isDefault: true },
         { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high', 'max'], isDefault: false }
-      ]
+      ],
+      source: 'probe',
+      complete: true,
+      observedAt: Date.now()
     }
     const task = Task.parse({
       id: 'task-schedule', title: 'Schedule me', details: '', repos: [{ path: '/repo', branch: null, worktreePath: null, reference: false }], dependsOn: [],
@@ -593,6 +671,27 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
     }))
     expect(cardHtml).toContain('Claude Opus')
     expect(cardHtml).not.toContain('Claude Haiku')
+
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'retired', effort: 'high' } } } })
+    hookState.values.clear()
+    renderStateful(() => createElement(ScheduleButton, { task, dependencies: [], labelled: true }))
+    const openRetiredSchedule = state.elements.find((el) => isValidElement<{ onClick?: () => void }>(el) && el.type === 'button' && typeof el.props.onClick === 'function')
+    if (!isValidElement<{ onClick: () => void }>(openRetiredSchedule)) throw new Error('missing schedule trigger')
+    openRetiredSchedule.props.onClick()
+    expect(renderStateful(() => createElement(ScheduleButton, { task, dependencies: [], labelled: true }))).toContain('Claude Haiku')
+    hookState.values.clear()
+    const retiredCard = renderStateful(() => createElement(DiscussionMemberCard, {
+      member: { key: 'm1', agent: 'claude', name: null, role: '' }, index: 0, name: 'Claude', role: 'chair', lead: null,
+      agents: ['claude'], takenProfiles: [], busy: false, removable: true, editing: false,
+      onEdit() {}, onClose() {}, onChange() {}, onRemove() {}, onLead() {}
+    }))
+    expect(retiredCard).toContain('Claude Haiku')
+    expect(retiredCard).not.toContain('retired')
+    hookState.values.clear()
+    const retiredLaunch = renderStateful(() => createElement(TaskLaunchDialog, { taskId: task.id }))
+    expect(retiredLaunch).toContain('Claude Haiku')
+    expect(retiredLaunch).not.toContain('retired')
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'opus', effort: 'high' } } } })
 
     // DiscussionMemberForm (MemberForm): selecting only effort 'max' (supported by Opus, not Haiku) survives submission.
     hookState.values.clear()

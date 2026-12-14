@@ -2,7 +2,7 @@ import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
 import { t } from '../i18n'
 import { useEffect, useRef, useState } from 'react'
-import { ChatPermissionMode, checkStart, checkStartMode, heldMode, type AgentKind, type Task } from '@antumi/protocol'
+import { ChatPermissionMode, checkStart, checkStartMode, heldMode, isAuthoritativeCatalog, type AgentKind, type Task } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useAgentCatalog, type ModelChoice } from '../agent-models'
 import { dismissError, openChatWhileStarting, updateTask, useCore } from '../core-store'
 import { performStart } from '../start-report'
@@ -90,7 +90,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
 
   const activeBackend = useAgentBackend(agent, Boolean(provider))
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
-  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, catalog)
   const picked = agent ? choices[key] ?? {} : {}
   // A saved agent's model (or the installed agent's configured default) shows until one is picked
   // here, and only an explicit pick goes to the task so unpicked launches stay dynamic.
@@ -98,16 +98,19 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
     ? resolveEffectiveModelChoice({ model: profile.model ?? undefined, effort: profile.effort ?? undefined }, agentDefault)
     : agentDefault
   const pickedResolved = resolveModel(catalog, picked)
+  const authoritative = isAuthoritativeCatalog(catalog)
   const catalogLoaded = Boolean(catalog?.models.length)
-  const explicitModel = picked.model ? (catalogLoaded ? pickedResolved.modelId ?? null : picked.model) : null
-  const effectiveChoice = resolveEffectiveModelChoice({ model: explicitModel ?? undefined, effort: picked.effort }, defaultSelection)
+  const explicitModel = picked.model ? (authoritative ? pickedResolved.modelId ?? null : picked.model) : null
+  const retiredModel = Boolean(picked.model && authoritative && !explicitModel)
+  const effectiveChoice = resolveEffectiveModelChoice({ model: explicitModel ?? undefined, effort: retiredModel ? undefined : picked.effort }, defaultSelection)
   const effectiveResolved = resolveModel(catalog, effectiveChoice)
   const { model } = effectiveResolved
+  const effectiveKnown = Boolean(effectiveChoice.model ? effectiveResolved.modelId : effectiveResolved.defaultModel)
   const explicitEffort = !picked.effort
     ? null
     : picked.model
-      ? (catalogLoaded ? (pickedResolved.modelId ? pickedResolved.effort ?? null : null) : picked.effort)
-      : (catalogLoaded ? (effectiveResolved.effort ?? null) : picked.effort)
+      ? (pickedResolved.modelId ? pickedResolved.effort ?? null : retiredModel ? null : picked.effort)
+      : (catalogLoaded && effectiveKnown ? (effectiveResolved.effort ?? null) : picked.effort)
   const offered = agent ? startModes(agent, model, activeBackend, Boolean(provider)) : []
   const requestedMode = (agent ? modes[key] : undefined) ?? (profile ? heldMode(profile, offered) : null) ?? 'plan'
   const mode = supported && offered.includes(requestedMode) && !checkStartMode(dependencies, requestedMode) ? requestedMode : 'plan'
@@ -179,7 +182,7 @@ function LaunchForm({ task, onSquad }: { task: Task; onSquad(): void }) {
           )}
           {supported && <>
             <div className="task-launch-field"><span>{t('AgentModelPicker.model')}</span>
-              <AgentModelPicker catalog={catalog} choice={picked}
+              <AgentModelPicker catalog={catalog} choice={retiredModel ? {} : picked}
                 defaultSelection={defaultSelection}
                 size="field" onChange={choose} />
             </div>

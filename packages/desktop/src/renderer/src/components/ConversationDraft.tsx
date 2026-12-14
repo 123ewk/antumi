@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
@@ -63,13 +63,14 @@ export function resolveDraftModel(
   agentDefault?: ModelChoice
 ) {
   const pickKey = agent ? `${agent}|${providerId ?? ''}` : null
-  const defaultChoice = providerId ? undefined : agentDefault
+  const configuredDefault = providerId ? undefined : agentDefault
+  const defaultChoice = configuredDefault && isAuthoritativeCatalog(catalog) && !catalog!.models.some((model) => model.id === configuredDefault.model) ? undefined : configuredDefault
   const profilePick = profile ? { model: profile.model ?? undefined, effort: profile.effort ?? undefined } : undefined
   // An installed-agent default takes precedence over stale draftChoices (like global default
   // permission mode), while page-level picks and explicit profile models still win.
   const pick: DraftPicks[string] = (pickKey ? picks[pickKey] : undefined)
     ?? profilePick
-    ?? (defaultChoice ? {} : rememberedPick(remembered, catalog?.models))
+    ?? (configuredDefault ? {} : rememberedPick(remembered, catalog?.models))
   const selectedModel = pick.model && (!catalog || catalog.models.some((each) => each.id === pick.model)) ? pick.model : null
   const effectiveModel = selectedModel ?? defaultChoice?.model
   const modelId = effectiveModel ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
@@ -379,7 +380,7 @@ export function ConversationDraft() {
   const modelFor = (kind: AgentKind) => {
     const found = catalogs[catalogKey(kind, providerOf(kind))]
     const models = found && typeof found !== 'string' ? found.models : []
-    const id = (kind === agent ? modelId : picks[`${kind}|${providerId ?? ''}`]?.model ?? agentDefaultModelChoice(kind, providerId, agentDefaultModels)?.model)
+    const id = (kind === agent ? modelId : picks[`${kind}|${providerId ?? ''}`]?.model ?? agentDefaultModelChoice(kind, providerId, agentDefaultModels, found && typeof found !== 'string' ? found : null)?.model)
       ?? models.find((each) => each.isDefault)?.id
     return modelText(models.find((each) => each.id === id))
   }

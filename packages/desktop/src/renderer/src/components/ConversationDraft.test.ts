@@ -501,13 +501,18 @@ describe('installed agent default models in ConversationDraft', () => {
       { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high'], isDefault: true },
       { id: 'sonnet', label: 'Claude Sonnet', description: null, efforts: ['low', 'high'], isDefault: false },
       { id: 'haiku', label: 'Claude Haiku', description: null, efforts: [], isDefault: false }
-    ]
+    ],
+    source: 'probe',
+    complete: true,
+    observedAt: Date.now()
   }
   const providerCatalog: ChatCatalog = {
     models: [
       { id: 'proxy-default', label: 'Proxy Default', description: null, efforts: ['medium'], isDefault: true },
       { id: 'proxy-fast', label: 'Proxy Fast', description: null, efforts: [], isDefault: false }
-    ]
+    ],
+    source: 'provider',
+    complete: true
   }
 
   it('enforces priority: explicit pick > profile model > agentDefaultModels > stale draftChoices > external default, and isolates providers', () => {
@@ -515,6 +520,11 @@ describe('installed agent default models in ConversationDraft', () => {
     const staleRemembered = { model: 'opus', effort: 'low' }
 
     // agentDefaultModels overrides stale draftChoices for display and omits model/effort on the wire so core applies it.
+    // Only a fresh, provably complete catalog retires an unlisted default; incomplete, stale, or stage catalogs keep it.
+    expect(resolveDraftModel({}, 'claude', null, null, staleRemembered, catalog, { model: 'retired', effort: 'high' })).toMatchObject({ pick: {}, selectedModel: null, modelId: 'opus', effort: null, selectedEffort: null })
+    expect(resolveDraftModel({}, 'claude', null, null, staleRemembered, { ...catalog, complete: false }, { model: 'retired', effort: 'high' })).toMatchObject({ pick: {}, selectedModel: null, modelId: 'retired', effort: 'high', selectedEffort: null })
+    expect(resolveDraftModel({}, 'claude', null, null, staleRemembered, { ...catalog, observedAt: Date.now() - 10 * 60_000 }, { model: 'retired', effort: 'high' })).toMatchObject({ pick: {}, selectedModel: null, modelId: 'retired', effort: 'high', selectedEffort: null })
+    expect(resolveDraftModel({}, 'claude', null, null, staleRemembered, { ...catalog, source: 'stage', complete: false }, { model: 'retired', effort: 'high' })).toMatchObject({ pick: {}, selectedModel: null, modelId: 'retired', effort: 'high', selectedEffort: null })
     expect(resolveDraftModel({}, 'claude', null, null, staleRemembered, catalog, agentDefault)).toEqual({
       pick: {}, selectedModel: null, modelId: 'sonnet', effort: 'high', selectedEffort: null
     })

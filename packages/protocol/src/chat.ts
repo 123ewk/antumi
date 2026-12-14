@@ -266,9 +266,38 @@ export const ChatCommand = z.object({
 })
 export type ChatCommand = z.infer<typeof ChatCommand>
 
+// Where a model catalog came from:
+// - probe: a live CLI/API catalog probe
+// - provider: a configured model provider's model list
+// - stage: reused from a historical or running conversation stage
+// - cache: a cached fallback kept when a live probe failed or could not refresh
+export const ChatCatalogSource = z.enum(['probe', 'provider', 'stage', 'cache'])
+export type ChatCatalogSource = z.infer<typeof ChatCatalogSource>
+
+// How long a provably complete live probe stays fresh enough to treat an unlisted model as retired.
+export const CHAT_CATALOG_FRESH_MS = 5 * 60_000
+
 // What an agent offers a chat before one starts: the models it lists, its default among them.
-export const ChatCatalog = z.object({ models: z.array(ChatModel) })
+// source, complete and observedAt indicate whether the list came from a fresh, provably complete
+// source; older cores leave them out.
+export const ChatCatalog = z.object({
+  models: z.array(ChatModel),
+  source: ChatCatalogSource.optional(),
+  complete: z.boolean().optional(),
+  observedAt: z.number().int().nonnegative().optional()
+})
 export type ChatCatalog = z.infer<typeof ChatCatalog>
+
+// True only when the catalog is a fresh, provably complete list of currently available models
+// (a configured provider list, or a fresh live probe marked complete). Stage-reused, cached,
+// stale, incomplete, or unproven (metadata-free) catalogs return false so an unlisted model is
+// never mistakenly treated as retired and silently switched.
+export function isAuthoritativeCatalog(catalog: ChatCatalog | null | undefined, now = Date.now()): boolean {
+  if (!catalog || catalog.models.length === 0 || catalog.complete !== true) return false
+  if (catalog.source === 'provider') return true
+  if (catalog.source !== 'probe') return false
+  return catalog.observedAt !== undefined && now - catalog.observedAt <= CHAT_CATALOG_FRESH_MS
+}
 
 // How much of the model's context the conversation fills, in tokens; window is null until known.
 export const ChatContextUse = z.object({ used: z.number(), window: z.number().nullable() })

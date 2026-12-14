@@ -88,7 +88,7 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
   const effectiveProvider = providersSupported ? member.modelProvider : undefined
   const provider = providersSupported ? providerFor(providers, member.modelProvider, member.agent) : null
   const catalog = useAgentCatalog(member.agent, true, provider, effectiveProvider)
-  const agentDefault = agentDefaultModelChoice(member.agent, effectiveProvider, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(member.agent, effectiveProvider, agentDefaultModels, catalog)
   const { model } = resolveModel(catalog, resolveEffectiveModelChoice({ model: member.model, effort: member.effort }, agentDefault))
   const shownName = member.name ?? defaultMemberName(member.agent, member.model ?? null)
   return (

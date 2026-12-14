@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -332,13 +332,46 @@ describe('ChatSettingsStore', () => {
     })
   })
 
-  it('keeps known agentDefaultModels when an unknown agent key is saved on disk', async () => {
+  it('keeps known agentDefaultModels and preserves unknown agent entries across disk read/write round-trips', async () => {
+    const rawUnknown = { model: 'future-1', effort: 'ultra', futureOption: true }
     writeFileSync(file, JSON.stringify({
       version: 1,
       promptSuggestions: true,
-      agentDefaultModels: { claude: { model: 'opus', effort: 'max' }, 'agent-from-later': { model: 'future-1' } }
+      agentDefaultModels: {
+        claude: { model: 'opus', effort: 'max' },
+        codex: { model: '' },
+        'agent-from-later': rawUnknown,
+        __proto__: { model: 'ignored' }
+      }
     }))
-    const loaded = await new ChatSettingsStore(file, () => {}).load()
+    const store = new ChatSettingsStore(file, (settings) => changes.push(settings))
+    const loaded = await store.load()
+    // Valid known entry survives both unknown agent key and another corrupted known entry.
     expect(loaded.agentDefaultModels).toEqual({ claude: { model: 'opus', effort: 'max' } })
+
+    // Unrelated update must not strip unknown agent entries from disk while keeping runtime/broadcast known-only.
+    await store.update({ promptSuggestions: false })
+    expect(store.current().agentDefaultModels).toEqual({ claude: { model: 'opus', effort: 'max' } })
+    expect(changes.at(-1)?.agentDefaultModels).toEqual({ claude: { model: 'opus', effort: 'max' } })
+    expect(JSON.parse(readFileSync(file, 'utf8')).agentDefaultModels).toEqual({
+      claude: { model: 'opus', effort: 'max' },
+      'agent-from-later': rawUnknown
+    })
+
+    // Updating another known agent and clearing claude still preserves the unknown agent entry on disk.
+    await store.update({ agentDefaultModels: { codex: { model: 'gpt-6.3-astra', effort: 'high' } } })
+    await store.update({ agentDefaultModels: { claude: null, codex: null } })
+    expect(store.current().agentDefaultModels).toEqual({})
+    expect(JSON.parse(readFileSync(file, 'utf8')).agentDefaultModels).toEqual({
+      'agent-from-later': rawUnknown
+    })
+
+    // Reloading into a fresh store and saving again still preserves the unknown entry verbatim.
+    const reopened = new ChatSettingsStore(file, () => {})
+    expect((await reopened.load()).agentDefaultModels).toEqual({})
+    await reopened.update({ userBrowser: false })
+    expect(JSON.parse(readFileSync(file, 'utf8')).agentDefaultModels).toEqual({
+      'agent-from-later': rawUnknown
+    })
   })
 })

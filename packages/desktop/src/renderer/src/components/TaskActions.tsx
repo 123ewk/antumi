@@ -370,7 +370,7 @@ export function ScheduleButton({ task, dependencies, labelled }: { task: Task; d
   const runs = taskRunsOn(task.launch, profile)
   const effectiveProvider = conversationProvider ?? runs.modelProvider
   const catalog = useAgentCatalog(task.agent, open && launchSupported, providerFor(providers, effectiveProvider, task.agent))
-  const agentDefault = agentDefaultModelChoice(task.agent, effectiveProvider, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(task.agent, effectiveProvider, agentDefaultModels, catalog)
   const { model, effort } = resolveModel(catalog, resolveEffectiveModelChoice({ model: runs.model ?? undefined, effort: runs.effort ?? undefined }, agentDefault))
   const runsIn = model ? t('TaskActions.use', { value1: model.label, value2: effort ? ` · ${effortLabel(effort)}` : '' }) : ''
   if (!supported) return null

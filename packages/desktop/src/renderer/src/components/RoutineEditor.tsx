@@ -167,7 +167,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
     ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: cronPreview.timeZone })
     : null
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
-  const agentDefault = agent !== 'auto' ? agentDefaultModelChoice(agent, modelProvider, agentDefaultModels) : undefined
+  const agentDefault = agent !== 'auto' ? agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog) : undefined
   const modelId = model ?? agentDefault?.model ?? catalog?.models.find((each) => each.isDefault)?.id ?? null
   const efforts = catalog?.models.find((each) => each.id === modelId)?.efforts ?? []
   // A saved effort outlives a catalog still on its way, or one that could not be read: the picker

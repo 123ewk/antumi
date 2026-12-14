@@ -73,7 +73,7 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const targetProvider = handoffProvider(providers, conversation.modelProvider, picked)
   const targetProviderId = picked?.modelProvider !== undefined ? picked.modelProvider : conversation.modelProvider ?? null
   const catalog = useAgentCatalog(picked?.agent ?? null, modelsSupported, targetProvider)
-  const agentDefault = agentDefaultModelChoice(picked?.agent, targetProviderId, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(picked?.agent, targetProviderId, agentDefaultModels, catalog)
   const resolved = resolveModel(catalog, resolveEffectiveModelChoice(picked ?? {}, agentDefault))
   const { model } = resolved
   const { modelId } = resolveModel(catalog, picked ?? {})
@@ -178,7 +178,7 @@ export function HandoffModelPicker({ conversationId, agent }: { conversationId: 
   const pending = useHandoffs((s) => s[conversationId])
   const targetProviderId = pending?.modelProvider !== undefined ? pending.modelProvider : chosen ?? null
   const catalog = useAgentCatalog(agent, modelsSupported, handoffProvider(providers, chosen, pending), targetProviderId)
-  const agentDefault = agentDefaultModelChoice(agent, targetProviderId, agentDefaultModels)
+  const agentDefault = agentDefaultModelChoice(agent, targetProviderId, agentDefaultModels, catalog)
   const { modelId, defaultModel, effort } = resolveModel(catalog, resolveEffectiveModelChoice(pending ?? {}, agentDefault))
   const shown = modelId ?? agentDefault?.model ?? defaultModel?.id ?? null
   const listed = (catalog?.models ?? []).map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))

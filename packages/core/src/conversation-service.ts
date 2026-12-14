@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isAgentKind, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -1218,13 +1218,21 @@ export class ConversationService {
   }
 
   // The catalog entry a start validates or derives modes against: explicit model if named, else
-  // the agent's configured default on its own account, falling back to the catalog's own default.
-  private catalogModel(agent: AgentKind, models: readonly ChatModel[], model: string | null | undefined, onProvider: boolean, adapter?: AgentAdapter): ChatModel | undefined {
+  // the agent's configured default on its own account (falling back to the catalog's own default
+  // only when the catalog is fresh and provably complete so an incomplete or stale list never
+  // misattributes the CLI default's capabilities to a kept configured default).
+  private catalogModel(agent: AgentKind, catalog: ChatCatalog | null | undefined, model: string | null | undefined, onProvider: boolean, adapter?: AgentAdapter): ChatModel | undefined {
+    const models = catalog?.models ?? []
     if (model != null) {
       return models.find((each) => each.id === model) ?? (onProvider ? adapter?.matchProviderModel?.(model, models) : undefined)
     }
     const configured = !onProvider ? this.agentDefaultModels[agent]?.model : undefined
-    return (configured ? models.find((each) => each.id === configured) : undefined) ?? models.find((each) => each.isDefault)
+    if (configured) {
+      const listed = models.find((each) => each.id === configured)
+      if (listed) return listed
+      return isAuthoritativeCatalog(catalog) ? models.find((each) => each.isDefault) : undefined
+    }
+    return models.find((each) => each.isDefault)
   }
 
   async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null; serviceTier?: string | null; requirePermissionMode?: boolean }, providerId?: string): Promise<void> {
@@ -1243,12 +1251,15 @@ export class ConversationService {
     const checkAuto = options.requirePermissionMode && permissionMode === 'auto'
     if (model || effort || serviceTier || checkAuto) {
       // An agent the provider does not serve runs on its own account (decideRoute).
-      const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
-      const picked = this.catalogModel(agent, models, model, onProvider, adapter)
+      const catalog = await this.chatCatalog(agent, onProvider ? providerId : undefined)
+      const models = catalog?.models ?? []
+      const configuredDefault = !onProvider && model == null ? this.agentDefaultModels[agent]?.model : undefined
+      const unverifiedDefault = Boolean(configuredDefault && !models.some((each) => each.id === configuredDefault) && !isAuthoritativeCatalog(catalog))
+      const picked = this.catalogModel(agent, catalog, model, onProvider, adapter)
       if (model && !picked) throw new Rejection('chat-option-invalid', `${agent} lists no model ${model}`)
-      if (effort && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
-      // With no list to go by, the start's own check (Codex confirming the tier) still holds.
-      if (serviceTier && models.length && !offersServiceTier(picked, serviceTier)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${serviceTier}`)
+      if (effort && !unverifiedDefault && !picked?.efforts.includes(effort)) throw new Rejection('chat-option-invalid', `the model takes no effort ${effort}`)
+      // With no list to go by, or when an unverified configured default is kept, the start's own check still holds.
+      if (serviceTier && models.length && !unverifiedDefault && !offersServiceTier(picked, serviceTier)) throw new Rejection('chat-option-invalid', `the model offers no speed tier ${serviceTier}`)
       if (checkAuto && !startModes(agent, picked, backend, onProvider).includes('auto')) {
         throw new Rejection('chat-option-invalid', '当前模型不支持自动判断，请选择其他权限模式')
       }
@@ -2324,7 +2335,12 @@ export class ConversationService {
     if (platformTools) userMcp = [...userMcp, { name: CHANNEL_MCP_SERVER_NAME, type: 'stdio', ...platformTools.mcp(id) }]
     const previousMode = this.store.chatOptions(id).permissionMode
     const retiredMode = Object.entries(agentDescriptor(agent).legacyPermissionModes ?? {}).find(([mode, replacement]) => mode === previousMode && replacement === null)
-    const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills)
+    // Only a fresh, provably complete catalog is evidence that a configured model was removed.
+    const configuredDefault = !stage.route && !this.store.chatOptions(id)[agent]?.model ? this.agentDefaultModels[agent] : undefined
+    const configuredModel = configuredDefault?.model
+    const catalog = configuredModel ? await this.chatCatalog(agent).catch(() => null) : null
+    const effectiveDefault = configuredDefault && (!isAuthoritativeCatalog(catalog) || catalog!.models.some((model) => model.id === configuredModel)) ? configuredDefault : null
+    const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
     const { launch } = adapterOf(agent)
     const recovery = locked ? undefined : launch?.recovery
     const agentStage = this.agentStage(id, stage)
@@ -2458,7 +2474,7 @@ export class ConversationService {
           text: JSON.stringify({ event: `${agent}-lifecycle`, phase: 'process-spawned', sessionId })
         }])
       }
-      const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills)
+      const opened = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
       if (pending) pending.opening = opening
       try {
         await this.chats.open(opened, sessionId, 0, true)
@@ -2700,7 +2716,7 @@ export class ConversationService {
     return Boolean(isLocked(conversation) || conversation.profile || conversation.squadRunId || this.squadLeader?.(conversation))
   }
 
-  private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = [], skills: { dir: string } | null = null): ChatStage {
+  private chatStage(conversation: Conversation, stage: ConversationStage, forkAt: string | null = null, knowledgeBase?: KnowledgeBase, userMcp: readonly AgentMcpServer[] = [], skills: { dir: string } | null = null, launchDefault?: AgentDefaultModel | null): ChatStage {
     const chosen = this.store.chatOptions(conversation.id)
     // Locked down for an asker: the channel it answers, whose tools and prompt it runs with.
     const locked = isLocked(conversation) ? conversation.channel : null
@@ -2728,7 +2744,7 @@ export class ConversationService {
       providerId: stage.route.providerId, models: stage.route.models, defaultModel: stage.route.defaultModel,
       endpoint: { wire: stage.route.wire, baseUrl: stage.route.baseUrl }
     }) ?? [] : undefined
-    const defaultChoice = stage.route ? undefined : this.agentDefaultModels[stage.agent]
+    const defaultChoice = stage.route ? undefined : launchDefault === undefined ? this.agentDefaultModels[stage.agent] : launchDefault ?? undefined
     const picked = chosen[stage.agent]
     const stageChoice = picked?.model
       ? picked
@@ -2963,7 +2979,8 @@ export class ConversationService {
     const chosen = this.store.chatOptions(id)
     const current = chosen[agent] ?? {}
     const model = (name: string | null | undefined) => models.find((each) => each.id === name)
-    const effectiveModel = current.model ?? state?.model ? model(current.model ?? state?.model) : this.catalogModel(agent, models, null, onProvider)
+    const effectiveCatalog = catalog?.models.length ? catalog : state?.models.length ? { models: state.models, source: 'stage' as const, complete: false } : null
+    const effectiveModel = current.model ?? state?.model ? model(current.model ?? state?.model) : this.catalogModel(agent, effectiveCatalog, null, onProvider)
     const permissionModes = !backendModes && state?.permissionModes.length
       ? state.permissionModes
       : conversation.planOnly ? ['plan'] : startModes(agent, effectiveModel, backend, onProvider)
@@ -3097,7 +3114,7 @@ export class ConversationService {
       const models = known?.size
         ? offered.map((model) => (model.efforts.length > 0 ? model : { ...model, efforts: [...(known.get(model.id) ?? [])] }))
         : offered
-      return Promise.resolve({ models })
+      return Promise.resolve({ models, source: 'provider', complete: true, observedAt: Date.now() })
     }
     if (refresh) this.invalidateCli(agent)
     const adapter = adapterOf(agent)
@@ -3134,10 +3151,18 @@ export class ConversationService {
       // Advance past configModifiedAt on probes so same-ms edits or ahead-of-clock mtimes reuse the probe instead of looping.
       observedAt: found ? found.startedAt : configModifiedAt !== null ? Math.max(probedAt, configModifiedAt + 1) : probedAt
     }
-    const catalog = found ? Promise.resolve(found.catalog) : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent)).then((result) => {
+    const catalog = found
+      ? Promise.resolve({ ...found.catalog, source: 'stage' as const, complete: false, observedAt: found.startedAt })
+      : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent)).then((result) => {
       if (this.catalogs.get(agent) === entry) this.catalogProblems.delete(agent)
-      if (result) this.noteEfforts(agent, result.models)
-      return result
+      if (!result) return null
+      this.noteEfforts(agent, result.models)
+      return {
+        ...result,
+        source: result.source ?? 'probe',
+        complete: result.complete ?? false,
+        observedAt: result.observedAt ?? probedAt
+      }
     }, (error: unknown) => {
       if (this.catalogs.get(agent) === entry) {
         if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message, ...(error.detail ? { detail: error.detail } : {}) })
@@ -3217,10 +3242,15 @@ export class ConversationService {
   private async ownLevelsOnProvider(agent: AgentKind, provider: ModelProvider, offered: readonly ChatModel[]): Promise<ChatCatalog> {
     await this.probeProviderLevels(agent, provider)
     const known = this.knownEfforts(agent)
-    return { models: offered.map((model) => {
-      const levels = known.get(model.id)
-      return levels ? { ...model, efforts: [...levels] } : model
-    }) }
+    return {
+      models: offered.map((model) => {
+        const levels = known.get(model.id)
+        return levels ? { ...model, efforts: [...levels] } : model
+      }),
+      source: 'provider',
+      complete: true,
+      observedAt: Date.now()
+    }
   }
 
   private probeProviderLevels(agent: AgentKind, provider: ModelProvider): Promise<void> {
@@ -3320,7 +3350,7 @@ export class ConversationService {
     const existing = this.catalogs.get(agent)
     // Do not let an older running stage overwrite a fresher probe or newer stage's catalog.
     if (existing && existing.observedAt > active.startedAt) return
-    this.catalogs.set(agent, { promise: Promise.resolve(catalog), observedAt: active.startedAt, account })
+    this.catalogs.set(agent, { promise: Promise.resolve({ ...catalog, source: 'stage', complete: false, observedAt: active.startedAt }), observedAt: active.startedAt, account })
   }
 
   // Lists read a small saved summary instead of replaying every conversation's chat log.
@@ -3777,8 +3807,8 @@ export class ConversationService {
     // Whether it can allow everything takes no catalog: only auto hangs on the model.
     const bypass = agentBypassMode(agent)
     if (mode === 'bypass' && startModes(agent, undefined, backend, onProvider).includes(bypass)) return bypass
-    const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined))?.models ?? []
-    const permission = unattendedPermission(agent, mode, startModes(agent, this.catalogModel(agent, models, model, onProvider), backend, onProvider))
+    const catalog = await this.chatCatalog(agent, onProvider ? providerId : undefined)
+    const permission = unattendedPermission(agent, mode, startModes(agent, this.catalogModel(agent, catalog, model, onProvider), backend, onProvider))
     if (!permission) throw new Rejection('chat-option-invalid', `${agent} has no mode an unattended run can work in`)
     return permission
   }
@@ -3792,8 +3822,8 @@ export class ConversationService {
     const onProvider = Boolean(configured && providerEndpoint(configured, agent))
     const backend = await adapterOf(agent).resolveBackend?.(onProvider)
     if (model === undefined || !needsCatalogForMode(agent, 'auto', backend, onProvider)) return startModes(agent, undefined, backend, onProvider)
-    const models = (await this.chatCatalog(agent, onProvider ? providerId : undefined).catch(() => null))?.models ?? []
-    return startModes(agent, this.catalogModel(agent, models, model, onProvider), backend, onProvider)
+    const catalog = await this.chatCatalog(agent, onProvider ? providerId : undefined).catch(() => null)
+    return startModes(agent, this.catalogModel(agent, catalog, model, onProvider), backend, onProvider)
   }
 
   async interactiveRepairMode(agent: AgentKind): Promise<ChatPermissionMode> {

@@ -1,12 +1,20 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { StateCreator } from 'zustand'
 import type { ChatItem, Conversation } from '@antumi/protocol'
 import { useAgentCatalog } from '../agent-models'
 import { useCore } from '../core-store'
 import { ChatOptionsBar, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
 
-vi.mock('../agent-models', () => ({ useAgentCatalog: vi.fn() }))
+vi.mock('zustand', async (importOriginal) => {
+  const zustand = await importOriginal<typeof import('zustand')>()
+  return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
+    const store = zustand.create(initializer)
+    return Object.assign((selector: (state: T) => unknown) => selector(store.getState()), store)
+  } }
+})
+vi.mock('../agent-models', async (importOriginal) => ({ ...(await importOriginal<typeof import('../agent-models')>()), useAgentCatalog: vi.fn() }))
 
 const conversation: Conversation = {
   id: 'imported', title: 'Imported session', titleLocked: false, agent: 'zcode',
@@ -147,5 +155,44 @@ describe('speed tier', () => {
     expect(serviceTierOptions(true, 'claude', false, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', true, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', false, {})).toBeNull()
+  })
+})
+
+describe('installed-agent default models on stopped conversations', () => {
+  const models = [
+    { id: 'haiku', label: 'Claude Haiku', description: null, efforts: ['low'], isDefault: true },
+    { id: 'opus', label: 'Claude Opus', description: null, efforts: ['low', 'high'], isDefault: false }
+  ]
+  const unpicked: Conversation = {
+    ...conversation,
+    agent: 'claude',
+    chatOptions: { permissionMode: null, model: null, effort: null, account: null }
+  }
+
+  it('displays agentDefaultModels on own account, falls back only on authoritative catalogs, and isolates providers', () => {
+    const now = Date.now()
+    vi.mocked(useAgentCatalog).mockReturnValue({ models, source: 'probe', complete: true, observedAt: now })
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'opus', effort: 'high' } } } })
+    const configured = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: unpicked, state: null }))
+    expect(configured).toContain('Claude Opus')
+    expect(configured).toContain('高')
+
+    // Authoritative catalog omitting the configured default falls back instead of showing the retired ID.
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'retired', effort: 'high' } } } })
+    const retired = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: unpicked, state: null }))
+    expect(retired).not.toContain('retired')
+
+    // Non-authoritative (stage / incomplete) catalog preserves the configured default instead of silently switching.
+    vi.mocked(useAgentCatalog).mockReturnValue({ models, source: 'stage', complete: false, observedAt: now })
+    const preserved = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: unpicked, state: null }))
+    expect(preserved).toContain('retired')
+    expect(preserved).toContain('高')
+
+    // Provider routes ignore native agentDefaultModels.
+    vi.mocked(useAgentCatalog).mockReturnValue({ models, source: 'provider', complete: true })
+    useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'opus', effort: 'high' } } } })
+    const onProvider = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...unpicked, modelProvider: '00000000-0000-4000-8000-000000000123' }, state: null }))
+    expect(onProvider).toContain('默认模型')
+    expect(onProvider).not.toContain('Claude Opus')
   })
 })
