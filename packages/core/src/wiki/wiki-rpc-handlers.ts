@@ -12,6 +12,7 @@ type WikiRpcMethod =
   | 'wiki.index'
   | 'wiki.readPage'
   | 'wiki.savePageManual'
+  | 'wiki.note'
   | 'wiki.propose'
   | 'wiki.listDrafts'
   | 'wiki.acceptDraft'
@@ -23,6 +24,13 @@ type WikiRpcMethod =
   | 'wiki.jobState'
   | 'wiki.export'
   | 'wiki.clearProject'
+  | 'wiki.pendingQueue'
+  | 'wiki.dismissPending'
+  | 'wiki.revisions'
+  | 'wiki.rollbackPage'
+  | 'wiki.confirmPage'
+  | 'wiki.archivePage'
+  | 'wiki.setStorageDir'
 
 export type WikiRpcHandlerMap = {
   [M in WikiRpcMethod]: (params: RpcParsedParams<M>) => Promise<RpcResult<M>> | RpcResult<M>
@@ -53,6 +61,7 @@ export function wikiRpcHandlers(
     'wiki.index': (params) => service().index(params),
     'wiki.readPage': (params) => service().readPage(params),
     'wiki.savePageManual': (params) => service().savePageManual(params),
+    'wiki.note': (params) => service().recordNote(params),
     'wiki.propose': (params) => service().proposeFromConversation(params),
     'wiki.listDrafts': (params) => service().listDrafts(params),
     'wiki.acceptDraft': (params) => service().acceptDraft(params),
@@ -69,6 +78,22 @@ export function wikiRpcHandlers(
     'wiki.clearProject': async ({ projectPath }) => {
       await service().clearProject(projectPath)
       return { ok: true as const }
-    }
+    },
+    'wiki.pendingQueue': ({ projectPath }) => service().pendingQueue(projectPath),
+    'wiki.dismissPending': async (params) => {
+      await service().dismissPending(params)
+      return { ok: true as const }
+    },
+    'wiki.revisions': ({ projectPath, pageId }) => service().revisions(projectPath, pageId),
+    'wiki.rollbackPage': (params) => service().rollbackPage(params),
+    'wiki.confirmPage': async ({ projectPath, pageId }) => {
+      await service().confirmPageRevision(projectPath, pageId)
+      return { ok: true as const }
+    },
+    'wiki.archivePage': async ({ projectPath, pageId }) => {
+      await service().archivePage(projectPath, pageId)
+      return { ok: true as const }
+    },
+    'wiki.setStorageDir': ({ dir, migrate }) => service().setStorageDir(dir, migrate ?? true)
   }
 }

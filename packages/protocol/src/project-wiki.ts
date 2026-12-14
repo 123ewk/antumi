@@ -15,6 +15,29 @@ export const WIKI_AUTO_MAINTAIN_MODES = ['off', 'on-edit', 'on-activity'] as con
 export const WikiAutoMaintain = z.enum(WIKI_AUTO_MAINTAIN_MODES)
 export type WikiAutoMaintain = z.infer<typeof WikiAutoMaintain>
 
+export const WIKI_AUTOMATION_MODES = ['auto', 'review', 'manual'] as const
+export const WikiAutomationMode = z.enum(WIKI_AUTOMATION_MODES)
+export type WikiAutomationMode = z.infer<typeof WikiAutomationMode>
+
+// Unified 3-tier automation mode resolution, staying backwards-compatible with legacy writePolicy/autoMaintain.
+export function resolveWikiAutomationMode(opts: {
+  automationMode?: WikiAutomationMode | null
+  autoMaintain?: WikiAutoMaintain | null
+  writePolicy?: WikiWritePolicy | null
+  defaultAutomationMode?: WikiAutomationMode | null
+  defaultAutoMaintain?: WikiAutoMaintain
+  defaultWritePolicy?: WikiWritePolicy
+}): WikiAutomationMode {
+  if (opts.automationMode) return opts.automationMode
+  if (opts.autoMaintain === 'off') return 'manual'
+  if (opts.writePolicy === 'auto-fact') return 'auto'
+  if (opts.writePolicy === 'draft' && opts.autoMaintain) return 'review'
+  if (opts.defaultAutomationMode) return opts.defaultAutomationMode
+  if (opts.defaultAutoMaintain === 'off') return 'manual'
+  if (opts.defaultWritePolicy === 'auto-fact') return 'auto'
+  return 'review'
+}
+
 export const DEFAULT_WIKI_AUTO_THRESHOLDS = {
   minEditedFiles: 1,
   minReadFilesPerTurn: 3,
@@ -34,6 +57,21 @@ export const WIKI_CATEGORIES = ['modules', 'flows', 'decisions'] as const
 export const WikiCategory = z.enum(WIKI_CATEGORIES)
 export type WikiCategory = z.infer<typeof WikiCategory>
 
+export const WIKI_PAGE_SECTIONS = ['overview', 'modules', 'topics', 'decisions'] as const
+export const WikiPageSection = z.enum(WIKI_PAGE_SECTIONS)
+export type WikiPageSection = z.infer<typeof WikiPageSection>
+
+export const WIKI_TOPIC_KINDS = ['flow', 'compare', 'convention'] as const
+export const WikiTopicKind = z.enum(WIKI_TOPIC_KINDS)
+export type WikiTopicKind = z.infer<typeof WikiTopicKind>
+
+export const WIKI_FRESHNESS_LEVELS = ['empty', 'fresh', 'minor-drift', 'stale', 'archived'] as const
+export const WikiFreshness = z.enum(WIKI_FRESHNESS_LEVELS)
+export type WikiFreshness = z.infer<typeof WikiFreshness>
+
+export const WIKI_OVERVIEW_PAGE_ID = 'flows/project-overview' as const
+export const PROJECT_WIKI_V2_READ = 'project-wiki-v2' as const
+
 export const WIKI_PAGE_STATUSES = ['empty', 'fresh', 'stale', 'archived'] as const
 export const WikiPageStatus = z.enum(WIKI_PAGE_STATUSES)
 export type WikiPageStatus = z.infer<typeof WikiPageStatus>
@@ -50,7 +88,7 @@ export const WIKI_DRAFT_STATUSES = ['pending', 'accepted', 'rejected'] as const
 export const WikiDraftStatus = z.enum(WIKI_DRAFT_STATUSES)
 export type WikiDraftStatus = z.infer<typeof WikiDraftStatus>
 
-export const WIKI_TOOL_KINDS = ['index', 'read', 'propose'] as const
+export const WIKI_TOOL_KINDS = ['index', 'read', 'note', 'propose'] as const
 export type WikiToolKind = (typeof WIKI_TOOL_KINDS)[number]
 export const wikiToolName = (kind: WikiToolKind): `wiki_${WikiToolKind}` => `wiki_${kind}`
 
@@ -62,6 +100,12 @@ export const WIKI_COMPACT_TARGET_CHARS = 2_400
 export const WIKI_ILLUSTRATED_TARGET_CHARS = 4_000
 export const WIKI_HEAT_SESSION_THRESHOLD = 3
 export const WIKI_HEAT_SCORE_THRESHOLD = 5
+export const WIKI_QUIET_MS = 5 * 60_000
+export const WIKI_PAGE_COOLDOWN_MS = 30 * 60_000
+export const WIKI_DAILY_AUTO_LIMIT_DEFAULT = 6
+export const WIKI_FAILURES_TO_PAUSE = 5
+export const WIKI_MAX_REVISIONS_PER_PAGE = 3
+export const WIKI_CROSS_MODULE_MIN_RATIO = 0.6
 
 export const WIKI_ERROR_CATEGORIES = [
   'model-unsupported',
@@ -98,6 +142,7 @@ export const DEFAULT_WIKI_GLOBAL_SETTINGS = {
   defaultDensity: 'compact' as const,
   defaultWritePolicy: 'draft' as const,
   defaultAutoMaintain: 'on-edit' as const,
+  dailyAutoLimit: WIKI_DAILY_AUTO_LIMIT_DEFAULT,
   autoThresholds: { ...DEFAULT_WIKI_AUTO_THRESHOLDS },
   maxPagesPerProject: WIKI_MAX_PAGES_DEFAULT
 }
@@ -107,8 +152,13 @@ export const WikiGlobalSettings = z.object({
   defaultDensity: WikiDensity.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.defaultDensity),
   defaultWritePolicy: WikiWritePolicy.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.defaultWritePolicy),
   defaultAutoMaintain: WikiAutoMaintain.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.defaultAutoMaintain),
+  defaultAutomationMode: WikiAutomationMode.optional().catch(undefined),
+  dailyAutoLimit: z.number().int().min(1).max(50).catch(WIKI_DAILY_AUTO_LIMIT_DEFAULT),
   autoThresholds: WikiAutoThresholds.catch(DEFAULT_WIKI_GLOBAL_SETTINGS.autoThresholds),
-  maxPagesPerProject: z.number().int().min(10).max(80).catch(DEFAULT_WIKI_GLOBAL_SETTINGS.maxPagesPerProject)
+  maxPagesPerProject: z.number().int().min(10).max(80).catch(DEFAULT_WIKI_GLOBAL_SETTINGS.maxPagesPerProject),
+  // Runtime-resolved local storage paths returned by core (optional so older cores/clients stay compatible).
+  storageDir: z.string().optional(),
+  defaultStorageDir: z.string().optional()
 })
 export type WikiGlobalSettings = z.infer<typeof WikiGlobalSettings>
 
@@ -120,6 +170,10 @@ export const WikiProjectSettings = z.object({
   density: WikiDensity.nullable(),
   writePolicy: WikiWritePolicy.nullable(),
   autoMaintain: WikiAutoMaintain.nullable().default(null),
+  automationMode: WikiAutomationMode.nullable().default(null),
+  consecutiveFailures: z.number().int().nonnegative().default(0),
+  autoPausedReason: z.string().nullable().default(null),
+  autoRunsToday: z.number().int().nonnegative().default(0),
   pageCount: z.number().int().nonnegative().default(0),
   freshCount: z.number().int().nonnegative().default(0),
   staleCount: z.number().int().nonnegative().default(0),
@@ -133,18 +187,107 @@ export const WikiPageMeta = z.object({
   repoKey: z.string().min(1),
   pageId: WikiPageId,
   category: WikiCategory,
+  // Optional V2 hierarchy & routing metadata; omitted on older cores, derived cleanly from category/pageId.
+  section: WikiPageSection.optional(),
+  parentId: z.string().nullable().optional(),
+  scopePaths: z.array(z.string()).optional(),
+  whenToRead: z.string().max(200).nullable().optional(),
+  topicKind: WikiTopicKind.nullable().optional(),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().min(1).max(240),
   sources: z.array(z.string().min(1)).max(WIKI_MAX_SOURCES_PER_PAGE),
   lastVerifiedCommit: z.string().nullable(),
   density: WikiDensity,
   status: WikiPageStatus,
+  freshness: WikiFreshness.optional(),
   charCount: z.number().int().nonnegative(),
   readCount: z.number().int().nonnegative().default(0),
   lastReadAt: z.number().int().nonnegative().nullable().default(null),
   updatedAt: z.number().int().nonnegative()
 })
 export type WikiPageMeta = z.infer<typeof WikiPageMeta>
+
+export function wikiSectionOf(page: Pick<WikiPageMeta, 'pageId' | 'category' | 'section'>): WikiPageSection {
+  if (page.section) return page.section
+  if (page.pageId === WIKI_OVERVIEW_PAGE_ID) return 'overview'
+  if (page.category === 'decisions' || page.pageId.startsWith('decisions/')) return 'decisions'
+  if (page.category === 'flows' || page.pageId.startsWith('flows/')) return 'topics'
+  return 'modules'
+}
+
+export type WikiPageKind = 'overview' | 'module' | 'topic' | 'decision'
+
+export function wikiPageKindOf(pageId: WikiPageId): WikiPageKind {
+  if (pageId === WIKI_OVERVIEW_PAGE_ID) return 'overview'
+  if (pageId.startsWith('decisions/')) return 'decision'
+  if (pageId.startsWith('flows/')) return 'topic'
+  return 'module'
+}
+
+const COMPARE_TOPIC_RE = /对比|比较|选型|差异|区别|优劣|矩阵|versus|\bvs\.?\b|\bcompare\b|comparison|trade-?off/i
+const CONVENTION_TOPIC_RE = /规范|约定|准则|红线|清单|标准|原则|checklist|convention|guideline|standard|naming/i
+
+// Infers a stable topic badge ('flow' | 'compare' | 'convention') for cross-module topic pages
+// when an explicit TOPIC_KIND tag is absent, keeping sidebar & MAP.md scannable as topics grow.
+export function inferWikiTopicKind(text: string): WikiTopicKind {
+  if (COMPARE_TOPIC_RE.test(text)) return 'compare'
+  if (CONVENTION_TOPIC_RE.test(text)) return 'convention'
+  return 'flow'
+}
+
+// Summarizes the distinct package/module scopes touched by a page's source files (e.g. "desktop ↔ protocol ↔ core").
+export function wikiScopeSpanOf(sources: readonly string[], maxItems = 3): string | null {
+  const scopes: string[] = []
+  const seen = new Set<string>()
+  for (const raw of sources) {
+    const rel = normalizeWikiRelPath(raw)
+    if (!rel) continue
+    const parts = rel.split('/')
+    let label: string
+    if (parts.length >= 2 && (parts[0] === 'packages' || parts[0] === 'apps' || parts[0] === 'services' || parts[0] === 'libs')) {
+      label = parts[1]!
+    } else if (parts.length >= 2 && parts[0] === 'src') {
+      label = `src/${parts[1]!}`
+    } else if (parts.length >= 2) {
+      label = parts[0]!
+    } else {
+      label = 'root'
+    }
+    if (!seen.has(label)) {
+      seen.add(label)
+      scopes.push(label)
+    }
+  }
+  if (scopes.length === 0) return null
+  const shown = scopes.slice(0, maxItems)
+  const suffix = scopes.length > maxItems ? ` +${scopes.length - maxItems}` : ''
+  return `${shown.join(' ↔ ')}${suffix}`
+}
+
+export function classifyWikiFreshness(params: {
+  status: WikiPageStatus
+  changedStats: ReadonlyArray<{ file: string; added: number; deleted: number }> | null
+  changedSourcesCount: number
+  unverifiedSourcesCount: number
+  // Optional 0-token structural diff signal (exports/types/classes/RPCs added or altered).
+  // When explicitly false, non-structural implementation tweaks tolerate a wider drift window.
+  structuralChange?: boolean
+}): { status: WikiPageStatus; freshness: WikiFreshness } {
+  if (params.status === 'empty') return { status: 'empty', freshness: 'empty' }
+  if (params.status === 'archived') return { status: 'archived', freshness: 'archived' }
+  if (params.unverifiedSourcesCount > 0) return { status: 'stale', freshness: 'stale' }
+  if (params.changedSourcesCount === 0) return { status: 'fresh', freshness: 'fresh' }
+  if (params.changedStats !== null && params.structuralChange !== true) {
+    const totalLines = params.changedStats.reduce((sum, each) => sum + each.added + each.deleted, 0)
+    const maxMinorLines = params.structuralChange === false ? 80 : 20
+    const maxMinorFiles = params.structuralChange === false ? 3 : 2
+    if (totalLines < maxMinorLines && params.changedStats.length <= maxMinorFiles) {
+      // Minor non-structural tweaks stay 'fresh' for older clients while V2 surfaces 'minor-drift'.
+      return { status: 'fresh', freshness: 'minor-drift' }
+    }
+  }
+  return { status: 'stale', freshness: 'stale' }
+}
 
 export const WikiIndexEntry = WikiPageMeta.extend({
   changedSources: z.array(z.string()).default([]),
@@ -183,6 +326,7 @@ export const WikiDraft = z.object({
   tainted: z.boolean(),
   modelUsed: z.string().nullable(),
   density: WikiDensity,
+  topicKind: WikiTopicKind.nullable().optional(),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().min(1).max(240),
   sources: z.array(z.string().min(1)).max(WIKI_MAX_SOURCES_PER_PAGE),
@@ -216,11 +360,57 @@ export const WikiStats = z.object({
   acceptedDrafts: z.number().int().nonnegative(),
   rejectedDrafts: z.number().int().nonnegative(),
   totalReads: z.number().int().nonnegative(),
+  fileReads: z.number().int().nonnegative().default(0),
+  hintsShown: z.number().int().nonnegative().default(0),
+  hintsFollowed: z.number().int().nonnegative().default(0),
   staleReads: z.number().int().nonnegative(),
   sessionsWithReads: z.number().int().nonnegative(),
   heatCandidates: z.array(WikiHeatCandidate)
 })
 export type WikiStats = z.infer<typeof WikiStats>
+
+export const WIKI_PENDING_NOTE_KINDS = ['module', 'topic', 'decision'] as const
+export const WikiPendingNoteKind = z.enum(WIKI_PENDING_NOTE_KINDS)
+export type WikiPendingNoteKind = z.infer<typeof WikiPendingNoteKind>
+
+export const WikiPendingNote = z.object({
+  id: z.string().min(1),
+  repoKey: z.string().min(1),
+  kind: WikiPendingNoteKind,
+  targetPageId: WikiPageId.nullable(),
+  fact: z.string().min(1),
+  evidenceFiles: z.array(z.string().min(1)),
+  sourceConversationId: z.string().nullable(),
+  tainted: z.boolean(),
+  createdAt: z.number().int().nonnegative()
+})
+export type WikiPendingNote = z.infer<typeof WikiPendingNote>
+
+export const WikiPendingQueueItem = z.object({
+  repoKey: z.string().min(1),
+  targetPageId: WikiPageId.nullable(),
+  moduleDir: z.string().nullable(),
+  files: z.array(z.string()),
+  noteCount: z.number().int().nonnegative(),
+  notes: z.array(WikiPendingNote),
+  scheduledAt: z.number().int().nonnegative().nullable(),
+  updatedAt: z.number().int().nonnegative()
+})
+export type WikiPendingQueueItem = z.infer<typeof WikiPendingQueueItem>
+
+export const WikiPageRevision = z.object({
+  id: z.string().min(1),
+  repoKey: z.string().min(1),
+  pageId: WikiPageId,
+  title: z.string().trim().min(1).max(120),
+  summary: z.string().trim().min(1).max(240),
+  sources: z.array(z.string().min(1)).max(WIKI_MAX_SOURCES_PER_PAGE),
+  lastVerifiedCommit: z.string().nullable(),
+  markdown: z.string(),
+  origin: WikiDraftOrigin,
+  createdAt: z.number().int().nonnegative()
+})
+export type WikiPageRevision = z.infer<typeof WikiPageRevision>
 
 export const WikiLintIssue = z.object({
   pageId: WikiPageId,
@@ -306,12 +496,43 @@ export function deriveDecisionPageId(title: string, fallback = 'decision'): Wiki
   return `decisions/${slug}`
 }
 
+export function deriveTopicPageId(title: string, fallback = 'topic'): WikiPageId {
+  const trimmed = title.trim()
+  const hasNonAscii = /[^\x20-\x7e]/.test(trimmed)
+  const ascii = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, hasNonAscii ? 50 : 60)
+  const base = ascii && /^[a-z0-9]/.test(ascii) ? ascii : fallback
+  const slug = hasNonAscii && trimmed ? `${base}-${shortStableHash(trimmed)}` : base
+  const candidate = `flows/${slug}`
+  return candidate === WIKI_OVERVIEW_PAGE_ID ? `flows/${slug}-topic` : candidate
+}
+
+export function wikiModuleDirOf(relPath: string, fallbackDir = 'root'): string {
+  const normalized = normalizeWikiRelPath(relPath)
+  if (!normalized) return fallbackDir
+  const parts = normalized.split('/')
+  if (parts.length === 1) return fallbackDir
+  // Monorepo grouping: packages/<pkg>/src/<subdir> -> packages/<pkg>/src (or subdir when nested deeply).
+  if ((parts[0] === 'packages' || parts[0] === 'apps') && parts.length >= 3) {
+    if (parts[2] === 'src' && parts.length >= 5) return `${parts[0]}/${parts[1]}/src/${parts[3]}`
+    if (parts[2] === 'src') return `${parts[0]}/${parts[1]}/src`
+    return `${parts[0]}/${parts[1]}`
+  }
+  if (parts[0] === 'src' && parts.length >= 3) return `src/${parts[1]}`
+  return parts[0] ?? fallbackDir
+}
+
 export type WikiPageTargetResolution =
   | { action: 'update'; pageId: WikiPageId; overlapRatio: number }
   | { action: 'create'; suggestedPageId: WikiPageId; overlapRatio: number }
+  | { action: 'ambiguous'; modules: string[]; overlapRatio: number }
 
-// Checks the reverse source index first: when >= 50% of files already belong to an existing page,
-// locks updates to that page instead of letting sessions spawn duplicate topic pages.
+// Locks updates onto an existing page when >= 60% of files belong to it (or >= 50% within one dominant module dir).
+// When files span multiple modules with no dominant owner (< 60%), returns `ambiguous` instead of silently stuffing
+// cross-module content into modules/root or relatedFiles[0].
 export function resolveTargetWikiPage(
   relPaths: readonly string[],
   reverseIndex: ReadonlyMap<string, WikiPageId>,
@@ -322,9 +543,12 @@ export function resolveTargetWikiPage(
     return { action: 'create', suggestedPageId: deriveModulePageId(fallbackDir), overlapRatio: 0 }
   }
   const counts = new Map<WikiPageId, number>()
+  const dirCounts = new Map<string, number>()
   for (const rel of normalized) {
     const owner = reverseIndex.get(rel)
     if (owner) counts.set(owner, (counts.get(owner) ?? 0) + 1)
+    const dir = wikiModuleDirOf(rel, fallbackDir)
+    dirCounts.set(dir, (dirCounts.get(dir) ?? 0) + 1)
   }
   let bestPage: WikiPageId | null = null
   let bestCount = 0
@@ -335,11 +559,31 @@ export function resolveTargetWikiPage(
     }
   }
   const ratio = bestCount / normalized.length
-  if (bestPage && ratio >= 0.5) {
+  if (bestPage && ratio >= WIKI_CROSS_MODULE_MIN_RATIO) {
     return { action: 'update', pageId: bestPage, overlapRatio: ratio }
   }
-  const firstDir = normalized[0]!.includes('/') ? normalized[0]!.slice(0, normalized[0]!.lastIndexOf('/')) : fallbackDir
-  return { action: 'create', suggestedPageId: deriveModulePageId(firstDir), overlapRatio: ratio }
+
+  let bestDir: string | null = null
+  let bestDirCount = 0
+  for (const [dir, count] of dirCounts) {
+    if (count > bestDirCount || (count === bestDirCount && bestDir !== null && dir < bestDir)) {
+      bestDir = dir
+      bestDirCount = count
+    }
+  }
+  const dirRatio = bestDirCount / normalized.length
+  if (bestDir && dirRatio >= WIKI_CROSS_MODULE_MIN_RATIO) {
+    if (bestPage && ratio >= 0.5) {
+      return { action: 'update', pageId: bestPage, overlapRatio: ratio }
+    }
+    return { action: 'create', suggestedPageId: deriveModulePageId(bestDir), overlapRatio: ratio }
+  }
+
+  return {
+    action: 'ambiguous',
+    modules: [...dirCounts.keys()].sort(),
+    overlapRatio: ratio
+  }
 }
 
 export type ParsedWikiFrontmatter = {
@@ -349,6 +593,19 @@ export type ParsedWikiFrontmatter = {
   lastVerifiedCommit?: string | null
   density?: WikiDensity
   body: string
+}
+
+function decodeYamlScalar(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(trimmed)
+      if (typeof parsed === 'string') return parsed
+    } catch {
+      // Fall through to simple unquoting for hand-edited YAML.
+    }
+  }
+  return trimmed.replace(/^['"]|['"]$/g, '')
 }
 
 export function parseWikiFrontmatter(raw: string): ParsedWikiFrontmatter {
@@ -368,7 +625,7 @@ export function parseWikiFrontmatter(raw: string): ParsedWikiFrontmatter {
     if (inSources) {
       const item = /^\s*-\s+(.+)$/.exec(line)
       if (item) {
-        const cleaned = normalizeWikiRelPath(item[1]!.replace(/^['"]|['"]$/g, ''))
+        const cleaned = normalizeWikiRelPath(decodeYamlScalar(item[1]!))
         if (cleaned) sources.push(cleaned)
         continue
       }
@@ -377,7 +634,7 @@ export function parseWikiFrontmatter(raw: string): ParsedWikiFrontmatter {
     const kv = /^([a-zA-Z0-9_]+):\s*(.*)$/.exec(line)
     if (!kv) continue
     const key = kv[1]!
-    const value = kv[2]!.trim().replace(/^['"]|['"]$/g, '')
+    const value = decodeYamlScalar(kv[2]!)
     if (key === 'title' && value) title = value
     else if (key === 'summary' && value) summary = value
     else if (key === 'last_verified_commit') lastVerifiedCommit = !value || value === 'null' ? null : value
@@ -421,8 +678,18 @@ export function renderWikiMarkdown(meta: Pick<WikiPageMeta, 'title' | 'summary' 
 
 export type WikiSection = { heading: string; key: string; content: string }
 
-function sectionKey(heading: string): string {
-  const numbered = /^##\s+(\d+)(?:[.、:：)\]]|\s+)/.exec(heading.trim())
+const ILLUSTRATION_HEADING_RE = /^(?:0\s*(?:[.、:：)\]]\s*|\s+))?(?:结构总览|背景与结构图|端到端流程图|方案对比与影响图|架构总览|架构图|结构图|流程图)$/
+
+export function isWikiIllustrationSection(section: Pick<WikiSection, 'heading' | 'key'>): boolean {
+  if (section.key === '0') return true
+  const stripped = section.heading.trim().replace(/^#{1,6}\s*/, '').trim()
+  return ILLUSTRATION_HEADING_RE.test(stripped)
+}
+
+export function wikiSectionKey(heading: string): string {
+  // Require punctuation after a leading number (e.g. `## 1. ...`, `## 2、...`) so semantic headings
+  // like `## 2 步完成鉴权` keep their own heading key instead of colliding with legacy slot `2`.
+  const numbered = /^##\s+(\d+)[.、:：)\]]/.exec(heading.trim())
   if (numbered) return numbered[1]!
   return heading.trim().toLowerCase()
 }
@@ -437,7 +704,7 @@ export function parseWikiSections(body: string): { preamble: string; sections: W
     if (/^\s*```/.test(line)) inFence = !inFence
     if (!inFence && /^##\s+/.test(line)) {
       if (current) sections.push({ heading: current.heading, key: current.key, content: current.lines.join('\n').trim() })
-      current = { heading: line.trim(), key: sectionKey(line), lines: [] }
+      current = { heading: line.trim(), key: wikiSectionKey(line), lines: [] }
       continue
     }
     if (current) current.lines.push(line)
@@ -456,8 +723,11 @@ export function applyWikiSectionPatches(
   const changedSections: string[] = []
   for (const patch of patches) {
     const heading = patch.heading.trim().startsWith('## ') ? patch.heading.trim() : `## ${patch.heading.trim()}`
-    const key = sectionKey(heading)
-    const idx = sections.findIndex((each) => each.key === key)
+    const key = wikiSectionKey(heading)
+    const incomingIllustration = isWikiIllustrationSection({ heading, key })
+    const idx = sections.findIndex((each) =>
+      each.key === key || (incomingIllustration && isWikiIllustrationSection(each))
+    )
     const nextContent = patch.content.trim()
     if (idx >= 0) {
       sections[idx] = { heading, key, content: nextContent }
@@ -467,8 +737,8 @@ export function applyWikiSectionPatches(
     changedSections.push(heading.replace(/^##\s+/, ''))
   }
   sections.sort((a, b) => {
-    const na = /^\d+$/.test(a.key) ? Number(a.key) : 99
-    const nb = /^\d+$/.test(b.key) ? Number(b.key) : 99
+    const na = isWikiIllustrationSection(a) ? 0 : (/^\d+$/.test(a.key) ? Number(a.key) : 99)
+    const nb = isWikiIllustrationSection(b) ? 0 : (/^\d+$/.test(b.key) ? Number(b.key) : 99)
     return na - nb
   })
   const parts: string[] = []
@@ -547,13 +817,13 @@ export function ensureWikiFileCodeSpans(markdown: string, sources: readonly stri
     .join('\n')
 }
 
-// 0-token stripping for AI consumption: drops human-only section 0 (background & Mermaid diagram)
-// and fenced mermaid blocks on illustrated pages so agents only spend tokens on dense facts.
-export function stripWikiForAgent(body: string, density: WikiDensity, includeIllustration = false): string {
-  if (includeIllustration || density === 'compact') return body.trim()
+// 0-token stripping for AI consumption: drops human-only visual overview sections (## 0. / ## 结构总览 / etc.)
+// and fenced mermaid blocks regardless of current density tag (e.g. pages downgraded from illustrated to compact).
+export function stripWikiForAgent(body: string, _density: WikiDensity, includeIllustration = false): string {
+  if (includeIllustration) return body.trim()
   const { preamble, sections } = parseWikiSections(body)
   const kept = sections
-    .filter((section) => section.key !== '0')
+    .filter((section) => !isWikiIllustrationSection(section))
     .map((section) => ({
       ...section,
       content: section.content.replace(/```mermaid[\s\S]*?```/gi, '').replace(/\n{3,}/g, '\n\n').trim()
@@ -565,7 +835,10 @@ export function stripWikiForAgent(body: string, density: WikiDensity, includeIll
   return parts.join('\n\n').trim()
 }
 
-export function wikiTargetCharsFor(density: WikiDensity): number {
+export function wikiTargetCharsFor(density: WikiDensity, pageId?: WikiPageId): number {
+  if (pageId?.startsWith('decisions/')) {
+    return density === 'illustrated' ? 1_800 : 1_200
+  }
   return density === 'illustrated' ? WIKI_ILLUSTRATED_TARGET_CHARS : WIKI_COMPACT_TARGET_CHARS
 }
 
@@ -641,28 +914,34 @@ export type WikiValidationOutcome =
   | { ok: true; warnings: string[] }
   | { ok: false; errors: string[]; warnings: string[] }
 
-const REQUIRED_SECTION_KEYS = ['1', '2', '3', '4'] as const
-
 export function validateWikiBody(params: {
   body: string
   density: WikiDensity
   sources: readonly string[]
   existingPaths?: ReadonlySet<string>
   requireTemplate?: boolean
+  pageId?: WikiPageId
 }): WikiValidationOutcome {
   const errors: string[] = []
   const warnings: string[] = []
   const trimmed = params.body.trim()
   if (!trimmed) errors.push('文档正文不能为空')
-  const target = wikiTargetCharsFor(params.density)
+  let inFence = false
+  for (const line of trimmed.replace(/\r\n/g, '\n').split('\n')) {
+    if (/^\s*```/.test(line)) inFence = !inFence
+  }
+  if (inFence) errors.push('文档包含未闭合的代码围栏（```），可能截断后续章节')
+  const target = wikiTargetCharsFor(params.density, params.pageId)
   if (trimmed.length > target) {
     warnings.push(`正文字数 ${trimmed.length} 超过当前档位建议篇幅 ${target} 字，可直接保留或点击「AI 精简优化」压缩`)
   }
   if (params.requireTemplate !== false) {
     const { sections } = parseWikiSections(trimmed)
-    const keys = new Set(sections.map((each) => each.key))
-    for (const required of REQUIRED_SECTION_KEYS) {
-      if (!keys.has(required)) errors.push(`缺少必填章节 ## ${required}.`)
+    // Require at least 2 non-empty factual level-2 sections (excluding human-only illustration sections)
+    // so pages can use type-appropriate semantic headings (modules / topics / decisions) without rigid 1-4 boilerplate.
+    const factual = sections.filter((each) => !isWikiIllustrationSection(each) && each.content.trim().length > 0)
+    if (factual.length < 2) {
+      errors.push('文档结构不完整，至少需要 2 个非空二级章节（## 标题）')
     }
   }
   if (params.existingPaths) {
@@ -677,41 +956,114 @@ export function validateWikiBody(params: {
 }
 
 export const WIKI_START_NOTE_MAX_PAGES = 15
-const WIKI_START_NOTE_TITLE_CHARS = 16
 
-const WIKI_START_NOTE_PREFIX = '本项目配有本地项目 Wiki（通过 Antumi MCP 工具 wiki_index / wiki_read 按需查阅）。'
+const WIKI_START_NOTE_PREFIX = '本项目配有本地项目 Wiki'
 
-// Short progressive-disclosure hint listing the pages already written, so an agent can go straight to
-// wiki_read instead of opening source files blind. Only the routing rule lives here: the per-turn read
-// cap is enforced by the tool, and the stale warning is repeated in wiki_read's result when it matters.
-// Frozen once per stage so the prompt cache stays intact.
+export type WikiStartNoteOptions = {
+  // Read-only directory exposed via AgentLaunch.references so agents can Read MAP.md in 1 native step.
+  wikiDir?: string | null
+  // Agent-specific MCP tool name mapper (adapterOf(agent).mcpToolName).
+  tool?: (name: string) => string
+}
+
+// Fixed L0 system guidance (<= 80 tokens, no dynamic page catalog) so prompt cache prefix stays 100% stable
+// across turns and resumed stages; per-turn page targeting is delivered via wikiHintMessage instead.
 export function buildWikiStartNote(
   canPropose: boolean,
   hasPopulatedPages = true,
-  populatedPages: ReadonlyArray<{ pageId: WikiPageId; title: string }> = []
+  options: WikiStartNoteOptions = {}
 ): string {
+  const mapTool = options.tool ?? ((name: string) => name)
+  const indexTool = mapTool(wikiToolName('index'))
+  const readTool = mapTool(wikiToolName('read'))
+  const noteTool = mapTool(wikiToolName('note'))
+  const wikiDir = options.wikiDir?.trim() || null
+
   if (!hasPopulatedPages && canPropose) {
-    return `${WIKI_START_NOTE_PREFIX}当前尚无已整理页面，暂无需调用 wiki_index/wiki_read；读完某模块源码后，应调用 wiki_propose 回写该模块的首批草稿，这属于本职工作，无需用户另行要求。`
+    const loc = wikiDir ? `只读目录：${wikiDir}` : `MCP 工具 ${indexTool}/${readTool}`
+    return `${WIKI_START_NOTE_PREFIX}（${loc}）。当前尚无已整理页面，暂无需查阅；读完或改完模块源码后可用 ${noteTool} 记录关键边界与踩坑线索。`
   }
-  let note =
-    `${WIKI_START_NOTE_PREFIX}` +
-    '问技术栈、架构、模块职责、文件位置或历史约束时优先查 Wiki：下方页面命中就直接 wiki_read，否则先 wiki_index；fresh 页可直接用于回答概览问题。' +
-    '改代码或排查 Bug 时 Wiki 只用于定位，动手前以及遇到 stale 页时必须核对源码，冲突以源码为准。' +
-    '单文件小修直接读改源码。'
-  if (canPropose) note += '改完代码或读完某模块源码后，若其页面缺失、为空或与源码不符，应调用 wiki_propose 回写，这属于本职工作，无需用户另行要求；一致时不必调用。'
-  const listed = populatedPages.slice(0, WIKI_START_NOTE_MAX_PAGES)
-  if (listed.length > 0) {
-    const items = listed
-      .map((page) => `${page.pageId}(${page.title.length > WIKI_START_NOTE_TITLE_CHARS ? `${page.title.slice(0, WIKI_START_NOTE_TITLE_CHARS)}…` : page.title})`)
-      .join('、')
-    const rest = populatedPages.length > listed.length ? `等共 ${populatedPages.length} 页` : ''
-    note += `已整理页面：${items}${rest}。`
-  }
-  return note
+
+  const entry = wikiDir
+    ? `只读目录：${wikiDir}，入口 MAP.md；也可通过 ${indexTool}/${readTool} 查阅`
+    : `MCP 工具 ${indexTool}/${readTool}`
+  const readGuidance = wikiDir
+    ? '问架构、模块职责或文件定位时优先读 MAP.md 或对应页；改代码前以真实源码为准，单文件小修直接看源码。'
+    : '问架构、模块职责或文件定位时优先查 Wiki；改代码前以真实源码为准，单文件小修直接看源码。'
+  const writeGuidance = canPropose ? `发现文档过时或遗漏关键踩坑时可用 ${noteTool} 记录线索。` : ''
+  return `${WIKI_START_NOTE_PREFIX}（${entry}）。${readGuidance}${writeGuidance}`
 }
 
 export function isWikiStartNoteParagraph(paragraph: string): boolean {
   return paragraph.startsWith(WIKI_START_NOTE_PREFIX)
+}
+
+const WIKI_HINT_PREFIX = '（Antumi 系统提示，不是用户发言，不必提起：当前问题关联项目 Wiki：'
+const WIKI_HINT_END = '。仅供参考。）'
+
+export type WikiHintTarget = {
+  pageId: WikiPageId
+  title: string
+  // Absolute path under wikiDir for 1-step native Read, or null to guide toward MCP wiki_read.
+  filePath?: string | null
+  stale?: boolean
+}
+
+// Per-turn 0-token dynamic micro-hint attached ahead of the latest user message (preserving KV cache
+// on the system prompt and prior turns) and transparently stripped by withoutMessageNotes in clients.
+export function wikiHintMessage(hints: readonly WikiHintTarget[], text: string): string {
+  if (hints.length === 0) return text
+  const parts = hints.slice(0, 2).map((hint) => {
+    const safeTitle = hint.title.replace(/[\r\n]+/g, ' ').replaceAll(WIKI_HINT_END, '').trim()
+    const loc = hint.filePath ? `可直接 Read ${hint.filePath}` : `可用 wiki_read(${hint.pageId})`
+    const staleTag = hint.stale ? '，已过时请核对源码' : ''
+    return `「${safeTitle}」(${loc}${staleTag})`
+  })
+  return `${WIKI_HINT_PREFIX}${parts.join('、')}${WIKI_HINT_END}\n\n${text}`
+}
+
+export function hasWikiHintNote(text: string): boolean {
+  const trimmed = text.trimStart()
+  if (!trimmed.startsWith(WIKI_HINT_PREFIX)) return false
+  const endIdx = trimmed.indexOf(WIKI_HINT_END, WIKI_HINT_PREFIX.length)
+  if (endIdx < 0) return false
+  return !trimmed.slice(WIKI_HINT_PREFIX.length, endIdx).includes('\n')
+}
+
+export function withoutWikiHintNote(text: string): string {
+  if (!hasWikiHintNote(text)) return text
+  const trimmed = text.trimStart()
+  return trimmed.slice(trimmed.indexOf(WIKI_HINT_END, WIKI_HINT_PREFIX.length) + WIKI_HINT_END.length).trimStart()
+}
+
+// Single source of truth for the compact `wiki_index` text returned to agents via MCP
+// and mirrored inside Desktop's "AI View" preview.
+export function formatWikiIndexText(params: {
+  headCommit: string | null
+  entries: readonly WikiIndexEntry[]
+}): string {
+  const populated = params.entries.filter((entry) => entry.status !== 'empty' && entry.status !== 'archived')
+  const emptyCount = params.entries.filter((entry) => entry.status === 'empty').length
+  if (populated.length === 0) {
+    return emptyCount > 0
+      ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码；读完某模块源码后，用 wiki_propose 回写该模块草稿，无需用户另行要求。`
+      : '当前项目 Wiki 暂无可查阅页面，请直接阅读源码。'
+  }
+  const lines = populated.map((entry) => {
+    let mark: string
+    if (entry.freshness === 'minor-drift') {
+      mark = ` [minor-drift:${entry.changedSources.length} files tweaked]`
+    } else if (entry.status === 'stale' && entry.changedSources.length > 0) {
+      mark = ` [stale:${entry.changedSources.length} files changed]`
+    } else if (entry.unverifiedSources.length > 0) {
+      mark = ` [stale:${entry.unverifiedSources.length} new files]`
+    } else {
+      mark = ` [${entry.status}]`
+    }
+    return `- ${entry.pageId}${mark} — ${entry.title}：${entry.summary}`
+  })
+  const footer = emptyCount > 0 ? `\n（另有 ${emptyCount} 个未整理模块骨架未列出，按需可通过 wiki_propose 补充）` : ''
+  return `项目 Wiki 目录（HEAD: ${params.headCommit ?? 'unknown'}，已整理 ${populated.length} 页）：\n${lines.join('\n')}${footer}`
 }
 
 export function renderEmptyModuleTemplate(moduleDir: string, sampleFiles: readonly string[], density: WikiDensity): string {
@@ -719,26 +1071,18 @@ export function renderEmptyModuleTemplate(moduleDir: string, sampleFiles: readon
     ? sampleFiles.slice(0, 8).map((file) => `| \`${file}\` | 待补充职责 |`).join('\n')
     : `| \`${moduleDir}\` | 待补充职责 |`
   const base = [
-    '## 1. 职责与边界',
+    '## 定位与边界',
     '',
     `- 模块路径：\`${moduleDir}\`（尚未整理，等待按需汇总或手动补充）。`,
     '',
-    '## 2. 关键文件表',
+    '## 关键文件',
     '',
     '| 相对路径 | 职责 |',
     '|---|---|',
-    fileRows,
-    '',
-    '## 3. 核心流程与状态流转',
-    '',
-    '- 待整理。',
-    '',
-    '## 4. 隐性约束与踩坑记录',
-    '',
-    '- 待整理。'
+    fileRows
   ].join('\n')
   if (density === 'illustrated') {
-    return ['## 0. 背景与结构图', '', '- 尚未生成结构图，刷新本页后自动补充。', '', base].join('\n')
+    return ['## 结构总览', '', '- 尚未生成结构图，刷新本页后自动补充。', '', base].join('\n')
   }
   return base
 }

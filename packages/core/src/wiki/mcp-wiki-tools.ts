@@ -2,6 +2,8 @@ import { z } from 'zod'
 import {
   WIKI_MAX_READS_PER_TURN,
   WikiPageId,
+  WikiPendingNoteKind,
+  formatWikiIndexText,
   wikiToolName,
   type RpcConnection,
   type WikiAccess,
@@ -19,6 +21,13 @@ const ReadArgs = z.object({
   includeIllustration: z.boolean().optional()
 })
 
+const NoteArgs = z.object({
+  kind: WikiPendingNoteKind.default('module'),
+  targetPageId: WikiPageId.optional(),
+  fact: z.string().trim().min(1).max(2_000),
+  evidenceFiles: z.array(z.string().trim().min(1)).max(30).default([])
+})
+
 const ProposeArgs = z.object({
   targetPageId: WikiPageId.optional(),
   relatedFiles: z.array(z.string().trim().min(1)).min(1).max(30),
@@ -33,9 +42,11 @@ const DESCRIPTIONS: Record<WikiToolKind, string> = {
   read:
     `按页面 ID 读取 1 页高密度项目 Wiki（每轮最多读 ${WIKI_MAX_READS_PER_TURN} 页），适合快速了解模块概况和定位文件。` +
     '返回前会实时校验关联源码是否有新提交；如提示过时或与源码冲突，一律以真实源码为准。',
+  note:
+    '零开销记录 1 条项目 Wiki 事实或踩坑线索（不立即触发后台汇总模型，极快返回）。' +
+    '改完代码或排查出跨文件联动、隐性约束、架构决策时优先用本工具记下要点，系统会在静默期或用户点整理时合批融合进目标页。',
   propose:
-    '改完代码或读完某模块源码后，若它的 Wiki 页面缺失、为空或与源码不符，用本工具回写补充或更正要点（不会直接覆写正式文档）。' +
-    '回写 Wiki 是本职工作，即使用户没有要求也要做；只是解答问题、没有读透某个模块时不要调用。' +
+    '改完代码或读完某模块源码后，立即请求后台模型为目标页面生成一份 Wiki 更新草稿（一般场景优先使用更轻量的 wiki_note）。' +
     '传入真实读过或改动的项目相对路径和要点；页面与源码一致时不要调用，同一页面一次任务只提交一次。'
 }
 
@@ -48,6 +59,17 @@ const SCHEMAS: Record<WikiToolKind, object> = {
       includeIllustration: { type: 'boolean', description: '默认 false（剥离仅给人看的结构图与背景以省 Token）' }
     },
     required: ['pageId'],
+    additionalProperties: false
+  },
+  note: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['module', 'topic', 'decision'], description: '线索类别：module（单模块事实/踩坑）、topic（跨模块流程/约定）、decision（架构取舍）' },
+      targetPageId: { type: 'string', description: '可选，已有页面 pageId；单模块不填时按 evidenceFiles 自动匹配' },
+      fact: { type: 'string', description: '1-3 句凝练事实、联动关系或踩坑约束（≤2000字，不得包含密钥/令牌）' },
+      evidenceFiles: { type: 'array', items: { type: 'string' }, maxItems: 30, description: '真实读过或改动的仓库相对路径列表' }
+    },
+    required: ['fact'],
     additionalProperties: false
   },
   propose: {
@@ -87,23 +109,7 @@ export function wikiToolsOverCore(
         if (refusal) return okResult(refusal)
         if (kind === 'index') {
           const res = await rpc.call('wiki.index', { conversationId })
-          const populated = res.entries.filter((entry) => entry.status !== 'empty' && entry.status !== 'archived')
-          const emptyCount = res.entries.filter((entry) => entry.status === 'empty').length
-          if (populated.length === 0) {
-            return okResult(emptyCount > 0
-              ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码；读完某模块源码后，用 wiki_propose 回写该模块草稿，无需用户另行要求。`
-              : '当前项目 Wiki 暂无可查阅页面，请直接阅读源码。')
-          }
-          const lines = populated.map((entry) => {
-            const staleMark = entry.changedSources.length > 0
-              ? ` [stale:${entry.changedSources.length} files changed]`
-              : entry.unverifiedSources.length > 0
-              ? ` [stale:${entry.unverifiedSources.length} new files]`
-              : ` [${entry.status}]`
-            return `- ${entry.pageId}${staleMark} — ${entry.title}：${entry.summary}`
-          })
-          const footer = emptyCount > 0 ? `\n（另有 ${emptyCount} 个未整理模块骨架未列出，按需可通过 wiki_propose 补充）` : ''
-          return okResult(`项目 Wiki 目录（HEAD: ${res.headCommit ?? 'unknown'}，已整理 ${populated.length} 页）：\n${lines.join('\n')}${footer}`)
+          return okResult(formatWikiIndexText({ headCommit: res.headCommit, entries: res.entries }))
         }
         if (kind === 'read') {
           const parsed = ReadArgs.safeParse(raw)
@@ -128,7 +134,19 @@ export function wikiToolsOverCore(
           return okResult(`${header}\n\n${res.agentMarkdown}`)
         }
         if (access !== 'propose') {
-          return errResult('当前会话仅允许只读查阅项目 Wiki，不允许提交更新草稿。')
+          return errResult('当前会话仅允许只读查阅项目 Wiki，不允许提交更新草稿或线索。')
+        }
+        if (kind === 'note') {
+          const parsed = NoteArgs.safeParse(raw)
+          if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
+          const out = await rpc.call('wiki.note', {
+            conversationId,
+            kind: parsed.data.kind,
+            ...(parsed.data.targetPageId ? { targetPageId: parsed.data.targetPageId } : {}),
+            fact: parsed.data.fact,
+            evidenceFiles: parsed.data.evidenceFiles
+          })
+          return okResult(`已记录项目 Wiki 线索（${out.targetPageId ?? parsed.data.kind}），将在静默期或用户点整理时合批融合，无需重复提交。`)
         }
         const parsed = ProposeArgs.safeParse(raw)
         if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
@@ -148,14 +166,20 @@ export function wikiToolsOverCore(
     }
   }
 
-  const kinds: readonly WikiToolKind[] = access === 'propose' ? ['index', 'read', 'propose'] : ['index', 'read']
+  const kinds: readonly WikiToolKind[] = access === 'propose' ? ['index', 'read', 'note', 'propose'] : ['index', 'read']
   return kinds.map((kind) => ({
     spec: {
       name: wikiToolName(kind),
-      title: kind === 'index' ? '查看项目 Wiki 目录' : kind === 'read' ? '读取项目 Wiki 页面' : '提交项目 Wiki 更新草稿',
+      title: kind === 'index'
+        ? '查看项目 Wiki 目录'
+        : kind === 'read'
+        ? '读取项目 Wiki 页面'
+        : kind === 'note'
+        ? '记录项目 Wiki 线索'
+        : '提交项目 Wiki 更新草稿',
       description: DESCRIPTIONS[kind],
       inputSchema: SCHEMAS[kind],
-      annotations: { readOnlyHint: kind !== 'propose', destructiveHint: false, idempotentHint: kind !== 'propose', openWorldHint: false }
+      annotations: { readOnlyHint: kind === 'index' || kind === 'read', destructiveHint: false, idempotentHint: kind === 'index' || kind === 'read', openWorldHint: false }
     },
     run: (raw: Record<string, unknown>) => run(kind, raw)
   }))

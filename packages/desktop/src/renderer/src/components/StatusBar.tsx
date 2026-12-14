@@ -1,7 +1,7 @@
 import { localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState } from 'react'
 import { openGuide, setAwakeMode, setSchedulesOpen, setSettingsOpen, setWorktreesOpen, toggleBrowserPanel, toggleGitPanel, toggleFilesPanel, togglePortsPanel, toggleTerminalPanel, toggleWikiPanel, useAwakeSupported, useFilesContextScope, useFilesScope, useBrowserSupported, useCore, useSchedulesOpen, useSchedulesSupported, useWikiContextRoots, useWorktreesSupported, type ConnectionState } from '../core-store'
-import { findWikiProject, useWikiEnabled, useWikiStore } from '../wiki/wiki-store'
+import { resolveActiveWikiProject, useWikiEnabled, useWikiStore } from '../wiki/wiki-store'
 import { ALL_TABS, useBrowserTabs } from '../browser-state'
 import { formatBytes, worktreeRows, worktreeSummary } from '../worktree-groups'
 import { useWorktrees } from '../worktree-store'
@@ -321,21 +321,18 @@ type TooltipSide = 'top-end' | undefined
 
 // The dock's panels, one switch each. Beside the menu collapsed to icons they sit in the title bar
 // instead, under it rather than over the status bar.
-// Shown only when both the global Wiki switch and the current active project's Wiki are enabled
-// (or while the dock panel is already open, so the user can toggle it closed).
+// Shown whenever the global Wiki switch is enabled so users can open the panel directly
+// and enable Wiki for the active project in 1 click without visiting Settings first.
 function WikiButton({ side }: { side?: TooltipSide }) {
   const enabled = useWikiEnabled()
   const open = useCore((s) => s.wikiPanelOpen)
   const roots = useWikiContextRoots()
   const activeProject = useWikiStore((s) => {
-    if (!enabled || roots.length === 0) return null
-    for (const root of roots) {
-      const match = findWikiProject(s.projects, root)
-      if (match?.enabled) return match
-    }
-    return null
+    if (!enabled) return null
+    const resolved = resolveActiveWikiProject(s.projects, roots, s.pickedProjectPath)
+    return resolved?.enabled ? resolved : null
   })
-  if (!enabled || (!activeProject && !open)) return null
+  if (!enabled) return null
   const drafts = activeProject?.pendingDraftCount ?? 0
   return (
     <button
@@ -344,7 +341,7 @@ function WikiButton({ side }: { side?: TooltipSide }) {
       aria-label={t('ProjectWiki.panelTitle')}
       aria-pressed={open}
       data-active={open || drafts > 0}
-      data-tooltip={open ? t('ProjectWiki.hidePanel') : t('ProjectWiki.openPanelTooltip')}
+      data-tooltip={open ? t('ProjectWiki.hidePanel') : activeProject ? t('ProjectWiki.openPanelTooltip') : t('ProjectWiki.openOrEnablePanelTooltip')}
       data-tooltip-side={side}
       onClick={toggleWikiPanel}
     >

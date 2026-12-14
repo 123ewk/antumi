@@ -429,6 +429,11 @@ export class AgentMemoryService {
     return this.holdsOutside(conversation)
   }
 
+  // Read-only unconfirmed query (external taint OR unattended routine/ancestor) for auxiliary opt-in modules.
+  isUnconfirmed(conversation: Conversation): boolean {
+    return this.unconfirmed(conversation)
+  }
+
   private holdsOutside(conversation: Conversation): boolean {
     const { chain, lost } = this.answersTo(conversation)
     return lost || [conversation, ...chain].some((each) => this.fromOutside(each) || this.store.outside(each.id))

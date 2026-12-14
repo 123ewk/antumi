@@ -1,21 +1,32 @@
 import { useEffect, useMemo, useState } from 'react'
-import { DEFAULT_WIKI_AUTO_THRESHOLDS, type WikiAutoMaintain, type WikiDensity, type WikiWritePolicy } from '@antumi/protocol'
+import {
+  DEFAULT_WIKI_AUTO_THRESHOLDS,
+  WIKI_DAILY_AUTO_LIMIT_DEFAULT,
+  WIKI_MAX_PAGES_DEFAULT,
+  resolveWikiAutomationMode,
+  type WikiAutomationMode,
+  type WikiDensity
+} from '@antumi/protocol'
+import { askConfirmWithOption } from '../confirm-dialog'
 import { perform, setChatSettings, setSettingsOpen, useCore } from '../core-store'
-import { canPickFolder, pickFolder } from '../desktop-bridge'
+import { canPickFolder, canRevealFile, pickFolder, revealFile } from '../desktop-bridge'
 import { t } from '../i18n'
 import { projectName } from '../components/ProjectPicker'
 import { ProjectIcon } from '../components/ProjectIcon'
 import { Resettable, Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from '../components/SettingsControls'
-import { BookIcon, ChevronDownIcon, PlusIcon } from '../components/icons'
+import { BookIcon, ChevronDownIcon, FolderIcon, PlusIcon } from '../components/icons'
 import { WikiModelPicker } from './WikiModelPicker'
 import {
   findWikiProject,
   openProjectWikiPanel,
+  projectAutomationOverrideOf,
   setWikiProjectConfig,
+  setWikiStorageDir,
   syncWikiFromCore,
   updateWikiGlobalSettings,
   useWikiStore,
-  useWikiSupported
+  useWikiSupported,
+  useWikiV2Supported
 } from './wiki-store'
 import './wiki.css'
 
@@ -24,12 +35,15 @@ export function ProjectWikiSettings() {
   const rpc = useCore((s) => s.rpc)
   const chatSettings = useCore((s) => s.chatSettings)
   const supported = useWikiSupported()
+  const v2Supported = useWikiV2Supported()
   const enabled = Boolean(chatSettings?.wikiEnabled)
   const settings = useWikiStore((s) => s.settings)
   const projects = useWikiStore((s) => s.projects)
   const loaded = useWikiStore((s) => s.loaded)
   const [recentProjects, setRecentProjects] = useState<string[]>([])
   const [expandedKey, setExpandedKey] = useState<string | null>(null)
+  const [storageBusy, setStorageBusy] = useState(false)
+  const [storageNotice, setStorageNotice] = useState<string | null>(null)
 
   useEffect(() => {
     if (!connected || !rpc || !supported || !enabled) return
@@ -62,19 +76,81 @@ export function ProjectWikiSettings() {
     { value: 'compact', label: t('ProjectWiki.densityCompact') },
     { value: 'illustrated', label: t('ProjectWiki.densityIllustrated') }
   ]
-  const writePolicyOptions: readonly { value: WikiWritePolicy; label: string }[] = [
-    { value: 'draft', label: t('ProjectWiki.writePolicyDraft') },
-    { value: 'auto-fact', label: t('ProjectWiki.writePolicyAutoFact') }
-  ]
-  const autoMaintainOptions: readonly { value: WikiAutoMaintain; label: string }[] = [
-    { value: 'off', label: t('ProjectWiki.autoMaintainOff') },
-    { value: 'on-edit', label: t('ProjectWiki.autoMaintainOnEdit') },
-    { value: 'on-activity', label: t('ProjectWiki.autoMaintainOnActivity') }
+  const automationOptions: readonly { value: WikiAutomationMode; label: string }[] = [
+    { value: 'auto', label: t('ProjectWiki.automationAuto') },
+    { value: 'review', label: t('ProjectWiki.automationReview') },
+    { value: 'manual', label: t('ProjectWiki.automationManual') }
   ]
 
+  const globalAutomationMode = resolveWikiAutomationMode({
+    defaultAutomationMode: settings.defaultAutomationMode,
+    defaultAutoMaintain: settings.defaultAutoMaintain,
+    defaultWritePolicy: settings.defaultWritePolicy
+  })
   const thresholds = settings.autoThresholds
-  const showEditThresholds = settings.defaultAutoMaintain !== 'off' || projects.some((p) => p.enabled && p.autoMaintain !== null && p.autoMaintain !== 'off')
-  const showActivityThresholds = settings.defaultAutoMaintain === 'on-activity' || projects.some((p) => p.enabled && p.autoMaintain === 'on-activity')
+
+  const setGlobalAutomationMode = (mode: WikiAutomationMode) => {
+    void updateWikiGlobalSettings({
+      defaultAutomationMode: mode,
+      defaultWritePolicy: mode === 'auto' ? 'auto-fact' : 'draft',
+      defaultAutoMaintain: mode === 'manual' ? 'off' : 'on-edit'
+    })
+  }
+
+  const isCustomStorageDir = Boolean(
+    settings.storageDir &&
+    settings.defaultStorageDir &&
+    settings.storageDir.toLowerCase() !== settings.defaultStorageDir.toLowerCase()
+  )
+
+  const changeStorageDir = async () => {
+    if (!canPickFolder() || storageBusy) return
+    const picked = await pickFolder(settings.storageDir, t('ProjectWiki.storageDirPickTitle'))
+    if (!picked) return
+    if (settings.storageDir && picked.toLowerCase() === settings.storageDir.toLowerCase()) return
+    const confirmed = await askConfirmWithOption({
+      title: t('ProjectWiki.storageDirChangeTitle'),
+      message: t('ProjectWiki.storageDirConfirmMessage', { path: picked }),
+      option: { label: t('ProjectWiki.storageDirMigrateOption'), checked: true },
+      confirm: t('ProjectWiki.storageDirConfirmAction')
+    })
+    if (!confirmed) return
+    setStorageBusy(true)
+    setStorageNotice(null)
+    try {
+      const res = await setWikiStorageDir(picked, confirmed.option)
+      if (res) {
+        setStorageNotice(res.migrated
+          ? t('ProjectWiki.storageDirSwitchedMigrated', { path: res.storageDir })
+          : t('ProjectWiki.storageDirSwitchedOnly', { path: res.storageDir }))
+      }
+    } finally {
+      setStorageBusy(false)
+    }
+  }
+
+  const resetStorageDir = async () => {
+    if (!settings.defaultStorageDir || !isCustomStorageDir || storageBusy) return
+    const confirmed = await askConfirmWithOption({
+      title: t('ProjectWiki.storageDirResetTitle'),
+      message: t('ProjectWiki.storageDirConfirmMessage', { path: settings.defaultStorageDir }),
+      option: { label: t('ProjectWiki.storageDirMigrateOption'), checked: true },
+      confirm: t('ProjectWiki.storageDirConfirmAction')
+    })
+    if (!confirmed) return
+    setStorageBusy(true)
+    setStorageNotice(null)
+    try {
+      const res = await setWikiStorageDir(null, confirmed.option)
+      if (res) {
+        setStorageNotice(res.migrated
+          ? t('ProjectWiki.storageDirSwitchedMigrated', { path: res.storageDir })
+          : t('ProjectWiki.storageDirSwitchedOnly', { path: res.storageDir }))
+      }
+    } finally {
+      setStorageBusy(false)
+    }
+  }
 
   return (
     <>
@@ -124,53 +200,129 @@ export function ProjectWikiSettings() {
               )}
             />
             <SettingsRow
-              label={t('ProjectWiki.defaultWritePolicy')}
-              description={t('ProjectWiki.defaultWritePolicyDescription')}
+              label={t('ProjectWiki.automationModeLabel')}
+              description={t('ProjectWiki.automationModeDesc')}
               control={(labelId) => (
-                <Segmented<WikiWritePolicy>
+                <Segmented<WikiAutomationMode>
                   labelId={labelId}
-                  value={settings.defaultWritePolicy}
-                  options={writePolicyOptions}
-                  onChange={(defaultWritePolicy) => void updateWikiGlobalSettings({ defaultWritePolicy })}
+                  value={globalAutomationMode}
+                  options={automationOptions}
+                  onChange={setGlobalAutomationMode}
                 />
               )}
             />
-            <SettingsRow
-              label={t('ProjectWiki.defaultAutoMaintain')}
-              description={t('ProjectWiki.defaultAutoMaintainDescription', { edit: thresholds.minEditedFiles })}
-              control={(labelId) => (
-                <Segmented<WikiAutoMaintain>
-                  labelId={labelId}
-                  value={settings.defaultAutoMaintain}
-                  options={autoMaintainOptions}
-                  onChange={(defaultAutoMaintain) => void updateWikiGlobalSettings({ defaultAutoMaintain })}
-                />
-              )}
-            />
-            {showEditThresholds && (
-              <SettingsRow
-                label={t('ProjectWiki.thresholdEditedFiles')}
-                description={t('ProjectWiki.thresholdEditedFilesDesc')}
-                control={(labelId) => (
-                  <Resettable
-                    changed={thresholds.minEditedFiles !== DEFAULT_WIKI_AUTO_THRESHOLDS.minEditedFiles}
-                    label={t('ProjectWiki.thresholdEditedFiles')}
-                    onReset={() => void updateWikiGlobalSettings({ autoThresholds: { minEditedFiles: DEFAULT_WIKI_AUTO_THRESHOLDS.minEditedFiles } })}
-                  >
-                    <Stepper
-                      labelId={labelId}
-                      value={thresholds.minEditedFiles}
-                      min={1}
-                      max={20}
-                      unit={t('ProjectWiki.unitFiles')}
-                      onChange={(minEditedFiles) => void updateWikiGlobalSettings({ autoThresholds: { minEditedFiles } })}
-                    />
-                  </Resettable>
-                )}
-              />
+            {settings.storageDir && (
+              <div className="wiki-storage-setting">
+                <div className="wiki-action-text">
+                  <span className="wiki-settings-project-name">
+                    {t('ProjectWiki.storageDirLabel')}
+                    {!isCustomStorageDir && <span className="wiki-pill">{t('ProjectWiki.storageDirDefaultTag')}</span>}
+                  </span>
+                  <span className="wiki-field-desc">{t('ProjectWiki.storageDirDesc')}</span>
+                </div>
+                <div className="wiki-path-box mono" title={settings.storageDir}>{settings.storageDir}</div>
+                <div className="wiki-button-bar">
+                  {canPickFolder() && (
+                    <button
+                      type="button"
+                      className="wiki-btn-subtle"
+                      disabled={storageBusy}
+                      onClick={() => void changeStorageDir()}
+                    >
+                      <FolderIcon /> {t('ProjectWiki.storageDirChange')}
+                    </button>
+                  )}
+                  {canRevealFile() && (
+                    <button
+                      type="button"
+                      className="wiki-btn-subtle"
+                      disabled={storageBusy}
+                      onClick={() => void revealFile([settings.storageDir!])}
+                    >
+                      {t('ProjectWiki.openStorageFolder')}
+                    </button>
+                  )}
+                  {isCustomStorageDir && (
+                    <button
+                      type="button"
+                      className="wiki-btn-subtle"
+                      disabled={storageBusy}
+                      onClick={() => void resetStorageDir()}
+                    >
+                      {t('ProjectWiki.storageDirReset')}
+                    </button>
+                  )}
+                </div>
+                {storageNotice && <span className="wiki-field-desc">{storageNotice}</span>}
+              </div>
             )}
-            {showActivityThresholds && (
-              <>
+            <details className="wiki-advanced-details">
+              <summary className="wiki-advanced-summary">{t('ProjectWiki.advancedThresholds')}</summary>
+              <div className="wiki-advanced-body">
+                {v2Supported && (
+                  <>
+                    <SettingsRow
+                      label={t('ProjectWiki.maxPagesPerProject')}
+                      description={t('ProjectWiki.maxPagesPerProjectDesc')}
+                      control={(labelId) => (
+                        <Resettable
+                          changed={settings.maxPagesPerProject !== WIKI_MAX_PAGES_DEFAULT}
+                          label={t('ProjectWiki.maxPagesPerProject')}
+                          onReset={() => void updateWikiGlobalSettings({ maxPagesPerProject: WIKI_MAX_PAGES_DEFAULT })}
+                        >
+                          <Stepper
+                            labelId={labelId}
+                            value={settings.maxPagesPerProject}
+                            min={10}
+                            max={80}
+                            unit={t('ProjectWiki.unitPages')}
+                            onChange={(maxPagesPerProject) => void updateWikiGlobalSettings({ maxPagesPerProject })}
+                          />
+                        </Resettable>
+                      )}
+                    />
+                    <SettingsRow
+                      label={t('ProjectWiki.dailyAutoLimit')}
+                      description={t('ProjectWiki.dailyAutoLimitDesc')}
+                      control={(labelId) => (
+                        <Resettable
+                          changed={settings.dailyAutoLimit !== WIKI_DAILY_AUTO_LIMIT_DEFAULT}
+                          label={t('ProjectWiki.dailyAutoLimit')}
+                          onReset={() => void updateWikiGlobalSettings({ dailyAutoLimit: WIKI_DAILY_AUTO_LIMIT_DEFAULT })}
+                        >
+                          <Stepper
+                            labelId={labelId}
+                            value={settings.dailyAutoLimit}
+                            min={1}
+                            max={30}
+                            unit={t('ProjectWiki.unitRunsPerDay')}
+                            onChange={(dailyAutoLimit) => void updateWikiGlobalSettings({ dailyAutoLimit })}
+                          />
+                        </Resettable>
+                      )}
+                    />
+                  </>
+                )}
+                <SettingsRow
+                  label={t('ProjectWiki.thresholdEditedFiles')}
+                  description={t('ProjectWiki.thresholdEditedFilesDesc')}
+                  control={(labelId) => (
+                    <Resettable
+                      changed={thresholds.minEditedFiles !== DEFAULT_WIKI_AUTO_THRESHOLDS.minEditedFiles}
+                      label={t('ProjectWiki.thresholdEditedFiles')}
+                      onReset={() => void updateWikiGlobalSettings({ autoThresholds: { minEditedFiles: DEFAULT_WIKI_AUTO_THRESHOLDS.minEditedFiles } })}
+                    >
+                      <Stepper
+                        labelId={labelId}
+                        value={thresholds.minEditedFiles}
+                        min={1}
+                        max={20}
+                        unit={t('ProjectWiki.unitFiles')}
+                        onChange={(minEditedFiles) => void updateWikiGlobalSettings({ autoThresholds: { minEditedFiles } })}
+                      />
+                    </Resettable>
+                  )}
+                />
                 <SettingsRow
                   label={t('ProjectWiki.thresholdReadFiles')}
                   description={t('ProjectWiki.thresholdReadFilesDesc')}
@@ -231,8 +383,8 @@ export function ProjectWikiSettings() {
                     </Resettable>
                   )}
                 />
-              </>
-            )}
+              </div>
+            </details>
           </SettingsGroup>
 
           <SettingsGroup title={t('ProjectWiki.projectsGroup')}>
@@ -245,6 +397,7 @@ export function ProjectWikiSettings() {
                   const config = findWikiProject(projects, projectPath)
                   const isOn = config?.enabled ?? false
                   const expanded = expandedKey === projectPath
+                  const projectAutoValue: 'inherit' | WikiAutomationMode = projectAutomationOverrideOf(config)
 
                   return (
                     <div key={projectPath} className="wiki-settings-project-card">
@@ -260,6 +413,11 @@ export function ProjectWikiSettings() {
                                   stale: config.staleCount,
                                   drafts: config.pendingDraftCount
                                 })}
+                              </span>
+                            )}
+                            {config && isOn && config.autoPausedReason && (
+                              <span className="wiki-pill" data-tone="stale" title={config.autoPausedReason}>
+                                {t('ProjectWiki.autoPausedBadge')}
                               </span>
                             )}
                             {config && isOn && config.lastError && (
@@ -327,35 +485,34 @@ export function ProjectWikiSettings() {
                             />
                           </div>
                           <div className="wiki-override-row">
-                            <span className="wiki-override-label">{t('ProjectWiki.writePolicy')}</span>
-                            <Segmented<'inherit' | WikiWritePolicy>
-                              labelId={`wiki-write-${projectPath}`}
-                              value={config?.writePolicy ?? 'inherit'}
-                              options={[
-                                { value: 'inherit', label: t('ProjectWiki.inheritGlobal') },
-                                ...writePolicyOptions
-                              ]}
-                              onChange={(picked) => void setWikiProjectConfig({
-                                projectPath,
-                                writePolicy: picked === 'inherit' ? null : picked
-                              })}
-                            />
-                          </div>
-                          <div className="wiki-override-row">
-                            <span className="wiki-override-label">{t('ProjectWiki.autoMaintain')}</span>
-                            <Segmented<'inherit' | WikiAutoMaintain>
+                            <span className="wiki-override-label">{t('ProjectWiki.automationModeLabel')}</span>
+                            <Segmented<'inherit' | WikiAutomationMode>
                               labelId={`wiki-auto-${projectPath}`}
-                              value={config?.autoMaintain ?? 'inherit'}
+                              value={projectAutoValue}
                               options={[
                                 { value: 'inherit', label: t('ProjectWiki.inheritGlobal') },
-                                ...autoMaintainOptions
+                                ...automationOptions
                               ]}
                               onChange={(picked) => void setWikiProjectConfig({
                                 projectPath,
-                                autoMaintain: picked === 'inherit' ? null : picked
+                                automationMode: picked === 'inherit' ? null : picked,
+                                writePolicy: picked === 'inherit' ? null : (picked === 'auto' ? 'auto-fact' : 'draft'),
+                                autoMaintain: picked === 'inherit' ? null : (picked === 'manual' ? 'off' : 'on-edit')
                               })}
                             />
                           </div>
+                          {config?.autoPausedReason && (
+                            <div className="wiki-override-row">
+                              <span className="wiki-override-label">{t('ProjectWiki.autoPausedBanner', { reason: config.autoPausedReason })}</span>
+                              <button
+                                type="button"
+                                className="wiki-btn-subtle"
+                                onClick={() => void setWikiProjectConfig({ projectPath, resumeAuto: true })}
+                              >
+                                {t('ProjectWiki.resumeAutoButton')}
+                              </button>
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

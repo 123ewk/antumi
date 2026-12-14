@@ -44,13 +44,25 @@ describe('wiki-model-runner', () => {
     })
 
     await expect(run({ mode: 'agent', agent: 'workbuddy' }, 'hi')).rejects.toThrow(/暂不支持后台单次汇总请求/)
+
+    // Disabled explicit agent must be refused instead of spawning a disabled CLI.
+    const runWithDisabled = createWikiModelRunner({
+      quick,
+      routes,
+      environment: () => null,
+      disabledAgents: () => ['claude'],
+      providers: () => [],
+      resolveProvider: () => null,
+      smallJobModel: () => undefined
+    })
+    await expect(runWithDisabled({ mode: 'agent', agent: 'claude' }, 'hi')).rejects.toThrow(/已被禁用/)
   })
 
-  it('routes explicit provider and auto fallback directly over keyed ModelProvider', async () => {
-    const calls: Array<{ agent: AgentKind; model?: string; provider?: QuickProvider }> = []
+  it('routes explicit provider and auto fallback directly over keyed ModelProvider with wiki tracking and signal propagation', async () => {
+    const calls: Array<{ agent: AgentKind; model?: string; tracking?: unknown; provider?: QuickProvider; signal?: AbortSignal }> = []
     const quick = {
-      ask: async (agent: AgentKind, _prompt: string, model?: string, _tracking?: unknown, provider?: QuickProvider) => {
-        calls.push({ agent, model, provider })
+      ask: async (agent: AgentKind, _prompt: string, model?: string, tracking?: unknown, provider?: QuickProvider, options?: { signal?: AbortSignal }) => {
+        calls.push({ agent, model, tracking, provider, signal: options?.signal })
         return { text: '{"ok":true}', model: provider?.model ?? model ?? null }
       }
     } as unknown as QuickRequests
@@ -65,12 +77,25 @@ describe('wiki-model-runner', () => {
       smallJobModel: () => undefined
     })
 
-    const explicit = await run({ mode: 'provider', providerId: 'p-deepseek', model: 'deepseek-flash-gs' }, 'summarize')
+    const controller = new AbortController()
+    const explicit = await run(
+      { mode: 'provider', providerId: 'p-deepseek', model: 'deepseek-flash-gs' },
+      'summarize',
+      { conversationId: 'conv-1', signal: controller.signal }
+    )
     expect(explicit.model).toBe('deepseek-flash-gs')
     expect(calls[0]?.provider?.apiKey).toBe('sk-test')
+    // Repo-level Wiki accounting omits conversationId so deleting a conversation cannot truncate active Wiki cost logs.
+    expect(calls[0]?.tracking).toMatchObject({ kind: 'wiki', conversationId: null })
+    expect(calls[0]?.signal).toBe(controller.signal)
 
     const autoRes = await run({ mode: 'auto' }, 'summarize')
     expect(autoRes.model).toBe('deepseek-flash-gs')
+    expect(calls).toHaveLength(2)
+
+    // Pre-aborted signal cancels immediately without attempting any fallback provider.
+    controller.abort()
+    await expect(run({ mode: 'auto' }, 'summarize', { signal: controller.signal })).rejects.toThrow(/取消/)
     expect(calls).toHaveLength(2)
   })
 

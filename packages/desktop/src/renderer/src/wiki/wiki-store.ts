@@ -6,6 +6,7 @@ import {
   type RpcConnection,
   type WikiAutoMaintain,
   type WikiAutoThresholds,
+  type WikiAutomationMode,
   type WikiDensity,
   type WikiDraft,
   type WikiGlobalSettings,
@@ -14,6 +15,8 @@ import {
   type WikiLintReport,
   type WikiModelChoice,
   type WikiPageId,
+  type WikiPageRevision,
+  type WikiPendingQueueItem,
   type WikiProjectSettings,
   type WikiReadResult,
   type WikiStats,
@@ -38,6 +41,26 @@ type WikiStoreState = {
 
 const rpcVersions = new WeakMap<RpcConnection, number>()
 const syncInFlightByRpc = new WeakMap<RpcConnection, Promise<void>>()
+const pendingDirtyByRpc = new WeakMap<RpcConnection, { global: boolean; repoKeys: Set<string> }>()
+
+function bumpRpcVersion(rpc: RpcConnection): number {
+  const next = (rpcVersions.get(rpc) ?? 0) + 1
+  rpcVersions.set(rpc, next)
+  return next
+}
+
+function recordDirty(rpc: RpcConnection, changedRepoKey?: string | null): void {
+  let dirty = pendingDirtyByRpc.get(rpc)
+  if (!dirty) {
+    dirty = { global: false, repoKeys: new Set() }
+    pendingDirtyByRpc.set(rpc, dirty)
+  }
+  if (changedRepoKey === null || changedRepoKey === undefined) {
+    dirty.global = true
+  } else {
+    dirty.repoKeys.add(changedRepoKey)
+  }
+}
 
 export const useWikiStore = create<WikiStoreState>(() => ({
   settings: DEFAULT_WIKI_GLOBAL_SETTINGS,
@@ -55,6 +78,10 @@ export function useWikiSupported(): boolean {
   return useCore((s) => s.rpc?.features.includes('project-wiki') ?? false)
 }
 
+export function useWikiV2Supported(): boolean {
+  return useCore((s) => s.rpc?.features.includes('project-wiki-v2') ?? false)
+}
+
 export function useWikiEnabled(): boolean {
   const supported = useWikiSupported()
   const enabled = useCore((s) => s.chatSettings?.wikiEnabled ?? false)
@@ -65,6 +92,33 @@ export function findWikiProject(projects: readonly WikiProjectSettings[], projec
   if (!projectPath) return null
   const key = normalizeWikiRepoKey(projectPath)
   return projects.find((item) => item.repoKey === key || normalizeWikiRepoKey(item.projectPath) === key) ?? null
+}
+
+// Single source of truth for picking the active project across StatusBar and WikiPanel so multi-root
+// workspaces never show a draft badge for root[1] while opening an un-enabled root[0].
+export function resolveActiveWikiProject(
+  projects: readonly WikiProjectSettings[],
+  contextRoots: readonly string[],
+  pickedProjectPath: string | null | undefined
+): WikiProjectSettings | null {
+  if (pickedProjectPath) return findWikiProject(projects, pickedProjectPath)
+  if (contextRoots.length > 0) {
+    for (const root of contextRoots) {
+      const match = findWikiProject(projects, root)
+      if (match?.enabled) return match
+    }
+    return findWikiProject(projects, contextRoots[0])
+  }
+  return projects.find((item) => item.enabled) ?? null
+}
+
+export function projectAutomationOverrideOf(project: WikiProjectSettings | null | undefined): 'inherit' | WikiAutomationMode {
+  if (!project) return 'inherit'
+  if (project.automationMode) return project.automationMode
+  if (project.autoMaintain === 'off') return 'manual'
+  if (project.writePolicy === 'auto-fact') return 'auto'
+  if (project.writePolicy === 'draft' && project.autoMaintain) return 'review'
+  return 'inherit'
 }
 
 export function resetWikiStore(): void {
@@ -83,15 +137,22 @@ export function resetWikiStore(): void {
 
 export async function syncWikiFromCore(rpc: RpcConnection, enabled: boolean, changedRepoKey?: string | null): Promise<void> {
   if (!rpc.features.includes('project-wiki')) return
+  const myVersion = bumpRpcVersion(rpc)
   if (!enabled) {
+    pendingDirtyByRpc.delete(rpc)
     useWikiStore.setState({ projects: [], availableAgents: [], loaded: false, jobs: {}, pickedProjectPath: null })
     return
   }
-  const existing = syncInFlightByRpc.get(rpc)
-  if (existing && changedRepoKey !== undefined) {
-    await existing
+  recordDirty(rpc, changedRepoKey)
+  while (syncInFlightByRpc.has(rpc)) {
+    await syncInFlightByRpc.get(rpc)
+    if (useCore.getState().rpc !== rpc) return
+    if ((rpcVersions.get(rpc) ?? 0) > myVersion) return
   }
-  const expected = rpcVersions.get(rpc) ?? 0
+  if (useCore.getState().rpc !== rpc) return
+  if ((rpcVersions.get(rpc) ?? 0) !== myVersion) return
+  if (!pendingDirtyByRpc.has(rpc)) return
+
   const task = (async () => {
     try {
       const [settings, projects, availableAgents] = await Promise.all([
@@ -100,16 +161,25 @@ export async function syncWikiFromCore(rpc: RpcConnection, enabled: boolean, cha
         rpc.call('wiki.availableAgents', {}).catch((): AgentKind[] => [])
       ])
       if (useCore.getState().rpc !== rpc) return
-      if ((rpcVersions.get(rpc) ?? 0) !== expected) return
-      useWikiStore.setState((s) => ({
-        settings,
-        projects,
-        availableAgents,
-        loaded: true,
-        ...(changedRepoKey === null || changedRepoKey === undefined
-          ? { version: s.version + 1 }
-          : { repoVersions: { ...s.repoVersions, [changedRepoKey]: (s.repoVersions[changedRepoKey] ?? 0) + 1 } })
-      }))
+      if ((rpcVersions.get(rpc) ?? 0) !== myVersion) return
+      const dirty = pendingDirtyByRpc.get(rpc)
+      pendingDirtyByRpc.delete(rpc)
+      useWikiStore.setState((s) => {
+        const nextRepoVersions = dirty && dirty.repoKeys.size > 0 ? { ...s.repoVersions } : s.repoVersions
+        if (dirty && dirty.repoKeys.size > 0) {
+          for (const key of dirty.repoKeys) {
+            nextRepoVersions[key] = (nextRepoVersions[key] ?? 0) + 1
+          }
+        }
+        return {
+          settings,
+          projects,
+          availableAgents,
+          loaded: true,
+          ...(dirty?.global ? { version: s.version + 1 } : {}),
+          ...(dirty && dirty.repoKeys.size > 0 ? { repoVersions: nextRepoVersions } : {})
+        }
+      })
     } catch {
       // Non-critical startup sync; settings or panel will retry on open.
     }
@@ -123,19 +193,18 @@ export async function syncWikiFromCore(rpc: RpcConnection, enabled: boolean, cha
 }
 
 export function handleWikiChanged(rpc: RpcConnection, repoKey: string | null = null): void {
-  rpcVersions.set(rpc, (rpcVersions.get(rpc) ?? 0) + 1)
   const enabled = useCore.getState().chatSettings?.wikiEnabled ?? false
   if (!enabled) return
   void syncWikiFromCore(rpc, true, repoKey)
 }
 
 export function handleWikiDraftsChanged(rpc: RpcConnection, repoKey: string): void {
-  rpcVersions.set(rpc, (rpcVersions.get(rpc) ?? 0) + 1)
+  const enabled = useCore.getState().chatSettings?.wikiEnabled ?? false
+  if (!enabled) return
   useWikiStore.setState((s) => ({
     repoDraftsVersions: { ...s.repoDraftsVersions, [repoKey]: (s.repoDraftsVersions[repoKey] ?? 0) + 1 }
   }))
-  const enabled = useCore.getState().chatSettings?.wikiEnabled ?? false
-  if (enabled) void syncWikiFromCore(rpc, true, repoKey)
+  void syncWikiFromCore(rpc, true, repoKey)
 }
 
 export function handleWikiJobChanged(state: WikiJobState): void {
@@ -168,6 +237,8 @@ export async function setWikiProjectConfig(input: {
   density?: WikiDensity | null
   writePolicy?: WikiWritePolicy | null
   autoMaintain?: WikiAutoMaintain | null
+  automationMode?: WikiAutomationMode | null
+  resumeAuto?: boolean
   clearError?: boolean
 }): Promise<WikiProjectSettings | null> {
   const saved = await perform((rpc) => rpc.call('wiki.setProject', input))
@@ -259,6 +330,45 @@ export async function fetchWikiStats(projectPath: string): Promise<WikiStats | n
   return (await perform((rpc) => rpc.call('wiki.stats', { projectPath }))) ?? null
 }
 
+export async function fetchWikiPendingQueue(projectPath: string): Promise<WikiPendingQueueItem[]> {
+  const rpc = useCore.getState().rpc
+  if (!rpc?.features.includes('project-wiki-v2')) return []
+  return (await perform((conn) => conn.call('wiki.pendingQueue', { projectPath }))) ?? []
+}
+
+export async function dismissWikiPending(params: {
+  projectPath: string
+  targetPageId?: WikiPageId
+  moduleDir?: string
+}): Promise<boolean> {
+  const res = await perform((rpc) => rpc.call('wiki.dismissPending', params))
+  return Boolean(res?.ok)
+}
+
+export async function fetchWikiRevisions(projectPath: string, pageId: WikiPageId): Promise<WikiPageRevision[]> {
+  const rpc = useCore.getState().rpc
+  if (!rpc?.features.includes('project-wiki-v2')) return []
+  return (await perform((conn) => conn.call('wiki.revisions', { projectPath, pageId }))) ?? []
+}
+
+export async function rollbackWikiPage(params: {
+  projectPath: string
+  pageId: WikiPageId
+  revisionId?: string
+}): Promise<WikiReadResult | null> {
+  return (await perform((rpc) => rpc.call('wiki.rollbackPage', params))) ?? null
+}
+
+export async function confirmWikiPageRevision(projectPath: string, pageId: WikiPageId): Promise<boolean> {
+  const res = await perform((rpc) => rpc.call('wiki.confirmPage', { projectPath, pageId }))
+  return Boolean(res?.ok)
+}
+
+export async function archiveWikiPage(projectPath: string, pageId: WikiPageId): Promise<boolean> {
+  const res = await perform((rpc) => rpc.call('wiki.archivePage', { projectPath, pageId }))
+  return Boolean(res?.ok)
+}
+
 export async function exportWikiProject(projectPath: string, destinationDir?: string) {
   return (await perform((rpc) => rpc.call('wiki.export', { projectPath, ...(destinationDir ? { destinationDir } : {}) }))) ?? null
 }
@@ -266,4 +376,16 @@ export async function exportWikiProject(projectPath: string, destinationDir?: st
 export async function clearWikiProject(projectPath: string): Promise<boolean> {
   const res = await perform((rpc) => rpc.call('wiki.clearProject', { projectPath }))
   return Boolean(res?.ok)
+}
+
+export async function setWikiStorageDir(
+  dir: string | null,
+  migrate = true
+): Promise<{ storageDir: string; defaultDir: string; migrated: boolean } | null> {
+  const res = await perform((rpc) => rpc.call('wiki.setStorageDir', { dir, migrate }))
+  if (res) {
+    const rpc = useCore.getState().rpc
+    if (rpc) await syncWikiFromCore(rpc, true, null)
+  }
+  return res ?? null
 }

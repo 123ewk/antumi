@@ -178,6 +178,7 @@ export function createRpcHandlers(
   codingRules?: CodingRuleService,
   wiki?: {
     store: ProjectWikiStore
+    defaultStorageDir?: string
     changed: (repoKey: string | null) => void
     draftsChanged: (repoKey: string) => void
     jobChanged: (state: WikiJobState) => void
@@ -383,7 +384,7 @@ export function createRpcHandlers(
     failed: (error) => console.error('[antumi-core] memory review failed', error)
   }) : null
   const formatSuggestions = new FormatSuggestions(quick)
-  const wikiRoutes = new DanmakuRoutes({
+  const smallJobRoutes = new DanmakuRoutes({
     environment: () => environment.current(),
     disabledAgents: () => chatSettings.current().disabledAgents ?? [],
     providers: () => modelProviders?.list() ?? [],
@@ -393,12 +394,14 @@ export function createRpcHandlers(
     smallJobModel: (agent) => chatSettings.current().titleModels[agent]
   })
   const wikiService = wiki ? new ProjectWikiService(wiki.store, {
+    ...(wiki.defaultStorageDir ? { defaultStorageDir: wiki.defaultStorageDir } : {}),
+    onStorageDirChanged: async (dir) => { await chatSettings.update({ wikiStorageDir: dir }) },
     changed: wiki.changed,
     draftsChanged: wiki.draftsChanged,
     jobChanged: wiki.jobChanged,
     runModel: createWikiModelRunner({
       quick,
-      routes: wikiRoutes,
+      routes: smallJobRoutes,
       environment: () => environment.current(),
       disabledAgents: () => chatSettings.current().disabledAgents ?? [],
       providers: () => modelProviders?.list() ?? [],
@@ -406,9 +409,18 @@ export function createRpcHandlers(
       smallJobModel: (agent) => chatSettings.current().titleModels[agent]
     }),
     isConversationTainted: (conversationId) => {
-      if (!memories) return false
+      // Fail-Closed: without the memory taint checker, treat conversation content as potentially tainted.
+      if (!memories) return true
       try {
         return memories.hasOutsideContent(conversations.get(conversationId))
+      } catch {
+        return true
+      }
+    },
+    isConversationUnconfirmed: (conversationId) => {
+      if (!memories) return true
+      try {
+        return memories.isUnconfirmed(conversations.get(conversationId))
       } catch {
         return true
       }
@@ -466,15 +478,7 @@ export function createRpcHandlers(
     quick,
     corpus: danmakuCorpus,
     smallModels,
-    routes: new DanmakuRoutes({
-      environment: () => environment.current(),
-      disabledAgents: () => chatSettings.current().disabledAgents ?? [],
-      providers: () => modelProviders?.list() ?? [],
-      providerFor: (id, agent) => conversations.quickProviderFor(id, agent),
-      conversation: (id) => conversations.get(id),
-      conversationProvider: (id) => conversations.quickProvider(id),
-      smallJobModel: (agent) => chatSettings.current().titleModels[agent]
-    })
+    routes: smallJobRoutes
   }) : null
   const danmakuService = (): DanmakuService => {
     if (!danmaku) throw new Rejection('danmaku-unavailable')
@@ -1036,7 +1040,12 @@ export function createRpcHandlers(
     'system.agentProxyStatus': ({ refresh }) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.status(refresh) },
     'system.testAgentProxy': (params) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.test(params) },
     'system.chatSettings': () => chatSettings.current(),
-    'system.setChatSettings': (patch) => chatSettings.update(patch),
+    'system.setChatSettings': (patch) => {
+      if (patch.wikiStorageDir !== undefined && patch.wikiStorageDir !== chatSettings.current().wikiStorageDir) {
+        throw new Rejection('wiki-storage-invalid', '请通过 wiki.setStorageDir 修改项目 Wiki 存储目录')
+      }
+      return chatSettings.update(patch)
+    },
     'knowledge.vaults': () => readObsidianVaults(),
     'knowledge.inspect': ({ path }) => inspectKnowledgeFolder(path),
     'skills.list': () => [...skillsLibrary().list()],

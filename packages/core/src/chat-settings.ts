@@ -42,7 +42,8 @@ const DEFAULTS = {
   pullRequestAutoAccept: false,
   projectColors: {},
   codingRulesEnabled: false,
-  wikiEnabled: false
+  wikiEnabled: false,
+  wikiStorageDir: null
 } satisfies Required<ChatSettings>
 // What a new install starts with. Written at once, so it is what that install keeps; one from
 // before keeps what it had, even with no file yet.
@@ -78,7 +79,8 @@ const Saved = z.object({
   pullRequestAutoAccept: z.boolean().catch(DEFAULTS.pullRequestAutoAccept),
   projectColors: ProjectColors.transform(normalizeProjectColors).catch(DEFAULTS.projectColors),
   codingRulesEnabled: z.boolean().catch(DEFAULTS.codingRulesEnabled),
-  wikiEnabled: z.boolean().catch(DEFAULTS.wikiEnabled)
+  wikiEnabled: z.boolean().catch(DEFAULTS.wikiEnabled),
+  wikiStorageDir: z.string().refine((dir) => path.isAbsolute(dir)).nullable().catch(DEFAULTS.wikiStorageDir)
 }).catch(DEFAULTS)
 
 // Only the limits the user set apart from the default are kept and sent: a kind listed that an older
@@ -190,7 +192,8 @@ export class ChatSettingsStore {
       pullRequestAutoAccept: patch.pullRequestAutoAccept ?? this.settings.pullRequestAutoAccept,
       projectColors: patch.projectColors === undefined ? this.settings.projectColors : normalizeProjectColors(patch.projectColors),
       codingRulesEnabled: patch.codingRulesEnabled ?? this.settings.codingRulesEnabled,
-      wikiEnabled: patch.wikiEnabled ?? this.settings.wikiEnabled
+      wikiEnabled: patch.wikiEnabled ?? this.settings.wikiEnabled,
+      wikiStorageDir: patch.wikiStorageDir === undefined ? this.settings.wikiStorageDir : patch.wikiStorageDir
     }
     await writePrivateJson(this.file, { version: 1, ...next })
     this.settings = next

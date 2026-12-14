@@ -71,7 +71,7 @@ describe('mcp-wiki-tools', () => {
     expect(readTools.map((t) => t.spec.name)).toEqual(['wiki_index', 'wiki_read'])
 
     const proposeTools = wikiToolsOverCore(withCore, 'conv-1', 'propose')
-    expect(proposeTools.map((t) => t.spec.name)).toEqual(['wiki_index', 'wiki_read', 'wiki_propose'])
+    expect(proposeTools.map((t) => t.spec.name)).toEqual(['wiki_index', 'wiki_read', 'wiki_note', 'wiki_propose'])
   })
 
   it('refuses immediately when global wikiEnabled is turned off mid-session', async () => {
@@ -114,7 +114,7 @@ describe('mcp-wiki-tools', () => {
           storageDir: '/home/wikis/abc',
           headCommit: 'aaa1111',
           entries: [
-            { repoKey: '/repo', pageId: 'modules/populated', category: 'modules', title: '核心', summary: '已整理', sources: ['src/a.ts'], lastVerifiedCommit: 'aaa1111', density: 'compact', status: 'fresh', charCount: 100, readCount: 0, updatedAt: 1, changedSources: [], unverifiedSources: [] },
+            { repoKey: '/repo', pageId: 'modules/populated', category: 'modules', title: '核心', summary: '已整理', sources: ['src/a.ts'], lastVerifiedCommit: 'aaa1111', density: 'compact', status: 'fresh', freshness: 'minor-drift', charCount: 100, readCount: 0, updatedAt: 1, changedSources: ['src/a.ts'], unverifiedSources: [] },
             { repoKey: '/repo', pageId: 'modules/empty-one', category: 'modules', title: '空模块', summary: '尚未整理', sources: ['src/b.ts'], lastVerifiedCommit: 'aaa1111', density: 'compact', status: 'empty', charCount: 10, readCount: 0, updatedAt: 1, changedSources: [], unverifiedSources: [] }
           ]
         }
@@ -140,7 +140,7 @@ describe('mcp-wiki-tools', () => {
     const tools = wikiToolsOverCore(withCore, 'conv-1', 'read')
     const indexTool = tools.find((t) => t.spec.name === 'wiki_index')!
     const indexRes = await indexTool.run({})
-    expect(indexRes.content[0]!.text).toContain('modules/populated')
+    expect(indexRes.content[0]!.text).toContain('modules/populated [minor-drift:1 files tweaked]')
     expect(indexRes.content[0]!.text).not.toContain('modules/empty-one')
     expect(indexRes.content[0]!.text).toContain('另有 1 个未整理模块骨架')
     expect(withCoreCalls).toBe(1) // turnedOff + wiki.index share one withCore connection

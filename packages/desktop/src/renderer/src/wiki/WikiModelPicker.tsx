@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { AGENT_KINDS, agentReadiness, providerEndpoint, type AgentKind, type WikiModelChoice } from '@antumi/protocol'
 import { useProviderCatalog } from '../agent-models'
-import { useCore } from '../core-store'
+import { showError, useCore } from '../core-store'
 import { t } from '../i18n'
 import { detectedAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
@@ -48,11 +48,22 @@ export function WikiModelPicker({
       if (!provider.hasKey) continue
       const hasUsableEndpoint = [...provider.agents, ...AGENT_KINDS].some((agent) => Boolean(providerEndpoint(provider, agent)))
       if (!hasUsableEndpoint) continue
-      const defModel = provider.models.find((m) => m.id === provider.smallModel)?.label ?? provider.smallModel ?? provider.models[0]?.label
+      const defModelId = provider.smallModel || provider.models[0]?.id
+      if (!defModelId) continue
+      const defModel = provider.models.find((m) => m.id === defModelId)?.label ?? defModelId
       list.push({
         value: `provider:${provider.id}`,
         label: t('Danmaku.providerOption', { name: provider.name }),
         ...(defModel ? { description: defModel } : {})
+      })
+    }
+    if (value?.mode === 'provider' && !list.some((opt) => opt.value === `provider:${value.providerId}`)) {
+      const stale = modelProviders.find((item) => item.id === value.providerId)
+      const missingModels = Boolean(stale && stale.hasKey && !(stale.smallModel || stale.models[0]?.id))
+      list.push({
+        value: `provider:${value.providerId}`,
+        label: stale ? t('Danmaku.providerOption', { name: stale.name }) : value.providerId,
+        description: missingModels ? t('ProjectWiki.providerNoModels') : t('ProjectWiki.modelUnavailable')
       })
     }
     const installed = environment ? detectedAgents(environment) : null
@@ -115,7 +126,11 @@ export function WikiModelPicker({
     if (picked.startsWith('provider:')) {
       const providerId = picked.slice('provider:'.length)
       const provider = modelProviders.find((item) => item.id === providerId)
-      const defaultModel = provider?.smallModel || provider?.models[0]?.id || 'default'
+      const defaultModel = provider?.smallModel || provider?.models[0]?.id || ''
+      if (!defaultModel) {
+        showError(t('ProjectWiki.providerNoModels'))
+        return
+      }
       onChange({ mode: 'provider', providerId, model: defaultModel })
       return
     }

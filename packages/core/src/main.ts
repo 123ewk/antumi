@@ -388,18 +388,33 @@ for (const stale of ['ms-playwright', 'profile']) {
   void stat(dir).then(() => rm(dir, { recursive: true, force: true }).then(() => console.log(`[antumi-core] removed ${dir}: the browser now runs in the app`)), () => {})
 }
 
+const lastTaskStatuses = new Map<string, string>()
+
 const service = new TaskService(
   store,
   projects,
   worktreeRoots,
   (event) => {
     if (event.type === 'changed') {
+      const prevStatus = lastTaskStatuses.get(event.task.id)
+      lastTaskStatuses.set(event.task.id, event.task.status)
       server?.broadcast('tasks.changed', { task: event.task })
       if (event.reviewNotice) {
         for (const connection of server?.connections ?? []) {
           if (connection.mobile) connection.notify('tasks.reviewReady', event.reviewNotice)
         }
         mobile.pushTaskReview(event.reviewNotice)
+      }
+      if (projectWiki?.isEnabled() && prevStatus !== event.task.status) {
+        if (event.task.status === 'review' || event.task.status === 'done') {
+          void projectWiki.onTaskSettled(event.task).catch((error: unknown) => {
+            console.warn('[antumi-core] wiki task-settled hook failed', { taskId: event.task.id, error: error instanceof Error ? error.message : String(error) })
+          })
+        } else if (event.task.status === 'abandoned') {
+          void projectWiki.onTaskAbandoned(event.task).catch((error: unknown) => {
+            console.warn('[antumi-core] wiki task-abandoned hook failed', { taskId: event.task.id, error: error instanceof Error ? error.message : String(error) })
+          })
+        }
       }
       squadCalls?.tick()
       taskCalls?.tick()
@@ -1041,7 +1056,8 @@ const terminalCommands = new TerminalCommandStore(paths.database, (commands) => 
 const bookmarks = new BookmarkStore(paths.database, (list) => server?.broadcast('bookmarks.changed', { bookmarks: list }))
 const chatCommands = new ChatCommandStore(paths.database, (commands) => server?.broadcast('chatCommands.changed', { commands }))
 const codingRuleStore = new CodingRuleStore(paths.database)
-const wikiStore = new ProjectWikiStore(path.join(paths.home, 'wikis'))
+const defaultWikiDir = path.join(paths.home, 'wikis')
+const wikiStore = new ProjectWikiStore(initialChatSettings.wikiStorageDir ?? defaultWikiDir)
 let projectWiki: ProjectWikiService | null = null
 const codingRules = new CodingRuleService(codingRuleStore, {
   changed: (rules) => server?.broadcast('codingRules.changed', { rules }),
@@ -1521,6 +1537,7 @@ server = await startRpcServer({
     // Each client gets the links on hosts it reads (pull-request-readers).
     { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, {
       store: wikiStore,
+      defaultStorageDir: defaultWikiDir,
       changed: (repoKey) => server?.broadcast('wiki.changed', { repoKey }),
       draftsChanged: (repoKey) => server?.broadcast('wiki.draftsChanged', { repoKey }),
       jobChanged: (state) => server?.broadcast('wiki.jobChanged', state),
@@ -1528,6 +1545,11 @@ server = await startRpcServer({
         projectWiki = wikiSvc
         wikiSvc.setEnabled(initialChatSettings.wikiEnabled)
         conversations.setProjectWiki(wikiSvc)
+        discussions.setSummaryHook((discussion, summaryText) => {
+          void wikiSvc.onDiscussionSummary(discussion, summaryText).catch((error: unknown) => {
+            console.warn('[antumi-core] wiki discussion-summary hook failed', { discussionId: discussion.id, error: error instanceof Error ? error.message : String(error) })
+          })
+        })
       }
     }, configTransfer)
 })

@@ -10,9 +10,10 @@ import {
 } from '@antumi/protocol'
 import { adapterOf } from '../agents'
 import type { DanmakuRoutes } from '../danmaku-route'
-import type { QuickProvider, QuickRequests } from '../quick-request'
+import type { QuickProvider, QuickRequests, QuickTracking } from '../quick-request'
 import { Rejection } from '../rejection'
-import type { WikiModelRunner } from './wiki-maintainer'
+import { EMPTY_BASELINE } from '../small-model-store'
+import type { WikiModelRunOptions, WikiModelRunner } from './wiki-maintainer'
 
 const WIKI_TIMEOUT_MS = 120_000
 const WIKI_MAX_TOKENS = 8_192
@@ -70,7 +71,25 @@ export type WikiModelRunnerDeps = {
 // - auto: prefers DanmakuRoutes (signed-in quick agents -> providers), then falls back to any keyed
 //   provider directly and finally any ready driverQuick agent (such as Antigravity).
 export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunner {
-  return async (choice: WikiModelChoice, prompt: string) => {
+  return async (choice: WikiModelChoice, prompt: string, options?: WikiModelRunOptions) => {
+    const signal = options?.signal
+    if (signal?.aborted) {
+      throw new Rejection('quick-cancelled', '汇总任务已取消')
+    }
+    // Repo-level Wiki maintenance outlives any single originating conversation, so omit conversationId
+    // from SmallModelStore accounting to avoid deleting a conversation truncating in-flight Wiki cost logs.
+    const tracking: QuickTracking = {
+      kind: 'wiki',
+      conversationId: null,
+      baseline: () => EMPTY_BASELINE
+    }
+    const commonOpts = {
+      ownLane: true,
+      timeoutMs: WIKI_TIMEOUT_MS,
+      maxTokens: WIKI_MAX_TOKENS,
+      ...(signal ? { signal } : {})
+    }
+
     if (choice.mode === 'provider') {
       const resolved = deps.resolveProvider(choice.providerId)
       if (!resolved) {
@@ -80,14 +99,16 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
       if (!direct) {
         throw new Rejection('model-provider-agent-unsupported', `服务商「${resolved.provider.name}」未配置可用模型或接口地址，请检查该服务商设置。`)
       }
-      return deps.quick.ask(direct.agent, prompt, direct.request.model, undefined, direct.request, {
-        ownLane: true,
-        timeoutMs: WIKI_TIMEOUT_MS,
-        maxTokens: WIKI_MAX_TOKENS
-      })
+      return deps.quick.ask(direct.agent, prompt, direct.request.model, tracking, direct.request, commonOpts)
     }
 
     if (choice.mode === 'agent') {
+      if (deps.disabledAgents().includes(choice.agent)) {
+        throw new Rejection(
+          'model-provider-unavailable',
+          `汇总 Agent「${choice.agent}」已被禁用，请在「设置 → 项目 Wiki」重新启用或改选其他汇总模型。`
+        )
+      }
       const adapter = adapterOf(choice.agent)
       if (!adapter.quick && !adapter.driverQuick) {
         const supported = availableWikiSummaryAgents(deps.disabledAgents()).join(' / ')
@@ -97,10 +118,8 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
         )
       }
       const model = choice.model ?? deps.smallJobModel(choice.agent)
-      return deps.quick.ask(choice.agent, prompt, model, undefined, undefined, {
-        ownLane: true,
-        timeoutMs: WIKI_TIMEOUT_MS,
-        maxTokens: WIKI_MAX_TOKENS,
+      return deps.quick.ask(choice.agent, prompt, model, tracking, undefined, {
+        ...commonOpts,
         allowDriver: true
       })
     }
@@ -120,18 +139,16 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
     if (autoRoute) {
       if (autoRoute.provider?.id) triedProviderIds.add(autoRoute.provider.id)
       try {
-        return await deps.quick.ask(autoRoute.agent, prompt, autoRoute.model, undefined, autoRoute.provider?.request, {
-          ownLane: true,
-          timeoutMs: WIKI_TIMEOUT_MS,
-          maxTokens: WIKI_MAX_TOKENS
-        })
+        return await deps.quick.ask(autoRoute.agent, prompt, autoRoute.model, tracking, autoRoute.provider?.request, commonOpts)
       } catch (error) {
+        if (signal?.aborted) throw error
         lastError = error
       }
     }
 
     // 2) Direct keyed ModelProvider fallback (skips providers already attempted in step 1, continues on failure)
     for (const provider of deps.providers()) {
+      if (signal?.aborted) throw new Rejection('quick-cancelled', '汇总任务已取消')
       if (!provider.hasKey || triedProviderIds.has(provider.id)) continue
       const resolved = deps.resolveProvider(provider.id)
       if (!resolved) continue
@@ -139,12 +156,9 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
       if (!direct) continue
       triedProviderIds.add(provider.id)
       try {
-        return await deps.quick.ask(direct.agent, prompt, direct.request.model, undefined, direct.request, {
-          ownLane: true,
-          timeoutMs: WIKI_TIMEOUT_MS,
-          maxTokens: WIKI_MAX_TOKENS
-        })
+        return await deps.quick.ask(direct.agent, prompt, direct.request.model, tracking, direct.request, commonOpts)
       } catch (error) {
+        if (signal?.aborted) throw error
         lastError = error
       }
     }
@@ -154,18 +168,18 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
     const env = deps.environment()
     const providers = deps.providers()
     for (const agent of AGENT_KINDS) {
+      if (signal?.aborted) throw new Rejection('quick-cancelled', '汇总任务已取消')
       if (disabled.includes(agent)) continue
       if (!adapterOf(agent).driverQuick) continue
       const readiness = agentReadiness(agent, env, disabled, providers)
       if (readiness.state !== 'ready' && readiness.state !== 'authorize-on-use' && readiness.state !== 'unknown-auth') continue
       try {
-        return await deps.quick.ask(agent, prompt, deps.smallJobModel(agent), undefined, undefined, {
-          ownLane: true,
-          timeoutMs: WIKI_TIMEOUT_MS,
-          maxTokens: WIKI_MAX_TOKENS,
+        return await deps.quick.ask(agent, prompt, deps.smallJobModel(agent), tracking, undefined, {
+          ...commonOpts,
           allowDriver: true
         })
       } catch (error) {
+        if (signal?.aborted) throw error
         lastError = error
       }
     }
