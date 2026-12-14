@@ -3324,6 +3324,26 @@ export const MESSAGES = {
     "zh": "图表没能画出来，下面是源码：{value1}",
     "en": "Could not render diagram. Source: {value1}"
   },
+  "ChatDiagram.boxDiagram": {
+    "zh": "字符框线图",
+    "en": "Box diagram"
+  },
+  "ChatDiagram.zoomDiagram": {
+    "zh": "放大查看",
+    "en": "Zoom"
+  },
+  "ChatDiagram.actualSize": {
+    "zh": "原寸",
+    "en": "100%"
+  },
+  "ChatDiagram.fitWidth": {
+    "zh": "适应",
+    "en": "Fit"
+  },
+  "ChatDiagram.clickToZoom": {
+    "zh": "点击放大查看（支持滚轮缩放与拖拽）",
+    "en": "Click to zoom (wheel zoom & drag to pan)"
+  },
   "ChatDock.filesChanged": {
     "zh": "{value1} 个文件改动",
     "en": "{value1} {value1, plural, one {file} other {files}} changed"
