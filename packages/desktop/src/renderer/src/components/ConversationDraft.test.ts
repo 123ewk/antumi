@@ -346,6 +346,39 @@ describe('new conversation permission on the wire', () => {
     if (change === 'account') expect(useCore.getState().error).toBe(t('ConversationDraft.accountChanged'))
   })
 
+  it('loads and displays the catalog for the account chosen in the draft', async () => {
+    mountedDraft.values.clear()
+    const personal = { agent: 'codex' as const, id: 'default', label: 'Personal', email: null, plan: null, signedIn: true, createdAt: 0 }
+    const work = { ...personal, id: 'work', label: 'Work' }
+    let account = personal
+    const sent = draft(['chat-options', 'prompt-suggestions', 'conversation-accounts'], () => ({
+      models: [{ id: account.id + '-model', label: account.label + ' Model', description: null, efforts: [], isDefault: true }],
+      source: 'probe', complete: true, observedAt: Date.now()
+    }))
+    useCore.setState({
+      accounts: { accounts: [personal, work], active: {}, autoSwitch: false },
+      chatSettingsStatus: 'ready',
+      chatSettings: { promptSuggestions: true, agentDefaultModels: { codex: { model: 'work-model' } } }
+    })
+    renderToStaticMarkup(createElement(DraftWithCatalogEffect))
+    mountedDraft.read?.()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(renderToStaticMarkup(createElement(DraftWithCatalogEffect))).toContain('Personal Model')
+
+    account = work
+    captured.chooseAccount = work.id
+    renderToStaticMarkup(createElement(DraftWithCatalogEffect))
+    renderToStaticMarkup(createElement(DraftWithCatalogEffect))
+    mountedDraft.read?.()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(renderToStaticMarkup(createElement(DraftWithCatalogEffect))).toContain('Work Model')
+    expect(sent).toMatchObject([
+      { method: 'conversations.chatCatalog', params: { agent: 'codex', account: 'default' } },
+      { method: 'conversations.chatCatalog', params: { agent: 'codex', account: 'work' } }
+    ])
+    mountedDraft.values.clear()
+  })
+
   it('uses permissions for the selected provider before the provider list arrives', async () => {
     const sent = draft(['chat-options', 'prompt-suggestions', 'model-providers', 'model-provider-gemini', 'environment'])
     useCore.setState({

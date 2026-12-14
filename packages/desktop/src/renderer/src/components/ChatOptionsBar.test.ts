@@ -38,13 +38,13 @@ describe('models before an imported session resumes', () => {
   it.each([state, null])('offers the catalog when the transcript has no model list (%j)', (state) => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation, state }))
     expect(html).toContain('GLM Flash')
-    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, undefined)
+    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, undefined, undefined)
   })
 
   it('keeps an unavailable selected provider in catalog requests instead of using native models', () => {
     const providerId = '00000000-0000-4000-8000-000000000123'
     renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...conversation, modelProvider: providerId }, state: null }))
-    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, providerId)
+    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, providerId, undefined)
   })
 
   it('discards stale stage models after a provider switch that still needs to restart', () => {
@@ -56,14 +56,14 @@ describe('models before an imported session resumes', () => {
     expect(html).toContain('默认模型')
     expect(html).not.toContain('Old provider model')
     expect(render('zai/flash')).toContain('GLM Flash')
-    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, undefined)
+    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, undefined, undefined)
   })
 
   it('keeps a stopped stage’s model list when it already has one', () => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation, state: { ...state, models: [{ ...model, label: 'Stage model' }] } }))
     expect(html).toContain('Stage model')
     expect(html).not.toContain('GLM Flash')
-    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', false, null, undefined)
+    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', false, null, undefined, undefined)
   })
 
   it('takes a stopped chat’s models from the catalog where its stage listed levels only for the model it ran', () => {
@@ -72,7 +72,7 @@ describe('models before an imported session resumes', () => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: opencode, state: stage }))
     expect(html).toContain('GLM Flash')
     expect(html).not.toContain('Stage model')
-    expect(useAgentCatalog).toHaveBeenCalledWith('opencode', true, null, undefined)
+    expect(useAgentCatalog).toHaveBeenCalledWith('opencode', true, null, undefined, undefined)
 
     // Until the catalog arrives, the stage's list stands in.
     vi.mocked(useAgentCatalog).mockReturnValue(undefined)
@@ -82,7 +82,7 @@ describe('models before an imported session resumes', () => {
   it('takes live model choices only from the running agent', () => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...conversation, sessionId: 'running' }, state }))
     expect(html).not.toContain('GLM Flash')
-    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', false, null, undefined)
+    expect(useAgentCatalog).toHaveBeenCalledWith('zcode', false, null, undefined, undefined)
   })
 
   it('labels the selected default effort in the model picker', () => {

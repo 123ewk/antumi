@@ -2419,7 +2419,7 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(0)
     expect(store.workspacePreparation(created.id)).toMatchObject({ worktree: false, projects: [] })
     const starting = service.continue(created.id)
-    expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined)
+    expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined, undefined)
     expect(service.get(created.id).starting).toBe(true)
     expect(daemon.spawns).toHaveLength(0)
     finish()
@@ -6265,6 +6265,40 @@ describe('ConversationService', () => {
       await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
       await service.create('claude', [])
       expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'retired', '--effort', 'high']))
+    }
+  })
+
+  it('uses the launch account for default-model retirement, validation, and cached catalogs', async () => {
+    service.setAccounts({
+      activeOf: () => 'default',
+      exists: (_agent, id) => id === 'default' || id === 'work',
+      launch: async (_agent, picked) => ({ id: picked ?? 'default', env: null })
+    })
+    const priorCatalog = codex.catalog
+    const catalog = vi.fn<NonNullable<typeof codex.catalog>>(async (_cwd, account) => ({
+      source: 'probe', complete: true, observedAt: Date.now(),
+      models: account?.id === 'work'
+        ? [{ id: 'work-model', label: 'Work model', description: null, efforts: ['high'], isDefault: false }]
+        : [{ id: 'personal-model', label: 'Personal model', description: null, efforts: ['low'], isDefault: true }]
+    }))
+    codex.catalog = catalog
+    try {
+      service.setAgentDefaultModels({ codex: { model: 'work-model' } })
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('personal-model')
+      const work = await codexOpens(service.create('codex', [], false, { account: 'work', effort: 'high' }))
+      expect(service.stages(work.id).at(-1)?.account).toBe('work')
+      expect(daemon.written(work.sessionId!)).toContainEqual(expect.objectContaining({
+        method: 'thread/start', params: expect.objectContaining({ model: 'work-model' })
+      }))
+      const personal = await codexOpens(service.create('codex', [], false, { effort: 'low' }), 'thread-2')
+      const opening = daemon.written(personal.sessionId!).find((frame) => JSON.stringify(frame).includes('"method":"thread/start"'))
+      expect(opening).toBeDefined()
+      expect(opening).not.toHaveProperty('params.model')
+      expect((await service.chatCatalog('codex', undefined, false, 'work'))?.models[0]?.id).toBe('work-model')
+      expect(catalog.mock.calls.map(([, account]) => account?.id)).toEqual(['default', 'work'])
+    } finally {
+      if (priorCatalog) codex.catalog = priorCatalog
+      else delete codex.catalog
     }
   })
 

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { lstat, mkdir, realpath, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
+import { accountsSupported, isAgentKind, isAuthoritativeCatalog, keptServiceTier, offersServiceTier, DEFAULT_AGENT_CONCURRENCY, hasReadOnlyFence, readOnlyManaged, ownEntry, channelPlatform, coordinates, coordinating, agentMode, answersAttended, delegatesUnattended, heldMode, isHome, agentUpdateMessage, hasAgentUpdateNote, withoutAgentUpdateNote, withoutMessageNotes, scheduledRunMessage, RENEWED_HOME_NOTE, renewedHomeMessage, hasRenewedHomeNote, hasWorkNote, withoutWorkNote, workNoteMessage, hasMemoryUpdateNote, memoryUpdateMessage, type KnownMemory, type MemoryChanges, branchSwitchMessage, delegationWritingMessage, withoutDelegationWritingNote, chatReferencesFor, chatReferencesIn, canHaveHelper, helperAllowsMode, isHelper, agentDescriptor, agentSupportsReadOnly, modelPrice, providerEndpoint, type CostBaseline, canAddConversationProject, checkEditAdditionalProjects, checkSwitchBranch, handoffMessage, isPlanApproval, parseHandoffMessage, MAX_TASK_REPOS, type AgentKind, type ChatCatalog, type ChatImage, type ChatItem, type ChatModel, type ChatOption, type ChatSettings, type CommitPushResult, type CommitResult, type PushResult, type Conversation, type ConversationMessage, type ConversationSearchHit, type ConversationStage, type FileDiff, type FolderChanges, type ProjectBranches, type ProjectHead, type ChatDecision, type KnowledgeBase, type TaskSource, type UnattendedMode, type ChatPermissionMode, needsCatalogForMode, startModes, unattendedPermission, agentBypassMode, restorePermissionMode, isAntumiRequest , PROCESS_OWNER_ENV, processOwner, parseProcessOwner } from '@antumi/protocol'
 import type { DaemonEvent, SessionInfo } from '@antumi/protocol/node'
 import { AGENT_CALL_TOOLS, ALLOW_SITE_ALWAYS, CHANNEL_MCP_SERVER_NAME, MEMORY_NOTE_TOOL, SQUAD_CALL_TOOLS, canReuseConversation, conversationAsking, conversationWaiting, forChannels, isLocked, DEFAULT_ACCOUNT, plainTeamMentions, type ConversationChannel, type ConversationConfiguration, type TaskLaunchOptions } from '@antumi/protocol'
 import { channelPrompt, openChannelNote } from './channel-prompt'
@@ -173,8 +173,6 @@ function noServiceTier(agent: AgentKind): Rejection {
 type OpeningChat = { sessionId: string; stop: Promise<void> | null; abort: AbortController }
 type PendingLaunch = { agent: AgentKind; opening: OpeningChat | null; finished: Promise<void>; cancel?: Rejection }
 type CatalogCacheEntry = {
-  // The active account it was listed for, where an agent's speed tiers depend on it.
-  account?: string
   promise: Promise<ChatCatalog | null>
   // Timestamp (ms) of the probe or stage start that produced this catalog, compared against config mtime.
   observedAt: number
@@ -320,10 +318,10 @@ export class ConversationService {
 
   private capacityReleased: (() => void) | null = null
   private readonly freshCatalogs = new Set<AgentKind>()
-  private readonly catalogs = new Map<AgentKind, CatalogCacheEntry>()
+  private readonly catalogs = new Map<AgentKind, Map<string | undefined, CatalogCacheEntry>>()
   // Command reads by environment, each kept a while so typing / again starts no agent.
   private readonly commandReads = new Map<string, { at: number; read: Promise<ChatCommand[] | null> }>()
-  private readonly catalogProblems = new Map<AgentKind, { reason: string; message: string; detail?: string }>()
+  private readonly catalogProblems = new Map<AgentKind, { account: string | undefined; reason: string; message: string; detail?: string }>()
   private readonly observedEfforts = new Map<AgentKind, Map<string, readonly string[]>>()
   private readonly loadedEfforts = new Set<AgentKind>()
   // By agent and provider: the revision last asked about, and its answer being read.
@@ -1045,14 +1043,13 @@ export class ConversationService {
       const parentStage = this.store.stages(parent.id).at(-1)
       const modelProvider = parentStage ? parentStage.route?.providerId ?? null : parent.modelProvider ?? null
       const helperProvider = modelProvider !== null && this.routeFor({ id, modelProvider }, agent).kind === 'provider' ? modelProvider : undefined
-      await this.validateStartOptions(agent, { ...start, permissionMode }, helperProvider)
+      const account = this.keptAccount(parent.id, agent)
+      await this.validateStartOptions(agent, { ...start, permissionMode }, helperProvider, account)
       // Recheck after catalog discovery: concurrent creates must not open two helpers.
       const currentParent = this.get(parent.id)
       if (this.retiring.has(parent.id) || !canHaveHelper(currentParent) || this.store.helper(parent.id)) throw new Rejection('invalid-params', '不能创建小助手或已有小助手')
       this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), null, null, null, parent.id)
       this.store.setModelProvider(id, modelProvider)
-      // On the account its parent keeps, where it is the same agent's.
-      const account = this.store.chatOptions(parent.id)[agent]?.account
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort, ...(start.serviceTier ? { serviceTier: start.serviceTier } : {}), ...(account ? { account } : {}) } })
       this.changed(this.get(id))
       return start.deferStart ? this.get(id) : this.start(id, agent, '', false)
@@ -1074,8 +1071,9 @@ export class ConversationService {
     }
     const deferredWorkspace = Boolean(start.deferStart && start.deferWorkspace)
     if (serviceTier && (!agentDescriptor(agent).capabilities.serviceTiers || start.modelProvider)) throw noServiceTier(agent)
-    if (!deferredWorkspace) await this.validateStartOptions(agent, { permissionMode, model, effort, serviceTier }, start.modelProvider)
     if (start.account) this.requireAccount(agent, start.account, start.modelProvider ?? null)
+    const account = start.modelProvider ? undefined : start.account ?? this.catalogAccount(agent)
+    if (!deferredWorkspace) await this.validateStartOptions(agent, { permissionMode, model, effort, serviceTier }, start.modelProvider, account)
     const resolved = deferredWorkspace
       ? { projects: projectPaths.map(normalizeRepoPath), picked: projectPaths.map(normalizeRepoPath) }
       : await resolveProjects(projectPaths)
@@ -1139,7 +1137,7 @@ export class ConversationService {
     }
     if (start.deferStart) return this.changed(this.get(id))
     this.changed(created)
-    return this.start(id, agent, '', false)
+    return this.start(id, agent, '', false, { account })
   }
 
   // Everything but the primary changes (checkEditAdditionalProjects). The agent is given its
@@ -1235,7 +1233,7 @@ export class ConversationService {
     return models.find((each) => each.isDefault)
   }
 
-  async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null; serviceTier?: string | null; requirePermissionMode?: boolean }, providerId?: string): Promise<void> {
+  async validateStartOptions(agent: AgentKind, options: { permissionMode?: string; model?: string | null; effort?: string | null; serviceTier?: string | null; requirePermissionMode?: boolean }, providerId?: string, account?: string): Promise<void> {
     const { permissionMode, model, effort, serviceTier } = options
     const adapter = adapterOf(agent)
     const configured = providerId ? this.providers?.get(providerId) : null
@@ -1251,7 +1249,7 @@ export class ConversationService {
     const checkAuto = options.requirePermissionMode && permissionMode === 'auto'
     if (model || effort || serviceTier || checkAuto) {
       // An agent the provider does not serve runs on its own account (decideRoute).
-      const catalog = await this.chatCatalog(agent, onProvider ? providerId : undefined)
+      const catalog = await this.chatCatalog(agent, onProvider ? providerId : undefined, false, account)
       const models = catalog?.models ?? []
       const configuredDefault = !onProvider && model == null ? this.agentDefaultModels[agent]?.model : undefined
       const unverifiedDefault = Boolean(configuredDefault && !models.some((each) => each.id === configuredDefault) && !isAuthoritativeCatalog(catalog))
@@ -1572,7 +1570,7 @@ export class ConversationService {
     if (current.squadRunId || current.parentConversationId) throw new Rejection('squad-managed')
     if (current.discussionId) throw new Rejection('discussion-member', 'a group chat member keeps its agent')
     if (agent === current.agent) throw new Rejection('conversation-same-agent')
-    await this.validateStartOptions(agent, choice, this.handoffProvider(current, agent, choice.modelProvider))
+    await this.validateStartOptions(agent, choice, this.handoffProvider(current, agent, choice.modelProvider), this.keptAccount(id, agent))
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId && !stopRunning && !this.chats.idle(id)) throw new Rejection('conversation-running')
@@ -2023,7 +2021,7 @@ export class ConversationService {
     const options = this.store.chatOptions(id)
     const decision = this.routeFor(current, agent)
     if (decision.kind === 'unavailable') throw new Rejection('model-provider-unavailable', decision.message)
-    await this.validateStartOptions(agent, { ...options[agent], permissionMode: options.permissionMode }, this.catalogProvider(current, agent))
+    await this.validateStartOptions(agent, { ...options[agent], permissionMode: options.permissionMode }, this.catalogProvider(current, agent), this.keptAccount(id, agent))
     const { projects } = await resolveProjects(plan.projects)
     const setups = plan.worktree && !skipSetup && this.worktreeSetup ? await this.worktreeSetup.requireTrusted(projects) : []
     let paths = projects
@@ -2338,7 +2336,7 @@ export class ConversationService {
     // Only a fresh, provably complete catalog is evidence that a configured model was removed.
     const configuredDefault = !stage.route && !this.store.chatOptions(id)[agent]?.model ? this.agentDefaultModels[agent] : undefined
     const configuredModel = configuredDefault?.model
-    const catalog = configuredModel ? await this.chatCatalog(agent).catch(() => null) : null
+    const catalog = configuredModel ? await this.chatCatalog(agent, undefined, false, stage.account ?? undefined).catch(() => null) : null
     const effectiveDefault = configuredDefault && (!isAuthoritativeCatalog(catalog) || catalog!.models.some((model) => model.id === configuredModel)) ? configuredDefault : null
     const { options } = this.chatStage(current, stage, forkAt, knowledgeBase, userMcp, skills, effectiveDefault)
     const { launch } = adapterOf(agent)
@@ -2847,7 +2845,7 @@ export class ConversationService {
       }
       const chosen = this.store.chatOptions(id)[conversation.agent] ?? {}
       const choice = option === 'model' ? { model: value } : { ...chosen, [option]: value }
-      await this.validateStartOptions(conversation.agent, choice, this.catalogProvider(conversation, conversation.agent))
+      await this.validateStartOptions(conversation.agent, choice, this.catalogProvider(conversation, conversation.agent), this.keptAccount(id, agent))
       this.store.setChatOptions(id, { [conversation.agent]: choice })
       this.changed(this.get(id))
       return
@@ -2956,19 +2954,21 @@ export class ConversationService {
   private async chooseForNextStart(conversation: Conversation, option: ChatOption, value: string): Promise<void> {
     const { id, agent } = conversation
     const stage = this.store.stages(id).at(-1)
-    const state = stage?.agent === agent
+    const providerId = this.catalogProvider(conversation, agent)
+    const account = providerId === undefined ? (this.keptAccount(id, agent) ?? this.catalogAccount(agent)) : undefined
+    const state = stage?.agent === agent && (account === undefined || stage.account === account)
       ? this.chats.items(this.chatStage(conversation, stage)).findLast((item) => item.kind === 'state')
       : undefined
     const adapter = adapterOf(agent)
-    const providerId = this.catalogProvider(conversation, agent)
     // Imported transcripts have messages but no model catalog until their first resume. A stage
     // that reports levels only for the model it ran cannot offer the next start another model.
     const catalog = state?.models.length && !agentDescriptor(agent).partialStageCatalog
       ? null
-      : await this.chatCatalog(agent, providerId)
+      : await this.chatCatalog(agent, providerId, false, account)
     const models = catalog?.models.length ? catalog.models : state?.models ?? []
     const latest = this.get(id)
-    if (latest.agent !== agent || latest.sessionId !== conversation.sessionId || this.store.stages(id).at(-1)?.id !== stage?.id || this.catalogProvider(latest, agent) !== providerId) return this.setOption(id, option, value)
+    if (latest.agent !== agent || latest.sessionId !== conversation.sessionId || this.store.stages(id).at(-1)?.id !== stage?.id || this.catalogProvider(latest, agent) !== providerId ||
+      (providerId === undefined && account !== (this.keptAccount(id, agent) ?? this.catalogAccount(agent)))) return this.setOption(id, option, value)
     const onProvider = providerId !== undefined
     const backend = stage?.agent === agent
       ? (stage.backend ?? agentDescriptor(agent).legacyBackend ?? null)
@@ -3103,7 +3103,7 @@ export class ConversationService {
   // kept as each chat stage reports them, read back from the newest stage after a restart, and
   // asked of the CLI only when it never ran a chat or its tracked config files changed. On a
   // provider, the provider's models; null where it does not serve the agent.
-  chatCatalog(agent: AgentKind, providerId?: string, refresh = false): Promise<ChatCatalog | null> {
+  chatCatalog(agent: AgentKind, providerId?: string, refresh = false, account?: string): Promise<ChatCatalog | null> {
     if (providerId !== undefined) {
       const provider = this.providers?.get(providerId)
       const endpoint = provider ? providerEndpoint(provider, agent) : null
@@ -3116,67 +3116,66 @@ export class ConversationService {
         : offered
       return Promise.resolve({ models, source: 'provider', complete: true, observedAt: Date.now() })
     }
-    if (refresh) this.invalidateCli(agent)
+    if (account !== undefined && !this.accounts?.exists(agent, account)) return Promise.resolve(null)
+    const selected = account ?? this.catalogAccount(agent)
     const adapter = adapterOf(agent)
     const configFiles = adapter.catalogConfigFiles?.(process.env)
     return configFiles?.length
-      ? latestCatalogConfigMtime(configFiles).then((modifiedAt) => this.resolveNativeCatalog(agent, adapter, modifiedAt, refresh))
-      : this.resolveNativeCatalog(agent, adapter, null, refresh)
+      ? latestCatalogConfigMtime(configFiles).then((modifiedAt) => this.resolveNativeCatalog(agent, adapter, modifiedAt, refresh, selected))
+      : this.resolveNativeCatalog(agent, adapter, null, refresh, selected)
   }
 
-  private resolveNativeCatalog(agent: AgentKind, adapter: AgentAdapter, configModifiedAt: number | null, refresh: boolean): Promise<ChatCatalog | null> {
-    const account = agentDescriptor(agent).capabilities.serviceTiers ? this.accounts?.activeOf(agent) : undefined
-    if (refresh) {
-      // Re-invalidate after awaiting stat so an interleaved non-refresh probe cannot hijack an explicit refresh.
-      this.invalidateCli(agent)
-    } else {
-      const known = this.catalogs.get(agent)
-      if (known) {
-        if (known.account === account && (configModifiedAt === null || configModifiedAt < known.observedAt)) return known.promise
-        this.invalidateCli(agent)
-      }
-    }
-    const found = this.freshCatalogs.has(agent) || agentDescriptor(agent).partialStageCatalog ? null : this.catalogFromStages(agent, configModifiedAt)
-    const activeAccountCtx = async () => {
+  private catalogAccount(agent: AgentKind): string | undefined {
+    return accountsSupported(agent) ? this.accounts?.activeOf(agent) : undefined
+  }
+
+  private resolveNativeCatalog(agent: AgentKind, adapter: AgentAdapter, configModifiedAt: number | null, refresh: boolean, account: string | undefined): Promise<ChatCatalog | null> {
+    const scope = this.catalogs.get(agent) ?? new Map<string | undefined, CatalogCacheEntry>()
+    this.catalogs.set(agent, scope)
+    const known = scope.get(account)
+    if (!refresh && known && (configModifiedAt === null || configModifiedAt < known.observedAt)) return known.promise
+    const found = refresh || known || this.freshCatalogs.has(agent) || agentDescriptor(agent).partialStageCatalog
+      ? null : this.catalogFromStages(agent, configModifiedAt, account)
+    const accountContext = async () => {
       if (!this.accounts) return undefined
-      const launched = await this.accounts.launch(agent)
+      const launched = await this.accounts.launch(agent, account)
       if (!launched) return undefined
       const home = this.accounts.home?.(agent, launched.id) ?? launched.env?.GEMINI_HOME
       return { id: launched.id, ...(home ? { home } : {}), ...(launched.env ? { env: launched.env } : {}) }
     }
     const probedAt = Date.now()
     const entry: CatalogCacheEntry = {
-      account,
       promise: Promise.resolve(null),
       // Advance past configModifiedAt on probes so same-ms edits or ahead-of-clock mtimes reuse the probe instead of looping.
       observedAt: found ? found.startedAt : configModifiedAt !== null ? Math.max(probedAt, configModifiedAt + 1) : probedAt
     }
+    const current = () => this.catalogs.get(agent)?.get(account) === entry
     const catalog = found
       ? Promise.resolve({ ...found.catalog, source: 'stage' as const, complete: false, observedAt: found.startedAt })
-      : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await activeAccountCtx(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent)).then((result) => {
-      if (this.catalogs.get(agent) === entry) this.catalogProblems.delete(agent)
-      if (!result) return null
-      this.noteEfforts(agent, result.models)
-      return {
-        ...result,
-        source: result.source ?? 'probe',
-        complete: result.complete ?? false,
-        observedAt: result.observedAt ?? probedAt
-      }
-    }, (error: unknown) => {
-      if (this.catalogs.get(agent) === entry) {
-        if (error instanceof Rejection) this.catalogProblems.set(agent, { reason: error.reason, message: error.message, ...(error.detail ? { detail: error.detail } : {}) })
-        else this.catalogProblems.delete(agent)
-      }
-      return null
-    })
+      : agentCliAccess.use(agent, async () => adapter.catalog ? adapter.catalog(this.sessionsRoot, await accountContext(), Boolean(this.isolatedHistory[agent])) : this.probeCatalog(agent, account)).then((result) => {
+        if (current() && this.catalogProblems.get(agent)?.account === account) this.catalogProblems.delete(agent)
+        if (!result) return null
+        this.noteEfforts(agent, result.models)
+        return {
+          ...result,
+          source: result.source ?? 'probe',
+          complete: result.complete ?? false,
+          observedAt: result.observedAt ?? probedAt
+        }
+      }, (error: unknown) => {
+        if (current() && account === this.catalogAccount(agent)) {
+          if (error instanceof Rejection) this.catalogProblems.set(agent, { account, reason: error.reason, message: error.message, ...(error.detail ? { detail: error.detail } : {}) })
+          else this.catalogProblems.delete(agent)
+        }
+        return null
+      })
     entry.promise = catalog
-    this.catalogs.set(agent, entry)
+    scope.set(account, entry)
     // A probe that failed is tried again next time rather than remembered.
     void catalog.then((result) => {
-      if (this.catalogs.get(agent) !== entry) return
+      if (!current()) return
       if (result) this.freshCatalogs.delete(agent)
-      else this.catalogs.delete(agent)
+      else scope.delete(account)
     })
     return catalog
   }
@@ -3288,12 +3287,14 @@ export class ConversationService {
 
   // What the last probe that failed said, so a picker with no models can say why.
   chatCatalogProblem(agent: AgentKind): { reason: string; message: string; detail?: string } | null {
-    return this.catalogProblems.get(agent) ?? null
+    const found = this.catalogProblems.get(agent)
+    if (!found || found.account !== this.catalogAccount(agent)) return null
+    const { account: _account, ...problem } = found
+    return problem
   }
 
-  // On the agent's active account: the user's own may not be signed in.
-  private async probeCatalog(agent: AgentKind): Promise<ChatCatalog | null> {
-    const account = await this.accounts?.launch(agent)
+  private async probeCatalog(agent: AgentKind, accountId?: string): Promise<ChatCatalog | null> {
+    const account = await this.accounts?.launch(agent, accountId)
     const adapter = adapterOf(agent)
     const backend = (await adapter.resolveBackend?.()) ?? null
     return probeChatCatalog(
@@ -3303,16 +3304,14 @@ export class ConversationService {
     )
   }
 
-  private catalogFromStages(agent: AgentKind, configModifiedAt: number | null = null): { catalog: ChatCatalog; startedAt: number } | null {
+  private catalogFromStages(agent: AgentKind, configModifiedAt: number | null, account: string | undefined): { catalog: ChatCatalog; startedAt: number } | null {
     const stage = this.store.latestChatStage(agent, Boolean(this.isolatedHistory[agent]))
-    if (!stage) return null
+    if (!stage || (account !== undefined && stage.account !== account)) return null
     if (configModifiedAt !== null && configModifiedAt >= stage.startedAt) return null
     const conversation = this.store.get(stage.conversationId)
     const catalog = conversation ? catalogOf(this.chats.items(this.chatStage(this.withChat(conversation), stage))) : null
-    // Speed tiers are the account's: another account's chat, or one listed before Codex advertised
-    // them, is asked again.
-    if (agentDescriptor(agent).capabilities.serviceTiers &&
-      ((stage.account ?? undefined) !== this.accounts?.activeOf(agent) || !catalog?.models.some((model) => model.serviceTiers))) return null
+    // A catalog from before the agent advertised speed tiers is asked again.
+    if (agentDescriptor(agent).capabilities.serviceTiers && !catalog?.models.some((model) => model.serviceTiers)) return null
     return catalog ? { catalog, startedAt: stage.startedAt } : null
   }
 
@@ -3345,12 +3344,15 @@ export class ConversationService {
     this.noteEfforts(agent, catalog.models)
     const active = this.store.activeStage(conversationId)
     if (!active || active.route || Boolean(active.isolatedHistory) !== Boolean(this.isolatedHistory[agent]) || agentDescriptor(agent).partialStageCatalog) return
-    const account = agentDescriptor(agent).capabilities.serviceTiers ? this.accounts?.activeOf(agent) : undefined
-    if (account !== undefined && active.account !== account) return
-    const existing = this.catalogs.get(agent)
+    const activeAccount = this.catalogAccount(agent)
+    const account = activeAccount === undefined ? undefined : active.account ?? undefined
+    if (account === undefined && activeAccount !== undefined) return
+    const scope = this.catalogs.get(agent) ?? new Map<string | undefined, CatalogCacheEntry>()
+    const existing = scope.get(account)
     // Do not let an older running stage overwrite a fresher probe or newer stage's catalog.
     if (existing && existing.observedAt > active.startedAt) return
-    this.catalogs.set(agent, { promise: Promise.resolve({ ...catalog, source: 'stage', complete: false, observedAt: active.startedAt }), observedAt: active.startedAt, account })
+    scope.set(account, { promise: Promise.resolve({ ...catalog, source: 'stage', complete: false, observedAt: active.startedAt }), observedAt: active.startedAt })
+    this.catalogs.set(agent, scope)
   }
 
   // Lists read a small saved summary instead of replaying every conversation's chat log.

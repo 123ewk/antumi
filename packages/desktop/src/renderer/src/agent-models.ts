@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { activeAccount, agentDescriptor, isAuthoritativeCatalog, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
+import { accountsSupported, activeAccount, isAuthoritativeCatalog, type AgentKind, type ChatCatalog, type ChatModel, type ChatSettings, type ModelProvider } from '@antumi/protocol'
 import { useCore } from './core-store'
 import { catalogKey } from './model-provider-choice'
 
@@ -45,7 +45,7 @@ export type AgentCatalogState = {
 // on cores with `chat-catalog-refresh` also expose a manual refresh that probes the CLI directly.
 // A native agent answers null when its CLI could not be asked, so that keeps the list it had; a
 // provider's null means it no longer serves the agent.
-export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null): AgentCatalogState {
+export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null, pickedAccount?: string | null): AgentCatalogState {
   const rpc = useCore((s) => s.rpc)
   const [catalogs, setCatalogs] = useState<Record<string, ChatCatalog | null>>({})
   const [refreshing, setRefreshing] = useState(false)
@@ -53,8 +53,8 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
   const refreshingRef = useRef(false)
   const seqRef = useRef(0)
   const providerId = selected === undefined ? provider?.id : selected
-  const account = useCore((s) => agent && !providerId && agentDescriptor(agent).capabilities.serviceTiers ? activeAccount(s.accounts, agent) : null)
-  const key = agent ? selected && !provider ? `${agent}|${selected}` : account ? `${catalogKey(agent, provider)}|${account}` : catalogKey(agent, provider) : null
+  const account = useCore((s) => agent && !providerId && s.accounts && accountsSupported(agent) ? pickedAccount ?? activeAccount(s.accounts, agent) : null)
+  const key = agent ? selected && !provider ? `${agent}|${selected}` : catalogKey(agent, provider, account) : null
   const canRefresh = Boolean(enabled && agent && !providerId && rpc?.features.includes('chat-catalog-refresh'))
 
   const requestCatalog = useCallback((forceRefresh: boolean) => {
@@ -81,10 +81,10 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
     }
     rpc.call('conversations.chatCatalog', {
       agent,
-      ...(providerId ? { modelProvider: providerId } : {}),
+      ...(providerId ? { modelProvider: providerId } : account ? { account } : {}),
       ...(forceRefresh ? { refresh: true } : {})
     }).then(settle, () => settle(null))
-  }, [agent, key, providerId, rpc, enabled, canRefresh])
+  }, [agent, key, providerId, account, rpc, enabled, canRefresh])
 
   useEffect(() => {
     seqRef.current += 1
@@ -109,8 +109,8 @@ export function useAgentCatalogState(agent: AgentKind | null, enabled: boolean, 
 }
 
 // The models an agent offers, or a model provider offers it: undefined while loading, null when none.
-export function useAgentCatalog(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null): ChatCatalog | null | undefined {
-  return useAgentCatalogState(agent, enabled, provider, selected).catalog
+export function useAgentCatalog(agent: AgentKind | null, enabled: boolean, provider: ModelProvider | null = null, selected?: string | null, account?: string | null): ChatCatalog | null | undefined {
+  return useAgentCatalogState(agent, enabled, provider, selected, account).catalog
 }
 
 export function useProviderCatalogState(agent: AgentKind | null, selected: string | null | undefined, enabled = true): AgentCatalogState {

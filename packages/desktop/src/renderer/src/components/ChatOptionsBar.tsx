@@ -154,7 +154,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const activeBackend = useAgentBackend(agent, Boolean(activeProvider))
   // A stage that lists levels only for the model it ran leaves a stopped chat's other models to the catalog, as core checks them.
   const fromCatalog = !running && (!state?.models.length || Boolean(agentDescriptor(agent).partialStageCatalog) || Boolean(conversation.providerChangePending))
-  const catalog = useAgentCatalog(agent, fromCatalog, activeProvider, conversation.modelProvider)
+  const catalog = useAgentCatalog(agent, fromCatalog, activeProvider, conversation.modelProvider, next?.account ?? undefined)
   const availableModels = conversation.providerChangePending
     ? catalog?.models ?? []
     : fromCatalog && catalog?.models.length ? catalog.models : state?.models ?? []

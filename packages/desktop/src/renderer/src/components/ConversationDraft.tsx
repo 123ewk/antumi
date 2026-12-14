@@ -3,7 +3,7 @@ import { mergeComposerImages } from '../browser-context'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
+import { accountsSupported, activeAccount, agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
 import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
@@ -253,7 +253,8 @@ export function ConversationDraft() {
   const provider = providerOf(agent)
   // The create request names this route even before its display metadata arrives.
   const onProvider = Boolean(providerId && rpc?.features.includes('model-providers'))
-  const key = agent ? providerId ? `${agent}|${providerId}|${provider?.revision ?? 'missing'}` : agent : null
+  const catalogAccount = agent && !providerId && accounts && accountsSupported(agent) ? pickedAccount ?? activeAccount(accounts, agent) : null
+  const key = agent && providerId && !provider ? `${agent}|${providerId}|missing` : agent ? catalogKey(agent, provider, catalogAccount) : null
   const catalogResult = key ? catalogs[key] : null
   useEffect(function readCatalog() {
     if (!agent || !key || !rpc || !optionsSupported || (catalogResult !== undefined && catalogResult !== 'retrying')) return
@@ -265,7 +266,7 @@ export function ConversationDraft() {
       if (current) setCatalogs((known) => ({ ...known, [key]: catalog }))
     }
     // Asking again can reuse a probe that is still running on core.
-    const request = rpc.call('conversations.chatCatalog', { agent, ...(providerId ? { modelProvider: providerId } : {}) })
+    const request = rpc.call('conversations.chatCatalog', { agent, ...(providerId ? { modelProvider: providerId } : catalogAccount ? { account: catalogAccount } : {}) })
     // Core's catalog probe can take 20 seconds plus process cleanup.
     void startupDeadline(request, 'chat catalog timed out', 30_000)
       .then(settle, (error: unknown) => settle(error instanceof RpcError && error.code === RPC_ERROR.methodNotFound ? 'unsupported' : 'failed'))
@@ -273,7 +274,7 @@ export function ConversationDraft() {
       current = false
       clearTimeout(slow)
     }
-  }, [agent, key, providerId, rpc, optionsSupported, catalogResult])
+  }, [agent, key, providerId, catalogAccount, rpc, optionsSupported, catalogResult])
 
   const catalogFailed = catalogResult === 'failed' || (key !== null && catalogResult === null)
   const catalog = catalogResult === 'retrying' ? undefined : typeof catalogResult === 'string' ? null : catalogResult
@@ -378,7 +379,7 @@ export function ConversationDraft() {
   const canSend = rpc !== null && agent !== null && !busy && !voice.active && !waitingForPermission && !waitingForBackend && !waitingForCatalog && attached.uploading === 0 && (issue !== null || text.trim() !== '' || attached.images.length > 0)
   // The model a start would run, as quota windows name models; unknown until its catalog is in.
   const modelFor = (kind: AgentKind) => {
-    const found = catalogs[catalogKey(kind, providerOf(kind))]
+    const found = kind === agent ? catalog : catalogs[catalogKey(kind, providerOf(kind), accounts && accountsSupported(kind) ? activeAccount(accounts, kind) : null)]
     const models = found && typeof found !== 'string' ? found.models : []
     const id = (kind === agent ? modelId : picks[`${kind}|${providerId ?? ''}`]?.model ?? agentDefaultModelChoice(kind, providerId, agentDefaultModels, found && typeof found !== 'string' ? found : null)?.model)
       ?? models.find((each) => each.isDefault)?.id
@@ -647,6 +648,10 @@ export function ConversationDraft() {
                   <AccountPicker agent={agent} value={pickedAccount} disabled={busy} onChange={(next) => {
                     const { [agent]: _previous, ...rest } = accountPicks
                     setAccountPicks(next ? { ...rest, [agent]: next } : rest)
+                    if (next !== pickedAccount && pickKey) setPicks((known) => {
+                      const { [pickKey]: _old, ...remaining } = known
+                      return remaining
+                    })
                   }} />
                 )}
                 {agent && optionsSupported && (
