@@ -4431,7 +4431,9 @@ export class ConversationService {
   }
 
   handleExit(sessionId: string, exitCode: number | null): void {
-    this.chats.handleExit(sessionId, exitCode)
+    // On Windows taskkill /F exits with code 1; mask intentional stops so stderr diagnostics are not reported as crashes.
+    const stopped = this.stopping.has(sessionId)
+    this.chats.handleExit(sessionId, stopped ? null : exitCode)
     this.readied.delete(sessionId)
     const current = this.store.bySession(sessionId)
     const pending = current && this.store.pendingLaunch(current.id)?.stage
@@ -4440,7 +4442,6 @@ export class ConversationService {
       return
     }
     this.releaseLaunch(sessionId)
-    const stopped = this.stopping.has(sessionId)
     if (current) {
       if (current.taskId) this.renewalHandoffs.delete(current.id)
       const stage = this.store.activeStage(current.id)
