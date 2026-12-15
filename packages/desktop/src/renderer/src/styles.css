@@ -12021,6 +12021,8 @@ button.squad-member-main { cursor: pointer; }
 .chat-view[data-variant='compact'] .chat-input-button { margin-left: auto; }
 .chat-view[data-variant='compact'] .chat-message-actions { flex-wrap: wrap; }
 .helper-quote-button { flex-shrink: 0; white-space: nowrap; font-size: var(--chat-font-small); }
+.helper-context-toggle { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--chat-font-small); white-space: nowrap; cursor: pointer; }
+.helper-context-toggle input { margin: 0; accent-color: var(--accent); }
 
 .helper-turn-cost { color: var(--text-3); font-size: var(--chat-font-small); font-variant-numeric: tabular-nums; }
 .chat-view[data-variant="compact"] .chat-fold-header { flex-wrap: wrap; }

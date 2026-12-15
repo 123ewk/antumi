@@ -46,7 +46,6 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   const delegationSupported = useAgentCallsSupported(conversation)
   const { calls } = useAgentCalls(delegationSupported ? id : null)
   const helperSupported = useHelperSupported(conversation)
-  const helper = useHelper(helperSupported ? id : null)
   const plans = usePlans(id)
   const wire = useWireLogShown()
   const todosShown = useTodosShown()
@@ -58,8 +57,8 @@ export function useConversationPanel(conversation: Conversation | undefined) {
   // A managed workspace is Antumi's own scratch folder: nothing of the user's to compare, but the
   // inspector still shows the agent's plans.
   const inspectable = (conversation?.projectPaths.length ?? 0) > 0
-  const hasPanel = Boolean(calls?.length || helper || inspectable || plans.length > 0 || wire || todosShown || sourceUpdates || rulesVisible)
-  const hint = todoLeft > 0 ? t('ConversationView.inspectorToDos', { todoLeft: todoLeft }) : inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : t('chatTools.listToDos')
+  const hasPanel = Boolean(calls?.length || helperSupported || inspectable || plans.length > 0 || wire || todosShown || sourceUpdates || rulesVisible)
+  const hint = todoLeft > 0 ? t('ConversationView.inspectorToDos', { todoLeft: todoLeft }) : inspectable ? t('ConversationView.viewChanges') : plans.length > 0 ? t('ConversationView.viewPlan') : wire ? t('ConversationView.viewRawData') : todosShown || !helperSupported ? t('chatTools.listToDos') : t('HelperPanel.helper')
   return { hasPanel, wire, todoLeft, hint }
 }
 

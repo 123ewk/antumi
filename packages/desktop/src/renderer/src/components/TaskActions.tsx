@@ -785,7 +785,6 @@ export function TaskToolbar({ task, view, chat = task.conversationId ? { id: tas
   const delegationSupported = useAgentCallsSupported(parent)
   const { calls } = useAgentCalls(delegationSupported ? parent?.id ?? null : null)
   const helperSupported = useHelperSupported(parent)
-  const helper = useHelper(helperSupported ? parent?.id ?? null : null)
   const worktree = task.repos.some((repo) => repo.worktreePath !== null)
   const wire = useWireLogShown()
   const todosShown = useTodosShown()
@@ -795,7 +794,7 @@ export function TaskToolbar({ task, view, chat = task.conversationId ? { id: tas
   return (
     <div className="toolbar">
       {view === 'chat' && <TaskSteps task={task} />}
-      {task.conversationId && (calls?.length || helper || worktree || wire || todosShown || sourceUpdates || rulesVisible) ? <InspectorToggle view={view} conversationId={task.conversationId} /> : null}
+      {task.conversationId && (calls?.length || helperSupported || worktree || wire || todosShown || sourceUpdates || rulesVisible) ? <InspectorToggle view={view} conversationId={task.conversationId} /> : null}
       {task.conversationId && <ViewToggle view={view} />}
       <MoreMenu task={task} chat={chat} />
       <span className="toolbar-separator" aria-hidden="true" />

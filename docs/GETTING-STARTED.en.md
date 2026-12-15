@@ -231,6 +231,10 @@ Select part of a reply and right-click:
 |---|---|
 | Language to translate into, auto-translate, model used for translation | [**Settings → Conversations**](antumi:settings/conversation) |
 
+You can open the helper without a selection too: right-click in the chat → **Open helper**, or press ⌘I (Ctrl+I on Windows and Linux; change it in [**Settings → Shortcuts**](antumi:settings/keyboard-shortcuts)), and press it again to put it away. The **Helper** tab in the inspector opens it as well.
+
+Before your first message to the helper, you can tick **Include main conversation** under its input: the helper reads the main conversation's recent messages before answering. The main conversation is not affected, but this uses more quota. Leave it unticked and the helper sees only what you send it, as before.
+
 ### Also worth knowing
 
 | Feature | How |

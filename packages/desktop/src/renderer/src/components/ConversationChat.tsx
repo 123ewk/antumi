@@ -348,6 +348,8 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
   const investigation = useContext(InvestigationPrompt)
   const reference = investigation?.messageKey === itemKey(item) ? <InvestigationReference source={investigation.source} title={investigation.title} /> : null
   const handoff = parseHandoffMessage(item.text)
+  // A helper's handoff is the main conversation's context, given with its first message.
+  const withMainContext = useCore((state) => Boolean(handoff && state.conversations[conversationId]?.helperOf))
   const scheduled = scheduledRunIn(item.text)
   const { quotes, body } = parseQuotes(saidText(item.text))
   // A handoff the user added nothing to: a line saying so, where the agent's head still goes under.
@@ -366,6 +368,7 @@ function UserMessage({ conversationId, item, pending = false }: { conversationId
       {reference}
       <div className="chat-user" data-clipped={(long && !open) || undefined} data-steer={item.steer || undefined}>
         {item.steer && <span className="chat-user-steer" title={t('ConversationChat.messageInsertedDuringTheTurn')}>{t('ConversationChat.additionalInstructions')}</span>}
+        {withMainContext && <span className="chat-user-steer">{t('ConversationChat.withMainContext')}</span>}
         {scheduled && <span className="chat-user-steer" title={scheduled.note}>{scheduled.routine ? tr('ConversationChat.routineRun', { value1: scheduled.routine }) : t('ConversationChat.scheduledRun')}</span>}
         <ChatImageStrip images={item.images} />
         {quotes.length > 0 && <UserQuotes quotes={quotes} />}

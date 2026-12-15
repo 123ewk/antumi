@@ -32,6 +32,7 @@ import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
 import { buildHandoff } from './conversation-handoff'
+import { buildHelperContext, HELPER_CONTEXT_MESSAGES } from './helper-context'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, unattendedAnswer } from './unattended-answer'
 import { antumiToolAnswer } from './antumi-tool-answer'
@@ -1026,7 +1027,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; serviceTier?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[] } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; serviceTier?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; helperContext?: boolean; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[] } = {},
     routine: { id: string; title: string } | null = null,
     id: string = randomUUID(),
     discussion: { id: string; title: string } | null = null,
@@ -1051,6 +1052,7 @@ export class ConversationService {
       this.store.create(agent, currentParent.workspacePath, currentParent.projectPaths, id, this.store.projectStarts(parent.id), null, null, null, parent.id)
       this.store.setModelProvider(id, modelProvider)
       this.store.setChatOptions(id, { permissionMode, allowBypass: allowBypass ?? false, [agent]: { model: start.model, effort: start.effort, ...(start.serviceTier ? { serviceTier: start.serviceTier } : {}), ...(account ? { account } : {}) } })
+      if (start.helperContext) await this.writeHelperContext(id, currentParent)
       this.changed(this.get(id))
       return start.deferStart ? this.get(id) : this.start(id, agent, '', false)
     }
@@ -2377,7 +2379,7 @@ export class ConversationService {
       planOnly: options.planOnly ? { dirs: [options.cwd, ...options.extraDirs] } : undefined,
       readOnly: options.readOnly ? { dirs: [options.cwd, ...options.extraDirs] } : undefined,
       // What the user pasted as files into this conversation, which the agent reads without asking.
-      readable: [...readable, `${pastedText}/**`],
+      readable: [...readable, `${pastedText}/**`, ...(isHelper(current) ? [this.helperContextPath(id)] : [])],
       ...(referencePaths.length ? { references: referencePaths } : {}),
       forkAt,
       // As its adapter starts it, for an agent that takes it on its command (OpenCode's config).
@@ -3461,6 +3463,8 @@ export class ConversationService {
       await this.gitGuard?.(this.get(id).projectPaths)
       if (ref && this.checkSentRef(id, ref, 0, true)) return
       const note = this.switchNote(id)
+      const context = how.strict || parseHandoffMessage(text) ? null : await this.pendingHelperContext(id)
+      const opened = context ? handoffMessage(context, text) : text
       // What its agent was edited to since the session it goes on with began (followingHome).
       const update = this.homeUpdates.get(id)
       // A renewed home or a returning leader carries its handoff with the first message.
@@ -3474,7 +3478,7 @@ export class ConversationService {
       const literal = how.retry?.literalSlashPrompt
         ?? (note || update || renewal || work || memory || how.writing?.length ? isLiteralSlashPrompt(text, references) : undefined)
       const prefix = note && branchSwitchMessage(note, '')
-      const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + text : text
+      const switched = prefix && (!how.retry || !withoutAgentUpdateNote(withoutDelegationWritingNote(text)).startsWith(prefix)) ? prefix + opened : opened
       const renewing = renewal ? renewal(switched) : switched
       const updated = update && !(how.retry && hasAgentUpdateNote(withoutDelegationWritingNote(text))) ? agentUpdateMessage(update, renewing) : renewing
       const written = how.writing?.length ? delegationWritingMessage(how.writing, updated) : updated
@@ -4611,6 +4615,26 @@ export class ConversationService {
         this.doubtTimer.unref()
       }
     }
+  }
+
+  // The parent's latest messages, as they stand when the helper is opened with them; its first
+  // message points its agent at them, as a handoff does (pendingHelperContext).
+  private async writeHelperContext(id: string, parent: Conversation): Promise<void> {
+    const file = this.helperContextPath(id)
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
+    await writeFile(file, buildHelperContext(parent, this.store.latestMessages(parent.id, HELPER_CONTEXT_MESSAGES)), { mode: 0o600 })
+  }
+
+  private helperContextPath(id: string): string {
+    return path.join(this.sessionsRoot, id, 'handoffs', 'main-context.md')
+  }
+
+  // A helper opened with its parent's context, before its first message has gone.
+  private async pendingHelperContext(id: string): Promise<string | null> {
+    const conversation = this.store.get(id)
+    if (!conversation || !isHelper(conversation) || this.store.maxSequence(id) > 0) return null
+    const file = this.helperContextPath(id)
+    return await stat(file).then(() => file, () => null)
   }
 
   private launchBusy(stageId: string): boolean {

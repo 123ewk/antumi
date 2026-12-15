@@ -1,7 +1,8 @@
 import { t, tr } from '../i18n'
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type RefObject } from 'react'
 import { canHaveHelper, LANGUAGE_NAMES, type Conversation, type ResolvedFile } from '@antumi/protocol'
-import { handToHelper } from '../helper-conversations'
+import { handToHelper, openHelper } from '../helper-conversations'
+import { useShortcutLabel } from '../keyboard-shortcuts'
 import { useCore, useTranslateSupported } from '../core-store'
 import { usePreferences } from '../preferences'
 import { translate, translationKey, useTranslations } from '../translation'
@@ -114,6 +115,9 @@ export function HandToHelperItem({ parent, selection, inspector, onClose }: {
   onClose: () => void
 }) {
   const supported = useCore((state) => state.rpc?.features.includes('conversation-helper') ?? false)
-  if (!selection.trim() || !supported || !parent || !canHaveHelper(parent)) return null
-  return <MenuItem label={t('ChatContextMenu.askHelper')} icon={<SparkIcon />} onSelect={() => { document.getSelection()?.removeAllRanges(); onClose(); void handToHelper(parent, selection, inspector) }} />
+  const keys = useShortcutLabel('toggle-helper')
+  if (!supported || !parent || !canHaveHelper(parent)) return null
+  // With nothing selected, the helper opens empty, to ask it anything about the conversation.
+  if (!selection.trim()) return <MenuItem label={t('ChatContextMenu.openHelper')} hint={keys || undefined} icon={<SparkIcon />} onSelect={() => { onClose(); openHelper(parent, inspector) }} />
+  return <MenuItem label={t('ChatContextMenu.askHelper')} icon={<SparkIcon />} onSelect={() => { document.getSelection()?.removeAllRanges(); onClose(); handToHelper(parent, selection, inspector) }} />
 }

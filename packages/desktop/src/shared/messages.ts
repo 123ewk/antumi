@@ -785,6 +785,7 @@ export const MESSAGES = {
   "KeyboardShortcuts.toggleSplit": {"zh": "收起 / 恢复分屏", "en": "Toggle conversation split"},
   "KeyboardShortcuts.focusLeft": {"zh": "聚焦左侧会话", "en": "Focus left conversation"},
   "KeyboardShortcuts.focusRight": {"zh": "聚焦右侧会话", "en": "Focus right conversation"},
+  "KeyboardShortcuts.toggleHelper": {"zh": "打开 / 收起小助手", "en": "Toggle helper"},
   "KeyboardShortcuts.sendMessage": {"zh": "发送消息 / 排队", "en": "Send message / queue"},
   "KeyboardShortcuts.steerMessage": {"zh": "即时补充当前回合", "en": "Steer the running turn"},
   "KeyboardShortcuts.sendNewConversation": {"zh": "发送到同配置新会话", "en": "Send to a new conversation"},
@@ -3314,6 +3315,7 @@ export const MESSAGES = {
     "zh": "交给小助手",
     "en": "Ask helper"
   },
+  "ChatContextMenu.openHelper": {"zh": "打开小助手", "en": "Open helper"},
   "ChatDiagram.viewImage": {
     "zh": "看图",
     "en": "View image"
@@ -7082,9 +7084,12 @@ export const MESSAGES = {
     "en": "Branches and tags containing this commit"
   },
   "HelperPanel.askASmallModelAboutSelectedContentOr": {
-    "zh": "把选中的内容交给一个小模型去问或去办，不占主会话的上下文。",
-    "en": "Ask a small model about selected content or give it a task without using main-conversation context."
+    "zh": "向小模型提问或交给它去办，不占主会话的上下文。也可以选中回复里的一段，右键交给它。",
+    "en": "Ask a small model or give it a task without using the main conversation's context. You can also select part of a reply and right-click to hand it over."
   },
+  "HelperPanel.withContext": {"zh": "带上主会话上下文", "en": "Include main conversation"},
+  "HelperPanel.withContextHint": {"zh": "把主会话最近的消息给小助手作背景，主会话本身不受影响；会多用一些额度", "en": "Give the helper the main conversation's recent messages as background. The main conversation is not affected; uses more quota"},
+  "ConversationChat.withMainContext": {"zh": "带主会话上下文", "en": "With main conversation"},
   "HelperPanel.startingHelper": {
     "zh": "正在启动小助手…",
     "en": "Starting helper…"
