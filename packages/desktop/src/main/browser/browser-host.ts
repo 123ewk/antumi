@@ -306,6 +306,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   // as their click took the tab it came from.
   const openLinkTab = (opener: Tab, url: string, byUser: boolean) => {
     void open(opener.conversationId, null, opener.userOwned, pluginPartitions.get(opener.id) ?? PARTITION).then((opened) => {
+      // Sent before anything else can emit tabs: core shows the new tab only when this input lands
+      // on a tab its latest tabs event added (BrowserService's freshTabs).
       if (byUser) server?.emit({ event: 'userInput', tabId: opened.id })
       return goto(opened, { url })
     }).catch(() => {})
