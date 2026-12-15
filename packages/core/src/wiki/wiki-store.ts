@@ -30,6 +30,7 @@ import {
   WikiPageSection,
   WikiTopicKind,
   WikiWritePolicy,
+  formatWikiFreshnessTag,
   inferWikiTopicKind,
   normalizeWikiRelPath,
   parseWikiFrontmatter,
@@ -38,6 +39,7 @@ import {
   wikiSectionOf,
   type WikiAutoMaintain as WikiAutoMaintainType,
   type WikiAutoThresholds as WikiAutoThresholdsType,
+  type WikiIndexEntry as WikiIndexEntryType,
   type WikiAutomationMode as WikiAutomationModeType,
   type WikiCategory as WikiCategoryType,
   type WikiDensity as WikiDensityType,
@@ -1810,12 +1812,21 @@ export class ProjectWikiStore {
       ''
     ].join('\n')
     await writeAtomicText(path.join(this.repoDir(repoKey), 'index.md'), content)
+    await this.writeMapFile(repoKey)
+  }
 
+  async writeMapFile(repoKey: string, hydratedEntries?: readonly WikiIndexEntryType[]): Promise<void> {
+    const pages: readonly (WikiPageMetaType | WikiIndexEntryType)[] = hydratedEntries ?? this.listPages(repoKey)
     // Compact <= 60-line MAP.md grouped by the 4 mutually-exclusive V2 sections (populated pages only).
     const populated = pages
       .filter((page) => page.status !== 'empty' && page.status !== 'archived')
       .slice(0, MAP_MAX_PAGES)
-    const bySection: Record<WikiPageSectionType, WikiPageMetaType[]> = { overview: [], modules: [], topics: [], decisions: [] }
+    const bySection: Record<WikiPageSectionType, Array<WikiPageMetaType | WikiIndexEntryType>> = {
+      overview: [],
+      modules: [],
+      topics: [],
+      decisions: []
+    }
     for (const page of populated) bySection[wikiSectionOf(page)].push(page)
     const formatTopicBadge = (item: WikiPageMetaType): string => {
       const kind = item.topicKind ?? inferWikiTopicKind(`${item.title}\n${item.summary}`)
@@ -1825,7 +1836,7 @@ export class ProjectWikiStore {
     }
     const formatMapSection = (
       heading: string,
-      items: readonly WikiPageMetaType[],
+      items: ReadonlyArray<WikiPageMetaType | WikiIndexEntryType>,
       sectionKind: WikiPageSectionType
     ) => {
       if (items.length === 0) return []
@@ -1835,18 +1846,19 @@ export class ProjectWikiStore {
       return [
         `## ${heading}`,
         ...ordered.map((item) => {
+          const tag = formatWikiFreshnessTag(item)
           if (sectionKind === 'topics') {
             const span = wikiScopeSpanOf(item.sources)
             const spanTag = span ? ` (${span})` : ''
-            return `- ${formatTopicBadge(item)}\`${item.pageId}.md\`${spanTag} — **${item.title}** [${item.status}]：${item.summary}`
+            return `- ${formatTopicBadge(item)}\`${item.pageId}.md\`${spanTag} — **${item.title}** ${tag}：${item.summary}`
           }
           if (sectionKind === 'decisions') {
             const span = wikiScopeSpanOf(item.sources)
             const spanTag = span ? ` (${span})` : ''
-            return `- [ADR] \`${item.pageId}.md\`${spanTag} — **${item.title}** [${item.status}]：${item.summary}`
+            return `- [ADR] \`${item.pageId}.md\`${spanTag} — **${item.title}** ${tag}：${item.summary}`
           }
           const scopeTag = item.scopePaths?.length ? ` (${item.scopePaths[0]})` : ''
-          return `- \`${item.pageId}.md\`${scopeTag} — **${item.title}** [${item.status}]：${item.summary}`
+          return `- \`${item.pageId}.md\`${scopeTag} — **${item.title}** ${tag}：${item.summary}`
         }),
         ''
       ]
@@ -1854,7 +1866,7 @@ export class ProjectWikiStore {
     const mapLines = [
       '# Project Wiki Map',
       '',
-      '> 只读速查导航（仅含已整理页面）。直接 Read 对应 `.md` 文件；改代码前以真实源码为准。',
+      '> 只读速查导航（仅含已整理页面）。直接 Read 对应 `.md` 文件；`[fresh]` / `[微调]` / `[待补充]` 已有正文均可靠，`[需核对]` 仅在涉及变动或已删文件时核对源码；改代码前以真实源码为准。',
       '',
       ...(populated.length === 0
         ? ['- （尚无已整理页面）', '']

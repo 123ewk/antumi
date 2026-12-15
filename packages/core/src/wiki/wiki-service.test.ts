@@ -596,14 +596,19 @@ describe('ProjectWikiService end-to-end', () => {
     expect(utils?.sources).toEqual(expect.arrayContaining(['src/utils/format.ts', 'src/utils/parse.ts']))
 
     const auth = syncedIdx.entries.find((e) => e.pageId === 'modules/src-auth')
-    expect(auth?.status).toBe('stale')
+    // V2.1: pure addition marks freshness='incomplete' while keeping status='fresh' (existing body stays accurate).
+    expect(auth?.status).toBe('fresh')
+    expect(auth?.freshness).toBe('incomplete')
+    expect(auth?.unverifiedSources).toEqual(['src/auth/oauth.ts'])
     expect(auth?.sources).toEqual(['src/auth/index.ts', 'src/auth/oauth.ts'])
 
-    // Reading the curated page preserves its untouched Markdown body and keeps the stale warning.
+    // Reading the curated page preserves its untouched Markdown body and emits calm incomplete guidance.
     const authRead = await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', recordRead: false })
     expect(authRead.markdown).toContain('CURATED_AUTH_BODY_DO_NOT_OVERWRITE')
-    expect(authRead.page.status).toBe('stale')
-    expect(authRead.staleWarning).toContain('新增源码文件')
+    expect(authRead.page.status).toBe('fresh')
+    expect(authRead.page.freshness).toBe('incomplete')
+    expect(authRead.staleWarning).toContain('已有内容与原源码一致')
+    expect(authRead.staleWarning).toContain('待补充源码文件')
 
     // When git HEAD changes inside cooldown, index() immediately rescans with 0 tokens.
     await mkdir(path.join(repoDir, 'src', 'orders'), { recursive: true })
@@ -618,7 +623,7 @@ describe('ProjectWikiService end-to-end', () => {
     const lintReport = await svc.lint(repoDir)
     expect(lintReport.addedPages).toBe(1)
     expect(lintReport.addedFiles).toBe(1)
-    expect(lintReport.issues.some((i) => i.pageId === 'modules/src-auth' && i.kind === 'stale' && i.detail.includes('src/auth/oauth.ts'))).toBe(true)
+    expect(lintReport.issues.some((i) => i.pageId === 'modules/src-auth' && i.kind === 'stale' && i.detail.includes('待补充') && i.detail.includes('src/auth/oauth.ts'))).toBe(true)
     expect(modelCalls).toBe(0)
     expect(changedRepos.length).toBeGreaterThan(0)
 
@@ -626,6 +631,7 @@ describe('ProjectWikiService end-to-end', () => {
     await unlink(path.join(repoDir, 'src', 'auth', 'oauth.ts'))
     const recoveredIdx = await svc.index({ projectPath: repoDir })
     expect(recoveredIdx.entries.find((e) => e.pageId === 'modules/src-auth')?.status).toBe('fresh')
+    expect(recoveredIdx.entries.find((e) => e.pageId === 'modules/src-auth')?.freshness).toBe('fresh')
     svc.close()
   })
 
@@ -2563,6 +2569,173 @@ describe('ProjectWikiService end-to-end', () => {
     await svc.archivePage(repoDir, 'modules/src-auth')
     const lintReport = await svc.lint(repoDir)
     expect(lintReport.issues.some((i) => i.pageId === 'modules/src-auth')).toBe(false)
+    svc.close()
+  })
+
+  it('implements V2.1 4-state freshness, live MAP.md sync, 3-mode differentiated prompts, non-scaring hints, and read-triggered lazy refresh', async () => {
+    await writeFile(path.join(repoDir, 'src', 'auth', 'index.ts'), 'export function OLD_AUTH_SENTINEL() { return 1 }\n', 'utf8')
+    await writeFile(path.join(repoDir, 'src', 'auth', 'legacy.ts'), 'export function LEGACY_TO_DELETE() { return 2 }\n', 'utf8')
+    await mkdir(path.join(repoDir, 'src', 'billing'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src', 'billing', 'pay.ts'), 'export function payBill() { return 3 }\n', 'utf8')
+
+    let currentHead = 'aaa1111'
+    let changedFiles: string[] = []
+    let numstat: Array<{ file: string; added: number; deleted: number }> = []
+    let structural = false
+    const seenPrompts: string[] = []
+    const conv = makeConversation(repoDir)
+
+    const svc = new ProjectWikiService(store, {
+      runModel: async (_choice, prompt) => {
+        seenPrompts.push(prompt)
+        return {
+          text: [
+            'TITLE: 认证模块',
+            'SUMMARY: 负责登录鉴权与 OAuth',
+            '',
+            '## 定位与边界',
+            '- 负责认证与 OAuth 扩展。',
+            '',
+            '## 关键文件',
+            '| 相对路径 | 职责 |',
+            '|---|---|',
+            '| `src/auth/index.ts` | 登录入口 |'
+          ].join('\n'),
+          model: 'test-model'
+        }
+      },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => currentHead,
+      gitChangedFiles: async () => changedFiles,
+      gitDiffNumstat: async (_p, _c, sources) => numstat.filter((entry) => sources.includes(entry.file)),
+      gitHasStructuralDiff: async () => structural,
+      changed: () => {},
+      draftsChanged: () => {},
+      jobChanged: () => {},
+      conversationFor: () => conv
+    })
+    svc.setEnabled(true)
+    await svc.setProject({ projectPath: repoDir, enabled: true, automationMode: 'review' })
+
+    const authBody = '## 定位与边界\n\n负责登录鉴权。\n\n## 关键文件\n\n| 相对路径 | 职责 |\n|---|---|\n| `src/auth/index.ts` | 登录入口 |\n| `src/auth/legacy.ts` | 旧逻辑 |'
+    await svc.savePageManual({
+      projectPath: repoDir,
+      pageId: 'modules/src-auth',
+      title: '认证模块',
+      summary: '登录与会话鉴权',
+      sources: ['src/auth/index.ts', 'src/auth/legacy.ts'],
+      markdown: authBody
+    })
+    await svc.savePageManual({
+      projectPath: repoDir,
+      pageId: 'modules/src-billing',
+      title: '计费模块',
+      summary: '账单支付处理',
+      sources: ['src/billing/pay.ts'],
+      markdown: '## 定位与边界\n\n负责账单支付。\n\n## 关键文件\n\n| 相对路径 | 职责 |\n|---|---|\n| `src/billing/pay.ts` | 支付入口 |'
+    })
+
+    // 1. Pure newly added file -> freshness='incomplete', live MAP.md synced, and supplement prompt skips unchanged old files!
+    await writeFile(path.join(repoDir, 'src', 'auth', 'oauth.ts'), 'export function NEW_OAUTH_SENTINEL() { return 99 }\n', 'utf8')
+    currentHead = 'bbb2222'
+    const incIdx = await svc.index({ projectPath: repoDir })
+    const incAuth = incIdx.entries.find((e) => e.pageId === 'modules/src-auth')!
+    expect(incAuth.freshness).toBe('incomplete')
+    expect(incAuth.status).toBe('fresh')
+    expect(incAuth.unverifiedSources).toEqual(['src/auth/oauth.ts'])
+    expect(incAuth.deletedSources).toEqual([])
+
+    const repoKey = (await svc.canonicalRepo(repoDir)).repoKey
+    const mapAfterAdd = await readFile(path.join(store.repoDir(repoKey), 'MAP.md'), 'utf8')
+    expect(mapAfterAdd).toContain('[待补充: 原文准确 · +1 新]')
+
+    // Non-scaring per-turn micro-hint reflects live 'incomplete' freshness.
+    const incHints = await svc.matchHintForMessage(conv, '帮我看看认证模块 src/auth/index.ts')
+    expect(incHints?.hints.some((h) => h.pageId === 'modules/src-auth' && h.freshness === 'incomplete' && h.addedCount === 1)).toBe(true)
+
+    // Supplement prompt reads ONLY newly added file excerpt (skips unchanged OLD_AUTH_SENTINEL).
+    await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    const supplementPrompt = seenPrompts.at(-1)!
+    expect(supplementPrompt).toContain('增量补充模式')
+    expect(supplementPrompt).toContain('NEW_OAUTH_SENTINEL')
+    expect(supplementPrompt).not.toContain('OLD_AUTH_SENTINEL')
+    for (const d of await svc.listDrafts({ projectPath: repoDir, status: 'pending' })) await svc.rejectDraft(d.id)
+
+    // 2. State competition: deleted existing file + minor change + newly added file -> stale (mutually exclusive arrays) + composite prompt!
+    await unlink(path.join(repoDir, 'src', 'auth', 'legacy.ts'))
+    currentHead = 'ccc3333'
+    changedFiles = ['src/auth/legacy.ts', 'src/auth/index.ts']
+    numstat = [{ file: 'src/auth/index.ts', added: 4, deleted: 2 }]
+    structural = false
+    const compIdx = await svc.index({ projectPath: repoDir })
+    const compAuth = compIdx.entries.find((e) => e.pageId === 'modules/src-auth')!
+    expect(compAuth.freshness).toBe('stale')
+    expect(compAuth.status).toBe('stale')
+    expect(compAuth.deletedSources).toEqual(['src/auth/legacy.ts'])
+    expect(compAuth.changedSources).toEqual(['src/auth/index.ts'])
+    expect(compAuth.unverifiedSources).toEqual(['src/auth/oauth.ts'])
+
+    const mapAfterDelete = await readFile(path.join(store.repoDir(repoKey), 'MAP.md'), 'utf8')
+    expect(mapAfterDelete).toContain('[需核对: 1 删 · 1 改 · +1 新]')
+
+    await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    const compositePrompt = seenPrompts.at(-1)!
+    expect(compositePrompt).toContain('复合维护模式')
+    expect(compositePrompt).toContain('以下历史源码已从仓库删除')
+    expect(compositePrompt).toContain('src/auth/legacy.ts')
+    expect(compositePrompt).toContain('NEW_OAUTH_SENTINEL')
+    for (const d of await svc.listDrafts({ projectPath: repoDir, status: 'pending' })) await svc.rejectDraft(d.id)
+
+    // 3. Read-triggered lazy refresh ("读时按需保鲜") in pure Q&A turns (0 edits):
+    // 3a. Reading a minor-drift page + its source with 0 edits queues NOTHING.
+    currentHead = 'ddd4444'
+    changedFiles = ['src/billing/pay.ts']
+    numstat = [{ file: 'src/billing/pay.ts', added: 5, deleted: 1 }]
+    structural = false
+    await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-billing', conversationId: conv.id, recordRead: true })
+    svc.observeToolItem(conv, {
+      id: 'read-billing', stageId: 's1', revision: 1, at: 10, kind: 'tool',
+      name: 'Read', title: 'src/billing/pay.ts', input: JSON.stringify({ file_path: path.join(repoDir, 'src', 'billing', 'pay.ts') }),
+      status: 'done', output: null, diffs: []
+    })
+    await svc.onTurnDone(conv)
+    expect(await svc.pendingQueue(repoDir)).toEqual([])
+
+    // 3b. Reading a stale page WITHOUT reading any real source file in that page queues NOTHING.
+    await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', conversationId: conv.id, recordRead: true })
+    await svc.onTurnDone(conv)
+    expect(await svc.pendingQueue(repoDir)).toEqual([])
+
+    // 3c. Native Read of the stale wiki markdown + reading real source file in that module queues 1 lazy refresh!
+    const authWikiFile = path.join(store.repoDir(repoKey), 'modules', 'src-auth.md')
+    svc.observeToolItem(conv, {
+      id: 'read-wiki-native', stageId: 's2', revision: 1, at: 20, kind: 'tool',
+      name: 'Read', title: authWikiFile, input: JSON.stringify({ file_path: authWikiFile }),
+      status: 'done', output: null, diffs: []
+    })
+    svc.observeToolItem(conv, {
+      id: 'read-auth-src', stageId: 's2', revision: 2, at: 21, kind: 'tool',
+      name: 'Read', title: 'src/auth/index.ts', input: JSON.stringify({ file_path: path.join(repoDir, 'src', 'auth', 'index.ts') }),
+      status: 'done', output: null, diffs: []
+    })
+    await svc.onTurnDone(conv)
+    const queued = await svc.pendingQueue(repoDir)
+    expect(queued).toHaveLength(1)
+    expect(queued[0]!.targetPageId).toBe('modules/src-auth')
+    expect(queued[0]!.files).toContain('src/auth/index.ts')
+
+    // 3d. Manual mode never queues read-triggered lazy refresh.
+    await svc.dismissPending({ projectPath: repoDir, targetPageId: 'modules/src-auth' })
+    await svc.setProject({ projectPath: repoDir, automationMode: 'manual' })
+    await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', conversationId: conv.id, recordRead: true })
+    svc.observeToolItem(conv, {
+      id: 'read-auth-src-manual', stageId: 's3', revision: 1, at: 30, kind: 'tool',
+      name: 'Read', title: 'src/auth/index.ts', input: JSON.stringify({ file_path: path.join(repoDir, 'src', 'auth', 'index.ts') }),
+      status: 'done', output: null, diffs: []
+    })
+    await svc.onTurnDone(conv)
+    expect(await svc.pendingQueue(repoDir)).toEqual([])
+
     svc.close()
   })
 })

@@ -25,6 +25,7 @@ function makeModule(overrides: Partial<WikiIndexEntry> & Pick<WikiIndexEntry, 'p
     updatedAt: 1700000000000,
     changedSources: [],
     unverifiedSources: [],
+    deletedSources: [],
     ...overrides
   }
 }

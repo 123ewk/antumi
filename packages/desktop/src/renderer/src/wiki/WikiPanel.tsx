@@ -69,11 +69,27 @@ const FOLLOW = '__follow__'
 const INDEX_VIEW = '__index__' as const
 
 function statusLabel(status: WikiIndexEntry['status'], freshness?: WikiIndexEntry['freshness']): string {
+  if (freshness === 'incomplete') return t('ProjectWiki.statusIncomplete')
   if (freshness === 'minor-drift') return t('ProjectWiki.statusMinorDrift')
   if (status === 'fresh') return t('ProjectWiki.statusFresh')
   if (status === 'stale') return t('ProjectWiki.statusStale')
   if (status === 'archived') return t('ProjectWiki.statusArchived')
   return t('ProjectWiki.statusEmpty')
+}
+
+function statusDotAttr(status: WikiIndexEntry['status'], freshness?: WikiIndexEntry['freshness']): string {
+  if (freshness === 'incomplete') return 'incomplete'
+  if (freshness === 'minor-drift') return 'minor-drift'
+  return status
+}
+
+function statusPillTone(status: WikiIndexEntry['status'], freshness?: WikiIndexEntry['freshness']): string | undefined {
+  if (freshness === 'incomplete') return 'incomplete'
+  if (freshness === 'minor-drift') return 'minor'
+  if (status === 'fresh') return 'fresh'
+  if (status === 'stale') return 'stale'
+  if (status === 'archived') return 'danger'
+  return undefined
 }
 
 function sectionLabel(section: WikiPageSection): string {
@@ -781,7 +797,7 @@ export function WikiPanel() {
       >
         <span
           className="wiki-status-dot"
-          data-status={entry.freshness === 'minor-drift' ? 'minor-drift' : entry.status}
+          data-status={statusDotAttr(entry.status, entry.freshness)}
           aria-hidden="true"
         />
         <span className="wiki-catalog-item-text">
@@ -860,7 +876,7 @@ export function WikiPanel() {
       >
         <span
           className="wiki-status-dot"
-          data-status={entry.freshness === 'minor-drift' ? 'minor-drift' : entry.status}
+          data-status={statusDotAttr(entry.status, entry.freshness)}
           aria-hidden="true"
         />
         <span className="wiki-catalog-item-text">
@@ -1323,13 +1339,8 @@ export function WikiPanel() {
                                   const tKind = effectiveTopicKind(entry)
                                   const topicBadge = topicKindLabel(tKind)
                                   const span = sec === 'topics' || sec === 'decisions' ? wikiScopeSpanOf(entry.sources) : null
-                                  const statusTone = entry.freshness === 'minor-drift'
-                                    ? 'minor'
-                                    : entry.status === 'fresh'
-                                    ? 'fresh'
-                                    : entry.status === 'stale'
-                                    ? 'stale'
-                                    : undefined
+                                  const statusTone = statusPillTone(entry.status, entry.freshness)
+                                  const deletedCount = entry.deletedSources?.length ?? 0
                                   return (
                                     <button
                                       key={entry.pageId}
@@ -1338,7 +1349,7 @@ export function WikiPanel() {
                                       onClick={() => selectPage(entry.pageId)}
                                     >
                                       <div className="wiki-index-row-top">
-                                        <span className="wiki-status-dot" data-status={entry.freshness === 'minor-drift' ? 'minor-drift' : entry.status} aria-hidden="true" />
+                                        <span className="wiki-status-dot" data-status={statusDotAttr(entry.status, entry.freshness)} aria-hidden="true" />
                                         {sec === 'topics' && topicBadge && (
                                           <span className="wiki-catalog-tag" data-kind={tKind ?? 'flow'} title={topicKindHint(tKind)}>{topicBadge}</span>
                                         )}
@@ -1353,13 +1364,20 @@ export function WikiPanel() {
                                         <span className="wiki-pill" data-tone={statusTone}>
                                           {statusLabel(entry.status, entry.freshness)}
                                         </span>
-                                        {entry.changedSources.length > 0 && entry.status === 'stale' && (
-                                          <span className="wiki-pill" data-tone="stale">
-                                            {t('ProjectWiki.changedFilesBadge', { count: entry.changedSources.length })}
+                                        {deletedCount > 0 && (
+                                          <span className="wiki-pill" data-tone="danger">
+                                            {t('ProjectWiki.deletedFilesBadge', { count: deletedCount })}
+                                          </span>
+                                        )}
+                                        {entry.changedSources.length > 0 && (
+                                          <span className="wiki-pill" data-tone={entry.status === 'stale' ? 'stale' : 'minor'}>
+                                            {entry.status === 'stale'
+                                              ? t('ProjectWiki.changedFilesBadge', { count: entry.changedSources.length })
+                                              : t('ProjectWiki.minorFilesBadge', { count: entry.changedSources.length })}
                                           </span>
                                         )}
                                         {entry.unverifiedSources.length > 0 && (
-                                          <span className="wiki-pill" data-tone="stale">
+                                          <span className="wiki-pill" data-tone={entry.freshness === 'incomplete' ? 'incomplete' : 'stale'}>
                                             {t('ProjectWiki.unverifiedFilesBadge', { count: entry.unverifiedSources.length })}
                                           </span>
                                         )}
@@ -1451,15 +1469,32 @@ export function WikiPanel() {
                         <div className="wiki-meta-row">
                           <span
                             className="wiki-pill"
-                            data-tone={visiblePageData.page.freshness === 'minor-drift' ? 'minor' : visiblePageData.page.status === 'fresh' ? 'fresh' : visiblePageData.page.status === 'stale' ? 'stale' : visiblePageData.page.status === 'archived' ? 'danger' : undefined}
+                            data-tone={statusPillTone(visiblePageData.page.status, visiblePageData.page.freshness)}
                           >
                             <span
                               className="wiki-status-dot"
-                              data-status={visiblePageData.page.freshness === 'minor-drift' ? 'minor-drift' : visiblePageData.page.status}
+                              data-status={statusDotAttr(visiblePageData.page.status, visiblePageData.page.freshness)}
                               aria-hidden="true"
                             />
                             {statusLabel(visiblePageData.page.status, visiblePageData.page.freshness)}
                           </span>
+                          {(visiblePageData.page.deletedSources?.length ?? 0) > 0 && (
+                            <span className="wiki-pill" data-tone="danger">
+                              {t('ProjectWiki.deletedFilesBadge', { count: visiblePageData.page.deletedSources.length })}
+                            </span>
+                          )}
+                          {visiblePageData.page.changedSources.length > 0 && (
+                            <span className="wiki-pill" data-tone={visiblePageData.page.status === 'stale' ? 'stale' : 'minor'}>
+                              {visiblePageData.page.status === 'stale'
+                                ? t('ProjectWiki.changedFilesBadge', { count: visiblePageData.page.changedSources.length })
+                                : t('ProjectWiki.minorFilesBadge', { count: visiblePageData.page.changedSources.length })}
+                            </span>
+                          )}
+                          {visiblePageData.page.unverifiedSources.length > 0 && (
+                            <span className="wiki-pill" data-tone={visiblePageData.page.freshness === 'incomplete' ? 'incomplete' : 'stale'}>
+                              {t('ProjectWiki.unverifiedFilesBadge', { count: visiblePageData.page.unverifiedSources.length })}
+                            </span>
+                          )}
                           <span className="wiki-pill">{visiblePageData.page.density === 'illustrated' ? t('ProjectWiki.densityIllustrated') : t('ProjectWiki.densityCompact')}</span>
                           {wikiSectionOf(visiblePageData.page) === 'topics' && (() => {
                             const kind = effectiveTopicKind(visiblePageData.page)
@@ -1514,7 +1549,11 @@ export function WikiPanel() {
                         })()}
                       </div>
 
-                      {visiblePageData.staleWarning && <div className="wiki-stale-banner">{visiblePageData.staleWarning}</div>}
+                      {visiblePageData.staleWarning && (
+                        <div className="wiki-stale-banner" data-tone={visiblePageData.page.freshness === 'incomplete' ? 'incomplete' : undefined}>
+                          {visiblePageData.staleWarning}
+                        </div>
+                      )}
                       {v2Supported && !editing && revisions.length > 0 && (
                         <div className="wiki-revision-bar" role="status">
                           <span className="wiki-revision-text">
@@ -1864,7 +1903,7 @@ export function WikiPanel() {
                     ) : (
                       lintReport.issues.map((issue, i) => (
                         <div key={`${issue.pageId}-${issue.kind}-${i}`} className="wiki-meta-row">
-                          <span className="wiki-pill" data-tone="stale">{issue.pageId}</span>
+                          <span className="wiki-pill" data-tone={issue.detail.startsWith('待补充') ? 'incomplete' : 'stale'}>{issue.pageId}</span>
                           <span>{issue.detail}</span>
                         </div>
                       ))

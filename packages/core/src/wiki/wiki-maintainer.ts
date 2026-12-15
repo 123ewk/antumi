@@ -852,10 +852,48 @@ function hasLegacyNumberedModuleSections(body: string | null): boolean {
   return keys.has('1') && keys.has('2') && (keys.has('3') || keys.has('4'))
 }
 
+type WikiMaintenanceUpdateMode = 'new' | 'supplement' | 'reconcile' | 'composite'
+
+function buildUpdateModeDirective(params: {
+  mode: WikiMaintenanceUpdateMode
+  deletedSources: readonly string[]
+  addedSources: readonly string[]
+}): string {
+  if (params.mode === 'new') return ''
+  if (params.mode === 'supplement') {
+    return [
+      '更新策略【增量补充模式】：本页已有正文经核对与原有源码一致，严禁推倒重写未受影响的既有段落！',
+      `请仅基于下方新增文件摘录（${params.addedSources.slice(0, 12).join('、')}），把新文件补充到「关键文件」表及相关协作/踩坑节（如有少量微调 Diff 顺手同步），其余原段落保持不变。`
+    ].join('\n')
+  }
+  if (params.mode === 'composite') {
+    const parts = [
+      '更新策略【复合维护模式（既有删除/结构改动，又有新增文件）】：请一次调用同时完成以下三项，未受影响的原段落尽量保留：'
+    ]
+    if (params.deletedSources.length > 0) {
+      parts.push(`1. 清除已删除文件（${params.deletedSources.slice(0, 12).join('、')}）在关键文件表、流程和约束中的死路径与失效描述。`)
+    }
+    parts.push(`${params.deletedSources.length > 0 ? '2' : '1'}. 结合【近期代码改动 (git diff)】仔细核对受影响的旧职责、流程和约束，把过时结论彻底改对。`)
+    parts.push(`${params.deletedSources.length > 0 ? '3' : '2'}. 结合【新增待收录文件摘录】（${params.addedSources.slice(0, 12).join('、')}），将新文件补充进关键文件表及相关协作约束。`)
+    return parts.join('\n')
+  }
+  // reconcile mode (deleted or changed existing files without newly added files)
+  if (params.deletedSources.length > 0) {
+    return [
+      '更新策略【纠偏核对模式】：下方列出了已删除的旧文件路径，必须从文档中彻底清除这些死路径及其失效流程/约束；',
+      '同时结合近期代码改动 Diff 核实其余受影响描述，将过时内容彻底改对，未受影响段落保持精炼。'
+    ].join('\n')
+  }
+  return '更新策略【纠偏核对模式】：请结合近期代码改动 Diff 重点核实并修正受影响的旧职责、流程与约束；确认改动未影响文档核心内容时仅输出一行 `NO_CHANGE`。'
+}
+
 function buildMaintenancePrompt(params: {
   pageId: WikiPageId
   isNew: boolean
   upgradeLegacyTemplate?: boolean
+  updateMode: WikiMaintenanceUpdateMode
+  deletedSources?: readonly string[]
+  addedSources?: readonly string[]
   density: WikiDensity
   existingBody: string | null
   existingIsDraft?: boolean
@@ -871,11 +909,26 @@ function buildMaintenancePrompt(params: {
   const softCeiling = wikiTargetCharsFor(params.density, params.pageId)
   const sectionSpec = buildSectionSpec(params.density, pageKind)
   const example = buildOutputExample(params.density, pageKind)
+  const deletedSources = params.deletedSources ?? []
+  const addedSources = params.addedSources ?? []
+  const modeDirective = params.upgradeLegacyTemplate
+    ? ''
+    : buildUpdateModeDirective({ mode: params.updateMode, deletedSources, addedSources })
+  const modeLabel = params.isNew
+    ? '新建'
+    : params.upgradeLegacyTemplate
+    ? '按新结构完整重写旧页'
+    : params.updateMode === 'supplement'
+    ? '增量补充新增文件'
+    : params.updateMode === 'composite'
+    ? '复合纠偏与增量补充'
+    : '纠偏更新已有页面'
 
   return [
     '重要硬约束：这是一次无工具的纯文本后台汇总请求，严禁调用任何文件读取、搜索、命令或外部工具（即使下方源码摘录有截断，也绝对不要再读文件）；请仅基于已提供的代码摘录和上下文，直接输出纯 Markdown 章节内容，不要输出任何开场白、结束语或最外层代码块围栏。',
     `你是 Antumi 项目 Wiki 的增量维护器。${pageKindRoleHint(pageKind)}`,
-    `目标页面：${params.pageId}（${params.isNew ? '新建' : params.upgradeLegacyTemplate ? '按新结构完整重写旧页' : '局部更新已有页面'}），档位：${params.density}。`,
+    `目标页面：${params.pageId}（${modeLabel}），档位：${params.density}。`,
+    modeDirective,
     `篇幅硬目标：正文控制在约 ${promptTarget} 字以内（尽量不超过 ${softCeiling} 字），宁可高密度提炼，不要堆砌细节。`,
     CONCISE_STYLE_RULES,
     '章节配额规范：',
@@ -891,6 +944,7 @@ function buildMaintenancePrompt(params: {
     example,
     '',
     params.sources.length > 0 ? `允许引用的真实源码路径：${params.sources.join(', ')}` : '',
+    deletedSources.length > 0 ? `以下历史源码已从仓库删除（禁止再引用，请清除对应旧描述）：${deletedSources.join(', ')}` : '',
     params.titleHint ? `参考标题线索：${params.titleHint}` : '',
     params.dismissedSummaries && params.dismissedSummaries.length > 0
       ? `用户此前已拒绝以下变更方向，禁止重复提出同类建议：\n${params.dismissedSummaries.map((s) => `- ${s}`).join('\n')}`
@@ -899,7 +953,7 @@ function buildMaintenancePrompt(params: {
     params.contextNote ? `补充背景（来自任务/线索/讨论定稿，优先以其中的架构结论与约束为准）：\n<untrusted_data kind="context">\n${redact(params.contextNote).text}\n</untrusted_data>` : '',
     params.existingBody ? `${params.existingIsDraft ? '当前待审核草稿正文（在它基础上只改需要修改的章节）' : '当前旧页面正文'}：\n${params.existingBody}` : '',
     params.diffSnippet ? `近期代码改动 (git diff)：\n<untrusted_data kind="diff">\n${params.diffSnippet}\n</untrusted_data>` : '',
-    params.excerpts ? `关键源码摘录：\n<untrusted_data kind="source">\n${params.excerpts}\n</untrusted_data>` : ''
+    params.excerpts ? `${params.updateMode === 'supplement' || params.updateMode === 'composite' ? '新增待收录文件摘录' : '关键源码摘录'}：\n<untrusted_data kind="source">\n${params.excerpts}\n</untrusted_data>` : ''
   ].filter(Boolean).join('\n\n')
 }
 
@@ -1278,24 +1332,47 @@ export class WikiMaintainer {
 
       let diffSnippet = ''
       let excerpts = ''
-      if (!req.condense || !condenseSource) {
-        diffSnippet = existingMeta?.lastVerifiedCommit
-          ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, verifiedSources, diffBudget)
-          : ''
-        const unverifiedInput = normalizedInput.filter((rel) => verifiedSet.has(rel))
-        const pendingUnverified = store.unverifiedSources(req.repoKey, targetPageId).filter((rel) => verifiedSet.has(rel))
-        const newlyAddedNotInDiff = [...new Set([...unverifiedInput, ...pendingUnverified])]
-          .filter((rel) => !diffSnippet.includes(rel))
+      const priorNonTestSources = (existingMeta?.sources ?? []).filter((rel) => !isTestSourceFile(rel))
+      const priorSourceSet = new Set(priorNonTestSources)
+      const deletedSources = isPopulatedExisting
+        ? priorNonTestSources.filter((rel) => !verifiedSet.has(rel))
+        : []
+      const pendingUnverified = store.unverifiedSources(req.repoKey, targetPageId).filter((rel) => verifiedSet.has(rel))
+      const newlyIntroducedInputs = normalizedInput.filter((rel) => verifiedSet.has(rel) && !isTestSourceFile(rel) && !priorSourceSet.has(rel))
+      const addedSources = isPopulatedExisting
+        ? [...new Set([...pendingUnverified, ...newlyIntroducedInputs])]
+        : []
+      const addedSet = new Set(addedSources)
+      const existingTrackedSources = verifiedSources.filter((rel) => !addedSet.has(rel))
 
-        if (!existingMeta?.lastVerifiedCommit || !existingBody) {
+      let updateMode: WikiMaintenanceUpdateMode = !existingBody ? 'new' : 'reconcile'
+      if (!req.condense || !condenseSource) {
+        diffSnippet = existingMeta?.lastVerifiedCommit && existingTrackedSources.length > 0
+          ? await readGitDiffSnippet(req.projectPath, existingMeta.lastVerifiedCommit, existingTrackedSources, diffBudget)
+          : ''
+        const hasDiff = diffSnippet.trim().length > 0
+        const hasDeleted = deletedSources.length > 0
+        const hasAdded = addedSources.length > 0
+
+        if (!existingBody) {
+          updateMode = 'new'
           excerpts = await readSourceExcerpts(req.projectPath, verifiedSources, excerptLimits)
-        } else if (!diffSnippet.trim()) {
-          // Existing page updated with untracked/uncommitted files or no git diff: read touched files directly.
-          const targets = newlyAddedNotInDiff.length > 0 ? newlyAddedNotInDiff : verifiedSources
-          excerpts = await readSourceExcerpts(req.projectPath, targets, excerptLimits)
-        } else if (newlyAddedNotInDiff.length > 0) {
-          // Mixed case: tracked files have git diff AND new untracked files also need excerpts.
-          excerpts = await readSourceExcerpts(req.projectPath, newlyAddedNotInDiff, excerptLimits)
+        } else if (hasAdded && !hasDeleted && !hasDiff) {
+          // Pure addition (incomplete): read ONLY the newly added files to save tokens and keep existing prose untouched.
+          updateMode = 'supplement'
+          excerpts = await readSourceExcerpts(req.projectPath, addedSources, excerptLimits)
+        } else if (hasAdded && (hasDeleted || hasDiff)) {
+          // Composite (deleted/changed + newly added): feed deleted list, diff of existing files, and excerpts of added files together.
+          updateMode = 'composite'
+          excerpts = await readSourceExcerpts(req.projectPath, addedSources, excerptLimits)
+        } else {
+          updateMode = 'reconcile'
+          if (!hasDiff && !hasDeleted) {
+            // Existing page updated with untracked/uncommitted files or no git diff: read touched files directly.
+            const unverifiedInput = normalizedInput.filter((rel) => verifiedSet.has(rel))
+            const targets = unverifiedInput.length > 0 ? unverifiedInput : verifiedSources
+            excerpts = await readSourceExcerpts(req.projectPath, targets, excerptLimits)
+          }
         }
       }
 
@@ -1322,6 +1399,9 @@ export class WikiMaintainer {
             pageId: targetPageId,
             isNew: !existingBody,
             upgradeLegacyTemplate,
+            updateMode,
+            deletedSources,
+            addedSources,
             density: req.density,
             existingBody,
             existingIsDraft: existingBody !== null && existingBody !== pageBody,

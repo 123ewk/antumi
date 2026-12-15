@@ -882,6 +882,7 @@
 
 .wiki-status-dot[data-status='fresh'] { background: var(--status-done); }
 .wiki-status-dot[data-status='minor-drift'] { background: var(--accent); }
+.wiki-status-dot[data-status='incomplete'] { background: var(--info); }
 .wiki-status-dot[data-status='stale'] { background: var(--warning); }
 .wiki-status-dot[data-status='archived'] { background: var(--danger); }
 
@@ -990,6 +991,7 @@
 
 .wiki-pill[data-tone='fresh'] { color: var(--status-done); }
 .wiki-pill[data-tone='minor'] { color: var(--accent); background: var(--accent-bg); }
+.wiki-pill[data-tone='incomplete'] { color: var(--info); background: color-mix(in srgb, var(--info) 12%, transparent); }
 .wiki-pill[data-tone='stale'] { color: var(--warning-text); background: color-mix(in srgb, var(--warning) 14%, transparent); }
 .wiki-pill[data-tone='danger'] { color: var(--danger); background: color-mix(in srgb, var(--danger) 12%, transparent); }
 
@@ -1039,6 +1041,12 @@
   color: var(--warning-text);
   font-size: var(--chat-font-small);
   line-height: 1.5;
+}
+
+.wiki-stale-banner[data-tone='incomplete'] {
+  border-color: color-mix(in srgb, var(--info) 35%, var(--border));
+  background: color-mix(in srgb, var(--info) 9%, transparent);
+  color: var(--info);
 }
 
 .wiki-editor-box {

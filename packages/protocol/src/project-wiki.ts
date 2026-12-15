@@ -65,7 +65,7 @@ export const WIKI_TOPIC_KINDS = ['flow', 'compare', 'convention'] as const
 export const WikiTopicKind = z.enum(WIKI_TOPIC_KINDS)
 export type WikiTopicKind = z.infer<typeof WikiTopicKind>
 
-export const WIKI_FRESHNESS_LEVELS = ['empty', 'fresh', 'minor-drift', 'stale', 'archived'] as const
+export const WIKI_FRESHNESS_LEVELS = ['empty', 'fresh', 'minor-drift', 'incomplete', 'stale', 'archived'] as const
 export const WikiFreshness = z.enum(WIKI_FRESHNESS_LEVELS)
 export type WikiFreshness = z.infer<typeof WikiFreshness>
 
@@ -266,34 +266,50 @@ export function wikiScopeSpanOf(sources: readonly string[], maxItems = 3): strin
   return `${shown.join(' ↔ ')}${suffix}`
 }
 
+// Strict 4-state freshness lattice (stale > incomplete > minor-drift > fresh) so concurrent
+// edits, deletions, and newly added files never produce ambiguous or competing states.
 export function classifyWikiFreshness(params: {
   status: WikiPageStatus
   changedStats: ReadonlyArray<{ file: string; added: number; deleted: number }> | null
   changedSourcesCount: number
   unverifiedSourcesCount: number
+  deletedSourcesCount?: number
   // Optional 0-token structural diff signal (exports/types/classes/RPCs added or altered).
   // When explicitly false, non-structural implementation tweaks tolerate a wider drift window.
   structuralChange?: boolean
 }): { status: WikiPageStatus; freshness: WikiFreshness } {
   if (params.status === 'empty') return { status: 'empty', freshness: 'empty' }
   if (params.status === 'archived') return { status: 'archived', freshness: 'archived' }
-  if (params.unverifiedSourcesCount > 0) return { status: 'stale', freshness: 'stale' }
-  if (params.changedSourcesCount === 0) return { status: 'fresh', freshness: 'fresh' }
-  if (params.changedStats !== null && params.structuralChange !== true) {
+  const deletedCount = params.deletedSourcesCount ?? 0
+  // 1. Deleted sources always carry highest risk (dead paths / obsolete logic).
+  if (deletedCount > 0) return { status: 'stale', freshness: 'stale' }
+
+  const hasMinorOnlyChange = (() => {
+    if (params.changedSourcesCount === 0) return true
+    if (params.changedStats === null || params.structuralChange === true) return false
     const totalLines = params.changedStats.reduce((sum, each) => sum + each.added + each.deleted, 0)
     const maxMinorLines = params.structuralChange === false ? 80 : 20
     const maxMinorFiles = params.structuralChange === false ? 3 : 2
-    if (totalLines < maxMinorLines && params.changedStats.length <= maxMinorFiles) {
-      // Minor non-structural tweaks stay 'fresh' for older clients while V2 surfaces 'minor-drift'.
-      return { status: 'fresh', freshness: 'minor-drift' }
-    }
-  }
-  return { status: 'stale', freshness: 'stale' }
+    return totalLines < maxMinorLines && params.changedStats.length <= maxMinorFiles
+  })()
+
+  // 2. Structural or large changes on existing files take precedence over additions (stale > incomplete).
+  if (!hasMinorOnlyChange) return { status: 'stale', freshness: 'stale' }
+
+  // 3. Pure additions (or additions with only minor non-structural tweaks): existing body stays accurate;
+  // keep persisted status='fresh' for older clients while V2 surfaces 'incomplete' (needs supplement).
+  if (params.unverifiedSourcesCount > 0) return { status: 'fresh', freshness: 'incomplete' }
+
+  // 4. Minor non-structural tweaks stay 'minor-drift' while keeping backwards-compatible status='fresh'.
+  if (params.changedSourcesCount > 0) return { status: 'fresh', freshness: 'minor-drift' }
+
+  return { status: 'fresh', freshness: 'fresh' }
 }
 
 export const WikiIndexEntry = WikiPageMeta.extend({
   changedSources: z.array(z.string()).default([]),
-  unverifiedSources: z.array(z.string()).default([])
+  unverifiedSources: z.array(z.string()).default([]),
+  deletedSources: z.array(z.string()).default([])
 })
 export type WikiIndexEntry = z.infer<typeof WikiIndexEntry>
 
@@ -1009,17 +1025,40 @@ export type WikiHintTarget = {
   // Absolute path under wikiDir for 1-step native Read, or null to guide toward MCP wiki_read.
   filePath?: string | null
   stale?: boolean
+  freshness?: WikiFreshness
+  changedCount?: number
+  addedCount?: number
+  deletedCount?: number
 }
 
 // Per-turn 0-token dynamic micro-hint attached ahead of the latest user message (preserving KV cache
 // on the system prompt and prior turns) and transparently stripped by withoutMessageNotes in clients.
+// Uses non-scaring, state-aware wording so AI trusts valid sections while verifying only drifted files.
 export function wikiHintMessage(hints: readonly WikiHintTarget[], text: string): string {
   if (hints.length === 0) return text
   const parts = hints.slice(0, 2).map((hint) => {
     const safeTitle = hint.title.replace(/[\r\n]+/g, ' ').replaceAll(WIKI_HINT_END, '').trim()
     const loc = hint.filePath ? `可直接 Read ${hint.filePath}` : `可用 wiki_read(${hint.pageId})`
-    const staleTag = hint.stale ? '，已过时请核对源码' : ''
-    return `「${safeTitle}」(${loc}${staleTag})`
+    const freshness = hint.freshness ?? (hint.stale ? 'stale' : 'fresh')
+    const deleted = hint.deletedCount ?? 0
+    const changed = hint.changedCount ?? 0
+    const added = hint.addedCount ?? 0
+    let stateNote = ''
+    if (freshness === 'minor-drift') {
+      stateNote = changed > 0 ? `，结构有效·仅 ${changed} 个文件小幅微调` : '，结构有效·仅小幅微调'
+    } else if (freshness === 'incomplete') {
+      stateNote = added > 0
+        ? `，已有内容准确·仅新增 ${added} 个文件未收录`
+        : '，已有内容准确·有新增文件待补充'
+    } else if (freshness === 'stale') {
+      const detail = [
+        deleted > 0 ? `${deleted} 删` : '',
+        changed > 0 ? `${changed} 改` : '',
+        added > 0 ? `+${added} 新` : ''
+      ].filter(Boolean).join('/')
+      stateNote = detail ? `，边界可参考·有 ${detail} 请核对源码` : '，边界可参考·已过时请核对源码'
+    }
+    return `「${safeTitle}」(${loc}${stateNote})`
   })
   return `${WIKI_HINT_PREFIX}${parts.join('、')}${WIKI_HINT_END}\n\n${text}`
 }
@@ -1038,6 +1077,39 @@ export function withoutWikiHintNote(text: string): string {
   return trimmed.slice(trimmed.indexOf(WIKI_HINT_END, WIKI_HINT_PREFIX.length) + WIKI_HINT_END.length).trimStart()
 }
 
+// Single source of truth for the compact freshness tag shared across MAP.md and MCP wiki_index.
+export function formatWikiFreshnessTag(entry: {
+  status: WikiPageStatus
+  freshness?: WikiFreshness
+  changedSources?: readonly string[]
+  unverifiedSources?: readonly string[]
+  deletedSources?: readonly string[]
+}): string {
+  const freshness = entry.freshness ?? entry.status
+  const deleted = entry.deletedSources?.length ?? 0
+  const changed = entry.changedSources?.length ?? 0
+  const added = entry.unverifiedSources?.length ?? 0
+  if (freshness === 'minor-drift') {
+    return changed > 0 ? `[微调: 结构可信 · ${changed} 改]` : '[微调: 结构可信]'
+  }
+  if (freshness === 'incomplete') {
+    const parts = [
+      added > 0 ? `+${added} 新` : '+新文件',
+      changed > 0 ? `${changed} 微调` : ''
+    ].filter(Boolean).join(' · ')
+    return `[待补充: 原文准确 · ${parts}]`
+  }
+  if (freshness === 'stale') {
+    const parts = [
+      deleted > 0 ? `${deleted} 删` : '',
+      changed > 0 ? `${changed} 改` : '',
+      added > 0 ? `+${added} 新` : ''
+    ].filter(Boolean).join(' · ')
+    return parts ? `[需核对: ${parts}]` : '[需核对]'
+  }
+  return `[${entry.status}]`
+}
+
 // Single source of truth for the compact `wiki_index` text returned to agents via MCP
 // and mirrored inside Desktop's "AI View" preview.
 export function formatWikiIndexText(params: {
@@ -1051,19 +1123,7 @@ export function formatWikiIndexText(params: {
       ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码；读完某模块源码后，用 wiki_propose 回写该模块草稿，无需用户另行要求。`
       : '当前项目 Wiki 暂无可查阅页面，请直接阅读源码。'
   }
-  const lines = populated.map((entry) => {
-    let mark: string
-    if (entry.freshness === 'minor-drift') {
-      mark = ` [minor-drift:${entry.changedSources.length} files tweaked]`
-    } else if (entry.status === 'stale' && entry.changedSources.length > 0) {
-      mark = ` [stale:${entry.changedSources.length} files changed]`
-    } else if (entry.unverifiedSources.length > 0) {
-      mark = ` [stale:${entry.unverifiedSources.length} new files]`
-    } else {
-      mark = ` [${entry.status}]`
-    }
-    return `- ${entry.pageId}${mark} — ${entry.title}：${entry.summary}`
-  })
+  const lines = populated.map((entry) => `- ${entry.pageId} ${formatWikiFreshnessTag(entry)} — ${entry.title}：${entry.summary}`)
   const footer = emptyCount > 0 ? `\n（另有 ${emptyCount} 个未整理模块骨架未列出，按需可通过 wiki_propose 补充）` : ''
   return `项目 Wiki 目录（HEAD: ${params.headCommit ?? 'unknown'}，已整理 ${populated.length} 页）：\n${lines.join('\n')}${footer}`
 }

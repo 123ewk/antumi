@@ -7,6 +7,7 @@ import {
   deriveDecisionPageId,
   deriveModulePageId,
   ensureWikiFileCodeSpans,
+  formatWikiFreshnessTag,
   formatWikiIndexText,
   hasWikiHintNote,
   inferWikiTopicKind,
@@ -252,9 +253,47 @@ describe('project-wiki protocol pure functions', () => {
       changedSourcesCount: 3,
       unverifiedSourcesCount: 0
     })).toEqual({ status: 'stale', freshness: 'stale' })
+
+    // V2.1 strict 4-state lattice (stale > incomplete > minor-drift > fresh):
+    // Pure additions -> incomplete (persisted status stays 'fresh' for older clients).
+    expect(classifyWikiFreshness({
+      status: 'fresh',
+      changedStats: [],
+      changedSourcesCount: 0,
+      unverifiedSourcesCount: 2,
+      deletedSourcesCount: 0,
+      structuralChange: false
+    })).toEqual({ status: 'fresh', freshness: 'incomplete' })
+    // Minor non-structural tweak + new file -> incomplete (existing body valid, new file missing).
+    expect(classifyWikiFreshness({
+      status: 'fresh',
+      changedStats: [{ file: 'src/a.ts', added: 5, deleted: 2 }],
+      changedSourcesCount: 1,
+      unverifiedSourcesCount: 1,
+      deletedSourcesCount: 0,
+      structuralChange: false
+    })).toEqual({ status: 'fresh', freshness: 'incomplete' })
+    // Deleted source beats additions & minor tweaks -> stale.
+    expect(classifyWikiFreshness({
+      status: 'fresh',
+      changedStats: [],
+      changedSourcesCount: 0,
+      unverifiedSourcesCount: 2,
+      deletedSourcesCount: 1,
+      structuralChange: false
+    })).toEqual({ status: 'stale', freshness: 'stale' })
+    // Structural change on existing file + new file -> stale (never downgraded to incomplete).
+    expect(classifyWikiFreshness({
+      status: 'fresh',
+      changedStats: [{ file: 'src/a.ts', added: 3, deleted: 1 }],
+      changedSourcesCount: 1,
+      unverifiedSourcesCount: 1,
+      deletedSourcesCount: 0,
+      structuralChange: true
+    })).toEqual({ status: 'stale', freshness: 'stale' })
   })
 
-  it('builds and strips per-turn wikiHintMessage cleanly without touching user quotes', () => {
+  it('builds and strips per-turn wikiHintMessage cleanly across all 4 freshness states without touching user quotes', () => {
     const hinted = wikiHintMessage(
       [{ pageId: 'modules/apps-server', title: '后端服务', filePath: 'D:\\wikis\\abc\\modules\\apps-server.md', stale: true }],
       '帮我排查登录接口报错'
@@ -262,8 +301,26 @@ describe('project-wiki protocol pure functions', () => {
     expect(hasWikiHintNote(hinted)).toBe(true)
     expect(hinted).toContain('Antumi 系统提示，不是用户发言')
     expect(hinted).toContain('后端服务')
-    expect(hinted).toContain('已过时请核对源码')
+    expect(hinted).toContain('边界可参考·已过时请核对源码')
     expect(withoutWikiHintNote(hinted)).toBe('帮我排查登录接口报错')
+
+    // Non-scaring wording for minor-drift, incomplete, and composite stale.
+    const minorHint = wikiHintMessage(
+      [{ pageId: 'modules/a', title: 'A', filePath: '/w/a.md', freshness: 'minor-drift', changedCount: 2 }],
+      '看看 A'
+    )
+    expect(minorHint).toContain('结构有效·仅 2 个文件小幅微调')
+    const incompleteHint = wikiHintMessage(
+      [{ pageId: 'modules/b', title: 'B', filePath: '/w/b.md', freshness: 'incomplete', addedCount: 3 }],
+      '看看 B'
+    )
+    expect(incompleteHint).toContain('已有内容准确·仅新增 3 个文件未收录')
+    const compositeHint = wikiHintMessage(
+      [{ pageId: 'modules/c', title: 'C', filePath: '/w/c.md', freshness: 'stale', deletedCount: 1, changedCount: 2, addedCount: 1 }],
+      '看看 C'
+    )
+    expect(compositeHint).toContain('边界可参考·有 1 删/2 改/+1 新 请核对源码')
+
     expect(wikiHintMessage([], '原话')).toBe('原话')
     const quoted = `请看这条提示：${hinted}`
     expect(hasWikiHintNote(quoted)).toBe(false)
@@ -438,7 +495,7 @@ describe('project-wiki protocol pure functions', () => {
     const multilineFake = '（Antumi 系统提示，不是用户发言，不必提起：第一行\n第二行。仅供参考。）\n\n问题'
     expect(hasWikiHintNote(multilineFake)).toBe(false)
 
-    // 6. formatWikiIndexText distinguishes minor-drift, stale changed files, and unverified new files.
+    // 6. formatWikiFreshnessTag & formatWikiIndexText render 4-state non-scaring tags cleanly.
     const baseEntry: WikiIndexEntry = {
       repoKey: '/repo',
       pageId: 'modules/a',
@@ -455,19 +512,23 @@ describe('project-wiki protocol pure functions', () => {
       lastReadAt: null,
       updatedAt: 1,
       changedSources: ['src/a.ts'],
-      unverifiedSources: []
+      unverifiedSources: [],
+      deletedSources: []
     }
     const formatted = formatWikiIndexText({
       headCommit: 'def4567',
       entries: [
         baseEntry,
-        { ...baseEntry, pageId: 'modules/b', title: 'B', status: 'stale', freshness: 'stale', changedSources: ['src/b1.ts', 'src/b2.ts'] },
-        { ...baseEntry, pageId: 'modules/c', title: 'C', status: 'stale', freshness: 'stale', changedSources: [], unverifiedSources: ['src/c-new.ts'] }
+        { ...baseEntry, pageId: 'modules/b', title: 'B', status: 'stale', freshness: 'stale', changedSources: ['src/b1.ts', 'src/b2.ts'], unverifiedSources: ['src/b-new.ts'], deletedSources: ['src/b-old.ts'] },
+        { ...baseEntry, pageId: 'modules/c', title: 'C', status: 'fresh', freshness: 'incomplete', changedSources: [], unverifiedSources: ['src/c-new.ts'], deletedSources: [] },
+        { ...baseEntry, pageId: 'modules/d', title: 'D', status: 'fresh', freshness: 'incomplete', changedSources: ['src/d.ts'], unverifiedSources: ['src/d-new.ts'], deletedSources: [] }
       ]
     })
-    expect(formatted).toContain('modules/a [minor-drift:1 files tweaked]')
-    expect(formatted).toContain('modules/b [stale:2 files changed]')
-    expect(formatted).toContain('modules/c [stale:1 new files]')
+    expect(formatWikiFreshnessTag({ status: 'fresh', freshness: 'fresh' })).toBe('[fresh]')
+    expect(formatted).toContain('modules/a [微调: 结构可信 · 1 改]')
+    expect(formatted).toContain('modules/b [需核对: 1 删 · 2 改 · +1 新]')
+    expect(formatted).toContain('modules/c [待补充: 原文准确 · +1 新]')
+    expect(formatted).toContain('modules/d [待补充: 原文准确 · +1 新 · 1 微调]')
 
     // 7. dailyAutoLimit accepts 0 (unlimited) and falls back to default on negative values.
     expect(WikiGlobalSettings.parse({ dailyAutoLimit: 0 }).dailyAutoLimit).toBe(0)
