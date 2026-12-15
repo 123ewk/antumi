@@ -17,6 +17,7 @@
 - 「设置 → 账号」会标出 TRAE 账号的站点，国内版账号可查看今日签到状态，手动或自动签到（需在本机打开过 TRAE 国内版 IDE）（感谢 @lyx14 贡献）。
 - WorkBuddy 可以使用「设置 → 服务商」里的 OpenAI Chat 兼容服务商（感谢 @Bone111 贡献）。
 - 智谱 GLM 和 Z.ai 的 GLM Coding Plan 服务商支持 GLM-5.4，可在新建会话和任务时选择（感谢 @singleton-altman 贡献）。
+- GitHub 事项自动化可以直接选择团队，由队长在同一条会话里分析事项、安排成员执行并汇总结果（感谢 @songzhuozhu 贡献）。
 
 ### 改进
 
