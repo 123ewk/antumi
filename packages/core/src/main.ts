@@ -861,6 +861,8 @@ const cliMaintenance = new AgentCliMaintenance(paths.database, {
 
 terminals.onBeforeCloseUpgrade(() => cliMaintenance.reconcile())
 
+// Set once the check-ins start, after the accounts load; a check-in turned on before then waits for the first round.
+let wakeSignInCheckins: (agent: AgentKind) => void = () => {}
 const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHomes, {
   signIn: (argv, env, title, agent, cwd, unsetEnv) => terminals.signIn(argv, env, title, agent, cwd, unsetEnv),
   waitForExit: (id) => terminals.waitForExit(id),
@@ -889,6 +891,7 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
+  checkinWanted: (agent) => agent === workbuddy.agent ? workbuddy.checkinWanted() : wakeSignInCheckins(agent),
   credentials,
   accountSessions: (agent, id) => conversationsStore.accountSessions(agent, id),
   // The browser sign-in of each agent that has one, as its adapter does it (docs/WORKBUDDY.md, docs/CODEBUDDY.md).
@@ -1001,7 +1004,7 @@ await accounts.load()
 workbuddy.start()
 // Browser sign-ins are kept alive in the background, so one nobody uses for a while does not run out its refresh token.
 setInterval(() => void accounts.renewSignIns().catch((error: unknown) => console.error('[antumi-core] sign-in renewal failed', error)), 30 * 60_000).unref()
-startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
+wakeSignInCheckins = startSignInCheckins({ accounts: () => accounts, balanceChanged: (agent, id) => void usage.readAccount(agent, id) })
 conversations.setAccounts(accounts)
 const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)

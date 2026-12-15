@@ -64,6 +64,8 @@ export type AccountDeps = {
   duplicate?(agent: AgentKind, same: string): void
   // Where an account's own-sign-in check-in stands, read or claimed by the page or the daily claim, for pages already open.
   checkinChanged?(agent: AgentKind, id: string, status: AccountCheckin): void
+  // An account's daily check-in was turned on, or given a new token: worth trying now rather than when next due.
+  checkinWanted?(agent: AgentKind): void
   inUse?(agent: AgentKind, id: string): boolean
   // Stops idle conversations still holding a process on this account before logout and archiving.
   releaseIdle?(agent: AgentKind, id: string): Promise<void>
@@ -735,6 +737,7 @@ export class AgentAccountStore {
       this.checkins.delete(key(agent, id))
       this.deps.accountChanged(agent, id, false)
       this.deps.changed(this.list())
+      if (this.find(agent, id)?.checkin) this.deps.checkinWanted?.(agent)
       return this.require(agent, id)
     })
   }
@@ -782,6 +785,7 @@ export class AgentAccountStore {
         if (!auth?.userId) throw new Rejection('account-checkin-user-unknown', '读不到这个账号登录的是哪个用户，请先登录再打开')
         // Kept with the user signed in now: the choice is theirs, not the account slot's.
         await this.write(this.upsert({ ...saved, checkin: true, checkinUser: auth.userId }))
+        this.deps.checkinWanted?.(agent)
         return this.require(agent, id)
       })
     }
@@ -792,6 +796,7 @@ export class AgentAccountStore {
       if (checkin && this.creditsAuth(agent, id) === null) throw new Rejection('account-credits-missing', '先给这个账号填上令牌，才能自动签到')
       await this.write(this.upsert({ ...saved, checkin }))
       this.deps.changed(this.list())
+      if (checkin) this.deps.checkinWanted?.(agent)
       return this.require(agent, id)
     })
   }

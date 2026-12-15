@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { UsageFetchError } from './usage-source'
 import { AccountCheckins, checkinDue, type CheckinAccount } from './account-checkins'
 import type { CheckinClaim, CheckinReading, CreditsAuth } from './agents/agent-adapter'
@@ -21,7 +21,8 @@ function harness(accounts: CheckinAccount[], statuses: Record<string, CheckinRea
     // Local midnight is the service's day for a China account: its day, as Asia/Shanghai counts it.
     timezone: 'Asia/Shanghai',
     expired: '令牌已过期，没有签到：请在设置 → 账号里重新填写',
-    retryAfter
+    retryAfter,
+    random: () => 0.5
   })
   return { checkins, log, notes, changed, setNow: (value: number) => { now = value } }
 }
@@ -238,5 +239,93 @@ describe('the daily check-in, claimed for accounts the user turned it on for', (
     const second = harness([on('a')], { 't-a': { active: true, checkedIn: true, streakDays: 2 } })
     await second.checkins.run()
     expect(second.log).toEqual(['status t-a'])
+  })
+
+  describe('scheduled by when an account is next due', () => {
+    afterEach(() => { vi.useRealTimers() })
+    // 00:00 in Shanghai is 16:00 UTC the day before.
+    const shanghaiMidnight = (day: number) => Date.UTC(2026, 11, day - 1, 16, 0, 0)
+
+    it('sets no timer while no account has its check-in on, and runs at once when one is turned on', async () => {
+      vi.useFakeTimers()
+      const accounts: CheckinAccount[] = [holding('a', auth('a'), false)]
+      const h = harness(accounts)
+      h.checkins.start(30_000)
+      h.setNow(at(2) + 30_000)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(vi.getTimerCount()).toBe(0)
+      accounts[0] = on('a')
+      h.checkins.wake()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.log).toEqual(['status t-a', 'claim t-a'])
+    })
+
+    it('after claiming, sleeps until after the service’s next midnight, an hour at a time so a sleeping computer catches up', async () => {
+      vi.useFakeTimers()
+      const h = harness([on('a')])
+      h.checkins.start(0)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(h.log).toEqual(['status t-a', 'claim t-a'])
+      // Awake hours pass with only the clock compared.
+      for (let hour = 1; hour <= 3; hour++) {
+        h.setNow(at(2) + hour * 60 * 60_000)
+        await vi.advanceTimersByTimeAsync(60 * 60_000)
+      }
+      expect(h.log).toHaveLength(2)
+      // The computer slept past midnight: the next timer to fire finds the day due, and claims it.
+      h.setNow(shanghaiMidnight(4) + 8 * 60_000)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(h.log).toEqual(['status t-a', 'claim t-a', 'status t-a', 'claim t-a'])
+      expect(vi.getTimerCount()).toBe(1)
+    })
+
+    it('claims the next day a few minutes after midnight, not at it', async () => {
+      vi.useFakeTimers()
+      const h = harness([on('a')])
+      h.checkins.start(0)
+      await vi.advanceTimersByTimeAsync(0)
+      // The spread puts it 7.5 minutes after midnight (random 0.5 of 15 minutes).
+      h.setNow(shanghaiMidnight(3) + 7 * 60_000)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(h.log).toHaveLength(2)
+      h.setNow(shanghaiMidnight(3) + 8 * 60_000)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(h.log).toEqual(['status t-a', 'claim t-a', 'status t-a', 'claim t-a'])
+    })
+
+    it('goes round again for an account turned on while a round was under way, once that round ends', async () => {
+      const answers: Array<() => void> = []
+      const accounts: CheckinAccount[] = [on('a'), holding('b', auth('b'), false)]
+      const claims: string[] = []
+      const checkins = new AccountCheckins({
+        accounts: () => accounts,
+        status: () => new Promise((resolve) => { answers.push(() => resolve({ active: true, checkedIn: false, streakDays: 1 })) }),
+        claim: async (given) => { claims.push(given.token); return { claimed: true, credit: 10, streakDays: 2 } },
+        note: () => {},
+        now: () => at(2),
+        timezone: 'Asia/Shanghai',
+        expired: ''
+      })
+      const first = checkins.run()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      // 'a' is being read; 'b' was passed over before it was turned on.
+      accounts[1] = on('b')
+      const second = checkins.run()
+      answers.shift()!()
+      await vi.waitFor(() => expect(answers).toHaveLength(1))
+      answers.shift()!()
+      await Promise.all([first, second])
+      expect(claims).toEqual(['t-a', 't-b'])
+    })
+
+    it('ends a round whose sign-in read stalls, so the next one is still scheduled', async () => {
+      vi.useFakeTimers()
+      const h = harness([{ id: 'a', claims: true, auth: () => new Promise(() => {}) }])
+      h.checkins.start(0)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(h.log).toEqual([])
+      // Looked at again within the hour, as a signed-out account is.
+      expect(vi.getTimerCount()).toBe(1)
+    })
   })
 })
