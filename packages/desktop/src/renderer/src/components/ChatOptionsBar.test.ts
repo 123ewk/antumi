@@ -168,7 +168,7 @@ describe('speed tier', () => {
 
   it('offers none on an older core, another agent, a provider or a model with no tiers', () => {
     expect(serviceTierOptions(false, 'codex', false, { serviceTiers: tiers })).toBeNull()
-    expect(serviceTierOptions(true, 'claude', false, { serviceTiers: tiers })).toBeNull()
+    expect(serviceTierOptions(true, 'gemini', false, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', true, { serviceTiers: tiers })).toBeNull()
     expect(serviceTierOptions(true, 'codex', false, {})).toBeNull()
   })

@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
-import { Fragment, useCallback, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
 import { CheckIcon, ChevronDownIcon, PencilIcon, TrashIcon } from './icons'
 
@@ -106,6 +106,17 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const [at, setAt] = useState<MenuPoint | null>(null)
+  // Switching to fast plays the light once; a picker that mounts already fast stays still.
+  const [flash, setFlash] = useState(false)
+  const lastTone = useRef(tone)
+  useEffect(() => {
+    const switchedOn = tone === 'fast' && lastTone.current !== 'fast'
+    lastTone.current = tone
+    setFlash(switchedOn)
+    if (!switchedOn) return
+    const done = setTimeout(() => setFlash(false), 1200)
+    return () => clearTimeout(done)
+  }, [tone])
   const dismiss = useCallback(() => {
     setAt(null)
     onClose?.()
@@ -127,6 +138,7 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
         type="button"
         className={iconOnly ? 'tool-button' : 'chat-picker'}
         data-tone={tone}
+        data-flash={flash || undefined}
         data-size={size}
         data-tooltip={iconOnly && !at ? spoken : undefined}
         aria-haspopup="menu"

@@ -9489,6 +9489,30 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker[data-tone='plan'] { color: var(--status-running); }
 .chat-picker[data-tone='bypass'] { color: var(--danger); }
 .chat-picker[data-tone='warning'] { color: var(--warning); }
+/* A speed tier above the default costs more usage, so the chip stays in --warning while it is on;
+   switching it on lets one light run across the label and the bolt, once. */
+.chat-picker[data-tone='fast'] { color: var(--warning); }
+.chat-picker[data-tone='fast'][data-flash] .chat-picker-value {
+  background: linear-gradient(90deg, var(--warning) 38%, var(--text) 50%, var(--warning) 62%);
+  background-size: 300% 100%;
+  background-clip: text;
+  color: transparent;
+  animation: chat-picker-fast-light 0.9s ease-out 1 both;
+}
+.chat-picker[data-tone='fast'][data-flash] .chat-picker-lead-icon svg { animation: chat-picker-fast-bolt 0.6s ease-out 1; }
+@keyframes chat-picker-fast-light {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+@keyframes chat-picker-fast-bolt {
+  0% { transform: scale(1); filter: none; }
+  35% { transform: scale(1.35) rotate(-8deg); filter: drop-shadow(0 0 4px var(--warning)); }
+  100% { transform: scale(1); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-picker[data-tone='fast'][data-flash] .chat-picker-value { animation: none; background: none; color: var(--warning); }
+  .chat-picker[data-tone='fast'][data-flash] .chat-picker-lead-icon svg { animation: none; }
+}
 /* An agent picked to hand the chat to: the next send goes to it. */
 .chat-picker[data-tone='handoff'] { color: var(--accent); font-weight: 600; }
 
