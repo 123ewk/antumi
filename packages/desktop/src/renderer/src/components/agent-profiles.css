@@ -27,6 +27,8 @@
 .agent-profile-resources > .squad-block { min-width: 0; }
 .agent-profile-resource-heading { position: relative; display: flex; align-items: center; gap: 6px; }
 .agent-profile-info { position: static; display: inline-grid; place-items: center; flex-shrink: 0; width: 16px; height: 16px; color: var(--text-3); cursor: help; border-radius: var(--radius-xs); }
+/* A tip that places itself from its own icon needs the icon as its anchor; left static it hangs off the window and makes the whole page scroll. */
+.agent-profile-info.info-tip { position: relative; }
 .agent-profile-info svg { width: 14px; height: 14px; }
 .agent-profile-info:hover, .agent-profile-info:focus-visible { color: var(--text-muted); }
 .agent-profile-info:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
