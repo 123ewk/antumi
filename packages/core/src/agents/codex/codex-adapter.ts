@@ -44,13 +44,11 @@ export const codex: AgentAdapter = {
       // A locked-down run checks the CLI's version before it starts, so both must be the same file;
       // elsewhere only a desktop CLI, which no daemon PATH holds, has to be named in full.
       const cli = process.platform === 'win32' || launch.lockdown ? await findCodexCli(process.env.PATH ?? '', process.platform) : null
-      const prepared = launch.lockdown
+      const prepared: { env?: Record<string, string>; args?: readonly string[] } = launch.lockdown
         ? await prepareCodexLockdown(stage, launch, { command: cli?.path })
         : await prepareCodexHistory(stage, launch)
-      const catalog = launch.provider ? await prepareCodexProviderCatalog(stage, launch.provider, { command: cli?.path ?? 'codex' }) : {}
-      const withCatalog = catalog.args
-        ? { ...prepared, args: [...('args' in prepared ? prepared.args ?? [] : []), ...catalog.args] }
-        : prepared
+      const catalog = launch.provider ? await prepareCodexProviderCatalog(stage, launch.provider, { command: cli?.path ?? await codexExecutable() }) : {}
+      const withCatalog = catalog.args ? { ...prepared, args: [...(prepared.args ?? []), ...catalog.args] } : prepared
       return cli && (cli.desktop || launch.lockdown) ? { ...withCatalog, command: cli.path } : withCatalog
     },
     ready: async () => {}

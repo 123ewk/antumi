@@ -1,17 +1,17 @@
-import { execFile } from 'node:child_process'
+import { stat } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import type { ProviderModel } from '@antumi/protocol'
-import { planLaunch } from '@antumi/protocol/node'
-import { refreshActiveAgentProxy, buildActiveAgentChildEnv } from '../../agent-proxy'
 import type { ProviderLaunch } from '../../provider-launch'
 import { launchDir, launchRoot, privateDir, writePrivateFile, type CommandRunner, type StageRef } from '../../stage-launch'
+import { runCodexCli } from './codex-cli'
 
 // Codex reads what a model takes from its own model metadata. A provider model it does not know
-// falls back to 272k (258.4k usable), however large its context window is; a catalog carrying the
-// provider's windows is what makes Codex treat the model as known. The catalog replaces Codex's
-// bundled one, so entries copy the bundled shape of the installed Codex (a future required field
-// comes along) and the generic fallback's behaviour, with the provider's values.
+// falls back to 272k (258.4k usable), however large its context window is, and
+// model_context_window is clamped to that. A catalog naming the provider's windows makes Codex
+// treat the model as known. The catalog replaces Codex's bundled one, so it starts from the
+// installed Codex's bundled list: a model it already knew keeps its own metadata, only with the
+// provider's window, and a new one copies a bundled entry's shape (a future required field comes
+// along) with the generic behaviour Codex gives an unknown model.
 
 type Recorded = Record<string, unknown>
 
@@ -23,12 +23,9 @@ type Template = { entry: Recorded; instructions: string }
 // A bundled model's prompt stands in for the generic one Codex uses for unknown models, whose text
 // is not in the catalog dump. Prefer the closest to a plain coding model (no code-mode-only tools,
 // no Responses-lite, visible), so a third-party model keeps the usual tools.
-function instructionsTemplate(bundled: unknown): Template | null {
-  const body = recordOf(bundled)
-  const entries = Array.isArray(body?.models) ? body.models.map(recordOf) : []
+function instructionsTemplate(entries: readonly Recorded[]): Template | null {
   const candidates: Template[] = []
   for (const entry of entries) {
-    if (!entry) continue
     const instructions = recordOf(entry.model_messages)?.instructions_template
     if (typeof instructions === 'string' && instructions.trim()) candidates.push({ entry, instructions })
   }
@@ -42,20 +39,15 @@ function instructionsTemplate(bundled: unknown): Template | null {
   return best
 }
 
-function catalogEntry(template: Template, model: ProviderModel, priority: number): Recorded {
-  const {
-    available_in_plans: _plans, base_instructions: _base, minimal_client_version: _version,
-    prefer_websockets: _websockets, supports_parallel_tool_calls: _parallel,
-    supports_reasoning_summaries: _summaries, ...templateEntry
-  } = template.entry
+// Fields an unknown model needs set otherwise than the template's. Only those the installed Codex
+// prints are written: a catalog it cannot parse stops it from starting at all.
+function genericFields(template: Template, model: ProviderModel, window: number, priority: number): Recorded {
   const efforts = model.efforts.filter((effort) => effort.length > 0)
-  const defaultReasoning = efforts.includes('medium') ? 'medium' : efforts[0] ?? null
   return {
-    ...templateEntry,
     slug: model.id,
     display_name: model.label ?? model.id,
     description: null,
-    default_reasoning_level: defaultReasoning,
+    default_reasoning_level: efforts.includes('medium') ? 'medium' : efforts[0] ?? null,
     supported_reasoning_levels: efforts.map((effort) => ({ effort, description: effort })),
     shell_type: 'unified_exec',
     visibility: 'list',
@@ -79,8 +71,8 @@ function catalogEntry(template: Template, model: ProviderModel, priority: number
     web_search_tool_type: 'text',
     truncation_policy: { mode: 'bytes', limit: 10_000 },
     supports_image_detail_original: false,
-    context_window: model.contextWindow,
-    max_context_window: model.contextWindow,
+    context_window: window,
+    max_context_window: window,
     auto_compact_token_limit: null,
     comp_hash: null,
     effective_context_window_percent: 95,
@@ -104,46 +96,67 @@ function catalogEntry(template: Template, model: ProviderModel, priority: number
   }
 }
 
-// A Codex catalog for a provider's models that name a context window, or null where none does or
-// the bundled shape has no prompt to carry.
+const DROPPED = new Set(['available_in_plans', 'base_instructions', 'minimal_client_version', 'prefer_websockets', 'supports_parallel_tool_calls', 'supports_reasoning_summaries'])
+
+function unknownModelEntry(template: Template, model: ProviderModel, window: number, priority: number): Recorded {
+  const entry: Recorded = {}
+  for (const [key, value] of Object.entries(template.entry)) if (!DROPPED.has(key)) entry[key] = value
+  for (const [key, value] of Object.entries(genericFields(template, model, window, priority))) if (key in entry) entry[key] = value
+  return entry
+}
+
+// A Codex catalog carrying the provider models' context windows, or null where no model names one
+// or the bundled list has no usable shape (Codex then starts as before, without a catalog).
 export function codexProviderCatalog(provider: Pick<ProviderLaunch, 'models'>, bundled: unknown): string | null {
-  const template = instructionsTemplate(bundled)
+  const windows = new Map<string, number>()
+  for (const model of provider.models) if (model.contextWindow) windows.set(model.id, model.contextWindow)
+  if (!windows.size) return null
+  const list = recordOf(bundled)?.models
+  if (!Array.isArray(list)) return null
+  const entries: Recorded[] = []
+  for (const each of list) {
+    const entry = recordOf(each)
+    if (!entry || typeof entry.slug !== 'string') return null
+    entries.push(entry)
+  }
+  const template = instructionsTemplate(entries)
   if (!template) return null
-  const models = provider.models.filter((model) => model.contextWindow !== null)
-  if (!models.length) return null
-  return JSON.stringify({ models: models.map((model, index) => catalogEntry(template, model, index)) })
+  const known = new Set(entries.map((entry) => entry.slug))
+  const models = entries.map((entry) => {
+    const window = typeof entry.slug === 'string' ? windows.get(entry.slug) : undefined
+    return window ? { ...entry, context_window: window, max_context_window: window } : entry
+  })
+  const priority = Math.max(0, ...entries.map((entry) => (typeof entry.priority === 'number' ? entry.priority : 0))) + 1
+  provider.models.forEach((model, index) => {
+    if (model.contextWindow && !known.has(model.id)) models.push(unknownModelEntry(template, model, model.contextWindow, priority + index))
+  })
+  return JSON.stringify({ models })
 }
 
-const execute = promisify(execFile)
+// The bundled list only changes with the CLI, so it is read once per installed file.
+const bundledCache = new Map<string, Promise<unknown>>()
 
-const runCodex: CommandRunner = async (command, args) => {
-  await refreshActiveAgentProxy()
-  const launch = planLaunch(command, [...args], process.cwd(), buildActiveAgentChildEnv('codex'))
-  const pending = execute(launch.file, launch.args, { env: launch.env, timeout: 10_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true })
-  pending.child.stdin?.end()
-  return (await pending).stdout
+async function bundledModels(command: string, run: CommandRunner): Promise<unknown> {
+  const file = await stat(command).catch(() => null)
+  const key = file ? `${command}\0${file.size}\0${file.mtimeMs}` : null
+  const cached = key ? bundledCache.get(key) : undefined
+  if (cached) return cached
+  const read = run(command, ['debug', 'models', '--bundled']).then((printed): unknown => JSON.parse(printed)).catch(() => null)
+  if (key) {
+    for (const old of bundledCache.keys()) if (old.startsWith(`${command}\0`)) bundledCache.delete(old)
+    bundledCache.set(key, read)
+  }
+  return read
 }
 
-type CatalogOptions = { command?: string; run?: CommandRunner }
+type CatalogOptions = { command: string; run?: CommandRunner }
 
 // Writes the provider's catalog into the stage's private launch folder and returns the config
-// override naming it. Where the installed Codex cannot dump its bundled shape, the launch carries
+// override naming it. Where the installed Codex cannot print its bundled list, the launch carries
 // on without a catalog, as before.
-export async function prepareCodexProviderCatalog(stage: StageRef, provider: Pick<ProviderLaunch, 'models'>, { command = 'codex', run = runCodex }: CatalogOptions = {}): Promise<{ args?: string[] }> {
-  if (!provider.models.some((model) => model.contextWindow !== null)) return {}
-  let dumped: string
-  try {
-    dumped = await run(command, ['debug', 'models', '--bundled'])
-  } catch {
-    return {}
-  }
-  let bundled: unknown
-  try {
-    bundled = JSON.parse(dumped)
-  } catch {
-    return {}
-  }
-  const text = codexProviderCatalog(provider, bundled)
+export async function prepareCodexProviderCatalog(stage: StageRef, provider: Pick<ProviderLaunch, 'models'>, { command, run = runCodexCli }: CatalogOptions): Promise<{ args?: string[] }> {
+  if (!provider.models.some((model) => model.contextWindow)) return {}
+  const text = codexProviderCatalog(provider, await bundledModels(command, run))
   if (!text) return {}
   await privateDir(launchRoot(stage.sessionsRoot, stage.conversationId))
   await privateDir(launchDir(stage))

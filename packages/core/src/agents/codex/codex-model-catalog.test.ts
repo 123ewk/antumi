@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -17,20 +17,35 @@ const bundled = {
       tool_mode: 'code_mode_only',
       use_responses_lite: true,
       multi_agent_version: 'v2',
+      priority: 3,
+      context_window: 272_000,
+      max_context_window: 272_000,
+      apply_patch_tool_type: 'freeform',
       model_messages: { instructions_template: 'CODE MODE PROMPT' },
       future_required_field: 'kept'
     },
     {
       slug: 'plain-coder',
+      display_name: 'Plain Coder',
+      description: 'bundled',
       visibility: 'list',
       tool_mode: null,
       use_responses_lite: false,
       multi_agent_version: null,
+      priority: 7,
+      context_window: 272_000,
+      max_context_window: 272_000,
+      default_reasoning_level: 'medium',
+      supported_reasoning_levels: [{ effort: 'medium', description: 'Medium' }],
+      apply_patch_tool_type: 'freeform',
+      base_instructions: 'PLAIN PROMPT',
       model_messages: { instructions_template: 'PLAIN PROMPT' },
       future_required_field: 'kept'
     }
   ]
 }
+
+const parsed = (text: string | null): { models: Record<string, unknown>[] } => JSON.parse(text ?? '{"models":[]}')
 
 let root: string | null = null
 afterEach(() => {
@@ -39,33 +54,44 @@ afterEach(() => {
 })
 
 describe('Codex provider model catalog', () => {
-  it('builds entries from the bundled shape with the provider windows, efforts and labels', () => {
-    const catalog = codexProviderCatalog({ models: [
+  it('adds a provider model Codex does not know, shaped like a bundled one with its own window and efforts', () => {
+    const catalog = parsed(codexProviderCatalog({ models: [
       model('deepseek-v4.1-flash', { label: 'DeepSeek V4.1 Flash', contextWindow: 1_000_000, efforts: ['low', 'high', 'max'] }),
-      model('no-window', { contextWindow: null }),
-      model('plain', { contextWindow: 128_000 })
-    ] }, bundled)
-    expect(catalog).not.toBeNull()
-    const parsed = JSON.parse(catalog ?? '{}')
-    expect(parsed.models).toHaveLength(2)
-    expect(parsed.models[0]).toMatchObject({
-      slug: 'deepseek-v4.1-flash', display_name: 'DeepSeek V4.1 Flash', context_window: 1_000_000, max_context_window: 1_000_000,
+      model('no-window')
+    ] }, bundled))
+    expect(catalog.models.map((entry) => entry.slug)).toEqual(['fast-coder', 'plain-coder', 'deepseek-v4.1-flash'])
+    const added = catalog.models[2]
+    expect(added).toMatchObject({
+      slug: 'deepseek-v4.1-flash', display_name: 'DeepSeek V4.1 Flash', description: null, context_window: 1_000_000, max_context_window: 1_000_000,
       default_reasoning_level: 'low', supported_reasoning_levels: [
         { effort: 'low', description: 'low' }, { effort: 'high', description: 'high' }, { effort: 'max', description: 'max' }
       ],
-      effective_context_window_percent: 95, model_messages: { instructions_template: 'PLAIN PROMPT' },
-      visibility: 'list', tool_mode: null, use_responses_lite: false, future_required_field: 'kept',
-      service_tiers: [], additional_speed_tiers: [], upgrade: null, priority: 0
+      model_messages: { instructions_template: 'PLAIN PROMPT' }, apply_patch_tool_type: null,
+      visibility: 'list', tool_mode: null, use_responses_lite: false, future_required_field: 'kept', priority: 8
     })
-    expect(parsed.models[1]).toMatchObject({
-      slug: 'plain', display_name: 'plain', context_window: 128_000, max_context_window: 128_000,
-      default_reasoning_level: null, supported_reasoning_levels: [], priority: 1
-    })
+    // Fields the installed Codex does not print are not invented, and the prompt is not carried twice.
+    expect(added).not.toHaveProperty('guardian')
+    expect(added).not.toHaveProperty('truncation_policy')
+    expect(added).not.toHaveProperty('base_instructions')
   })
 
-  it('leaves models without a context window to Codex and skips an unusable bundled shape', () => {
-    expect(codexProviderCatalog({ models: [model('plain', { contextWindow: null })] }, bundled)).toBeNull()
-    expect(codexProviderCatalog({ models: [model('m', { contextWindow: 1_000_000 })] }, { models: [{ slug: 'x' }] })).toBeNull()
+  it('keeps a model Codex already knows as it is, with the provider window where one is set', () => {
+    const catalog = parsed(codexProviderCatalog({ models: [
+      model('plain-coder', { contextWindow: 400_000 }),
+      model('fast-coder'),
+      model('deepseek', { contextWindow: 1_000_000 })
+    ] }, bundled))
+    expect(catalog.models[0]).toEqual(bundled.models[0])
+    expect(catalog.models[1]).toEqual({ ...bundled.models[1], context_window: 400_000, max_context_window: 400_000 })
+    expect(catalog.models).toHaveLength(3)
+  })
+
+  it('leaves Codex its own catalog where no model names a window or the bundled list is unusable', () => {
+    expect(codexProviderCatalog({ models: [model('plain')] }, bundled)).toBeNull()
+    const windowed = { models: [model('m', { contextWindow: 1_000_000 })] }
+    expect(codexProviderCatalog(windowed, { models: [{ slug: 'x' }] })).toBeNull()
+    expect(codexProviderCatalog(windowed, { models: [{ model_messages: { instructions_template: 'P' } }] })).toBeNull()
+    expect(codexProviderCatalog(windowed, null)).toBeNull()
   })
 
   it('writes the catalog privately in the stage folder and names it in the launch', async () => {
@@ -79,16 +105,32 @@ describe('Codex provider model catalog', () => {
     expect(seen).toEqual([['/fake/codex', 'debug', 'models', '--bundled']])
     const file = path.join(root, 'conversation', 'launch', 'stage', 'codex-models.json')
     expect(prepared.args).toEqual(['-c', `model_catalog_json=${JSON.stringify(file)}`])
-    expect(JSON.parse(readFileSync(file, 'utf8')).models[0]).toMatchObject({ slug: 'm', context_window: 1_000_000 })
+    expect(parsed(readFileSync(file, 'utf8')).models[2]).toMatchObject({ slug: 'm', context_window: 1_000_000 })
     expect(statSync(file).mode & 0o777).toBe(0o600)
   })
 
-  it('carries on without a catalog when the CLI cannot dump its models', async () => {
+  it('reads the bundled list once per installed CLI file', async () => {
+    root = mkdtempSync(path.join(os.tmpdir(), 'antumi-codex-catalog-'))
+    const cli = path.join(root, 'codex')
+    writeFileSync(cli, 'v1')
+    let runs = 0
+    const run = async () => { runs += 1; return JSON.stringify(bundled) }
+    const provider = { models: [model('m', { contextWindow: 1_000_000 })] }
+    const stage = (stageId: string) => ({ sessionsRoot: root ?? '', conversationId: 'conversation', stageId })
+    await prepareCodexProviderCatalog(stage('a'), provider, { command: cli, run })
+    await prepareCodexProviderCatalog(stage('b'), provider, { command: cli, run })
+    expect(runs).toBe(1)
+    writeFileSync(cli, 'v2, updated')
+    await prepareCodexProviderCatalog(stage('c'), provider, { command: cli, run })
+    expect(runs).toBe(2)
+  })
+
+  it('carries on without a catalog when the CLI cannot print its models', async () => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-codex-catalog-'))
     const stage = { sessionsRoot: root, conversationId: 'conversation', stageId: 'stage' }
     const provider = { models: [model('m', { contextWindow: 1_000_000 })] }
-    expect(await prepareCodexProviderCatalog(stage, provider, { run: async () => { throw new Error('unknown command') } })).toEqual({})
-    expect(await prepareCodexProviderCatalog(stage, provider, { run: async () => 'not json' })).toEqual({})
-    expect(await prepareCodexProviderCatalog(stage, { models: [model('plain')] }, { run: async () => JSON.stringify(bundled) })).toEqual({})
+    expect(await prepareCodexProviderCatalog(stage, provider, { command: 'codex', run: async () => { throw new Error('unknown command') } })).toEqual({})
+    expect(await prepareCodexProviderCatalog(stage, provider, { command: 'codex', run: async () => 'not json' })).toEqual({})
+    expect(await prepareCodexProviderCatalog(stage, { models: [model('plain')] }, { command: 'codex', run: async () => JSON.stringify(bundled) })).toEqual({})
   })
 })
