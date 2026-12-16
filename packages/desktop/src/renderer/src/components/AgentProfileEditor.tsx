@@ -143,7 +143,12 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const coordinatorSupported = useAgentCoordinatorSupported()
   const codingRulesEnabled = useCodingRulesEnabled()
   // Only a saved agent has a face to reroll, and only on a core that keeps it.
-  const rerolls = useAgentAvatarSupported() && profile !== null
+  const faces = useAgentAvatarSupported()
+  const rerolls = faces && profile !== null
+  // A new agent has no id to draw its face from yet: it gets a random one now, which the user may
+  // reroll and which is saved with it, so the face seen here is the one it keeps.
+  const [faceKey] = useState(() => crypto.randomUUID())
+  const [newFace] = useState(() => rerolledAvatar(faceKey, undefined))
   const homes = useAgentHomeSupported()
   const patrols = useAgentPatrolSupported()
   // The agent as core has it now, which names its home conversation once one is open.
@@ -221,7 +226,7 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
     setBusy(true)
     setTrying(tryIt)
     setError(null)
-    const saved = await perform((rpc) => rpc.call('agentProfiles.save', { ...parsed.data, ...(profile ? { id: profile.id } : groupId ? { groupId } : {}) }))
+    const saved = await perform((rpc) => rpc.call('agentProfiles.save', { ...parsed.data, ...(profile ? { id: profile.id } : groupId ? { groupId } : {}), ...(!profile && faces && !parsed.data.avatar ? { avatar: newFace } : {}) }))
     saving.current = false
     if (saved) {
       useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))
@@ -530,7 +535,10 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
       <div className="squad-field">
         <label htmlFor={`${formId}-name`} className="profile-editor-label">{t('AgentProfiles.name')}</label>
         <div className="profile-editor-identity">
-          {creating && <span className="profile-editor-avatar" aria-hidden="true"><AgentIcon agent={fields.agent} /></span>}
+          {creating && (faces
+            ? <span className="profile-editor-face"><span className="profile-editor-avatar" aria-hidden="true"><MascotAvatar id={faceKey} avatar={fields.avatar ?? newFace} /></span>
+              <button type="button" className="link-button profile-editor-reroll" disabled={busy} title={t('ProfileEditor.rerollAvatarHint')} onClick={() => setFields({ ...fields, avatar: rerolledAvatar(faceKey, fields.avatar ?? newFace) })}>{t('ProfileEditor.rerollAvatar')}</button></span>
+            : <span className="profile-editor-avatar" aria-hidden="true"><AgentIcon agent={fields.agent} /></span>)}
           <input id={`${formId}-name`} className="input" required autoFocus={creating} maxLength={60} value={fields.name} onChange={(event) => setFields({ ...fields, name: event.target.value })} />
         </div>
       </div>
