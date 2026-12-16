@@ -52,7 +52,7 @@ export function prepareSvgForExport(svg: string, palette: ExportPalette): string
   const text = palette.text.trim()
   const decoration = [
     `<rect class="diagram-export-background" x="${formatNumber(minX)}" y="${formatNumber(minY)}" width="${formatNumber(width)}" height="${formatNumber(height)}" fill="${background}"/>`,
-    `<style>foreignObject{overflow:visible}.edgeLabel rect{fill:${surface} !important;opacity:.96}.edgeLabel .labelBkg,.edgeLabel span.edgeLabel{background-color:${surface} !important;color:${text} !important;padding:1px 4px;border-radius:3px}</style>`
+    `<style>foreignObject{overflow:visible}.edgeLabel rect{fill:${surface} !important;opacity:.96}.edgeLabel .labelBkg,.edgeLabel span.edgeLabel{background-color:${surface} !important;color:${text} !important}</style>`
   ].join('')
   const at = open.index + openTag.length
   return svg.slice(0, at) + decoration + svg.slice(at)
