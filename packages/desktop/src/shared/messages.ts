@@ -12274,6 +12274,62 @@ export const MESSAGES = {
     "zh": "分支和提交都会保留，任务之后继续修改时会重建 worktree。被 .gitignore 忽略的文件（如 node_modules、.env）会一起删除。",
     "en": "Branches and commits are kept. Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory."
   },
+  "WorktreeManager.branchCleanupConfirmation": {
+    "zh": "任务之后继续修改时会重建 worktree。被 .gitignore 忽略的文件（如 node_modules、.env）会一起删除。勾选下面的选项后，确认已合并且不再被用到的任务分支也会删除，其余分支保留。",
+    "en": "Worktrees are recreated if you continue the task. Ignored files such as node_modules and .env are deleted with the directory. With the option below, task branches confirmed as merged and no longer needed are deleted too; other branches are kept."
+  },
+  "WorktreeManager.deleteMergedLocalBranches": {
+    "zh": "同时尝试删除已合并的本地任务分支",
+    "en": "Also try to delete merged local task branches"
+  },
+  "WorktreeManager.branchResults": {
+    "zh": "分支清理结果",
+    "en": "Branch cleanup results"
+  },
+  "WorktreeManager.branchNoBase": {
+    "zh": "已保留：无法确认目标基线",
+    "en": "Kept: could not confirm the target base"
+  },
+  "WorktreeManager.branchNotMergedInto": {
+    "zh": "已保留：未确认合入 {base}，请先合并",
+    "en": "Kept: merge into {base} not confirmed. Merge it first."
+  },
+  "WorktreeManager.branchNotMerged": {
+    "zh": "已保留：未确认合并，请先合并",
+    "en": "Kept: merge not confirmed. Merge it first."
+  },
+  "WorktreeManager.branchTaskActive": {
+    "zh": "已保留：任务还没结束",
+    "en": "Kept: the task is not finished"
+  },
+  "WorktreeManager.branchKept": {
+    "zh": "已保留",
+    "en": "Kept"
+  },
+  "WorktreeManager.branchTaskDependency": {
+    "zh": "已保留：有未结束的任务依赖此分支",
+    "en": "Kept: an unfinished task depends on it"
+  },
+  "WorktreeManager.branchArchived": {
+    "zh": "已保留：归档会话仍依赖此分支",
+    "en": "Kept: an archived conversation depends on it"
+  },
+  "WorktreeManager.branchCheckedOut": {
+    "zh": "已保留：另一个工作树正在使用",
+    "en": "Kept: checked out in another worktree"
+  },
+  "WorktreeManager.branchChanged": {
+    "zh": "未删除：检查后分支有变化或不可写",
+    "en": "Not deleted: the branch changed or could not be updated"
+  },
+  "WorktreeManager.branchCheckFailed": {
+    "zh": "已保留：无法完成安全检查",
+    "en": "Kept: safety check failed"
+  },
+  "WorktreeManager.branchDeleted": {
+    "zh": "本地分支已删除",
+    "en": "Local branch deleted"
+  },
   "WorktreeManager.clean": {
     "zh": "清理{subject}？\n\n{CLEAN_NOTE}",
     "en": "Clean {subject}?\n\n{CLEAN_NOTE}"
@@ -12335,8 +12391,8 @@ export const MESSAGES = {
     "en": "(Still calculating)"
   },
   "WorktreeManager.cleanupDeletesOnlyWorktreeDirectories": {
-    "zh": "清理只删 worktree 目录。{CLEAN_NOTE}",
-    "en": "Cleanup deletes only worktree directories.{CLEAN_NOTE}"
+    "zh": "默认只删 worktree 目录。{CLEAN_NOTE}",
+    "en": "By default, cleanup deletes only worktree directories. {CLEAN_NOTE}"
   },
   "WorktreeManager.cleanSelected": {
     "zh": "清理所选（{value1} 个）",
