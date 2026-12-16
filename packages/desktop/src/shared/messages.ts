@@ -3672,6 +3672,14 @@ export const MESSAGES = {
     "zh": "超高",
     "en": "Ultra"
   },
+  "ChatOptionsBar.persistent": {
+    "zh": "持续",
+    "en": "Persistent"
+  },
+  "ChatOptionsBar.persistentHint": {
+    "zh": "持续工作，可能连续跑数小时，用量会很大",
+    "en": "Keeps working on a long task, possibly for hours, and can use a lot more tokens"
+  },
   "ChatOptionsBar.contextTokens": {
     "zh": "上下文 {value1} tokens",
     "en": "Context: {value1} {value1, plural, one {token} other {tokens}}"

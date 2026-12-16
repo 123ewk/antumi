@@ -5,7 +5,7 @@ import { createRpcClient, type ChatItem, type Conversation } from '@antumi/proto
 import { useAgentCatalog } from '../agent-models'
 import { useCore } from '../core-store'
 import { t } from '../i18n'
-import { ChatOptionsBar, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
+import { ChatOptionsBar, effortOption, serviceTierOptions, switchesProvider } from './ChatOptionsBar'
 
 vi.mock('../agent-models', async (importOriginal) => ({ ...(await importOriginal<typeof import('../agent-models')>()), useAgentCatalog: vi.fn() }))
 vi.mock('../core-store', async (importOriginal) => {
@@ -136,6 +136,17 @@ describe('a team member at work', () => {
     const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: member, state: working, permissionOnly: true }))
     expect(html).toContain('aria-label="权限模式：自动接受编辑"')
     expect(html).not.toContain('GLM Flash')
+  })
+})
+
+describe('effort options', () => {
+  it('names the persistent level and says it keeps working for hours', () => {
+    expect(effortOption('persistent')).toEqual({ value: 'persistent', label: t('ChatOptionsBar.persistent'), description: t('ChatOptionsBar.persistentHint') })
+  })
+
+  it('gives the other levels a label only, and shows an unknown one as it came', () => {
+    expect(effortOption('high')).toEqual({ value: 'high', label: t('ChatOptionsBar.high'), description: null })
+    expect(effortOption('turbo')).toEqual({ value: 'turbo', label: 'turbo', description: null })
   })
 })
 

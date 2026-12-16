@@ -95,11 +95,17 @@ const EFFORT_LABEL: Record<string, string> = localized(() => ({
   high: t('ChatOptionsBar.high'),
   xhigh: t('ChatOptionsBar.extraHigh'),
   max: t('ChatOptionsBar.maximum'),
-  ultra: t('ChatOptionsBar.ultra')
+  ultra: t('ChatOptionsBar.ultra'),
+  persistent: t('ChatOptionsBar.persistent')
 }))
 
 export function effortLabel(effort: string): string {
   return EFFORT_LABEL[effort] ?? effort
+}
+
+// A level that works differently from a deeper think says so; the rest are named by their label.
+export function effortOption(effort: string): PickerOption {
+  return { value: effort, label: effortLabel(effort), description: effort === 'persistent' ? t('ChatOptionsBar.persistentHint') : null }
 }
 
 // A model's speed tiers as Codex names them, Standard ('default') first; null where none is
@@ -259,7 +265,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       {models.length > 0 && (
         <ChatModelPicker
           lead={<BrainIcon />}
-          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })) }))}
+          models={models.map((each) => ({ value: each.id, label: each.label, description: each.description, suffix: modelMeta(each), efforts: each.efforts.map(effortOption) }))}
           model={modelId}
           resolvedModel={effectiveModelId}
           effort={effort}

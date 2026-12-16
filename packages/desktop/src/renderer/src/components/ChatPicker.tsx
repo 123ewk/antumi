@@ -375,6 +375,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
                 role="menuitemradio"
                 aria-checked={switching === null && each.value === effort}
                 className="chat-picker-chip"
+                title={each.description ?? undefined}
                 disabled={switching !== null}
                 onClick={() => {
                   if (each.value !== effort) onEffort(each.value)
