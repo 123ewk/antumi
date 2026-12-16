@@ -172,7 +172,7 @@ export function useStartOptions(agent: AgentKind | null, from: { modelProvider?:
   const modes = permissionModesForClient(agent, startModes(agent, model ?? undefined, from.backend, onProvider), features.includes('dsh-native-permission-presets'))
     .filter((mode) => nativeModes || (mode !== 'dontAsk' && mode !== 'fullAccess'))
   const efforts = model?.efforts ?? []
-  // Codex's speed tiers on its own account; unpicked, the computer starts at Codex's default.
+  // The agent's speed tiers on its own account; unpicked, the computer starts at the agent's default.
   const serviceTiers = serviceTierChoices(features, agent, Boolean(providerId), model)
   const serviceTier = serviceTiers ? keptStartTier(model, pick.serviceTier) ?? null : null
   const loading = !(key in catalogs)

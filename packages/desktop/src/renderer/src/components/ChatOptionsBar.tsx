@@ -108,7 +108,7 @@ export function effortOption(effort: string): PickerOption {
   return { value: effort, label: effortLabel(effort), description: effort === 'persistent' ? t('ChatOptionsBar.persistentHint') : null }
 }
 
-// A model's speed tiers as Codex names them, Standard ('default') first; null where none is
+// A model's speed tiers as its agent names them, Standard ('default') first; null where none is
 // offered: an older core, another agent, a model provider, or a model that lists none.
 export function serviceTierOptions(supported: boolean, agent: AgentKind, onProvider: boolean, model: Pick<ChatModel, 'serviceTiers'> | undefined): PickerOption[] | null {
   if (!supported || !agentDescriptor(agent).capabilities.serviceTiers || onProvider || !model?.serviceTiers) return null
@@ -281,6 +281,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
           label={t('AgentProfiles.speed')}
           placeholder={t(serviceTier ? 'AgentProfiles.speed' : 'AgentProfiles.defaultSpeed')}
           value={serviceTier ?? ''}
+          tone={serviceTier && serviceTier !== 'default' ? 'fast' : undefined}
           options={tiers}
           align="end"
           disabled={managed || switchingProvider || switchingPermission || !idle}

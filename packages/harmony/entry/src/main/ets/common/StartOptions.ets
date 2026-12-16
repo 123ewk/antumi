@@ -23,7 +23,7 @@ export class StartPick {
   loading: boolean = false;
   model: string | null = null;
   effort: string | null = null;
-  // Codex's speed tier picked here, null for its own default (a new conversation only).
+  // The agent's speed tier picked here, null for its own default (a new conversation only).
   serviceTier: string | null = null;
   // The mode the user picked here, null for none.
   mode: string | null = null;
