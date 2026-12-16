@@ -23,7 +23,7 @@ import { hasPrimaryModifier } from '../shortcut-keys'
 import { conversationGlyph, conversationState, shortTimeAgo } from '../conversation-state'
 import { agentLabel } from '../labels'
 import { CONVERSATION_DENSITIES, CONVERSATION_GROUPS, CONVERSATION_KINDS, CONVERSATION_SORTS, MAX_PROJECT_NAME, setPreference, usePreferences, type Preferences } from '../preferences'
-import { beginHandoff, ConversationContextMenu, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
+import { archiveConversations, beginHandoff, ConversationContextMenu, deleteConversations, newConversation, newConversationInProject, renameConversation } from './ConversationActions'
 import { ConversationMark } from './ConversationStatus'
 import { PinnedAgentSection } from './PinnedAgentSection'
 import { arrangePinnedAgents } from '../pinned-agent-items'
@@ -35,7 +35,7 @@ import { ConversationGroupActivity } from './ConversationGroupActivity'
 import { ConversationPeek, DiscussionPeek, useConversationPeek } from './ConversationPeek'
 import { conversationActivity, latestSquadRun, squadStatusLabel } from '../work-activity'
 import { ContextMenu, MenuCheckboxItem, MenuItem, menuPoint, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
-import { AgentIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon } from './icons'
+import { AgentIcon, ArchiveIcon, BoardIcon, ChatIcon, ChevronDownIcon, CloseIcon, FolderIcon, GroupChatIcon, PencilIcon, PinIcon, PlusIcon, SlidersIcon, TrashIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
 import { ProjectIcon } from './ProjectIcon'
 import { defaultProjectColor, PROJECT_COLORS, projectColorKey, setProjectColor } from '../project-colors'
@@ -259,9 +259,11 @@ function useMinute(): number {
   return now
 }
 
-export function ProjectContextMenu({ path, at, onRename, onClose }: {
+export function ProjectContextMenu({ path, at, conversations, onRename, onClose }: {
   path: string
   at: MenuPoint
+  // The plain conversations the project's group holds; tasks and group chats keep their own menus.
+  conversations: readonly Conversation[]
   onRename: () => void
   onClose: () => void
 }) {
@@ -307,6 +309,16 @@ export function ProjectContextMenu({ path, at, onRename, onClose }: {
           />
         ))}
       </MenuSubmenu>
+      {conversations.length > 0 && <>
+        <MenuItem label={t('ConversationActions.archiveAllInProject')} icon={<ArchiveIcon />} onSelect={() => {
+          onClose()
+          void archiveConversations(conversations.filter((each) => each.archivedAt == null).map((each) => each.id))
+        }} />
+        <MenuItem label={t('ConversationActions.deleteAllInProject')} icon={<TrashIcon />} danger onSelect={() => {
+          onClose()
+          void deleteConversations(conversations.map((each) => each.id))
+        }} />
+      </>}
     </ContextMenu>
   )
 }
@@ -589,7 +601,7 @@ export function ConversationList() {
   const closeView = useCallback(() => setViewAt(null), [])
   const viewButton = useRef<HTMLButtonElement>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
-  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint } | null>(null)
+  const [projectMenu, setProjectMenu] = useState<{ path: string; at: MenuPoint; conversations: Conversation[] } | null>(null)
   const closeProjectMenu = useCallback(() => setProjectMenu(null), [])
   const [renamingProject, setRenamingProject] = useState<string | null>(null)
   const menuItem = menu ? byId.get(menu.id) : undefined
@@ -870,7 +882,7 @@ export function ConversationList() {
                   onClick={() => toggleFold(group)}
                   onContextMenu={group.project ? (event) => {
                     event.preventDefault()
-                    if (group.project) setProjectMenu({ path: group.project, at: menuPoint(event) })
+                    if (group.project) setProjectMenu({ path: group.project, at: menuPoint(event), conversations: group.items.flatMap((item) => item.kind === 'conversation' && !item.conversation.parentConversationId && !item.conversation.squadRunId && !item.conversation.discussionId ? [item.conversation] : []) })
                   } : undefined}
                 >
                   {mark ? <span className="conversation-group-mark">{mark}</span> : <ChevronDownIcon />}
@@ -932,6 +944,7 @@ export function ConversationList() {
         <ProjectContextMenu
           path={projectMenu.path}
           at={projectMenu.at}
+          conversations={projectMenu.conversations}
           onRename={() => setRenamingProject(projectMenu.path)}
           onClose={closeProjectMenu}
         />
