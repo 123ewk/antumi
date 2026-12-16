@@ -1142,6 +1142,49 @@ describe('ConversationService', () => {
     })
   })
 
+  it('checks new refs without rebuilding old instructions or replaying evicted stages again', async () => {
+    const id = randomUUID()
+    store.create('claude', root, [root], id)
+    for (let i = 0; i < 30; i++) {
+      const stage = store.startStage(id, 'claude', null, 0)
+      ChatLog.of(path.join(root, 'sessions'), id, stage.id).append([
+        { dir: 'receipt', at: Date.now(), ref: `old-${i}` },
+        { dir: 'out', at: Date.now(), frame: {}, ref: `pending-${i}` }
+      ])
+      store.endStage(stage.id, 0)
+    }
+    const available = vi.fn(() => true)
+    service.setDelegationAvailable(available)
+    expect(service.sentRef(id, 'fresh', 0)).toBe(false)
+    const reads = vi.spyOn(ChatLog.prototype, 'read')
+    expect(service.sentRef(id, 'another', 0)).toBe(false)
+    expect(service.delegationReceipt(id, 'agent-result:new')).toBeNull()
+    expect(reads).not.toHaveBeenCalled()
+    expect(available).not.toHaveBeenCalled()
+    expect(service.sentRef(id, 'old-0', 0)).toBe(true)
+    expect(service.delegationReceipt(id, 'old-0')).toBe('submitted')
+    expect(() => service.sentRef(id, 'pending-1', 0, false, true)).toThrowError(expect.objectContaining({ reason: 'delivery-uncertain' }))
+  })
+
+  it.each(['agent-result', 'agent-question', 'source-comments'])('queues a user send once when %s wins the idle turn', async (kind) => {
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [])
+      const rpc = chatRpc(limits)
+      daemon.reply = () => {}
+      await service.send(chat.id, 'result', [], false, false, `${kind}:${randomUUID()}#1`)
+      const params = { id: chat.id, text: 'follow up', ref: randomUUID(), deliveryAttempt: randomUUID() }
+      await rpc['conversations.send'](params, connection)
+      await rpc['conversations.send'](params, connection)
+      expect(service.sendDeliveryStatus(chat.id, params.ref, params.deliveryAttempt)).toBe('queued')
+      expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'state')).toMatchObject({
+        queue: [{ ref: params.ref, text: params.text }]
+      })
+      daemon.emit(chat.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+      await settle()
+      expect(daemon.writes.filter(({ frame }) => JSON.stringify(frame).includes(params.text))).toHaveLength(1)
+    })
+  })
+
   it('reconciles a particular send attempt by ref across stages and paginated history', async () => {
     await withLimits(async (limits) => {
       const chat = await service.create('claude', [], false, { title: 'Delivery evidence' })
@@ -2481,7 +2524,7 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toHaveLength(0)
     expect(store.workspacePreparation(created.id)).toMatchObject({ worktree: false, projects: [] })
     const starting = service.continue(created.id)
-    expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined)
+    expect(validate).toHaveBeenCalledWith('claude', expect.objectContaining({ model: 'chosen' }), undefined, undefined)
     expect(service.get(created.id).starting).toBe(true)
     expect(daemon.spawns).toHaveLength(0)
     finish()
@@ -2637,6 +2680,19 @@ describe('ConversationService', () => {
     expect(events.map((event) => event.type)).toEqual(['changed', 'changed', 'changed'])
     await service.backfillProjectGroups()
     expect(events).toHaveLength(3)
+  })
+
+  it('reads the cleaned worktrees of archived conversations only', async () => {
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    service = serve()
+    const archived = await service.create('claude', [app], undefined, { deferStart: true })
+    const open = await service.create('claude', [app], undefined, { deferStart: true })
+    const entry = (branch: string) => ({ dir: path.join(root, branch), repo: app, branch, head: 'h' })
+    store.addCleanedWorktree(archived.id, entry('kept'))
+    store.addCleanedWorktree(open.id, entry('open'))
+    store.setArchived(archived.id, true)
+    expect(store.archivedCleanedWorktrees()).toEqual([entry('kept')])
   })
 
   it('creates isolated worktrees while the source agent works, but still guards branch switches and concurrent Git operations', async () => {
@@ -2867,6 +2923,32 @@ describe('ConversationService', () => {
     expect(service.get(created.id).lastExit).toMatchObject({ code: 1 })
     await service.continue(created.id)
     expect((await service.stop(created.id)).lastExit).toMatchObject({ code: null })
+  })
+
+  it('does not warn of an abnormal Claude exit when an intentional stop exits with code 1 and stderr (Windows taskkill)', async () => {
+    const created = await service.create('claude', [root])
+    await service.send(created.id, 'hello')
+    await settle()
+    const firstSession = created.sessionId!
+    service.handleStderr(firstSession, '[claude-code:unrecognized_model] {"model":"glm-5.3[1m]","query_source":"sdk"}\n')
+    daemon.exitOnKill = false
+    const stopping = service.stop(created.id)
+    while (!daemon.killed.some((entry) => entry.sessionId === firstSession)) await settle()
+    daemon.exit(firstSession, 1)
+    expect((await stopping).lastExit).toMatchObject({ code: null })
+    expect(service.chatPage(created.id).items.filter((item) => item.kind === 'notice' && item.level === 'warning')).toEqual([])
+
+    // An unexpected exit with code 1 and stderr still reports the warning.
+    daemon.exitOnKill = true
+    const resumed = await service.continue(created.id)
+    service.handleStderr(resumed.sessionId!, 'fatal error\n')
+    daemon.exit(resumed.sessionId!, 1)
+    expect(service.get(created.id).lastExit).toMatchObject({ code: 1 })
+    expect(service.chatPage(created.id).items).toContainEqual(expect.objectContaining({
+      kind: 'notice',
+      level: 'warning',
+      text: 'Claude Code 异常退出（code 1）：\nfatal error'
+    }))
   })
 
   it('finds conversations by message text, once each, with the latest match', async () => {
@@ -3470,10 +3552,10 @@ describe('ConversationService', () => {
     if (!antigravity.launch) throw new Error('missing Antigravity launch')
     const prepare = vi.spyOn(antigravity.launch, 'prepare').mockResolvedValue({})
     try {
-      expect(await service.chatCatalog('antigravity')).toEqual(catalog)
+      expect(await service.chatCatalog('antigravity')).toMatchObject(catalog)
       expect(probe).toHaveBeenCalledTimes(1)
       service = serve()
-      expect(await service.chatCatalog('antigravity')).toEqual(catalog)
+      expect(await service.chatCatalog('antigravity')).toMatchObject(catalog)
       expect(probe).toHaveBeenCalledTimes(2)
       await expect(service.validateStartOptions('antigravity', { model: 'neon', effort: 'xhigh' })).resolves.toBeUndefined()
       const sessionId = `pipe-${daemon.spawns.length + 1}`
@@ -3489,7 +3571,7 @@ describe('ConversationService', () => {
       await answer('antigravity-initial-effort', {})
       const created = await creating
       expect(service.configuration(created.id)).toMatchObject({ model: 'neon', effort: 'xhigh' })
-      expect(await service.chatCatalog('antigravity')).toEqual(catalog)
+      expect(await service.chatCatalog('antigravity')).toMatchObject(catalog)
       expect(probe).toHaveBeenCalledTimes(2)
       const live = service.stageChatItems(created.id, service.stages(created.id).at(-1)!.id).findLast((item) => item.kind === 'state')
       expect(live?.models.find((model) => model.isDefault)?.id).toBe('neon')
@@ -4062,10 +4144,10 @@ describe('ConversationService', () => {
       .mockResolvedValueOnce({ models: [model('current')] })
       .mockRejectedValueOnce(new Rejection('dsh-runtime-install-failed', 'no pnpm'))
     try {
-      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('old')] })
-      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('old')] })
-      expect(await service.chatCatalog('dsh', undefined, true)).toEqual({ models: [model('current')] })
-      expect(await service.chatCatalog('dsh')).toEqual({ models: [model('current')] })
+      expect(await service.chatCatalog('dsh')).toMatchObject({ models: [model('old')], source: 'probe' })
+      expect(await service.chatCatalog('dsh')).toMatchObject({ models: [model('old')], source: 'probe' })
+      expect(await service.chatCatalog('dsh', undefined, true)).toMatchObject({ models: [model('current')], source: 'probe' })
+      expect(await service.chatCatalog('dsh')).toMatchObject({ models: [model('current')], source: 'probe' })
       expect(await service.chatCatalog('dsh', undefined, true)).toBeNull()
       expect(service.chatCatalogProblem('dsh')).toEqual({ reason: 'dsh-runtime-install-failed', message: 'no pnpm' })
       expect(catalog).toHaveBeenCalledTimes(3)
@@ -4079,11 +4161,11 @@ describe('ConversationService', () => {
     const catalog = vi.spyOn(dsh, 'catalog').mockReturnValueOnce(old).mockResolvedValueOnce(fresh)
     try {
       const pending = service.chatCatalog('dsh')
-      expect(await service.chatCatalog('dsh', undefined, true)).toEqual(fresh)
+      expect(await service.chatCatalog('dsh', undefined, true)).toMatchObject(fresh)
       rejectOld(new Rejection('dsh-runtime-install-failed', 'old failure'))
       expect(await pending).toBeNull()
       expect(service.chatCatalogProblem('dsh')).toBeNull()
-      expect(await service.chatCatalog('dsh')).toEqual(fresh)
+      expect(await service.chatCatalog('dsh')).toMatchObject(fresh)
     } finally { catalog.mockRestore() }
   })
 
@@ -4255,7 +4337,7 @@ describe('ConversationService', () => {
       const b = service.chatCatalog('opencode')
       const catalog1 = { models: [model('local/shared')] }
       resolveFirst(catalog1)
-      expect(await Promise.all([a, b])).toEqual([catalog1, catalog1])
+      expect(await Promise.all([a, b])).toMatchObject([catalog1, catalog1])
       expect(probe).toHaveBeenCalledTimes(1)
 
       // Failed probe records the problem and is not stuck in cache.
@@ -4267,7 +4349,7 @@ describe('ConversationService', () => {
       expect(service.chatCatalogProblem('opencode')).toEqual({ reason: 'opencode-cli-missing', message: 'missing opencode' })
       const catalog2 = { models: [model('local/recovered')] }
       probe.mockResolvedValueOnce(catalog2)
-      expect(await service.chatCatalog('opencode')).toEqual(catalog2)
+      expect(await service.chatCatalog('opencode')).toMatchObject(catalog2)
       expect(service.chatCatalogProblem('opencode')).toBeNull()
       expect(probe).toHaveBeenCalledTimes(3)
 
@@ -4282,11 +4364,11 @@ describe('ConversationService', () => {
       const pending = service.chatCatalog('opencode')
       await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(4))
       const explicit = service.chatCatalog('opencode', undefined, true)
-      expect(await explicit).toEqual(refreshed)
+      expect(await explicit).toMatchObject(refreshed)
       rejectStale(new Rejection('opencode-cli-missing', 'stale error'))
       expect(await pending).toBeNull()
       expect(service.chatCatalogProblem('opencode')).toBeNull()
-      expect(await service.chatCatalog('opencode')).toEqual(refreshed)
+      expect(await service.chatCatalog('opencode')).toMatchObject(refreshed)
       expect(probe).toHaveBeenCalledTimes(5)
     } finally {
       probe.mockRestore()
@@ -4410,7 +4492,7 @@ describe('ConversationService', () => {
       utimesSync(configFile, oldTime, oldTime)
       const full = { models: [model('local/a', ['low', 'high']), model('local/b', ['low', 'xhigh'])] }
       probe.mockResolvedValue(full)
-      expect(await service.chatCatalog('opencode')).toEqual(full)
+      expect(await service.chatCatalog('opencode')).toMatchObject(full)
 
       const sessionId = `pipe-${daemon.spawns.length + 1}`
       const creating = service.create('opencode', [])
@@ -4885,6 +4967,152 @@ describe('ConversationService', () => {
       await add
     }
     expect(service.get(scratch.id).projectPaths).toEqual([project])
+  })
+
+  it('moves a conversation to another project, keeping its history and going on there from a handoff', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const moved = await service.create('claude', [app])
+    const originalStage = service.stages(moved.id)[0]!
+    await service.send(moved.id, 'Build the API')
+    await settle()
+    const history = service.messages(moved.id)
+
+    await expect(service.moveToProject(moved.id, path.join(root, 'missing'))).rejects.toMatchObject({ reason: 'invalid-workspace' })
+    expect(daemon.killed).toEqual([])
+    expect(service.get(moved.id).projectPaths).toEqual([app])
+    const moved2 = await service.moveToProject(moved.id, web)
+    expect(moved2).toMatchObject({ id: moved.id, workspacePath: web, projectPaths: [web], managedWorkspace: false, sessionId: null })
+    expect(service.messages(moved.id)).toEqual(history)
+    expect(service.stages(moved.id)[0]).toMatchObject({ id: originalStage.id, workspacePath: app })
+    expect(daemon.spawns).toHaveLength(1)
+    expect(daemon.killed).toHaveLength(1)
+    expect(projects.recent()).toContain(web)
+
+    // Dropping a row on the project it already stands under changes nothing.
+    await expect(service.moveToProject(moved.id, web)).resolves.toMatchObject({ workspacePath: web })
+    expect(daemon.spawns).toHaveLength(1)
+
+    service = serve()
+    const continued = await service.continue(moved.id)
+    expect(daemon.spawns.at(-1)?.cwd).toBe(web)
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+    expect(handoffFile(continued.sessionId!)).toContain('Build the API')
+    expect(handoffFile(continued.sessionId!)).toContain(`当前目录：${web}`)
+    await service.send(moved.id, 'Keep going')
+    await settle()
+    expect(service.messages(moved.id).some((message) => message.text === 'Keep going')).toBe(true)
+    await service.stop(moved.id)
+    await service.continue(moved.id)
+    expect(daemon.spawns.at(-1)?.args).toContain('--resume')
+  })
+
+  it('moves a conversation between the projects it holds, the new primary first and the old one out', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const docs = realpathSync(mkdtempSync(path.join(root, 'docs-')))
+    const chat = await service.create('claude', [app], false, { deferStart: true })
+    const widened = await service.setAdditionalProjects(chat.id, [web, docs])
+    expect(widened.projectPaths).toEqual([app, web, docs])
+    expect(daemon.spawns).toHaveLength(0)
+
+    const toDocs = await service.moveToProject(chat.id, docs)
+    expect(toDocs).toMatchObject({ workspacePath: docs, projectPaths: [docs, web], sessionId: null })
+    // The old primary leaves the list and the other additional projects stay.
+    const toWeb = await service.moveToProject(chat.id, web)
+    expect(toWeb.projectPaths).toEqual([web])
+    expect(toWeb.workspacePath).toBe(web)
+    // A project the conversation already stands under: nothing changes, and nothing is restarted.
+    const spawns = daemon.spawns.length
+    const killed = daemon.killed.length
+    await expect(service.moveToProject(chat.id, web)).resolves.toMatchObject({ workspacePath: web })
+    expect(daemon.spawns).toHaveLength(spawns)
+    expect(daemon.killed).toHaveLength(killed)
+  })
+
+  it('keeps read-only references through a move, except the one that becomes the primary', async () => {
+    const app = realpathSync(mkdtempSync(path.join(root, 'app-')))
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const docs = realpathSync(mkdtempSync(path.join(root, 'docs-')))
+    const chat = await service.create('claude', [app], false, { deferStart: true, referencePaths: [web, docs] })
+    const moved = await service.moveToProject(chat.id, web)
+    expect(moved).toMatchObject({ workspacePath: web, projectPaths: [web], referencePaths: [docs] })
+
+    const scratch = await service.create('claude', [], false, { deferStart: true, referencePaths: [docs] })
+    const added = await service.addProject(scratch.id, app)
+    expect(added).toMatchObject({ workspacePath: app, projectPaths: [app], referencePaths: [docs], managedWorkspace: false })
+  })
+
+  it('moves a projectless conversation into a project, keeping its history', async () => {
+    const project = realpathSync(mkdtempSync(path.join(root, 'project-')))
+    const scratch = await service.create('claude', [])
+    const originalStage = service.stages(scratch.id)[0]!
+    await service.send(scratch.id, 'Build the API')
+    await settle()
+    const history = service.messages(scratch.id)
+
+    const moved = await service.moveToProject(scratch.id, project)
+    expect(moved).toMatchObject({ id: scratch.id, workspacePath: project, projectPaths: [project], managedWorkspace: false, sessionId: null })
+    expect(service.messages(scratch.id)).toEqual(history)
+    expect(service.stages(scratch.id)[0]).toMatchObject({ id: originalStage.id, workspacePath: scratch.workspacePath })
+
+    service = serve()
+    const continued = await service.continue(scratch.id)
+    expect(daemon.spawns.at(-1)?.cwd).toBe(project)
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--resume')
+    expect(handoffFile(continued.sessionId!)).toContain('Build the API')
+    expect(handoffFile(continued.sessionId!)).toContain(`当前目录：${project}`)
+  })
+
+  it('refuses to move a working, a task, an archived or a worktree copy conversation', async () => {
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const lib = realpathSync(mkdtempSync(path.join(root, 'lib-')))
+    daemon.reply = () => {}
+    const working = await service.create('claude', [lib])
+    await service.send(working.id, 'still going')
+    await settle()
+    await expect(service.moveToProject(working.id, web)).rejects.toMatchObject({ reason: 'chat-busy' })
+    expect(daemon.killed).toEqual([])
+    expect(service.get(working.id).projectPaths).toEqual([lib])
+
+    const member = await service.create('claude', [lib], false, { deferStart: true }, null, undefined, { id: randomUUID(), title: 'Group' })
+    await expect(service.moveToProject(member.id, web)).rejects.toMatchObject({ reason: 'discussion-member' })
+    const tasked = { id: 'task-move', title: 'Move', agent: 'claude' as const }
+    const started = await service.startForTask(tasked, { cwd: lib, extraDirs: [], planOnly: false, session: 'new' })
+    await expect(service.moveToProject(started.id, web)).rejects.toMatchObject({ reason: 'task-conversation' })
+
+    // Once its agent is stopped the same conversation may be put away, and an archived one moves nowhere.
+    await service.stop(working.id)
+    await service.setArchived(working.id, true)
+    await expect(service.moveToProject(working.id, web)).rejects.toMatchObject({ reason: 'conversation-archived' })
+    expect(service.get(working.id).projectPaths).toEqual([lib])
+  })
+
+  it('leaves a conversation running in a worktree copy with the repository it was made from', async () => {
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const app = path.join(root, 'app')
+    execFileSync('git', ['init', '-q', '-b', 'main', app])
+    execFileSync('git', ['-C', app, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init'])
+    const copy = await service.create('claude', [app], undefined, { worktree: true, deferStart: true })
+    expect(copy.workspacePath).not.toBe(app)
+    expect(service.get(copy.id).projectGroupPath).toBe(realpathSync(app))
+    await expect(service.moveToProject(copy.id, web)).rejects.toMatchObject({ reason: 'worktree-conversation' })
+    expect(service.get(copy.id).projectPaths).toEqual([copy.workspacePath])
+  })
+
+  it('refuses to move a conversation a saved agent runs, and one a channel owns', async () => {
+    const web = realpathSync(mkdtempSync(path.join(root, 'web-')))
+    const lib = realpathSync(mkdtempSync(path.join(root, 'lib-')))
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Writer', agent: 'claude', archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const saved = await service.create('claude', [lib], false, { deferStart: true })
+    store.setProfile(saved.id, profile)
+    expect(service.configuration(saved.id).profileId).toBe(profile.id)
+    await expect(service.moveToProject(saved.id, web)).rejects.toMatchObject({ reason: 'profile-managed' })
+    expect(service.get(saved.id).projectPaths).toEqual([lib])
+
+    // A conversation answering a chat platform keeps the agent that was set up for it.
+    store.setChannel(saved.id, { channelId: randomUUID(), platform: 'slack', asker: 'U1', place: 'C1' })
+    await expect(service.moveToProject(saved.id, web)).rejects.toMatchObject({ reason: 'channel-managed' })
   })
 
   // #44: a client readies the agent, then sends; nothing should let it go as idle in between.
@@ -6200,6 +6428,188 @@ describe('ConversationService', () => {
       expect(ids(await rpc['conversations.list']({ includeTasks: true, includeDelegates: true, includeWaitingMembers: true }, connection)))
         .toEqual([plain.id, openChannel.id, delegateWaiting.id, delegateIdle.id, discussionAsking.id].sort())
     })
+  })
+
+  it('applies configured agent defaults to new chats, preserves explicit overrides, and clears back to external default', async () => {
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+
+    // Explicit model wins and does not inherit the default's effort.
+    await service.create('claude', [], true, { model: 'haiku' })
+    const overridden = daemon.spawns.at(-1)?.args ?? []
+    expect(overridden).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(overridden).not.toContain('--effort')
+
+    // Explicit effort alone keeps the configured default model while overriding effort.
+    await service.create('claude', [], true, { effort: 'low' })
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'low']))
+
+    // Clearing the configured default restores the agent's own external default.
+    service.setAgentDefaultModels({ claude: null })
+    await service.create('claude', [])
+    const cleared = daemon.spawns.at(-1)?.args ?? []
+    expect(cleared).not.toContain('--model')
+    expect(cleared).not.toContain('--effort')
+  })
+
+  it('applies configured agent defaults to a delegated helper', async () => {
+    const parent = await service.create('claude', [])
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
+    await service.continue(helper.id)
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+  })
+
+  it('applies configured agent defaults when starting a task and respects explicit task model overrides', async () => {
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.startForTask(task, { cwd: root, extraDirs: [], planOnly: false, session: 'new' })
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'sonnet', '--effort', 'high']))
+
+    await service.startForTask({ ...task, id: 'task-override' }, { cwd: root, extraDirs: [], planOnly: false, session: 'new', model: 'haiku' })
+    const overridden = daemon.spawns.at(-1)?.args ?? []
+    expect(overridden).toEqual(expect.arrayContaining(['--model', 'haiku']))
+    expect(overridden).not.toContain('--effort')
+  })
+
+  it('ignores native agent default models when a conversation runs on a model provider', async () => {
+    const credentials = new CredentialStore(path.join(root, 'provider-default-credentials.json'))
+    await credentials.load()
+    const providers = new ModelProviderStore(path.join(root, 'provider-default-providers.json'), credentials)
+    await providers.load()
+    const saved = await providers.save({
+      id: null,
+      name: 'Anthropic Proxy',
+      preset: 'custom',
+      anthropic: { baseUrl: 'https://proxy.example/anthropic', auth: 'auth_token', env: {} },
+      openai: null,
+      models: [{ id: 'proxy-model', label: 'Proxy Model', contextWindow: null, maxOutput: null, efforts: [] }],
+      defaultModel: 'proxy-model',
+      smallModel: 'proxy-model',
+      agents: ['claude'],
+      apiKey: 'secret-key'
+    })
+    service.setModelProviders(providers)
+    service.setAgentDefaultModels({ claude: { model: 'sonnet', effort: 'high' } })
+    await service.create('claude', [], false, { modelProvider: saved.id })
+    const args = daemon.spawns.at(-1)?.args ?? []
+    expect(args).not.toEqual(expect.arrayContaining(['--model', 'sonnet']))
+    expect(args).not.toContain('--effort')
+  })
+
+  it('validates effort, auto mode, speed tiers, and unattended modes against configured agentDefaultModels', async () => {
+    const catalog = vi.spyOn(service, 'chatCatalog').mockResolvedValue({
+      models: [
+        { id: 'haiku', label: 'Haiku', description: null, efforts: ['low', 'medium'], isDefault: true, autoMode: false, serviceTiers: [] },
+        { id: 'opus', label: 'Opus', description: null, efforts: ['low', 'medium', 'high', 'max'], isDefault: false, autoMode: true, serviceTiers: [{ id: 'fast', name: 'Fast', description: 'Fast tier' }] }
+      ]
+    })
+    try {
+      // Without agentDefaultModels, CLI default (haiku) rejects max effort, fast tier, and strict auto mode.
+      await expect(service.validateStartOptions('claude', { effort: 'max' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.validateStartOptions('claude', { permissionMode: 'auto', requirePermissionMode: true })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await expect(service.validateStartOptions('codex', { serviceTier: 'fast' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+
+      // With agentDefaultModels set to opus, effort-only, strict auto mode, and fast tier pass without naming opus explicitly.
+      service.setAgentDefaultModels({ claude: { model: 'opus', effort: 'high' }, codex: { model: 'opus', effort: 'high' } })
+      await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
+      await expect(service.validateStartOptions('claude', { permissionMode: 'auto', requirePermissionMode: true })).resolves.toBeUndefined()
+      await expect(service.validateStartOptions('codex', { serviceTier: 'fast' })).resolves.toBeUndefined()
+      expect(await service.startModesFor('claude', undefined, null)).toContain('auto')
+      // Naming haiku explicitly still validates against haiku rather than opus.
+      await expect(service.validateStartOptions('claude', { model: 'haiku', effort: 'max' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+    } finally {
+      catalog.mockRestore()
+    }
+  })
+
+  it('falls back from a retired installed-agent default only on a fresh provably complete catalog', async () => {
+    const models = [{ id: 'haiku', label: 'Haiku', description: null, efforts: ['low'], isDefault: true }]
+    const now = Date.now()
+    const catalog = vi.spyOn(service, 'chatCatalog').mockResolvedValue({
+      models, source: 'probe', complete: true, observedAt: now
+    })
+    service.setAgentDefaultModels({ claude: { model: 'retired', effort: 'high' } })
+
+    // Authoritative (fresh, provably complete live probe): validation and launch both fall back to CLI default.
+    await expect(service.validateStartOptions('claude', { effort: 'low' })).resolves.toBeUndefined()
+    await service.create('claude', [], true, { effort: 'low' })
+    expect(daemon.spawns.at(-1)?.args).not.toContain('retired')
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--effort', 'low']))
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--model')
+    expect(daemon.spawns.at(-1)?.args).not.toContain('--effort')
+
+    // Non-authoritative catalogs (live-but-incomplete, stale probe, stage-reused, cached, unproven, or null)
+    // must never silently drop the configured default or misvalidate effort against the wrong CLI default.
+    const nonAuthoritative = [
+      { models, source: 'probe' as const, complete: false, observedAt: now },
+      { models, source: 'probe' as const, complete: true, observedAt: now - 10 * 60_000 },
+      { models, source: 'stage' as const, complete: false, observedAt: now },
+      { models, source: 'cache' as const, complete: false, observedAt: now },
+      { models },
+      null
+    ]
+    for (const candidate of nonAuthoritative) {
+      catalog.mockResolvedValue(candidate)
+      await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
+      await service.create('claude', [])
+      expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'retired', '--effort', 'high']))
+    }
+  })
+
+  it('uses the launch account for default-model retirement, validation, and cached catalogs', async () => {
+    service.setAccounts({
+      activeOf: () => 'default',
+      exists: (_agent, id) => id === 'default' || id === 'work',
+      launch: async (_agent, picked) => ({ id: picked ?? 'default', env: null })
+    })
+    const priorCatalog = codex.catalog
+    const catalog = vi.fn<NonNullable<typeof codex.catalog>>(async (_cwd, account) => ({
+      source: 'probe', complete: true, observedAt: Date.now(),
+      models: account?.id === 'work'
+        ? [{ id: 'work-model', label: 'Work model', description: null, efforts: ['high'], isDefault: false }]
+        : [{ id: 'personal-model', label: 'Personal model', description: null, efforts: ['low'], isDefault: true }]
+    }))
+    codex.catalog = catalog
+    try {
+      service.setAgentDefaultModels({ codex: { model: 'work-model' } })
+      expect((await service.chatCatalog('codex'))?.models[0]?.id).toBe('personal-model')
+      const work = await codexOpens(service.create('codex', [], false, { account: 'work', effort: 'high' }))
+      expect(service.stages(work.id).at(-1)?.account).toBe('work')
+      expect(daemon.written(work.sessionId!)).toContainEqual(expect.objectContaining({
+        method: 'thread/start', params: expect.objectContaining({ model: 'work-model' })
+      }))
+      const personal = await codexOpens(service.create('codex', [], false, { effort: 'low' }), 'thread-2')
+      const opening = daemon.written(personal.sessionId!).find((frame) => JSON.stringify(frame).includes('"method":"thread/start"'))
+      expect(opening).toBeDefined()
+      expect(opening).not.toHaveProperty('params.model')
+      expect((await service.chatCatalog('codex', undefined, false, 'work'))?.models[0]?.id).toBe('work-model')
+      expect(catalog.mock.calls.map(([, account]) => account?.id)).toEqual(['default', 'work'])
+    } finally {
+      if (priorCatalog) codex.catalog = priorCatalog
+      else delete codex.catalog
+    }
+  })
+
+  it('marks stage-reused native catalogs as non-authoritative so an older stage never retires a configured default', async () => {
+    const prior = store.create('claude', root, [root], randomUUID(), {})
+    const stage = store.startStage(prior.id, 'claude', 'prior-session', Date.now() - 1000)
+    ChatLog.of(path.join(root, 'sessions'), prior.id, stage.id).append([
+      { dir: 'out', at: 0, frame: { type: 'control_request', request_id: 'antumi-init', request: { subtype: 'initialize' } } },
+      { dir: 'in', at: 1, frame: { type: 'control_response', response: { subtype: 'success', request_id: 'antumi-init', response: {
+        models: [
+          { value: 'default', defaultValue: 'haiku', displayName: 'Default' },
+          { value: 'haiku', displayName: 'Haiku', supportedEffortLevels: ['low'] }
+        ]
+      } } } }
+    ])
+    const reused = await service.chatCatalog('claude')
+    expect(reused).toMatchObject({ source: 'stage', complete: false, observedAt: stage.startedAt })
+    service.setAgentDefaultModels({ claude: { model: 'opus-future', effort: 'max' } })
+    await expect(service.validateStartOptions('claude', { effort: 'max' })).resolves.toBeUndefined()
+    await service.create('claude', [])
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--model', 'opus-future', '--effort', 'max']))
   })
 
 })
