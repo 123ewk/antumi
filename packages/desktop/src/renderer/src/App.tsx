@@ -23,6 +23,7 @@ import { ConversationSplit } from './components/ConversationSplit'
 import { ConversationDraft } from './components/ConversationDraft'
 import { EnvironmentNotice } from './components/EnvironmentNotice'
 import { BackendLocationNotice } from './components/BackendLocationNotice'
+import { StaleDaemonNotice } from './components/StaleDaemonNotice'
 import { StatusBar } from './components/StatusBar'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { SearchPalette } from './components/SearchPalette'
@@ -49,6 +50,7 @@ import { useUpdateFeed } from './update-state'
 import { useMaintenancePolling } from './maintenance-updates'
 import { ReleaseNotesDialog } from './components/ReleaseNotesDialog'
 import { useBackendLocationFeed } from './backend-location-state'
+import { useStaleDaemonFeed } from './stale-daemon-state'
 import { AppPet } from './components/AppPet'
 import { AppDanmaku } from './components/AppDanmaku'
 import { closesSettings, modalOverlayOpen, recordingPanelShortcut, usePanelShortcuts } from './panel-shortcuts'
@@ -72,6 +74,7 @@ export function App() {
   useUpdateFeed()
   useMaintenancePolling()
   useBackendLocationFeed()
+  useStaleDaemonFeed()
   const selectedId = useCore((s) => s.selectedId)
   const section = useCore((s) => s.section)
   const selectedConversationId = useCore((s) => s.selectedConversationId)
@@ -158,6 +161,7 @@ export function App() {
               </>}
               <EnvironmentNotice />
               <BackendLocationNotice />
+              <StaleDaemonNotice />
               {!menuCollapsed && <SidebarTasks />}
               <ConversationList />
             </Sidebar>

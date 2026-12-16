@@ -128,6 +128,9 @@ declare global {
       setUpdateAutomatic?(automatic: boolean): Promise<unknown>
       setUpdatePrerelease?(prerelease: boolean): Promise<unknown>
       onUpdate?(listener: (state: unknown) => void): () => void
+      daemonBuild?(): Promise<unknown>
+      replaceStaleDaemon?(confirmed?: string[]): Promise<unknown>
+      onDaemonBuild?(listener: (state: unknown) => void): () => void
       // Where the backend runs (main's app-backend.ts); setting it restarts the app. Absent from a
       // main older than the renderer.
       backendLocation?(): Promise<unknown>

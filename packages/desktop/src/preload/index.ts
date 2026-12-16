@@ -187,6 +187,13 @@ contextBridge.exposeInMainWorld('antumi', {
     ipcRenderer.on('antumi:update', handler)
     return () => ipcRenderer.removeListener('antumi:update', handler)
   },
+  daemonBuild: (): Promise<unknown> => ipcRenderer.invoke('antumi:daemon-build'),
+  replaceStaleDaemon: (confirmed?: string[]): Promise<unknown> => ipcRenderer.invoke('antumi:replace-stale-daemon', confirmed),
+  onDaemonBuild: (listener: (state: unknown) => void): (() => void) => {
+    const handler = (_event: IpcRendererEvent, state: unknown) => listener(state)
+    ipcRenderer.on('antumi:daemon-build', handler)
+    return () => ipcRenderer.removeListener('antumi:daemon-build', handler)
+  },
   onBrowserShortcut: (listener: (event: unknown) => void): (() => void) => {
     const handler = (_event: IpcRendererEvent, payload: unknown) => listener(payload)
     ipcRenderer.on('antumi:browser-shortcut', handler)

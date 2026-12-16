@@ -20,7 +20,7 @@ import {
   type ChatDecision,
   type browserActions
 } from '@antumi/protocol'
-import { BROWSER_HOST_PROTOCOL_VERSION, type BrowserHostEvent, type BrowserHostParams, type HostTab, type AntumiPaths } from '@antumi/protocol/node'
+import { BROWSER_HOST_PROTOCOL_VERSION, type BrowserHostEvent, type BrowserHostMethod, type BrowserHostParams, type BrowserHostResult, type HostTab, type AntumiPaths } from '@antumi/protocol/node'
 import type { AttachmentStore } from './attachment-store'
 import { connectBrowserHost, type HostConnect, type HostLink } from './browser-host-client'
 import { readBrowserHostEndpoint } from './browser-host-file'
@@ -56,6 +56,9 @@ type BrowserPaths = Pick<AntumiPaths, 'browserHostFile'>
 
 // A host that does not answer a status request this fast is hung.
 const STATUS_TIMEOUT_MS = 5_000
+// The host gives up on an action after a minute; this is for a host that never answers at all,
+// which would otherwise hold the tab busy until the agent's MCP call times out an hour later.
+const ACTION_DEADLINE_MS = 90_000
 // After the user's last input on a tab, the agent's calls on it are refused for this long.
 const DRIVING_MS = 5_000
 const MAX_SNAPSHOT_CHARS = 60_000
@@ -100,7 +103,8 @@ export class BrowserService {
     private readonly emit: (event: BrowserEvent) => void,
     private readonly connect: HostConnect = connectBrowserHost,
     private readonly now: () => number = Date.now,
-    private readonly decisionWaitMs = BROWSER_HOST_DECISION_WAIT_MS
+    private readonly decisionWaitMs = BROWSER_HOST_DECISION_WAIT_MS,
+    private readonly actionDeadlineMs = ACTION_DEADLINE_MS
   ) {}
 
   allowSitesFrom(sites: SiteAllowance): void {
@@ -490,7 +494,7 @@ export class BrowserService {
 
   async open(conversationId: string, url?: string, viewport?: BrowserViewport | null): Promise<BrowserNavigation> {
     const link = await this.ensureLink()
-    const opened = await link.request('tabs.open', { conversationId, ...(viewport !== undefined ? { viewport } : {}) })
+    const opened = await this.hostAction(link, 'tabs.open', { conversationId, ...(viewport !== undefined ? { viewport } : {}) })
     this.tabs.set(opened.tab.id, opened.tab)
     return url ? this.navigate(conversationId, opened.tab.id, { url }) : this.navigation(opened)
   }
@@ -510,7 +514,7 @@ export class BrowserService {
           return { tab, outcome, snapshot: null }
         }
       }
-      return link.request('navigate', { tabId, to, ...(viewport !== undefined ? { viewport } : {}) })
+      return this.hostAction(link, 'navigate', { tabId, to, ...(viewport !== undefined ? { viewport } : {}) })
     }, (result) => {
       // A site the user did not let it open shows it nothing.
       if (result.outcome === 'done' || result.snapshot !== null) this.served?.(conversationId)
@@ -522,7 +526,7 @@ export class BrowserService {
   async setViewport(conversationId: string, tabId: string, viewport: BrowserViewport | null): Promise<BrowserTab> {
     const link = await this.agentTab(conversationId, tabId)
     return this.whileActing(conversationId, tabId, async () => {
-      await link.request('viewport', { tabId, viewport })
+      await this.hostAction(link, 'viewport', { tabId, viewport })
       return this.tabs.get(tabId)
     }, (tab) => {
       if (!tab) throw new Rejection('browser-tab-not-found', '标签页不存在，先用 browser_tabs 看一下')
@@ -567,14 +571,14 @@ export class BrowserService {
     return this.whileActing(conversationId, tabId, async () => {
       const payload = await browserUploadFiles(files)
       this.checkAgentTab(conversationId, tabId)
-      return link.request('upload', { tabId, ref, files: payload })
+      return this.hostAction(link, 'upload', { tabId, ref, files: payload })
     }, (result) => this.page(conversationId, result))
   }
 
   async screenshot(conversationId: string, tabId: string, options: { fullPage?: boolean; ref?: string }): Promise<BrowserScreenshot> {
     const link = await this.agentTab(conversationId, tabId)
     return this.whileActing(conversationId, tabId, async () => {
-      const shot = await link.request('screenshot', { tabId, ...options })
+      const shot = await this.hostAction(link, 'screenshot', { tabId, ...options })
       const info = await this.attachments.put(Buffer.from(shot.jpeg, 'base64'))
       return { tab: shot.tab, image: { id: info.id, width: info.width, height: info.height } }
     }, (shot) => {
@@ -585,7 +589,7 @@ export class BrowserService {
 
   async console(conversationId: string, tabId: string, sinceNavigation: boolean, requestId?: string): Promise<BrowserConsole> {
     const link = await this.agentTab(conversationId, tabId)
-    return this.whileActing(conversationId, tabId, () => link.request('console', { tabId, sinceNavigation, requestId }), (result) => {
+    return this.whileActing(conversationId, tabId, () => this.hostAction(link, 'console', { tabId, sinceNavigation, requestId }), (result) => {
       this.served?.(conversationId)
       return result
     })
@@ -593,7 +597,7 @@ export class BrowserService {
 
   async close(conversationId: string, tabId: string): Promise<void> {
     const link = await this.agentTab(conversationId, tabId)
-    await this.whileActing(conversationId, tabId, () => link.request('tabs.close', { tabId }), () => undefined)
+    await this.whileActing(conversationId, tabId, () => this.hostAction(link, 'tabs.close', { tabId }), () => undefined)
   }
 
   // A conversation deleted takes its tabs and what it was allowed with it.
@@ -606,7 +610,14 @@ export class BrowserService {
 
   private async action<M extends 'snapshot' | keyof typeof browserActions>(conversationId: string, method: M, params: BrowserHostParams<M>): Promise<BrowserAction> {
     const link = await this.agentTab(conversationId, params.tabId)
-    return this.whileActing(conversationId, params.tabId, () => link.request(method, params), (result) => this.page(conversationId, result))
+    return this.whileActing(conversationId, params.tabId, () => this.hostAction(link, method, params), (result) => this.page(conversationId, result))
+  }
+
+  // An agent's call to the host, given up on once it is overdue. What the page did is unknown then:
+  // the input may still land, so the agent looks before it acts again.
+  private hostAction<M extends BrowserHostMethod>(link: HostLink, method: M, params: BrowserHostParams<M>): Promise<BrowserHostResult<M>> {
+    const seconds = Math.round(this.actionDeadlineMs / 1000)
+    return withTimeout(link.request(method, params), this.actionDeadlineMs, () => new Rejection('browser-action-timeout', `浏览器 ${seconds} 秒内没有完成这次操作，它可能仍会生效：先用 browser_snapshot 看页面现状，不要直接重做`))
   }
 
   // The page as its agent is given it after acting on it.

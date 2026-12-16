@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createLineDecoder } from './daemon-protocol'
+import { createLineDecoder, daemonSchemas } from './daemon-protocol'
 
 describe('createLineDecoder', () => {
   it('keeps a character whole when its bytes arrive in different chunks', () => {
@@ -21,5 +21,26 @@ describe('createLineDecoder', () => {
     decode(payload.slice(16_000, 32_000))
     decode(`${payload.slice(32_000)}\nsecond\n\nthird\n`)
     expect(lines).toEqual([payload, 'second', 'third'])
+  })
+})
+
+describe('daemon info', () => {
+  it('still accepts an older daemon that only names its version and pid', () => {
+    expect(daemonSchemas.info.result.parse({ version: '0.23.2', pid: 29976 })).toEqual({ version: '0.23.2', pid: 29976 })
+  })
+
+  it('keeps the executable, bundle and inode a newer daemon reports', () => {
+    expect(daemonSchemas.info.result.parse({
+      version: '0.23.2',
+      pid: 1,
+      features: ['unset-env'],
+      executable: '/Applications/Antumi.app/Contents/MacOS/Antumi',
+      bundle: '/Applications/Antumi.app',
+      inode: '67814694'
+    })).toMatchObject({
+      executable: '/Applications/Antumi.app/Contents/MacOS/Antumi',
+      bundle: '/Applications/Antumi.app',
+      inode: '67814694'
+    })
   })
 })
