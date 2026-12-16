@@ -10807,6 +10807,10 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .agent-item-disclosure svg { width: 16px; height: 16px; transition: transform 0.15s; }
 .agent-item[data-open] .agent-item-disclosure svg { transform: rotate(180deg); }
 .agent-item-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.agent-item-run { display: grid; place-items: center; width: 28px; height: 28px; color: var(--text-muted); }
+.agent-item-run svg { width: 16px; height: 16px; }
+.agent-item-run:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.agent-run-dialog .agent-install-actions { flex-wrap: wrap; }
 .agent-item-body { display: grid; gap: 4px; padding: 0 0 14px 40px; }
 .agent-item-body[hidden] { display: none; }
 .agent-item-body > * { margin-top: 0; }

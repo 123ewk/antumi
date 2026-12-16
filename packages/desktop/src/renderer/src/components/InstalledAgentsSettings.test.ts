@@ -6,7 +6,7 @@ import { createRpcClient, initialAgentCliStatus, ModelProvider, type AgentCliSta
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
-import { clearDraftModelChoice, InstalledAgentsSettings } from './InstalledAgentsSettings'
+import { clearDraftModelChoice, InstalledAgentsSettings, RunSettingsDialog } from './InstalledAgentsSettings'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -148,23 +148,29 @@ describe('InstalledAgentsSettings', () => {
   })
 
   it('hides the default model control on older cores and reflects follow-default vs override when supported', () => {
+    const dialog = () => renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'codex', model: true, extra: false, fetchCatalog: false, onClose() {} }))
     useCore.setState({
       environment: check('codex'),
       chatSettings: { promptSuggestions: true }
     })
     expect(render()).not.toContain('默认模型')
+    // Neither a default model nor fields of its own: no runtime settings to open.
+    expect(render()).not.toContain('Codex 运行设置')
 
     useCore.setState({
       chatSettings: { promptSuggestions: true, agentDefaultModels: {} }
     })
-    const followHtml = render()
+    // The model lives behind the row's gear, not in the row.
+    expect(render()).toContain('aria-label="Codex 运行设置"')
+    expect(render()).not.toContain('默认模型')
+    const followHtml = dialog()
     expect(followHtml).toContain('默认模型')
     expect(followHtml).toContain('未单独指定时，使用该工具自身的默认模型。')
 
     useCore.setState({
       chatSettings: { promptSuggestions: true, agentDefaultModels: { codex: { model: 'gpt-6.3-astra', effort: 'high' } } }
     })
-    const overrideHtml = render()
+    const overrideHtml = dialog()
     expect(overrideHtml).toContain('gpt-6.3-astra')
     expect(overrideHtml).toContain('高')
     expect(overrideHtml).toContain('仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。')

@@ -7488,6 +7488,10 @@ export const MESSAGES = {
     "zh": "diff 太长，只显示了前 256KB。",
     "en": "Diff truncated to the first 256KB."
   },
+  "InstalledAgentsSettings.runSettingsTitle": {
+    "zh": "{agent} 运行设置",
+    "en": "{agent} runtime settings"
+  },
   "InstalledAgentsSettings.signInAction": {
     "zh": "登录",
     "en": "Sign in"
@@ -15530,7 +15534,6 @@ export const MESSAGES = {
   "BranchHolder.heldByArchivedConversationCleanable": {"zh": "「{branch}」仍被已归档会话「{title}」的 worktree 占用。清理那个 worktree 就能释放这个分支，分支和提交都保留，之后取出那个会话会重新建好。", "en": "{branch} is still checked out in the worktree of archived “{title}”. Cleaning up that worktree frees the branch; the branch and its commits stay, and unarchiving the conversation lays it out again."},
   "BranchHolder.cleanAndSwitch": {"zh": "清理那个 worktree 并切换", "en": "Clean up that worktree and switch"},
   "ClaudeAutoCompactSettings.runtime": {"zh": "运行设置", "en": "Runtime settings"},
-  "ClaudeAutoCompactSettings.runtimeTitle": {"zh": "Claude Code 运行设置", "en": "Claude Code runtime settings"},
   "ClaudeAutoCompactSettings.window": {"zh": "自动压缩窗口", "en": "Auto-compaction window"},
   "ClaudeAutoCompactSettings.description": {"zh": "留空沿用 Claude Code 设置。填写后为使用本机配置的会话指定压缩窗口，优先于 Claude Code 保存的窗口，在下次启动进程时生效。", "en": "Leave blank to use Claude Code’s settings. A custom window takes precedence over Claude Code’s saved window for conversations using the local configuration, starting with the next process launch."},
   "WorktreeCleanSettings.cleanUpUnusedWorktrees": {"zh": "自动清理用不上的 worktree", "en": "Clean up unused worktrees automatically"},

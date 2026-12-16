@@ -1,7 +1,7 @@
 import { SupportActions } from './ContactAuthor'
 import { getLocale, t, tr } from '../i18n'
-import { useEffect, useId, useState, type ReactNode } from 'react'
-import { AGENT_KINDS, AUTO_BACKEND, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { AGENT_KINDS, type ChatSettings, AUTO_BACKEND, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
 import { refreshAgentCli, upgradeAgentCli, cancelAgentCliUpgrade, selectConversation, installAgentCli, refreshEnvironment, showTerminal, setChatSettings, useCore } from '../core-store'
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText, cliCompatibilityText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
@@ -9,17 +9,54 @@ import { agentLabel, reasonText } from '../labels'
 import { ProblemDetail } from './ProblemDetail'
 import { setPreference, usePreferences } from '../preferences'
 import { CopyButton } from './CopyButton'
-import { AgentIcon, ChevronDownIcon, RefreshIcon } from './icons'
+import { AgentIcon, ChevronDownIcon, CloseIcon, GearIcon, RefreshIcon } from './icons'
+import { useOccludesBrowser } from '../browser-occlusion'
 import { Segmented, Toggle } from './SettingsControls'
 import { agentReadinessText } from '../agent-readiness-text'
 import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
-import { ClaudeRuntimeSettings } from './ClaudeRuntimeSettings'
+import { ClaudeRuntimeFields, claudeRuntimeShown } from './ClaudeRuntimeSettings'
 import { useAgentCatalog } from '../agent-models'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
 import { effortLabel } from './ChatOptionsBar'
 
-const agentRunSettings: Partial<Record<AgentKind, typeof ClaudeRuntimeSettings>> = { claude: ClaudeRuntimeSettings }
+// Settings only some agents have, shown in their runtime dialog under the default model.
+const agentRunFields: Partial<Record<AgentKind, { Fields: () => ReactNode; shown: (settings: ChatSettings) => boolean }>> = {
+  claude: { Fields: ClaudeRuntimeFields, shown: claudeRuntimeShown }
+}
+
+// How an agent runs, behind the gear on its row: the default model for every agent, plus its own fields.
+export function RunSettingsDialog({ kind, model, extra, fetchCatalog, onClose }: {
+  kind: AgentKind
+  model: boolean
+  extra: boolean
+  fetchCatalog: boolean
+  onClose: () => void
+}) {
+  useOccludesBrowser()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    return () => element?.close()
+  }, [])
+  const Fields = extra ? agentRunFields[kind]?.Fields : undefined
+  return (
+    <dialog ref={dialog} className="modal agent-run-dialog" aria-labelledby={titleId}
+      onCancel={(event) => { event.preventDefault(); onClose() }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}>
+      <div className="modal-body">
+        <header className="modal-header">
+          <h2 id={titleId}>{t('InstalledAgentsSettings.runSettingsTitle', { agent: agentLabel(kind) })}</h2>
+          <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
+        </header>
+        {model && <DefaultModelControl kind={kind} fetchCatalog={fetchCatalog} />}
+        {Fields && <Fields />}
+      </div>
+    </dialog>
+  )
+}
 
 // Turning one off takes it out of every choice of agent for new work; the last one on stays on.
 function setEnabled(kind: AgentKind, enabled: boolean): void {
@@ -397,7 +434,10 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
     const cli = s.agentCli[kind]
     return cli?.path === check.path ? cli.currentVersion : null
   })
-  const RunSettings = agentRunSettings[kind]
+  const runFields = agentRunFields[kind]
+  const extraRunSettings = useCore((s) => Boolean(runFields && s.chatSettings && runFields.shown(s.chatSettings))) && !check.requiresStandaloneCli
+  const modelSetting = useCore((s) => Boolean(s.chatSettings?.agentDefaultModels)) && enabled && check.status === 'ok' && !check.problem
+  const [runSettingsOpen, setRunSettingsOpen] = useState(false)
   const version = check.requiresStandaloneCli ? null : currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   // What went wrong, or a conversation holding an upgrade back, is shown without asking.
   const open = expanded ?? (Boolean(cli.operationVisible && cli.error) || cli.blockers.length > 0)
@@ -432,6 +472,18 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
         </div>
         <div className="agent-item-actions">
           {action}
+          {(modelSetting || extraRunSettings) && (
+            <button
+              type="button"
+              className="icon-button agent-item-run"
+              aria-haspopup="dialog"
+              aria-label={t('InstalledAgentsSettings.runSettingsTitle', { agent: agentLabel(kind) })}
+              title={t('ClaudeAutoCompactSettings.runtime')}
+              onClick={() => setRunSettingsOpen(true)}
+            >
+              <GearIcon />
+            </button>
+          )}
           <Toggle
             labelId={labelId}
             checked={enabled}
@@ -473,12 +525,12 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
           </div>
         ) : (readiness.state === 'needs-account' || readiness.state === 'needs-provider' || readiness.state === 'unknown-auth' || readiness.state === 'authorize-on-use') && <Fix label={t('InstalledAgentsSettings.signIn')} command={agentDescriptor(kind, getLocale()).environment.signIn} />}
         {backendChoices(kind).length > 0 && <BackendControl kind={kind} runtime={check.runtime} />}
-        {enabled && check.status === 'ok' && !check.problem && (
-          <DefaultModelControl kind={kind} fetchCatalog={enabled && (!checkNative || nativeModels.state === 'listed')} />
-        )}
-        {RunSettings && !check.requiresStandaloneCli && <div className="agent-install-actions"><RunSettings /></div>}
         <CliMaintenance kind={kind} check={check} cli={cli} updateShown={status.update === true} />
       </div>
+      {runSettingsOpen && (
+        <RunSettingsDialog kind={kind} model={modelSetting} extra={extraRunSettings}
+          fetchCatalog={!checkNative || nativeModels.state === 'listed'} onClose={() => setRunSettingsOpen(false)} />
+      )}
     </div>
   )
 }
