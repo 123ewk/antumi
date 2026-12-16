@@ -76,9 +76,9 @@ export type TurnPerformanceVisibility = {
   showTps: boolean
 }
 
-export function hasRequestPerformanceDetails(requests: readonly RequestPerformance[], showTps: boolean): boolean {
-  return requests.length > 1 || requests.some((request) =>
-    request.reportedOutputTokens !== undefined || (showTps && request.tpsUnavailable !== undefined))
+// A request lists only what was measured; why a value is missing is not shown.
+export function hasRequestPerformanceDetails(requests: readonly RequestPerformance[]): boolean {
+  return requests.length > 1 || requests.some((request) => request.reportedOutputTokens !== undefined)
 }
 
 export function turnPerformanceVisibility(
@@ -97,7 +97,7 @@ export function turnPerformanceVisibility(
   const perf = evaluated ?? turnPerformance(turn)
   if (turn.state !== 'completed' && (!showTtfb || perf.ttfbMs === null)
     && (!showTps || perf.tps === null)
-    && !hasRequestPerformanceDetails(perf.requests, showTps)) {
+    && !hasRequestPerformanceDetails(perf.requests)) {
     return { visible: false, showTtfb: false, showTps: false }
   }
   return { visible: true, showTtfb, showTps }

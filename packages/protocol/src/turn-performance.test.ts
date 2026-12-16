@@ -149,13 +149,13 @@ describe('turnPerformance', () => {
       showTps: true
     })
 
-    // A single unmeasured request can still explain why speed was unavailable.
+    // A single unmeasured request has nothing to list, even with a reason speed was unavailable.
     expect(turnPerformanceVisibility({ state: 'interrupted', requests: noMetricRequests }, claudeMetrics)).toEqual({
       visible: false,
       showTtfb: false,
       showTps: false
     })
     const requests = [{ ...noMetricRequests[0]!, tpsUnavailable: 'no-text-tokens' as const }]
-    expect(shouldShowTurnPerformance({ state: 'interrupted', requests }, claudeMetrics)).toBe(true)
+    expect(shouldShowTurnPerformance({ state: 'interrupted', requests }, claudeMetrics)).toBe(false)
   })
 })

@@ -5043,26 +5043,6 @@ export const MESSAGES = {
     "zh": "暂无测速数据",
     "en": "No speed data"
   },
-  "ConversationChat.tpsToolOnly": {
-    "zh": "工具调用，未收到正文流",
-    "en": "Tool call with no streamed text"
-  },
-  "ConversationChat.tpsMixedWithTools": {
-    "zh": "正文与工具调用共用用量",
-    "en": "Text and tool calls share a token count"
-  },
-  "ConversationChat.tpsNoTextStream": {
-    "zh": "未收到正文流",
-    "en": "No streamed text"
-  },
-  "ConversationChat.tpsNoStreamDuration": {
-    "zh": "正文流式时长不可测",
-    "en": "Stream duration unavailable"
-  },
-  "ConversationChat.tpsNoTextTokens": {
-    "zh": "正文 token 数不可用",
-    "en": "Text token count unavailable"
-  },
   "ConversationChat.requestOutputTokens": {
     "zh": "输出 {count} token",
     "en": "Output {count} {count, plural, one {token} other {tokens}}"

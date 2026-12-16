@@ -7,14 +7,6 @@ import { Popover } from './Popover'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
 
-const tpsUnavailableMessages = {
-  'tool-only': 'ConversationChat.tpsToolOnly',
-  'mixed-with-tools': 'ConversationChat.tpsMixedWithTools',
-  'no-text-stream': 'ConversationChat.tpsNoTextStream',
-  'no-stream-duration': 'ConversationChat.tpsNoStreamDuration',
-  'no-text-tokens': 'ConversationChat.tpsNoTextTokens'
-} as const
-
 export function formatTurnTtfb(ttfbMs: number | null): string {
   return formatTtfb(
     ttfbMs,
@@ -37,7 +29,7 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
   const perf = turnPerformance(turn)
   const { visible, showTtfb, showTps } = turnPerformanceVisibility(turn, capability, perf)
   if (!visible) return null
-  const hasDetails = hasRequestPerformanceDetails(perf.requests, showTps)
+  const hasDetails = hasRequestPerformanceDetails(perf.requests)
   const showTrigger = hasDetails || collapsible
   const tpsValue = [
     formatTurnTps(perf.tps),
@@ -81,10 +73,8 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
                         <tr key={request.index}>
                           <th scope="row" className="chat-turn-request-name">{t('ConversationChat.modelRequestIndex', { index: request.index })}</th>
                           <td className="chat-turn-request-values">
-                            {showTtfb && <span>{t('ConversationChat.ttfb', { value: formatTurnTtfb(request.ttfbMs) })}</span>}
-                            {showTps && <span>{request.tpsUnavailable
-                              ? t(tpsUnavailableMessages[request.tpsUnavailable])
-                              : t('ConversationChat.tps', { value: formatTurnTps(request.tps) })}</span>}
+                            {showTtfb && request.ttfbMs !== null && <span>{t('ConversationChat.ttfb', { value: formatTurnTtfb(request.ttfbMs) })}</span>}
+                            {showTps && request.tps !== null && <span>{t('ConversationChat.tps', { value: formatTurnTps(request.tps) })}</span>}
                           </td>
                           <td className="chat-turn-request-tokens">{request.reportedOutputTokens !== undefined
                             ? t('ConversationChat.requestOutputTokens', { count: request.reportedOutputTokens })
