@@ -134,7 +134,13 @@ describe('InstalledAgentsSettings', () => {
       chatSettings: withBackends({})
     })
     const html = render()
-    expect(html).toContain('检测到本机已安装 agy 原生 ACP，可在上方切换')
+    // The row points at the gear; the dialog holds the switch and says it is above.
+    expect(html).toContain('检测到本机已安装 agy 原生 ACP，可在齿轮里的运行设置中切换')
+    expect(html).toContain('aria-label="Antigravity 运行设置"')
+    expect(html).not.toContain('运行后端')
+    const dialog = renderToStaticMarkup(createElement(RunSettingsDialog, { kind: 'antigravity', model: false, backend: { active: 'managed-acp', available: ['agy-cli', 'managed-acp'] }, extra: false, fetchCatalog: false, onClose() {} }))
+    expect(dialog).toContain('运行后端')
+    expect(dialog).toContain('检测到本机已安装 agy 原生 ACP，可在上方切换')
 
     // Users who explicitly picked standalone ACP Server should not keep seeing the hint.
     useCore.setState({ chatSettings: withBackends({ antigravity: 'managed-acp' }) })

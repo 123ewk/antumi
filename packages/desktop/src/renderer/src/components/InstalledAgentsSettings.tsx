@@ -25,10 +25,12 @@ const agentRunFields: Partial<Record<AgentKind, { Fields: () => ReactNode; shown
   claude: { Fields: ClaudeRuntimeFields, shown: claudeRuntimeShown }
 }
 
-// How an agent runs, behind the gear on its row: the default model for every agent, plus its own fields.
-export function RunSettingsDialog({ kind, model, extra, fetchCatalog, onClose }: {
+// How an agent runs, behind the gear on its row: which backend (`backend` is the check's runtime,
+// null when unknown, absent for a single-backend agent), the default model, then its own fields.
+export function RunSettingsDialog({ kind, model, backend, extra, fetchCatalog, onClose }: {
   kind: AgentKind
   model: boolean
+  backend?: EnvironmentCheck['runtime'] | null
   extra: boolean
   fetchCatalog: boolean
   onClose: () => void
@@ -51,6 +53,7 @@ export function RunSettingsDialog({ kind, model, extra, fetchCatalog, onClose }:
           <h2 id={titleId}>{t('InstalledAgentsSettings.runSettingsTitle', { agent: agentLabel(kind) })}</h2>
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
         </header>
+        {backend !== undefined && <BackendControl kind={kind} runtime={backend ?? undefined} />}
         {model && <DefaultModelControl kind={kind} fetchCatalog={fetchCatalog} />}
         {Fields && <Fields />}
       </div>
@@ -78,20 +81,28 @@ function Fix({ label, command, prose }: { label: string; command: string; prose?
 }
 
 // For an agent with more than one backend: which new conversations run on (agent-backend.ts).
+function backendName(kind: AgentKind, backend: string): string {
+  return backend === AUTO_BACKEND ? t('InstalledAgentsSettings.backendAuto') : agentDescriptor(kind, getLocale()).backendNames?.[backend] ?? backend
+}
+
+// A newer backend installed while an unchosen agent still runs on its legacy one, worth pointing at.
+function preferredBackend(kind: AgentKind, settings: ChatSettings, runtime?: EnvironmentCheck['runtime']): string | null {
+  const { legacyBackend } = agentDescriptor(kind)
+  const chosen = settings.agentBackends?.[kind]
+  if (chosen && backendChoices(kind).includes(chosen)) return null
+  if (!legacyBackend || runtime?.active !== legacyBackend) return null
+  return runtime.available.find((candidate) => candidate !== legacyBackend) ?? null
+}
+
 function BackendControl({ kind, runtime }: { kind: AgentKind; runtime?: EnvironmentCheck['runtime'] }) {
   const labelId = useId()
   const settings = useCore((s) => s.chatSettings)
   // An older core keeps no choice.
   if (!settings?.agentBackends) return null
-  const { backendNames, legacyBackend } = agentDescriptor(kind, getLocale())
-  const name = (backend: string) => backend === AUTO_BACKEND ? t('InstalledAgentsSettings.backendAuto') : backendNames?.[backend] ?? backend
+  const name = (backend: string) => backendName(kind, backend)
   const choices = backendChoices(kind)
-  const chosen = settings.agentBackends[kind]
-  const hasExplicitChoice = Boolean(chosen && choices.includes(chosen))
   const active = runtime?.active
-  const preferred = !hasExplicitChoice && legacyBackend && active === legacyBackend
-    ? runtime?.available.find((candidate) => candidate !== legacyBackend) ?? null
-    : null
+  const preferred = preferredBackend(kind, settings, runtime)
   return (
     <div>
       <div className="agent-install-actions">
@@ -437,6 +448,8 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
   const runFields = agentRunFields[kind]
   const extraRunSettings = useCore((s) => Boolean(runFields && s.chatSettings && runFields.shown(s.chatSettings))) && !check.requiresStandaloneCli
   const modelSetting = useCore((s) => Boolean(s.chatSettings?.agentDefaultModels)) && enabled && check.status === 'ok' && !check.problem
+  const backendSetting = useCore((s) => Boolean(s.chatSettings?.agentBackends)) && backendChoices(kind).length > 0
+  const backendHint = useCore((s) => backendSetting && s.chatSettings ? preferredBackend(kind, s.chatSettings, check.runtime) : null)
   const [runSettingsOpen, setRunSettingsOpen] = useState(false)
   const version = check.requiresStandaloneCli ? null : currentVersion ?? check.version ?? (check.status === 'unknown' ? t('InstalledAgentsSettings.versionUnknown') : null)
   // What went wrong, or a conversation holding an upgrade back, is shown without asking.
@@ -472,7 +485,7 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
         </div>
         <div className="agent-item-actions">
           {action}
-          {(modelSetting || extraRunSettings) && (
+          {(modelSetting || backendSetting || extraRunSettings) && (
             <button
               type="button"
               className="icon-button agent-item-run"
@@ -524,11 +537,11 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
             </span>
           </div>
         ) : (readiness.state === 'needs-account' || readiness.state === 'needs-provider' || readiness.state === 'unknown-auth' || readiness.state === 'authorize-on-use') && <Fix label={t('InstalledAgentsSettings.signIn')} command={agentDescriptor(kind, getLocale()).environment.signIn} />}
-        {backendChoices(kind).length > 0 && <BackendControl kind={kind} runtime={check.runtime} />}
+        {backendHint && <p className="settings-row-description" role="status">{t('InstalledAgentsSettings.backendUpgradeHintRow', { preferred: backendName(kind, backendHint) })}</p>}
         <CliMaintenance kind={kind} check={check} cli={cli} updateShown={status.update === true} />
       </div>
       {runSettingsOpen && (
-        <RunSettingsDialog kind={kind} model={modelSetting} extra={extraRunSettings}
+        <RunSettingsDialog kind={kind} model={modelSetting} extra={extraRunSettings} {...(backendSetting ? { backend: check.runtime ?? null } : {})}
           fetchCatalog={!checkNative || nativeModels.state === 'listed'} onClose={() => setRunSettingsOpen(false)} />
       )}
     </div>

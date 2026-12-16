@@ -1941,6 +1941,7 @@ export const MESSAGES = {
   "InstalledAgentsSettings.backendActive": {"zh":"当前使用：{active} · 切换后对新对话生效","en":"Active: {active} · applies to new conversations"},
   "InstalledAgentsSettings.backendHint": {"zh":"切换后对新对话生效；已有会话保持原后端。","en":"Applies to new conversations; existing chats stay on their current backend."},
   "InstalledAgentsSettings.backendUpgradeHint": {"zh":"检测到本机已安装 {preferred}，可在上方切换（对新对话生效）。","en":"{preferred} is installed on this machine. You can switch above (applies to new conversations)."},
+  "InstalledAgentsSettings.backendUpgradeHintRow": {"zh":"检测到本机已安装 {preferred}，可在齿轮里的运行设置中切换（对新对话生效）。","en":"{preferred} is installed on this machine. You can switch in the runtime settings behind the gear (applies to new conversations)."},
   "InstalledAgentsSettings.defaultModel": {"zh":"默认模型","en":"Default model"},
   "InstalledAgentsSettings.defaultModelFollow": {"zh":"跟随外部默认","en":"Follow agent default"},
   "InstalledAgentsSettings.defaultModelFollowHint": {"zh":"未单独指定时，使用该工具自身的默认模型。","en":"Uses the agent's own default model unless overridden."},
