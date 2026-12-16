@@ -94,6 +94,16 @@ export type AgentProfileDraft = z.infer<typeof AgentProfileDraft>
 export const AgentProfileMarkdownFetch = z.object({ url: z.string().trim().min(1).max(2000) })
 export const AgentProfileMarkdownFetched = z.object({ text: z.string(), name: z.string().nullable(), url: z.string() })
 
+// The Markdown files under a GitHub folder or repository link (agentProfiles.listMarkdown, feature
+// agent-profile-markdown-folder), each with the raw link agentProfiles.fetchMarkdown reads. At most
+// MAX_LISTED_AGENT_MARKDOWN; truncated says there were more.
+export const MAX_LISTED_AGENT_MARKDOWN = 200
+export const AgentProfileMarkdownListing = z.object({
+  files: z.array(z.object({ path: z.string(), name: z.string(), url: z.string() })).max(MAX_LISTED_AGENT_MARKDOWN),
+  truncated: z.boolean()
+})
+export type AgentProfileMarkdownListing = z.infer<typeof AgentProfileMarkdownListing>
+
 // Whether an agent is set to answer from chat platforms alone.
 export function forChannels(profile: { audience?: 'user' | 'channels' | 'both' }): boolean {
   return profile.audience === 'channels'

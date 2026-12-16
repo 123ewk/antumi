@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { create } from 'zustand'
 import type { AgentProfileFields, AgentProfile, AgentProfileDeletionBlocker, AgentProfileDraft } from '@antumi/protocol'
 import { agentProfileTemplateSeed, type AgentProfileTemplate } from '../agent-profile-templates'
@@ -23,6 +23,8 @@ import { SquadsView } from './Squads'
 import { Segmented } from './SettingsControls'
 import { AgentProfileTemplatesDialog } from './AgentProfileTemplates'
 import { AgentProfileMarkdownDialog, type ImportedAgentMarkdown } from './AgentProfileMarkdownDialog'
+import type { BatchImportResult } from './AgentMarkdownBatch'
+import { runLimited } from '../agent-markdown-batch'
 import { channelStateText } from './AgentChannels'
 import { useChannels } from '../channels'
 import { agentMode, channelPlatform, coordinates, forChannels, allowsChannels } from '@antumi/protocol'
@@ -137,6 +139,13 @@ function ProfilesView() {
   // A card's ⋯ menu: what a card does less often, so its row of buttons stays one row.
   const [cardMenu, setCardMenu] = useState<{ at: MenuPoint; trigger: HTMLElement; item: AgentProfile } | null>(null)
   const stopSelecting = () => { setSelecting(false); setChosen([]) }
+  // What a batch import did, said for a few seconds above the list.
+  const [notice, setNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!notice) return
+    const timer = setTimeout(() => setNotice(null), 8000)
+    return () => clearTimeout(timer)
+  }, [notice])
   const toggle = (id: string) => setChosen((current) => current.includes(id) ? current.filter((each) => each !== id) : [...current, id])
   const setFilter = (next: GroupFilter) => { useProfileEditor.setState({ groupFilter: next }); setChosen([]) }
   const now = Date.now()
@@ -184,7 +193,26 @@ function ProfilesView() {
     setTab('active')
     useProfileEditor.setState({ profile: saved, seed: null, template: null, copyFrom: null, imported: null, drafted: null, ...(current.drafted ? { describing: '' } : {}) })
   }
+  const batchImported = ({ count, groupId }: BatchImportResult) => {
+    setTab('active')
+    setQuery('')
+    useProfileEditor.setState({ importOpen: false, ...(groupId ? { groupFilter: groupId } : {}) })
+    setChosen([])
+    setNotice(t('AgentMarkdown.batchImported', { count }))
+  }
   const routines = useCore((state) => state.routines)
+  // One question for the lot; core pauses the routines of each, as it does for one.
+  const archiveChosen = async () => {
+    const ids = picked
+    if (ids.length === 0 || !await askConfirm({ message: t('AgentProfiles.archiveSelectedQuestion', { count: ids.length }), confirm: t('AgentProfiles.archive') })) return
+    setBusy(true)
+    await runLimited(ids, 3, async (id) => {
+      const saved = await perform((rpc) => rpc.call('agentProfiles.archive', { id, archived: true }))
+      if (saved) useCore.setState((state) => ({ agentProfiles: { ...state.agentProfiles, [saved.id]: saved } }))
+    })
+    setBusy(false)
+    stopSelecting()
+  }
   const archive = async (item: AgentProfile) => {
     // Core pauses the routines that run it; restoring it leaves them paused, for the user to start.
     const running = item.archivedAt === null ? routines.filter((routine) => routine.enabled && routine.target.kind === 'profile' && routine.target.profileId === item.id).length : 0
@@ -224,12 +252,14 @@ function ProfilesView() {
         <span id={tabsId} className="visually-hidden">{t('RoutinesSection.show')}</span>
         <Segmented labelId={tabsId} value={tab} options={[{ value: 'active', label: t('Squads.inUse', { value1: all.length - archived.length }) }, { value: 'archived', label: t('Squads.archived', { value1: archived.length }) }]} onChange={setTab} />
       </div>
+      {notice && <p className="muted" role="status">{notice}</p>}
       <ListSearch label={t('AgentProfiles.search')} hint={t('ListSearch.byNameOrDescription')} value={query} onChange={setQuery} />
       {groupsSupported && <AgentGroupBar items={inTab} everything={all} filter={filter} onFilter={setFilter} end={selecting
         ? <div className="agent-selection-bar" role="toolbar" aria-label={t('AgentGroups.select')}>
           <span className="muted" role="status">{t('AgentGroups.selectedCount', { count: picked.length })}</span>
           <button type="button" className="button ghost" disabled={shown.length === 0} onClick={() => setChosen(picked.length === shown.length ? [] : shown.map((item) => item.id))}>{t('AgentGroups.selectAll')}</button>
           <button type="button" className="button" aria-haspopup="menu" disabled={picked.length === 0} onClick={(event) => { const trigger = event.currentTarget; setMoving({ at: menuBelow(trigger), trigger, ids: picked, batch: true }) }}><FolderIcon />{t('AgentGroups.moveTo')}<ChevronDownIcon /></button>
+          {tab === 'active' && <button type="button" className="button" disabled={picked.length === 0 || busy} onClick={() => void archiveChosen()}><ArchiveIcon />{t('AgentProfiles.archive')}</button>}
           <button type="button" className="button primary" onClick={stopSelecting}>{t('AgentGroups.done')}</button>
         </div>
         : shown.length > 0 && <button type="button" className="button ghost agent-select-button" onClick={() => setSelecting(true)}>{t('AgentGroups.select')}</button>} />}
@@ -275,6 +305,6 @@ function ProfilesView() {
       </>}
     </ContextMenu>}
     {moving && <MoveToGroupMenu at={moving.at} trigger={moving.trigger} ids={moving.ids} current={moving.current} onClose={() => setMoving(null)} onMoved={moving.batch ? stopSelecting : undefined} />}
-    {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
+    {importOpen && <AgentProfileMarkdownDialog onImported={applyImport} onBatchImported={batchImported} onClose={() => useProfileEditor.setState({ importOpen: false })} />}
   </section>
 }
