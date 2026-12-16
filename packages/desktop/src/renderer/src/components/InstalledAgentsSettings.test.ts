@@ -90,7 +90,7 @@ describe('InstalledAgentsSettings', () => {
       path: '/bin/dsh', channel: 'npm', availability: 'available', canUpgrade: true, checkedAt: 1, compatibility })
     useCore.setState({ rpc: connection(['agent-cli-maintenance']), agentCli: { dsh: status({ checkedVersion: '1.0.0', newer: 'latest', rollbackCommand: 'npm install -g dsh@1.0.0' }) } })
     const html = render()
-    expect(html).toContain('可更新至 1.1.0')
+    expect(html).toContain('可更新 1.1.0')
     expect(html).toContain('Antumi 验证到 1.0.0，还没验证过 1.1.0。')
     expect(html).toContain('npm install -g dsh@1.0.0')
     expect(html).toContain('>升级<')
@@ -105,7 +105,7 @@ describe('InstalledAgentsSettings', () => {
     useCore.setState({ environment: check('opencode'), rpc: connection(['agent-cli-maintenance']), agentCli: { opencode: { ...initialAgentCliStatus('opencode'), currentVersion: '1.19.5', latestVersion: '2.4.4',
       path: '/opt/homebrew/bin/opencode', channel: 'homebrew', availability: 'available', canUpgrade: false, checkedAt: 1, upgradeCommand: command } } })
     const html = render()
-    expect(html).toContain('可更新至 2.4.4')
+    expect(html).toContain('可更新 2.4.4')
     expect(html).toContain('当前无法在 Antumi 内升级，可在终端运行：')
     expect(html.split(command.replace(/&/g, '&amp;')).length - 1).toBe(1)
     expect(html).not.toContain('>升级<')
@@ -168,6 +168,57 @@ describe('InstalledAgentsSettings', () => {
     expect(overrideHtml).toContain('gpt-6.3-astra')
     expect(overrideHtml).toContain('高')
     expect(overrideHtml).toContain('仅在 Antumi 内对新对话、委派和任务生效，不修改该工具的本地配置。')
+  })
+
+  it('sums up updates in the installed heading and gives each row one action for its state', () => {
+    const environment: Environment = { checks: [
+      { tool: 'codex', status: 'ok', signedIn: true, version: '1.0.0', path: '/bin/codex' },
+      { tool: 'claude', status: 'ok', signedIn: true, version: '2.0.0', path: '/bin/claude' }
+    ], checkedAt: 0, searchPath: [] }
+    const cli = (agent: AgentKind, path: string, extra: Partial<AgentCliStatus>): AgentCliStatus => ({ ...initialAgentCliStatus(agent), currentVersion: '1.0.0', latestVersion: '1.1.0',
+      path, channel: 'npm', availability: 'available', canUpgrade: true, checkedAt: 1, ...extra })
+    useCore.setState({ environment, rpc: connection(['agent-cli-maintenance']), agentCli: { codex: cli('codex', '/bin/codex', {}), claude: cli('claude', '/bin/claude', {}) } })
+    const html = render()
+    expect(html).toContain('2 个可更新')
+    expect(html).toContain('可更新 1.1.0')
+    expect(html.split('>升级<').length - 1).toBe(2)
+
+    useCore.setState({ agentCli: { codex: cli('codex', '/bin/codex', { phase: 'running' }), claude: cli('claude', '/bin/claude', { availability: 'current' }) } })
+    const running = render()
+    expect(running).toContain('1 个可更新')
+    expect(running).toContain('正在升级…')
+    expect(running).toContain('停止升级')
+    expect(running).not.toContain('>升级<')
+    expect(running).toContain('>已就绪<')
+  })
+
+  it('names what an agent needs in a short status and keeps the full sentence in its folded part', () => {
+    useCore.setState({ environment: { checks: [{ tool: 'codex', status: 'ok', signedIn: false, version: '1.0.0', path: '/bin/codex' }], checkedAt: 0, searchPath: [] } })
+    const html = render()
+    expect(html).toContain('>需登录<')
+    expect(html).toContain('需要登录账号')
+    expect(html).toMatch(/class="agent-item-body" hidden=""/)
+  })
+
+  it('opens a row whose upgrade failed', () => {
+    useCore.setState({ environment: check('codex'), rpc: connection(['agent-cli-maintenance']), agentCli: { codex: { ...initialAgentCliStatus('codex'), path: '/bin/codex', channel: 'npm',
+      availability: 'available', canUpgrade: true, checkedAt: 1, phase: 'error', error: 'agent-cli-network' } } })
+    const html = render()
+    expect(html).toContain('升级或检查未完成')
+    expect(html).toContain('未能查询最新版本')
+    expect(html).not.toMatch(/class="agent-item-body" hidden=""/)
+  })
+
+  it('shows agents to install as cards whose code reads as code', () => {
+    useCore.setState({ environment: { checks: [
+      { tool: 'claude', status: 'ok', signedIn: true, version: '2.0.0', path: '/bin/claude' },
+      { tool: 'codex', status: 'missing', signedIn: null, version: null, path: null }
+    ], checkedAt: 0, searchPath: [] } })
+    const html = render()
+    expect(html).toContain('class="agent-install-card"')
+    expect(html).toContain('<code>codex app-server</code>')
+    expect(html).not.toContain('`codex app-server`')
+    expect(html).toContain('npm install -g @openai/codex')
   })
 
   it('clears stale draftChoices model/effort while preserving remembered permission mode and other agents', () => {
