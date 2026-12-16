@@ -46,6 +46,8 @@
 .agent-markdown-dialog .modal-footer { justify-content: flex-end; }
 .agent-markdown-body { display: flex; flex: 1; flex-direction: column; gap: 16px; min-height: 0; overflow-y: auto; }
 .agent-markdown-file-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.agent-markdown-url-row { flex-wrap: nowrap; }
+.agent-markdown-url-row .input { flex: 1; min-width: 0; }
 .agent-markdown-filename { font-size: 12px; overflow-wrap: anywhere; }
 .agent-markdown-textarea { min-height: 220px; resize: vertical; line-height: 1.5; }
 .modal.agent-template-dialog { width: min(var(--page-form), calc(100vw - 48px)); overflow: hidden; }

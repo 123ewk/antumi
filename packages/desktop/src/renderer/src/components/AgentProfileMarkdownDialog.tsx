@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { AgentProfileFields } from '@antumi/protocol'
+import { RpcError, type AgentProfileFields } from '@antumi/protocol'
 import {
   MAX_AGENT_PROFILE_MARKDOWN_BYTES,
   parseAgentProfileMarkdown,
@@ -10,6 +10,7 @@ import { useCore } from '../core-store'
 import { useInstalledAgents } from '../installed-agents'
 import { usePreferences } from '../preferences'
 import { t } from '../i18n'
+import { reasonText } from '../labels'
 import { CloseIcon, DocumentIcon } from './icons'
 
 export type ImportedAgentMarkdown = {
@@ -35,10 +36,14 @@ export function AgentProfileMarkdownDialog({ onImported, onClose }: {
   const skillRepos = useCore((state) => state.skillRepos)
   const mcpServers = useCore((state) => state.mcpServers)
   const defaultProviders = usePreferences((state) => state.defaultProviders)
+  const rpc = useCore((state) => state.rpc)
+  const canFetch = rpc?.features.includes('agent-profile-markdown-url') ?? false
 
   const [text, setText] = useState('')
   const [filename, setFilename] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [url, setUrl] = useState('')
+  const [fetching, setFetching] = useState(false)
 
   useEffect(() => {
     const element = dialog.current
@@ -60,6 +65,7 @@ export function AgentProfileMarkdownDialog({ onImported, onClose }: {
   const pickFile = (picked: File | undefined) => {
     if (!picked) return
     const seq = ++readSeq.current
+    setFetching(false)
     if (picked.size > MAX_AGENT_PROFILE_MARKDOWN_BYTES) {
       setError(t('AgentMarkdown.tooLarge'))
       return
@@ -72,6 +78,25 @@ export function AgentProfileMarkdownDialog({ onImported, onClose }: {
     }).catch(() => {
       if (readSeq.current !== seq) return
       setError(t('AgentMarkdown.readFailed'))
+    })
+  }
+
+  // Not through perform: a link that fails is said in the dialog, not as the app's error.
+  const fetchUrl = () => {
+    const link = url.trim()
+    if (!rpc || !link || fetching) return
+    const seq = ++readSeq.current
+    setFetching(true)
+    setError(null)
+    void rpc.call('agentProfiles.fetchMarkdown', { url: link }).then((fetched) => {
+      if (readSeq.current !== seq) return
+      setText(fetched.text)
+      setFilename(fetched.name)
+    }).catch((failure: unknown) => {
+      if (readSeq.current !== seq) return
+      setError(failure instanceof RpcError && failure.reason ? reasonText(failure.reason, failure.message) : failure instanceof Error ? failure.message : String(failure))
+    }).finally(() => {
+      if (readSeq.current === seq) setFetching(false)
     })
   }
 
@@ -123,6 +148,21 @@ export function AgentProfileMarkdownDialog({ onImported, onClose }: {
             />
             {filename && <span className="agent-markdown-filename muted">{filename}</span>}
           </div>
+          {canFetch && (
+            <div className="agent-markdown-file-row agent-markdown-url-row">
+              <input
+                className="input"
+                type="url"
+                value={url}
+                aria-label={t('AgentMarkdown.urlLabel')}
+                placeholder={t('AgentMarkdown.urlPlaceholder')}
+                spellCheck={false}
+                onChange={(event) => setUrl(event.target.value)}
+                onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); fetchUrl() } }}
+              />
+              <button type="button" className="button" disabled={!url.trim() || fetching} onClick={fetchUrl}>{fetching ? t('AgentMarkdown.fetching') : t('AgentMarkdown.fetch')}</button>
+            </div>
+          )}
           <div className="squad-field">
             <label htmlFor={inputId}>{t('AgentMarkdown.contentLabel')}</label>
             <textarea
@@ -141,6 +181,7 @@ export function AgentProfileMarkdownDialog({ onImported, onClose }: {
               }}
               onChange={(event) => {
                 readSeq.current++
+                setFetching(false)
                 const next = event.target.value
                 setText(next)
                 if (!next.trim()) setFilename(null)

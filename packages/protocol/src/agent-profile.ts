@@ -89,6 +89,11 @@ export const AgentProfileDraft = AgentProfileFields.pick({ name: true, descripti
 })
 export type AgentProfileDraft = z.infer<typeof AgentProfileDraft>
 
+// A Markdown file fetched from a link (agentProfiles.fetchMarkdown, feature agent-profile-markdown-url):
+// its text, the file name from the path and the https URL actually read once a page link is made raw.
+export const AgentProfileMarkdownFetch = z.object({ url: z.string().trim().min(1).max(2000) })
+export const AgentProfileMarkdownFetched = z.object({ text: z.string(), name: z.string().nullable(), url: z.string() })
+
 // Whether an agent is set to answer from chat platforms alone.
 export function forChannels(profile: { audience?: 'user' | 'channels' | 'both' }): boolean {
   return profile.audience === 'channels'

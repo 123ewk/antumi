@@ -106,6 +106,10 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'markdown-url-invalid': t('AgentMarkdown.urlInvalid'),
+  'markdown-url-not-file': t('AgentMarkdown.urlNotFile'),
+  'markdown-url-too-large': t('AgentMarkdown.tooLarge'),
+  'markdown-url-not-text': t('AgentMarkdown.urlNotText'),
   'chat-catalog-empty': t('labels.chatCatalogEmpty'),
   'dsh-catalog-empty': t('labels.dshCatalogEmpty'),
   'dsh-catalog-no-api-key': t('labels.dshCatalogNoApiKey'),
@@ -385,6 +389,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
 
 // Reasons whose message says what went wrong in the agent's own words, kept after the summary.
 const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
+  'markdown-url-failed': t('AgentMarkdown.urlFailed'),
   'channel-project-not-recent': t('labels.channelProjectNotRecent'),
   'channel-wecom-duplicate': t('labels.channelWecomDuplicate'),
   'channel-credential-invalid': t('labels.channelCredentialInvalid'),
