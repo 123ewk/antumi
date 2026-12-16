@@ -10847,6 +10847,10 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .agent-install-card .environment-fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 6px; margin: auto 0 0; }
 .agent-install-card .environment-fix > span { grid-column: 1 / -1; }
 .agent-install-card .environment-fix code { overflow-wrap: anywhere; }
+/* An instruction in words reads as text beside its label, not as a block of code. */
+.agent-install-card .environment-fix[data-prose] { grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; }
+.agent-install-card .environment-fix[data-prose] > span { grid-column: auto; }
+.environment-fix[data-prose] code { padding: 0; background: none; font-family: inherit; line-height: 1.5; }
 .agent-install-card .agent-cli-details { margin-top: 0; }
 .switch:has(input:disabled) { cursor: not-allowed; opacity: 0.5; }
 .environment-fix { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }

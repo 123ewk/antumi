@@ -198,6 +198,8 @@ describe('InstalledAgentsSettings', () => {
     expect(html).toContain('>需登录<')
     expect(html).toContain('需要登录账号')
     expect(html).toMatch(/class="agent-item-body" hidden=""/)
+    // Signing in is a terminal step: the row's button opens the instruction rather than copying it.
+    expect(html).toContain('>登录</button>')
   })
 
   it('opens a row whose upgrade failed', () => {
@@ -219,6 +221,14 @@ describe('InstalledAgentsSettings', () => {
     expect(html).toContain('<code>codex app-server</code>')
     expect(html).not.toContain('`codex app-server`')
     expect(html).toContain('npm install -g @openai/codex')
+  })
+
+  it('shows an install instruction in words as text on a card', () => {
+    useCore.setState({ environment: { checks: [
+      { tool: 'claude', status: 'ok', signedIn: true, version: '2.0.0', path: '/bin/claude' },
+      { tool: 'hermes', status: 'missing', signedIn: null, version: null, path: null }
+    ], checkedAt: 0, searchPath: [] } })
+    expect(render()).toMatch(/class="environment-fix" data-prose="true"><span>安装：<\/span><code>安装 Hermes Agent/)
   })
 
   it('clears stale draftChoices model/effort while preserving remembered permission mode and other agents', () => {

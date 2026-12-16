@@ -29,9 +29,10 @@ function setEnabled(kind: AgentKind, enabled: boolean): void {
 
 // What to type to put it right, copyable: an install for one that is not there, a sign-in for one
 // with no account.
-function Fix({ label, command }: { label: string; command: string }) {
+// `prose` for an instruction that is a sentence rather than one command, shown as text.
+function Fix({ label, command, prose }: { label: string; command: string; prose?: boolean }) {
   return (
-    <p className="environment-fix">
+    <p className="environment-fix" data-prose={prose || undefined}>
       <span>{label}</span>
       <code>{command}</code>
       <CopyButton text={command} label={t('InstalledAgentsSettings.copyCommand')} />
@@ -412,6 +413,11 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
     <button type="button" className="button" onClick={() => void verifyNative()} disabled={nativeModels.state === 'checking'}>
       {t(nativeModels.state === 'idle' || nativeModels.state === 'checking' ? 'InstalledAgentsSettings.verifyNativeModels' : 'InstalledAgentsSettings.verifyNativeModelsAgain')}
     </button>
+  ) : !open && (readiness.state === 'needs-account' || readiness.state === 'needs-provider') ? (
+    // Signing in happens in a terminal; the instruction is in the row's body.
+    <button type="button" className="button" onClick={() => setExpanded(true)}>
+      {t(readiness.state === 'needs-account' ? 'InstalledAgentsSettings.signInAction' : 'InstalledAgentsSettings.setUpProviderAction')}
+    </button>
   ) : null
   return (
     <div className="agent-item" data-off={!enabled || undefined} data-open={open || undefined}>
@@ -506,7 +512,7 @@ function MissingAgentCard({ kind, installation }: { kind: AgentKind; installatio
         {pill && <span className="agent-row-pill">{pill}</span>}
       </div>
       <p className="settings-row-description agent-install-card-description" title={description.replace(/`/g, '')}>{withInlineCode(description)}</p>
-      {!installation && <Fix label={t('InstalledAgentsSettings.install')} command={environment.install} />}
+      {!installation && <Fix label={t('InstalledAgentsSettings.install')} command={environment.install} prose />}
       {installation && (
         <div className="agent-install-actions">
           <button type="button" className="button" disabled={opening} onClick={() => void install()}>

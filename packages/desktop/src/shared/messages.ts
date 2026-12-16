@@ -7488,6 +7488,14 @@ export const MESSAGES = {
     "zh": "diff 太长，只显示了前 256KB。",
     "en": "Diff truncated to the first 256KB."
   },
+  "InstalledAgentsSettings.signInAction": {
+    "zh": "登录",
+    "en": "Sign in"
+  },
+  "InstalledAgentsSettings.setUpProviderAction": {
+    "zh": "配置",
+    "en": "Set up"
+  },
   "InstalledAgentsSettings.copyCommand": {
     "zh": "复制命令",
     "en": "Copy command"
