@@ -5872,7 +5872,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .provider-preset-name { display: flex; align-items: center; gap: 6px; font-weight: 500; }
 /* One line: the form under the cards shows the whole address once a card is picked. */
 .provider-preset-host { overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
-.provider-badge { flex-shrink: 0; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-muted); font-size: 11px; font-weight: 400; }
+.provider-badge { flex-shrink: 0; margin-left: 6px; padding: 0 6px; border: 1px solid var(--border-2); border-radius: 999px; color: var(--text-muted); font-size: 11px; font-weight: 400; line-height: 16px; white-space: nowrap; }
 .provider-badge[data-verified='true'] { border-color: var(--status-done); color: var(--status-done); }
 .provider-model-pickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .provider-endpoints { margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }

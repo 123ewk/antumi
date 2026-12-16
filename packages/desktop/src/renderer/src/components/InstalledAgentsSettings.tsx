@@ -19,6 +19,7 @@ import { ClaudeRuntimeFields, claudeRuntimeShown } from './ClaudeRuntimeSettings
 import { useAgentCatalog } from '../agent-models'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
 import { effortLabel } from './ChatOptionsBar'
+import { StatusDot, type RowStatus } from './RowStatus'
 
 // Settings only some agents have, shown in their runtime dialog under the default model.
 const agentRunFields: Partial<Record<AgentKind, { Fields: () => ReactNode; shown: (settings: ChatSettings) => boolean }>> = {
@@ -357,9 +358,6 @@ function nativeModelsBadge(check: NativeModelsCheck): { text: string; level?: 'o
   return { text: t(check.state === 'checking' ? 'InstalledAgentsSettings.nativeModelsChecking' : 'InstalledAgentsSettings.nativeModelsUnchecked') }
 }
 
-type StatusLevel = 'ok' | 'warning' | 'danger' | 'progress' | 'muted'
-type RowStatus = { text: string; level: StatusLevel; update?: true }
-
 // The one thing a row says in its header: what needs the user first, else an update, else that it is
 // ready. The full sentence stays in the expanded part.
 function rowStatus({ kind, enabled, check, readiness, cli, native }: {
@@ -393,15 +391,6 @@ function rowStatus({ kind, enabled, check, readiness, cli, native }: {
     case 'unknown-auth': return { text: t(agentDescriptor(kind).setup === 'provider' ? 'InstalledAgentsSettings.providerUnconfirmed' : 'InstalledAgentsSettings.signInUnconfirmed'), level: 'muted' }
     default: return { text: agentReadinessText(readiness, kind), level: 'muted' }
   }
-}
-
-function StatusDot({ status, title }: { status: RowStatus; title?: string }) {
-  return (
-    <span className="agent-status" data-level={status.level} title={title} aria-live="polite">
-      <span className="agent-status-dot" aria-hidden="true" />
-      {status.text}
-    </span>
-  )
 }
 
 function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: EnvironmentCheck; enabled: boolean; last: boolean }) {

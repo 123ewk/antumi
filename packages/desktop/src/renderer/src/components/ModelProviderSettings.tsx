@@ -15,7 +15,9 @@ import { formatProviderHeaders, parseProviderHeaders } from '../provider-headers
 import { Segmented } from './SettingsControls'
 import { ProviderMark } from './ProviderMark'
 import { SettingsEmptyState } from './SettingsEmptyState'
-import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, CloudIcon, PlusIcon, RefreshIcon } from './icons'
+import { ArrowLeftIcon, ChevronDownIcon, ChevronRightIcon, CloudIcon, PencilIcon, PlusIcon, RefreshIcon } from './icons'
+import { InfoTip } from './InfoTip'
+import { StatusDot, type RowStatus } from './RowStatus'
 
 type Draft = {
   id: string | null
@@ -553,7 +555,7 @@ export function ProviderForm({ initial, onDone }: { initial: Draft; onDone: (sav
 const WIRE_LABELS: Record<ProviderWire, string> = { anthropic: 'Anthropic', 'openai-responses': 'Responses', 'openai-chat': 'Chat Completions', gemini: 'Gemini API' }
 
 function ProbeResult({ probe }: { probe: ModelProviderProbe | 'running' }) {
-  if (probe === 'running') return <p className="settings-status" role="status">{t('ModelProviderSettings.testing')}</p>
+  if (probe === 'running') return <p className="settings-row-description" role="status">{t('ModelProviderSettings.testing')}</p>
   return (
     <ul className="provider-checks" role="status">
       {probe.checks.map((check) => (
@@ -574,64 +576,121 @@ export function canRefreshProviderQuota(provider: Pick<ModelProvider, 'preset' |
   return supported && provider.preset === 'custom' && provider.newApiThreshold != null
 }
 
+
+// The one thing a row says beside its name: what stops it first, else how its last test went. A
+// passed test names its slowest check, the wait an agent would see at worst.
+export function providerStatus(provider: Pick<ModelProvider, 'hasKey'>, probe: ModelProviderProbe | 'running' | undefined): RowStatus {
+  if (!provider.hasKey) return { text: t('ModelProviderSettings.noKey'), level: 'warning' }
+  if (probe === 'running') return { text: t('ModelProviderSettings.statusTesting'), level: 'progress' }
+  if (!probe) return { text: t('ModelProviderSettings.statusUntested'), level: 'muted' }
+  if (probe.ok) {
+    const latencies = probe.checks.flatMap((check) => (check.latencyMs === null ? [] : [check.latencyMs]))
+    return { text: latencies.length ? t('ModelProviderSettings.statusOkLatency', { ms: Math.max(...latencies) }) : t('ModelProviderSettings.statusOk'), level: 'ok' }
+  }
+  const failed = probe.checks.filter((check) => !check.ok).length
+  return {
+    text: failed > 0 && failed < probe.checks.length ? t('ModelProviderSettings.statusPartFailed', { failed, total: probe.checks.length }) : t('ModelProviderSettings.statusFailed'),
+    level: 'danger'
+  }
+}
+
+// Two agents by name; more read as a count, every one named in the title and the expanded part.
+function agentsShort(agents: readonly AgentKind[]): string {
+  return agents.length <= 2 ? agents.map(agentLabel).join(t('ModelProviderSettings.listSeparator')) : t('ModelProviderSettings.agentCount', { count: agents.length })
+}
+
 function ProviderRow({ provider, probe, canRefreshQuota, refreshingQuota, onProbe, onRefreshQuota, onEdit }: {
   provider: ModelProvider; probe: ModelProviderProbe | 'running' | undefined; canRefreshQuota: boolean; refreshingQuota: boolean
   onProbe: () => void; onRefreshQuota: () => void; onEdit: () => void
 }) {
+  const bodyId = useId()
+  const [expanded, setExpanded] = useState<boolean | null>(null)
   const [removing, setRemoving] = useState(false)
   const [busy, setBusy] = useState(false)
   const preset = provider.preset === 'custom' ? null : provider.preset
+  const status = providerStatus(provider, probe)
+  const failed = probe !== undefined && probe !== 'running' && !probe.ok
+  // A failed test opens its row, so what the provider answered is in view without asking.
+  const open = expanded ?? failed
+  const toggle = () => setExpanded(!open)
+  const agents = provider.agents.map(agentLabel).join(t('ModelProviderSettings.listSeparator'))
   const remove = async () => {
     setBusy(true)
     try { await perform((rpc) => rpc.call('modelProviders.remove', { id: provider.id })) } finally { setBusy(false) }
   }
+  // The row's one action: a key first where there is none, else a test, named again after a failure.
+  const action = provider.hasKey
+    ? <button type="button" className="button" disabled={busy || probe === 'running'} onClick={onProbe}>{failed ? t('ModelProviderSettings.retest') : t('McpSettingsSection.testConnection')}</button>
+    : <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('ModelProviderSettings.addKey')}</button>
   return (
-    <article className="provider-entry">
-      <div className="settings-row">
-        <div className="settings-row-text">
-          <div className="agent-row-head"><ProviderMark preset={provider.preset} /><span className="settings-row-label">{provider.name}</span><span className="settings-state-pill" data-state={!provider.hasKey ? 'warning' : probe === 'running' ? 'pending' : probe ? (probe.ok ? 'ok' : 'error') : 'pending'}>{!provider.hasKey ? t('ModelProviderSettings.noKey') : probe === 'running' ? t('ModelProviderSettings.testing') : probe ? (probe.ok ? t('SettingsPage.providerTested') : t('SettingsPage.providerTestFailed')) : t('SettingsPage.providerUntested')}</span></div>
-          <p className="settings-row-description">
-            {t('ModelProviderSettings.summary', { value1: provider.agents.map(agentLabel).join('、'), value2: provider.defaultModel })}
-            {!provider.hasKey && <span className="warning"> · {t('ModelProviderSettings.noKey')}</span>}
-          </p>
-          {provider.newApiThreshold != null && newApiQuotaText(provider.newApiQuota, getLocale() !== 'en').map((line) =>
-            <p className="settings-row-description" key={line}>{line}</p>)}
-          {preset && (
-            <p className="settings-row-description">
-              {presetNotes(preset)[0]}
-              {' '}<a className="provider-link" href={MODEL_PROVIDER_PRESETS[preset].consoleUrl} target="_blank" rel="noreferrer">{t('ModelProviderSettings.console')}</a>
-            </p>
-          )}
+    <div className="agent-item provider-item" data-open={open || undefined}>
+      <div className="agent-item-main" onClick={(event) => { if (!(event.target instanceof Element) || !event.target.closest('button, a, input, label')) toggle() }}>
+        <ProviderMark preset={provider.preset} />
+        <div className="agent-item-text">
+          <div className="agent-row-head">
+            <span className="settings-row-label">{provider.name}</span>
+            <span className="agent-row-version mono" title={`${t('ModelProviderSettings.defaultModel')} ${provider.defaultModel}`}>{provider.defaultModel}</span>
+          </div>
+          <StatusDot status={status} meta={provider.agents.length > 0 && <span className="provider-item-agents" title={agents}>· {agentsShort(provider.agents)}</span>} />
         </div>
-      </div>
-      {probe && <ProbeResult probe={probe} />}
-      <div className="plugin-actions">
-        <button type="button" className="button" disabled={busy || probe === 'running' || !provider.hasKey} onClick={onProbe}>{t('McpSettingsSection.testConnection')}</button>
-        {canRefreshQuota && (
+        <div className="agent-item-actions">
+          {action}
+          <button type="button" className="icon-button agent-item-run" disabled={busy} aria-label={t('ModelProviderSettings.editProvider', { name: provider.name })} title={t('chatTools.edit')} onClick={onEdit}>
+            <PencilIcon />
+          </button>
           <button
             type="button"
-            className="button provider-quota-refresh"
-            data-loading={refreshingQuota || undefined}
-            aria-busy={refreshingQuota || undefined}
-            aria-label={t(refreshingQuota ? 'ModelProviderSettings.refreshingQuotaAria' : 'ModelProviderSettings.refreshQuotaAria', { value1: provider.name })}
-            title={t('ModelProviderSettings.refreshQuotaTitle')}
-            disabled={busy || refreshingQuota || !provider.hasKey}
-            onClick={onRefreshQuota}
+            className="icon-button agent-item-disclosure"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            aria-label={t('ModelProviderSettings.providerDetails', { name: provider.name })}
+            title={t('ModelProviderSettings.providerDetails', { name: provider.name })}
+            onClick={toggle}
           >
-            <RefreshIcon />
-            {refreshingQuota ? t('ModelProviderSettings.refreshingQuota') : t('ModelProviderSettings.refreshQuota')}
+            <ChevronDownIcon />
           </button>
-        )}
-        <button type="button" className="button" disabled={busy} onClick={onEdit}>{t('chatTools.edit')}</button>
-        {removing ? (
-          <>
-            <span className="settings-note">{t('ModelProviderSettings.removeWarning')}</span>
-            <button type="button" className="button" disabled={busy} onClick={() => void remove()}>{t('McpSettingsSection.confirmDeletion')}</button>
-            <button type="button" className="button ghost" onClick={() => setRemoving(false)}>{t('ChatCommandSettings.cancel')}</button>
-          </>
-        ) : <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ChatCommandSettings.delete')}</button>}
+        </div>
       </div>
-    </article>
+      <div id={bodyId} className="agent-item-body" hidden={!open}>
+        {probe && <ProbeResult probe={probe} />}
+        <p className="settings-row-description">{t('ModelProviderSettings.summary', { value1: agents, value2: provider.defaultModel })}</p>
+        {provider.newApiThreshold != null && newApiQuotaText(provider.newApiQuota, getLocale() !== 'en').map((line) =>
+          <p className="settings-row-description" key={line}>{line}</p>)}
+        {canRefreshQuota && (
+          <div className="agent-install-actions">
+            <button
+              type="button"
+              className="button provider-quota-refresh"
+              data-loading={refreshingQuota || undefined}
+              aria-busy={refreshingQuota || undefined}
+              aria-label={t(refreshingQuota ? 'ModelProviderSettings.refreshingQuotaAria' : 'ModelProviderSettings.refreshQuotaAria', { value1: provider.name })}
+              title={t('ModelProviderSettings.refreshQuotaTitle')}
+              disabled={busy || refreshingQuota || !provider.hasKey}
+              onClick={onRefreshQuota}
+            >
+              <RefreshIcon />
+              {refreshingQuota ? t('ModelProviderSettings.refreshingQuota') : t('ModelProviderSettings.refreshQuota')}
+            </button>
+          </div>
+        )}
+        {preset && (
+          <p className="settings-row-description">
+            {presetNotes(preset)[0]}
+            {' '}<a className="provider-link" href={MODEL_PROVIDER_PRESETS[preset].consoleUrl} target="_blank" rel="noreferrer">{t('ModelProviderSettings.console')}</a>
+          </p>
+        )}
+        {/* Away from the everyday actions, and asked again before it goes. */}
+        <div className="agent-install-actions provider-item-remove">
+          {removing ? (
+            <>
+              <span className="settings-row-description">{t('ModelProviderSettings.removeWarning')}</span>
+              <button type="button" className="button" disabled={busy} onClick={() => void remove()}>{t('McpSettingsSection.confirmDeletion')}</button>
+              <button type="button" className="button ghost" onClick={() => setRemoving(false)}>{t('ChatCommandSettings.cancel')}</button>
+            </>
+          ) : <button type="button" className="button ghost" disabled={busy} onClick={() => setRemoving(true)}>{t('ModelProviderSettings.remove')}</button>}
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -647,47 +706,74 @@ export function ModelProviderSettings() {
   const refreshingQuotas = useCore((s) => s.refreshingProviderQuotas)
   const accountsSupported = useAccountsSupported()
   const probes = useProviderProbes((state) => state.probes)
+  const choosePlanId = useId()
 
   if (!connected) return <SettingsEmptyState icon={<CloudIcon />} title={t('SettingsPage.providersDisconnected')}>{t('ChatCommandSettings.connectToAntumiCoreToView')}</SettingsEmptyState>
   if (importing && canImport) return <CcSwitchImportSettings onDone={() => setImporting(false)} />
   if (draft) return <ProviderForm key={draft.id ?? 'new'} initial={draft} onDone={(saved, retest) => { setDraft(null); if (saved && retest) void probeProvider(saved.id); else if (saved) keepProbe(saved.id, saved.revision - 1, saved.revision) }} />
+  const importButton = canImport && (
+    <button type="button" className="button" title={t('CcSwitchImport.entryHint')} onClick={() => setImporting(true)}>{t('CcSwitchImport.title')}</button>
+  )
   return (
     <div className="provider-settings">
-      {canImport && <div className="settings-section-toolbar"><p>{t('CcSwitchImport.entryHint')}</p><button type="button" className="button" onClick={() => setImporting(true)}>{t('CcSwitchImport.title')}</button></div>}
       {providers.length === 0 ? <>
-        <SettingsEmptyState icon={<CloudIcon />} title={t('SettingsPage.providerGetStarted')} actions={<button type="button" className="button" onClick={() => setDraft(draftOfPreset('custom'))}><PlusIcon />{t('SettingsPage.providerCustomAdd')}</button>}>
+        <SettingsEmptyState icon={<CloudIcon />} title={t('SettingsPage.providerGetStarted')} actions={<>
+          <button type="button" className="button" onClick={() => setDraft(draftOfPreset('custom'))}><PlusIcon />{t('SettingsPage.providerCustomAdd')}</button>
+          {importButton}
+        </>}>
           {t('SettingsPage.providerEmptyHint')}
         </SettingsEmptyState>
-        <div className="provider-start-list" aria-label={t('SettingsPage.providerChoosePlan')}>
-          <h3>{t('SettingsPage.providerChoosePlan')}</h3>
-          {MODEL_PROVIDER_PRESET_IDS.map((preset) => <button type="button" key={preset} className="provider-start-row" onClick={() => setDraft(draftOfPreset(preset))}>
-            <ProviderMark preset={preset} />
-            <span><strong>{presetName(preset)}</strong><span className="settings-quota-note">{MODEL_PROVIDER_PRESETS[preset].agents.map(agentLabel).join(' · ')}</span></span>
-            <VerifiedBadge preset={preset} /><ChevronRightIcon />
-          </button>)}
-          {PROVIDER_TEMPLATES.map((template) => <button type="button" key={template} className="provider-start-row" onClick={() => setDraft(draftOfTemplate(template))}>
-            <ChoiceMark choice={template} />
-            <span><strong>{choiceName(template)}</strong><span className="settings-quota-note">{choiceHint(template)}</span></span>
-            <ChevronRightIcon />
-          </button>)}
+        <section className="provider-start" aria-labelledby={choosePlanId}>
+          <h3 id={choosePlanId}>{t('SettingsPage.providerChoosePlan')}</h3>
+          <div className="agent-install-cards provider-start-cards">
+            {MODEL_PROVIDER_PRESET_IDS.map((preset) => (
+              <button type="button" key={preset} className="agent-install-card provider-start-card" onClick={() => setDraft(draftOfPreset(preset))}>
+                <span className="agent-install-card-head">
+                  <ProviderMark preset={preset} />
+                  <span className="settings-row-label" title={presetName(preset)}>{presetName(preset)}</span>
+                  <VerifiedBadge preset={preset} />
+                </span>
+                <span className="settings-row-description agent-install-card-description">{MODEL_PROVIDER_PRESETS[preset].agents.map(agentLabel).join(t('ModelProviderSettings.listSeparator'))}</span>
+              </button>
+            ))}
+            {PROVIDER_TEMPLATES.map((template) => (
+              <button type="button" key={template} className="agent-install-card provider-start-card" onClick={() => setDraft(draftOfTemplate(template))}>
+                <span className="agent-install-card-head">
+                  <ChoiceMark choice={template} />
+                  <span className="settings-row-label">{choiceName(template)}</span>
+                </span>
+                <span className="settings-row-description agent-install-card-description">{choiceHint(template)}</span>
+              </button>
+            ))}
+          </div>
           <p className="settings-note">{t('ModelProviderSettings.unverifiedHint')}</p>
-        </div>
+        </section>
         <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}</h3><p>{t('SettingsPage.providerAccountHint')}</p>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>
-      </> : <>
-        <div className="settings-section-toolbar"><p>{t('ModelProviderSettings.intro')}</p><button type="button" className="button primary" onClick={() => setDraft(draftOfPreset(MODEL_PROVIDER_PRESET_IDS[0]))}><PlusIcon />{t('ModelProviderSettings.add')}</button></div>
-        {providers.map((provider) => (
-          <ProviderRow
-            key={provider.id}
-            provider={provider}
-            probe={probes[provider.id]?.revision === provider.revision ? probes[provider.id]?.result : undefined}
-            canRefreshQuota={canRefreshProviderQuota(provider, canRefreshQuota)}
-            refreshingQuota={refreshingQuotas.includes(provider.id)}
-            onProbe={() => void probeProvider(provider.id)}
-            onRefreshQuota={() => void refreshModelProviderQuota(provider.id)}
-            onEdit={() => setDraft(draftOf(provider))}
-          />
-        ))}
-      </>}
+      </> : (
+        <div className="settings-card provider-list">
+          <div className="agent-list-head">
+            <span className="agent-list-title">{t('ModelProviderSettings.added')}</span>
+            <span className="agent-list-count">{providers.length}</span>
+            <InfoTip text={t('ModelProviderSettings.intro')} />
+            <span className="provider-list-actions">
+              {importButton}
+              <button type="button" className="button primary" onClick={() => setDraft(draftOfPreset(MODEL_PROVIDER_PRESET_IDS[0]))}><PlusIcon />{t('ModelProviderSettings.add')}</button>
+            </span>
+          </div>
+          {providers.map((provider) => (
+            <ProviderRow
+              key={provider.id}
+              provider={provider}
+              probe={probes[provider.id]?.revision === provider.revision ? probes[provider.id]?.result : undefined}
+              canRefreshQuota={canRefreshProviderQuota(provider, canRefreshQuota)}
+              refreshingQuota={refreshingQuotas.includes(provider.id)}
+              onProbe={() => void probeProvider(provider.id)}
+              onRefreshQuota={() => void refreshModelProviderQuota(provider.id)}
+              onEdit={() => setDraft(draftOf(provider))}
+            />
+          ))}
+        </div>
+      )}
     </div>
   )
 }
