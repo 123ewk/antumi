@@ -409,15 +409,49 @@
 .provider-account-alternative svg, .provider-form-heading svg { width: 14px; height: 14px; }
 .provider-form-heading { margin-top: 0; }
 .provider-form-heading h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; font-size: 20px; }
-.provider-plan-switcher { margin-top: 0; }
-.provider-plan-switcher > summary { display: flex; align-items: center; gap: 16px; }
-.provider-plan-switcher > summary > span { margin-left: auto; color: var(--text-muted); font-size: 12px; }
-.provider-plan-switcher > summary > svg { width: 16px; height: 16px; color: var(--text-muted); }
-.provider-plan-switcher[open] > summary > svg { transform: rotate(180deg); }
-.provider-ready-summary { margin: 0; color: var(--text-muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
-.provider-advanced { margin-top: 0; }
-.provider-advanced > .chat-command-field, .provider-advanced > .provider-model-pickers { margin-top: 16px; }
-/* Added providers: one card of compact rows, as installed agents are. */
+/* The provider form: the plan, name and key first, then a titled section each, advanced folded. */
+.provider-plan { display: flex; flex-direction: column; gap: 12px; }
+.provider-plan-chosen { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.provider-plan-chosen .provider-badge { margin-left: 0; }
+.provider-plan-chosen > .link-button { flex-shrink: 0; margin-left: 12px; }
+.provider-plan-name { flex-shrink: 0; font-weight: 500; }
+.provider-plan-host { flex: 1; min-width: 0; overflow: hidden; color: var(--text-muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.provider-plan-picker { display: flex; flex-direction: column; gap: 8px; }
+.provider-plan-picker[hidden] { display: none; }
+.provider-field-label { display: flex; align-items: center; gap: 4px; }
+.provider-field-label > .provider-link { margin-left: auto; font-size: 12px; }
+.provider-key-notes { display: flex; flex-direction: column; gap: 4px; }
+.provider-key-notes:empty { display: none; }
+.provider-form-section { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding-top: 20px; border-top: 1px solid var(--border); }
+.provider-form-section-head { display: flex; align-items: center; gap: 8px; min-height: 24px; }
+.provider-form-section-head h4 { margin: 0; font-size: 14px; font-weight: 600; }
+.provider-form-section-count { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.provider-form-section-actions { margin-left: auto; font-size: 12px; }
+.provider-form-section-actions .link-button { margin-left: 0; }
+.provider-form-section .mcp-agents { gap: 8px 16px; }
+.provider-agents-other > summary { display: inline-flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 12px; cursor: pointer; list-style: none; }
+.provider-agents-other > summary::-webkit-details-marker { display: none; }
+.provider-agents-other > summary:hover { color: var(--text); }
+.provider-agents-other > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.provider-agents-other > summary svg { width: 12px; height: 12px; transition: transform 0.12s; }
+.provider-agents-other[open] > summary svg { transform: rotate(180deg); }
+.provider-agents-other > .chat-command-hint { display: block; margin-top: 4px; line-height: 1.6; }
+.provider-advanced { margin-top: 8px; }
+.provider-advanced > summary { display: flex; align-items: center; gap: 12px; list-style: none; font-weight: 600; }
+.provider-advanced > summary::-webkit-details-marker { display: none; }
+.provider-advanced > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.provider-advanced > summary > span { min-width: 0; overflow: hidden; color: var(--text-3); font-size: 12px; font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
+.provider-advanced > summary > svg { flex-shrink: 0; width: 16px; height: 16px; margin-left: auto; color: var(--text-muted); transition: transform 0.12s; }
+.provider-advanced[open] > summary > svg { transform: rotate(180deg); }
+.provider-advanced > .chat-command-field + .chat-command-field { margin-top: 16px; }
+.provider-advanced[open] { padding-bottom: 8px; }
+/* Pinned to the foot of the scrolling settings page; what is focused scrolls clear of it. */
+.provider-form-actions { position: sticky; bottom: 0; z-index: 1; margin-top: 8px; padding: 12px 0; border-top: 1px solid var(--border); background: var(--surface-sticky); }
+.settings-content:has(.provider-form-actions) { scroll-padding-bottom: 72px; }
+@media (prefers-reduced-motion: reduce) {
+  .provider-agents-other > summary svg, .provider-advanced > summary > svg { transition: none; }
+}
+
 .provider-list > .agent-list-head { flex-wrap: wrap; padding: 12px 0 4px; }
 .provider-list-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .provider-list-actions .button { display: inline-flex; align-items: center; gap: 8px; }

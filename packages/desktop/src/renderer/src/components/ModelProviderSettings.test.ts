@@ -2,12 +2,12 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { createRpcClient, type ModelProvider, type ModelProviderProbe, type RpcConnection } from '@antumi/protocol'
+import { createRpcClient, MODEL_PROVIDER_PRESETS, type ModelProvider, type ModelProviderProbe, type RpcConnection } from '@antumi/protocol'
 import { refreshModelProviderQuota, useCore } from '../core-store'
 import { useProviderProbes } from '../provider-probes'
 import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
-import { canRefreshProviderQuota, draftOf, draftOfPreset, ModelProviderSettings, ProviderForm, providerStatus } from './ModelProviderSettings'
+import { canRefreshProviderQuota, draftOf, draftOfPreset, inputOf, ModelProviderSettings, ProviderForm, providerStatus } from './ModelProviderSettings'
 
 vi.hoisted(() => {
   const matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
@@ -131,6 +131,93 @@ describe('ModelProviderSettings Gemini support', () => {
     expect(html).not.toContain('Gemini API 地址')
     expect(html).toContain('Cursor、Antigravity、Kimi Code')
     expect(html).toContain('用不了这个服务商的接口')
+  })
+})
+
+describe('ProviderForm layout', () => {
+  beforeEach(() => connect(['model-providers', 'model-provider-models', 'model-provider-headers', 'provider-model-images', 'model-provider-gemini', 'new-api-quota']))
+  const form = (initial: ReturnType<typeof draftOfPreset>, choosing = false) => renderToStaticMarkup(createElement(ProviderForm, { initial, choosing, onDone() {} }))
+  const count = (html: string, text: string) => html.split(text).length - 1
+
+  it('opens the plan picker only while the plan is still to be chosen', () => {
+    const choosing = form(draftOfPreset('volcengine-agent-plan'), true)
+    expect(choosing).toMatch(/aria-expanded="true"[^>]*>收起</)
+    expect(choosing).toMatch(/class="provider-plan-picker">/)
+    // From a plan card, or once one is picked, the plan is one line with 更换.
+    const chosen = form(draftOfPreset('volcengine-agent-plan'))
+    expect(chosen).toMatch(/aria-expanded="false"[^>]*>更换</)
+    expect(chosen).toContain('class="provider-plan-picker" hidden=""')
+    expect(chosen).toContain('<span class="provider-plan-name">火山方舟 Agent Plan</span>')
+    // A saved provider keeps its plan: shown, never offered to change.
+    const editing = form(draftOf(presetProvider()), true)
+    expect(editing).toContain('<span class="provider-plan-name">智谱 GLM Coding Plan</span>')
+    expect(editing).not.toContain('provider-plan-picker')
+    expect(editing).not.toContain('更换')
+  })
+
+  it('puts name and key before the sections, the plan notes said once', () => {
+    const html = form(draftOfPreset('volcengine-agent-plan'))
+    expect(count(html, '要用 Agent Plan 专属的 API Key')).toBe(1)
+    expect(count(html, 'ark-code-latest 实际用哪个模型')).toBe(1)
+    expect(html).not.toContain('默认模型：')
+    const order = ['provider-plan-chosen', '>名称<', '>API Key<', '去控制台获取', '要用 Agent Plan 专属', '>模型<', '>适用 Agent<', '>高级<', 'provider-form-actions']
+    const at = order.map((text) => html.indexOf(text))
+    expect(at.every((index) => index >= 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  it('lists only the agents that can use it and counts the rest', () => {
+    const html = form(draftOfPreset('volcengine-agent-plan'))
+    expect(html).toContain('<input type="checkbox" checked=""/>Claude Code')
+    expect(html).not.toMatch(/<input type="checkbox"[^>]*\/>Cursor</)
+    expect(html).toMatch(/其余 \d+ 个 Agent 只能用自己的账号/)
+    expect(html).toContain('Cursor、')
+  })
+
+  it('keeps an agent still ticked in view after it can no longer use the provider', () => {
+    // Cursor takes no provider at all: ticked from an older save, it shows rather than vanish unseen.
+    const html = form({ ...draftOf(presetProvider()), agents: ['claude', 'cursor'] })
+    expect(html).toMatch(/<input type="checkbox" disabled=""\/>Cursor</)
+  })
+
+  it('folds advanced for a plan, and shows a custom provider its addresses', () => {
+    const preset = form(draftOfPreset('volcengine-agent-plan'))
+    expect(preset).toContain('<details class="settings-disclosure provider-advanced">')
+    expect(preset.indexOf('ark.cn-beijing.volces.com/api/plan/v3')).toBeGreaterThan(preset.indexOf('provider-advanced'))
+    const custom = form(draftOfPreset('custom'))
+    expect(custom).toContain('>连接地址</h4>')
+    expect(custom.indexOf('Anthropic 协议地址')).toBeLessThan(custom.indexOf('>模型<'))
+    expect(custom).toContain('<details class="settings-disclosure provider-advanced">')
+    // What was set there shows open.
+    expect(form({ ...draftOf(customProvider()), headers: 'X-Team: a' })).toContain('<details open="" class="settings-disclosure provider-advanced">')
+  })
+
+  it('folds a long model list, never a row to fix', () => {
+    const draft = draftOfPreset('volcengine-agent-plan')
+    expect(draft.rows.length).toBeGreaterThan(10)
+    const folded = form(draft)
+    expect(count(folded, 'aria-label="模型 ID"')).toBe(8)
+    expect(folded).toContain(`展开其余 ${draft.rows.length - 8} 个`)
+    const last = draft.rows.at(-1)
+    if (!last) throw new Error('no rows')
+    const broken = form({ ...draft, rows: draft.rows.map((row) => (row.key === last.key ? { ...row, context: 'lots' } : row)) })
+    expect(count(broken, 'aria-label="模型 ID"')).toBe(9)
+    expect(broken).toContain(`value="${last.id}"`)
+    expect(broken).toContain('标红的格子要改')
+  })
+
+  it('keeps the save bar at the foot of the form', () => {
+    const html = form(draftOfPreset('volcengine-agent-plan'))
+    expect(html).toContain('<div class="chat-command-actions provider-form-actions"><button type="button" class="button ghost">取消</button><button type="submit" class="button primary" disabled="">保存并测试</button></div></form>')
+  })
+
+  it('saves what it saved before', () => {
+    const draft = { ...draftOfPreset('volcengine-agent-plan'), apiKey: ' sk-1 ', agents: ['claude', 'cursor'] as const }
+    expect(inputOf({ ...draft, agents: [...draft.agents] }, true, true, true, true)).toEqual({
+      headers: {}, smallJobs: 'provider', id: null, name: '火山方舟 Agent Plan', preset: 'volcengine-agent-plan',
+      models: [...MODEL_PROVIDER_PRESETS['volcengine-agent-plan'].models],
+      defaultModel: 'ark-code-latest', smallModel: MODEL_PROVIDER_PRESETS['volcengine-agent-plan'].smallModel, agents: ['claude'], apiKey: 'sk-1'
+    })
   })
 })
 
