@@ -119,8 +119,12 @@ const TABLE_BORDERS = {
 // A plain box-drawn table (e.g. CLI output) is not a diagram. It must be one rectangular grid:
 // full border rows with the same column junctions, and content rows with matching outer walls
 // and the same number of inner dividers. Boxes side by side or nested cards fail these checks.
-function isPlainBoxTable(lines: readonly string[]): boolean {
-  if (lines.length < 3) return false
+// A table holding CJK or emoji is drawn anyway: its walls drift in a monospace font too.
+function isPlainBoxTable(source: readonly string[]): boolean {
+  if (source.length < 3) return false
+  if (source.some(hasWideGrapheme)) return false
+  const indent = Math.min(...source.map((line) => line.length - line.replace(/^ +/, '').length))
+  const lines = source.map((line) => line.slice(indent))
 
   const borderColumns = (line: string, edge: keyof typeof TABLE_BORDERS): number | null => {
     const chars = [...line]
@@ -228,6 +232,13 @@ function normalizeLines(source: string): string[] {
   while (start < end && raw[start] === '') start++
   while (end > start && raw[end - 1] === '') end--
   return raw.slice(start, end)
+}
+
+function hasWideGrapheme(line: string): boolean {
+  for (const { segment } of graphemeSegmenter.segment(line)) {
+    if (graphemeDisplayWidth(segment) > 1) return true
+  }
+  return false
 }
 
 function lineDisplayWidth(line: string): number {

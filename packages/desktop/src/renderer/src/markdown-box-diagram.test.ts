@@ -92,6 +92,17 @@ describe('markdown-box-diagram', () => {
       '╚═══╩═══╝'
     ].join('\n')
     expect(isBoxDiagram('text', doubleTable)).toBe(false)
+    // An indented table (e.g. under a list item) is still a table.
+    expect(isBoxDiagram('text', table.split('\n').map((line) => `   ${line}`).join('\n'))).toBe(false)
+    // CJK or emoji make a table's walls drift in a monospace font, so it is drawn aligned.
+    const cjkTable = [
+      '┌──────┬──────┐',
+      '│ 名称 │ 状态 │',
+      '├──────┼──────┤',
+      '│ 服务 │ 正常 │',
+      '└──────┴──────┘'
+    ].join('\n')
+    expect(isBoxDiagram('text', cjkTable)).toBe(true)
 
     // A diagram with multiple separate boxes or content outside a grid is still rendered.
     const sideBySideBoxes = [
