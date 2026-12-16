@@ -212,6 +212,8 @@ function ProfilesView() {
       setBusy(false)
     }
   }
+  // The card that starts a new agent, there even before the first one.
+  const newCard = tab === 'active' && !searching && !selecting
   return <section className="worktrees-page agents-page agent-profiles-page" data-editing={editing || undefined} aria-label={t('AgentProfiles.roles')}>
     <AgentsPageHeader title={editing ? t(profile ? 'AgentProfiles.configure' : 'AgentProfiles.create') : t('AgentProfiles.roles')}
       description={editing && !profile ? t('AgentProfiles.createSubtitle') : undefined}
@@ -231,7 +233,8 @@ function ProfilesView() {
           <button type="button" className="button primary" onClick={stopSelecting}>{t('AgentGroups.done')}</button>
         </div>
         : shown.length > 0 && <button type="button" className="button ghost agent-select-button" onClick={() => setSelecting(true)}>{t('AgentGroups.select')}</button>} />}
-      {shown.length === 0 ? <p className={!searching && tab === 'active' && filter === ALL_GROUPS ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p> : <ul className="squad-cards agent-profile-list" data-selecting={selecting || undefined}>{shown.map((item) => <li key={item.id}>
+      {shown.length === 0 && <p className={!searching && tab === 'active' && filter === ALL_GROUPS ? 'agent-templates-empty muted' : 'worktrees-empty muted'}>{emptyText}</p>}
+      {(shown.length > 0 || newCard) && <ul className="squad-cards agent-profile-list" data-selecting={selecting || undefined}>{shown.map((item) => <li key={item.id}>
         <article className="squad-card agent-profile-card" data-archived={item.archivedAt !== null || undefined} data-selected={(selecting && picked.includes(item.id)) || undefined}>
           <button type="button" className="agent-profile-card-main" aria-pressed={selecting ? picked.includes(item.id) : undefined} onClick={() => selecting ? toggle(item.id) : edit(item)}>
             <span className="squad-card-top">{selecting && <span className="agent-profile-select" aria-hidden="true"><CheckIcon /></span>}<AgentCardFace profile={item} /><span className="squad-card-name">{item.name}</span>{item.archivedAt !== null && <span className="squad-tag">{t('ConversationList.archived')}</span>}</span>
@@ -258,7 +261,7 @@ function ProfilesView() {
           </footer>}
         </article>
       </li>)}
-      {tab === 'active' && !searching && !selecting && <li><button type="button" className="squad-card squad-card-new" onClick={create}><span className="squad-card-plus"><PlusIcon /></span>{t('AgentProfiles.create')}</button></li>}
+      {newCard && <li><button type="button" className="squad-card squad-card-new" onClick={create}><span className="squad-card-plus"><PlusIcon /></span>{t('AgentProfiles.create')}</button></li>}
       </ul>}
     </section>}
     {templatesOpen && <AgentProfileTemplatesDialog description={describing} onDescriptionChange={(text) => useProfileEditor.setState({ describing: text })} onDrafted={applyDraft} onPick={pick} onBlank={blank} onImportMarkdown={openImport} onClose={() => useProfileEditor.setState({ templatesOpen: false })} />}
