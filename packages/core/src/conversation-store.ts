@@ -609,6 +609,11 @@ export class ConversationStore {
     return this.db.prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? AND sequence > ? ORDER BY sequence`).all(id, after).map(message)
   }
 
+  // The last `limit` messages, oldest first: read from the end, so a long chat costs no more.
+  latestMessages(id: string, limit: number): ConversationMessage[] {
+    return this.db.prepare(`${MESSAGE_SELECT} WHERE conversation_id = ? ORDER BY sequence DESC LIMIT ?`).all(id, limit).map(message).reverse()
+  }
+
   // The latest matching message per conversation: SQLite takes the bare text column from the
   // row holding MAX(sequence). lower() folds only ASCII, which CJK text does not need.
   // Free conversations only, as list() is (open platform conversations among them), and tasks'

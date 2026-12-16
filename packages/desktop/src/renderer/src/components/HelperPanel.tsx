@@ -1,12 +1,13 @@
 import { useShortcutHint } from '../keyboard-shortcuts'
 import { t } from '../i18n'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Conversation } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
-import { ensureHelper, helperModel, helperProvider, useHelper } from '../helper-conversations'
+import { ensureHelper, helperDraftKey, helperModel, helperProvider, useHelper } from '../helper-conversations'
 import { keepInitialMessage, sendInitialMessage } from '../initial-messages'
 import { useChat } from '../chat-state'
-import { setQuotes, useQuotes } from '../chat-quotes'
+import { composeMessage, readQuotes, removeQuote, replaceQuotes, setQuoteNote, setQuotes, useQuotes } from '../chat-quotes'
+import { QuoteCards } from './ChatQuoteCards'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { confirmQuota } from './AgentQuota'
@@ -23,7 +24,11 @@ import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInpu
 
 function HelperDraft({ parent }: { parent: Conversation }) {
   const sendLabel = useShortcutHint('send-message', t('ChatComposer.send'))
-  const [text, setText] = useState(() => composerDraft(`helper:${parent.id}`).text)
+  const draftKey = helperDraftKey(parent.id)
+  const [text, setText] = useState(() => composerDraft(draftKey).text)
+  const quotes = useQuotes(draftKey)
+  const contextSupported = useCore((state) => state.rpc?.features.includes('helper-context') ?? false)
+  const withContext = usePreferences((state) => state.helperContext)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const [choice, setChoice] = useState<{ model: string | null; effort: string | null } | null>(null)
   const [picked, setPicked] = useState<string | null>(null)
@@ -31,10 +36,10 @@ function HelperDraft({ parent }: { parent: Conversation }) {
   const updateText = useCallback((next: string | ((current: string) => string)) => {
     setText((current) => {
       const value = typeof next === 'function' ? next(current) : next
-      saveComposerDraft(`helper:${parent.id}`, { ...EMPTY_DRAFT, text: value })
+      saveComposerDraft(draftKey, { ...EMPTY_DRAFT, text: value })
       return value
     })
-  }, [parent.id])
+  }, [draftKey])
   const voice = useVoiceInput({ textarea: inputRef, setText: updateText, disabled: busy, resetKey: parent.id })
   const rpc = useCore((state) => state.rpc)
   const catalog = useHelperCatalog(parent.agent, helperProvider(parent))
@@ -44,31 +49,40 @@ function HelperDraft({ parent }: { parent: Conversation }) {
   const effort = choice?.effort ?? null
   const offered = helperModes(parent.agent, catalog, model)
   const permissionMode = helperMode(offered, picked)
+  const empty = !text.trim() && quotes.length === 0
   const send = async () => {
-    if (busy || voice.active || !text.trim() || !rpc || catalog === undefined || !await confirmQuota(parent.agent, model)) return
+    if (busy || voice.active || empty || !rpc || catalog === undefined || !await confirmQuota(parent.agent, model)) return
     setBusy(true)
-    const helper = await ensureHelper(parent, { model, effort, permissionMode })
+    // Taken out first: once the helper exists, what the draft still quotes moves to its input.
+    const sent = quotes
+    replaceQuotes(draftKey, [])
+    const helper = await ensureHelper(parent, { model, effort, permissionMode, context: contextSupported && withContext })
     if (helper) {
-      keepInitialMessage(helper.id, text.trim(), [])
-      saveComposerDraft(`helper:${parent.id}`, EMPTY_DRAFT)
+      keepInitialMessage(helper.id, sent.length ? composeMessage(sent, text) : text.trim(), [])
+      saveComposerDraft(draftKey, EMPTY_DRAFT)
       void sendInitialMessage(helper.id, rpc)
-    }
+    } else replaceQuotes(draftKey, sent)
     setBusy(false)
   }
   const typeface = useChatTypeface()
   return <div className="helper-draft chat-view" data-variant="compact" {...typeface}>
     <p className="helper-empty muted">{t('HelperPanel.askASmallModelAboutSelectedContentOr')}</p>
     <div className="chat-dock"><div className="chat-input-card">
+      {quotes.length > 0 && <QuoteCards quotes={quotes} onNote={(id, note) => setQuoteNote(draftKey, id, note)} onRemove={(id) => removeQuote(draftKey, id)} onDone={() => inputRef.current?.focus()} />}
       <textarea ref={inputRef} className="chat-input" aria-label={t('ChatContextMenu.askHelper')} placeholder={t('ChatComposer.askHelper')} autoFocus value={text} disabled={busy} onChange={(event) => updateText(event.target.value)} onKeyDown={(event) => { if (voice.onKeyDown(event)) return; if (sendsMessage(event)) { event.preventDefault(); void send() } }} />
       <VoicePreviewBar voice={voice} />
       <VoiceErrorNotice voice={voice} />
       <div className="chat-options">
         {catalog !== undefined && <HelperModePicker agent={parent.agent} offered={offered} mode={permissionMode} disabled={busy} onMode={setPicked} />}
+        {contextSupported && <label className="helper-context-toggle" data-tooltip={t('HelperPanel.withContextHint')}>
+          <input type="checkbox" checked={withContext} disabled={busy} onChange={(event) => usePreferences.setState({ helperContext: event.target.checked })} />
+          {t('HelperPanel.withContext')}
+        </label>}
         <span className="chat-dock-spacer" />
         <ProviderPicker agent={parent.agent} value={helperProvider(parent) ?? null} disabled onChange={() => {}} />
         <HelperModelPicker catalog={catalog} model={model} effort={effort} disabled={busy} onModel={(model) => setChoice({ model, effort: null })} onEffort={(effort) => setChoice({ model, effort })} />
         <VoiceInputButton voice={voice} />
-        <button type="button" className="chat-input-button" data-tooltip-side="top-end" aria-label={sendLabel} data-tooltip={busy ? t('HelperPanel.startingHelper') : sendLabel} disabled={busy || voice.active || !text.trim() || catalog === undefined} onClick={() => void send()}>
+        <button type="button" className="chat-input-button" data-tooltip-side="top-end" aria-label={sendLabel} data-tooltip={busy ? t('HelperPanel.startingHelper') : sendLabel} disabled={busy || voice.active || empty || catalog === undefined} onClick={() => void send()}>
           <EnterIcon />
         </button>
       </div>
@@ -79,8 +93,16 @@ function HelperDraft({ parent }: { parent: Conversation }) {
 export function HelperPanel({ parent }: { parent: Conversation }) {
   const helper = useHelper(parent.id)
   const [busy, setBusy] = useState(false)
-  const quotes = useQuotes(helper?.id ?? `helper:${parent.id}`)
+  const quotes = useQuotes(helper?.id ?? helperDraftKey(parent.id))
   const page = useChat((state) => helper ? state[helper.id] : undefined)
+  // What was quoted to the draft before the helper was known here goes on to the helper.
+  useEffect(() => {
+    if (!helper) return
+    const drafted = readQuotes(helperDraftKey(parent.id))
+    if (!drafted.length) return
+    replaceQuotes(helper.id, [...readQuotes(helper.id), ...drafted])
+    setQuotes(helperDraftKey(parent.id), [])
+  }, [helper?.id, parent.id])
   const reset = async () => {
     if (!helper || busy) return
     const hasContent = Boolean(quotes.length || composerDraft(helper.id).text.trim() || helper.sessionId || helper.lastExit || helper.starting || page?.items.some((item) => item.kind === 'user'))
@@ -90,12 +112,12 @@ export function HelperPanel({ parent }: { parent: Conversation }) {
     if (deleted) {
       setQuotes(helper.id, [])
       saveComposerDraft(helper.id, EMPTY_DRAFT)
-      saveComposerDraft(`helper:${parent.id}`, EMPTY_DRAFT)
+      saveComposerDraft(helperDraftKey(parent.id), EMPTY_DRAFT)
     }
     setBusy(false)
   }
   const base = helper ? conversationSurface(helper) : null
-  return <section className="helper-panel" aria-label={t('HelperPanel.helper')}>
+  return <section className="helper-panel" data-parent-id={parent.id} aria-label={t('HelperPanel.helper')}>
     <header className="helper-header"><button type="button" className="button ghost" disabled={!helper || busy} onClick={() => void reset()}>{t('HelperPanel.newConversation')}</button></header>
     {helper && base ? <ConversationChat key={helper.id} conversation={helper} variant="compact" surface={{ ...base, fork: null, handoff: null, changes: null, showPlan: () => {}, showBrowser: () => {}, showChanges: () => {}, showFileChange: () => {}, inProject: () => false }} /> : <HelperDraft key={parent.id} parent={parent} />}
   </section>

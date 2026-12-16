@@ -780,6 +780,32 @@ describe('ConversationService', () => {
     expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions']))
   })
 
+  it('gives a helper opened with the main conversation its latest messages with its first message only', async () => {
+    const parent = await service.create('claude', [])
+    say(parent.id, 'user', 'Why does the build fail?')
+    say(parent.id, 'assistant', 'The lockfile is out of date.')
+    const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true, helperContext: true })
+    await service.continue(helper.id)
+    const sessionId = service.get(helper.id).sessionId!
+    expect(daemon.spawns.at(-1)?.args).toEqual(expect.arrayContaining(['--allowedTools', expect.stringContaining('main-context.md')]))
+    await service.send(helper.id, 'What is a lockfile?')
+    const context = handoffFile(sessionId)
+    expect(context).toContain('The lockfile is out of date.')
+    expect(context).toContain('Why does the build fail?')
+    say(helper.id, 'user', 'What is a lockfile?')
+    await service.send(helper.id, 'And how do I update it?')
+    expect(JSON.stringify(daemon.written(sessionId)).match(/移交文件/g)).toHaveLength(1)
+  })
+
+  it('gives a helper opened without the main conversation none of it', async () => {
+    const parent = await service.create('claude', [])
+    say(parent.id, 'user', 'Why does the build fail?')
+    const helper = await service.create('claude', [], false, { helperOf: parent.id, deferStart: true })
+    await service.continue(helper.id)
+    await service.send(helper.id, 'What is a lockfile?')
+    expect(JSON.stringify(daemon.written(service.get(helper.id).sessionId!))).not.toContain('移交文件')
+  })
+
   it('lets a deferred helper choose its model and effort before its first stage', async () => {
     // Started, so the models come from its stage rather than from a claude CLI on this machine.
     const parent = await service.create('claude', [])

@@ -213,7 +213,9 @@ const Preferences = z.object({
   autoTranslate: z.boolean().catch(false),
   // The model each agent does small jobs with (helpers, translation, commit messages), where
   // the user picked one; otherwise its cheapest.
-  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({})
+  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // Whether a new helper is given the main conversation's latest messages: as last chosen.
+  helperContext: z.boolean().catch(false)
 })
 export type Preferences = z.infer<typeof Preferences>
 
