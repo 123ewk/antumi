@@ -73,6 +73,22 @@ export const AgentProfileFields = z.object({
 })
 export type AgentProfileFields = z.input<typeof AgentProfileFields>
 
+// What a new agent is drafted from (agentProfiles.draft, feature agent-profile-draft): what the user
+// wants in their words, and the agents to ask in order, each with the model the user picked for its
+// small jobs and the provider it runs on; the first that takes quick requests answers.
+export const AgentProfileDraftAsk = z.object({
+  description: z.string().trim().min(1).max(2000),
+  agents: z.array(z.object({ agent: AgentKind, model: z.string().trim().min(1).max(200).optional(), modelProvider: ModelProviderId.nullable().optional() })).min(1).max(40)
+})
+export type AgentProfileDraftAsk = z.input<typeof AgentProfileDraftAsk>
+// A draft fills the form and nothing more: the user reviews it before anything is saved.
+export const AgentProfileDraft = AgentProfileFields.pick({ name: true, description: true, instructions: true, capability: true }).extend({
+  // The agent that answered and the model it answered on.
+  agent: AgentKind,
+  model: z.string().nullable()
+})
+export type AgentProfileDraft = z.infer<typeof AgentProfileDraft>
+
 // Whether an agent is set to answer from chat platforms alone.
 export function forChannels(profile: { audience?: 'user' | 'channels' | 'both' }): boolean {
   return profile.audience === 'channels'
