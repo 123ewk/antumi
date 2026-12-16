@@ -248,6 +248,26 @@ describe('turn performance metrics (TTFB & TPS)', () => {
     expect(html).not.toContain('data-details')
   })
 
+  it('leaves "完成" out of a reply’s action bar and keeps every metric in the request list, wording only a turn that went wrong', () => {
+    const turn = (state: 'completed' | 'failed'): ChatItem => ({
+      kind: 'turn', id: 'turn:t', stageId: 'first', revision: 0, at: 3, state, error: state === 'failed' ? '出错了' : null, durationMs: 92_000,
+      usage: { input: 751_000, output: 6600 },
+      requests: [
+        { startedAt: 1000, firstTextAt: 1650, streamEndedAt: 2650, outputTokens: 84 },
+        { startedAt: 3500, firstTextAt: 3920, streamEndedAt: 4920, outputTokens: 50 }
+      ]
+    })
+    const done: ChatItem[] = [message('u:t', '你好'), { kind: 'assistant', id: 'a:t', stageId: 'first', revision: 0, at: 2, text: '你好！', streaming: false }, turn('completed')]
+    useChat.setState({ [conversation.id]: { items: done, before: null } }, true)
+    const html = render()
+    expect(html).not.toContain('完成')
+    expect(html).toContain('1 分 32 秒')
+    expect(html).toContain('data-collapsible="true"')
+
+    useChat.setState({ [conversation.id]: { items: [...done.slice(0, 2), turn('failed')], before: null } }, true)
+    expect(render()).toContain('失败')
+  })
+
   it('renders multi-request trigger in turn changes rollup and omits metrics in compact helper variant', () => {
     const items: ChatItem[] = [
       message('u:2', '修改文件'),

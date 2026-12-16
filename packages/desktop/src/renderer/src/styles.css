@@ -8470,12 +8470,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 11px;
   font-weight: 400;
   display: none;
+  flex-wrap: wrap;
+  gap: 1px 12px;
 }
-@container chat-view (max-width: 600px) {
-  .chat-turn-performance[data-collapsible] > .chat-turn-metric { display: none; }
-  .chat-turn-performance[data-collapsible] > .chat-turn-requests-toggle { display: inline-flex; }
-  .chat-turn-performance[data-collapsible] .chat-turn-requests-summary { display: block; }
-}
+/* In a reply's action bar the metrics live in the request list, at any width: the line keeps the turn's own totals. */
+.chat-turn-performance[data-collapsible] > .chat-turn-metric { display: none; }
+.chat-turn-performance[data-collapsible] > .chat-turn-requests-toggle { display: inline-flex; }
+.chat-turn-performance[data-collapsible] > .chat-turn-requests-toggle:first-child::before { content: none; }
+.chat-turn-performance[data-collapsible] .chat-turn-requests-summary { display: flex; }
 .chat-turn-requests-table { border-collapse: collapse; }
 .chat-turn-requests-table :is(th, td) { padding: 3px 0; vertical-align: baseline; }
 .chat-turn-request-name { color: var(--text); font-weight: 500; text-align: start; white-space: nowrap; }

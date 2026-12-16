@@ -102,11 +102,12 @@ function tokensText(item: Extract<ChatItem, { kind: 'turn' }>): string {
 }
 
 // How a turn ended, how long it ran and what it cost: the one place the turn's totals read.
-function turnText(item: Extract<ChatItem, { kind: 'turn' }>): string {
+// `terse` leaves out "completed" where nothing else names the turn: only an ending that went wrong is worded.
+function turnText(item: Extract<ChatItem, { kind: 'turn' }>, terse = false): string {
   const took = (item.durationMs !== null ? ` · ${workedFor(item.durationMs)}` : '') + tokensText(item)
   // What opened a turn of the agent's own; an older core, or an agent that does not say, leaves it unnamed.
   const why = !item.resumed ? '' : item.resumedBy === 'command' ? t('ConversationChat.resumedAfterBackgroundCommand') : item.resumedBy === 'subagent' ? t('ConversationChat.resumedAfterSubAgentReturned') : t('ConversationChat.autoResumed')
-  if (item.state === 'completed') return t('ConversationChat.completed', { why: why, took: took })
+  if (item.state === 'completed') return terse && !why ? took.replace(/^ · /, '') : t('ConversationChat.completed', { why: why, took: took })
   if (item.state === 'interrupted') return t('ConversationChat.interrupted', { why: why, took: took, value3: item.error ? `：${readableNotice(item.error)}` : '' })
   return t('ConversationChat.failed', { why: why, took: took, value3: item.error ? `：${readableNotice(item.error)}` : '' })
 }
@@ -515,6 +516,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
   const replyAgent = byStage.get(item.stageId)?.agent ?? current.agent
   const visualization = agentDescriptor(replyAgent).inlineVisualizations === 'codex' ? { conversationId, stageId: item.stageId } : undefined
   const foldedTurns = useContext(FoldedTurns)
+  const endingText = ending ? (compact && ending.state === 'completed' ? helperDuration(ending) : turnText(ending, !compact)) : ''
   // A stored reply can still end in Cursor's or Antigravity's raw execution error. Say what happened instead.
   const failure = item.streaming ? null : (
     cursorProviderError(item.text, getLocale())
@@ -535,7 +537,7 @@ function AssistantReply({ conversationId, item, completedAt, ending, blockKey }:
         <div className="chat-message-actions">
           <CopyButton text={shown} label={shown !== text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />
           {completedAt !== undefined && <MessageTime at={completedAt} />}
-          {ending && (!compact || ending.state !== 'completed' || !foldedTurns.has(itemKey(ending))) && <><span className="chat-turn chat-turn-inline" data-state={ending.state}>{compact && ending.state === 'completed' ? helperDuration(ending) : turnText(ending)}</span>{!compact && <TurnPerformance turn={ending} agent={byStage.get(ending.stageId)?.agent ?? current.agent} collapsible />}{compact && <HelperTurnCost turn={ending} />}</>}
+          {ending && (!compact || ending.state !== 'completed' || !foldedTurns.has(itemKey(ending))) && <>{endingText && <span className="chat-turn chat-turn-inline" data-state={ending.state}>{endingText}</span>}{!compact && <TurnPerformance turn={ending} agent={byStage.get(ending.stageId)?.agent ?? current.agent} collapsible />}{compact && <HelperTurnCost turn={ending} />}</>}
           {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
           <ForkButton item={item} />
           {parentId && <button type="button" className="link-button helper-quote-button" onClick={() => { addQuote(parentId, null, shown); focusChatInput(parentId) }}>{t('ConversationChat.quoteInMainConversation')}</button>}
@@ -736,8 +738,8 @@ function TurnChanges({ conversationId, fold, files, turn, reply, collapsible }: 
       <div className="chat-message-actions chat-turn-actions">
         {reply && <CopyButton text={translated.shown} label={translated.shown !== reply.text ? t('ChatContextMenu.copyTranslation') : t('ConversationChat.copyReply')} />}
         {reply && <MessageTime at={turn.at} />}
-        <span className="chat-turn-summary-static" data-state={turn.state}>{turnText(turn)}</span>
-        <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} />
+        {turnText(turn, true) && <span className="chat-turn-summary-static" data-state={turn.state}>{turnText(turn, true)}</span>}
+        <TurnPerformance turn={turn} agent={byStage.get(turn.stageId)?.agent ?? current.agent} collapsible />
         {translated.foreign && <TranslateButton translated={translated} what={t('ConversationChat.thisReply')} />}
         <ForkButton item={turn} />
       </div>

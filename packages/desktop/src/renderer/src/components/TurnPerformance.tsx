@@ -70,7 +70,7 @@ export function TurnPerformance({ turn, agent, collapsible = false }: { turn: Tu
                   <div className="chat-turn-requests-title">
                     <span>{t('ConversationChat.modelRequestsLabel')}</span>
                     {perf.requests.length > 1 && (
-                      <span className="chat-turn-requests-summary">{summaryParts.join(' · ')}</span>
+                      <span className="chat-turn-requests-summary">{summaryParts.map((part) => <span key={part}>{part}</span>)}</span>
                     )}
                   </div>
                   <table className="chat-turn-requests-table">
