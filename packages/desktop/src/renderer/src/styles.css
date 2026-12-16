@@ -7491,9 +7491,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 14px;
   line-height: 1.4;
 }
-/* Override Mermaid state/flow edge-label dark fallback boxes so labels blend cleanly with --surface.
-   Mermaid 12 wraps label text in div.labelBkg > span.edgeLabel > p; padding on the inline span
-   expands its box around the block <p>, pushing text down and painting a tall block over edges. */
+/* Edge labels take --surface instead of Mermaid's dark fallback. Colours only: Mermaid sizes labels
+   in the scratch area without these rules, so padding here would push them off their arrows. */
 .chat-diagram-figure .edgeLabel rect,
 .diagram-viewer-canvas .edgeLabel rect {
   fill: var(--surface) !important;
