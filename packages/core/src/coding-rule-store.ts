@@ -136,20 +136,6 @@ export class CodingRuleStore {
     }
     if (input.id) {
       const current = this.get(input.id)
-      // Saving an unchanged form is not an edit: keeping updatedAt stable keeps snapshots from
-      // reporting rules as stale when nothing that gets injected changed.
-      const currentAgents = current.agents && current.agents.length > 0 ? JSON.stringify(current.agents) : null
-      const unchanged = current.name === parsed.name
-        && current.description === parsed.description
-        && current.content === parsed.content
-        && current.scope === parsed.scope
-        && current.projectPath === projectPath
-        && currentAgents === agents
-        && current.workMode === parsed.workMode
-        && current.precedence === parsed.precedence
-        && current.trigger === parsed.trigger
-        && current.enabled === parsed.enabled
-      if (unchanged) return current
       const at = Math.max(this.now(), current.updatedAt + 1)
       this.db.prepare(`UPDATE coding_rules
         SET name = ?, description = ?, content = ?, scope = ?, project_path = ?, agents = ?,

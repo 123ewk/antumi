@@ -141,7 +141,7 @@ describe('CodingRuleStore and CodingRuleService', () => {
     expect(store.snapshots(conversation.id)).toEqual([])
   })
 
-  it('does not treat saving a rule without changes as an edit or a stale snapshot', async () => {
+  it('keeps a snapshot fresh when a rule is saved without changes', async () => {
     const { store } = await setup()
     let now = 10_000
     const service = new CodingRuleService(store, {
@@ -158,7 +158,7 @@ describe('CodingRuleStore and CodingRuleService', () => {
     await service.prepareForStage(conversation, stage, 0, false)
     expect((await service.conversationSnapshots(conversation)).stages[0]?.stale).toBe(false)
 
-    // The edit form is saved again unchanged: updatedAt stays put and the snapshot stays fresh.
+    // The edit form is saved again unchanged: only updatedAt moves, so the snapshot stays fresh.
     now += 60_000
     const same = await service.save({
       id: saved.id,
@@ -167,12 +167,11 @@ describe('CodingRuleStore and CodingRuleService', () => {
       precedence: 'override',
       trigger: saved.trigger
     })
-    expect(same.updatedAt).toBe(saved.updatedAt)
+    expect(same.updatedAt).toBeGreaterThan(saved.updatedAt)
     expect((await service.conversationSnapshots(conversation)).stages[0]?.stale).toBe(false)
 
-    // A real edit still bumps updatedAt and flags the snapshot stale.
-    const edited = await service.save({ id: saved.id, name: 'Style', content: 'Keep diffs tiny.', precedence: 'override' })
-    expect(edited.updatedAt).toBeGreaterThan(saved.updatedAt)
+    // A real edit flags the snapshot stale.
+    await service.save({ id: saved.id, name: 'Style', content: 'Keep diffs tiny.', precedence: 'override' })
     expect((await service.conversationSnapshots(conversation)).stages[0]?.stale).toBe(true)
   })
 
