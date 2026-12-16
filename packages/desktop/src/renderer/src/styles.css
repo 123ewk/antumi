@@ -7576,7 +7576,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--surface) 92%, transparent);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 20%);
+  box-shadow: var(--shadow-float);
   overflow: hidden;
   cursor: pointer;
   user-select: none;

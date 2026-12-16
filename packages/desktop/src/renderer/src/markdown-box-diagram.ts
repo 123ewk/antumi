@@ -93,8 +93,73 @@ const BOX_ARMS: Readonly<Record<string, BoxArms>> = {
 
 const OPEN_CORNERS = new Set(['┌', '╔', '╭', '┏'])
 const CLOSE_CORNERS = new Set(['┐', '┘', '╗', '╝', '╮', '╯', '┓', '┛'])
+const OPEN_CORNER_RE = new RegExp(`[${[...OPEN_CORNERS].join('')}]`)
+const CLOSE_CORNER_RE = new RegExp(`[${[...CLOSE_CORNERS].join('')}]`)
 const HORIZONTAL_CHARS = new Set(['─', '━', '═'])
 const VERTICAL_CHARS = new Set(['│', '┃', '║', '├', '┤', '╠', '╣', '┬', '┴', '┼', '╦', '╩', '╬', '┣', '┫', '┳', '┻', '╋'])
+const CONTENT_VERTICAL_CHARS = new Set(['│', '┃', '║'])
+const TABLE_BORDERS = {
+  top: {
+    left: new Set(['┌', '╔', '╭', '┏']),
+    right: new Set(['┐', '╗', '╮', '┓']),
+    junction: new Set(['┬', '╦', '┳'])
+  },
+  middle: {
+    left: new Set(['├', '╠', '┣']),
+    right: new Set(['┤', '╣', '┫']),
+    junction: new Set(['┼', '╬', '╋'])
+  },
+  bottom: {
+    left: new Set(['└', '╚', '╰', '┗']),
+    right: new Set(['┘', '╝', '╯', '┛']),
+    junction: new Set(['┴', '╩', '┻'])
+  }
+} as const
+
+// A plain box-drawn table (e.g. CLI output) is not a diagram. It must be one rectangular grid:
+// full border rows with the same column junctions, and content rows with matching outer walls
+// and the same number of inner dividers. Boxes side by side or nested cards fail these checks.
+function isPlainBoxTable(lines: readonly string[]): boolean {
+  if (lines.length < 3) return false
+
+  const borderColumns = (line: string, edge: keyof typeof TABLE_BORDERS): number | null => {
+    const chars = [...line]
+    if (chars.length < 3) return null
+    const border = TABLE_BORDERS[edge]
+    if (!border.left.has(chars[0]!) || !border.right.has(chars[chars.length - 1]!)) return null
+    let junctions = 0
+    for (let i = 1; i < chars.length - 1; i++) {
+      const ch = chars[i]!
+      if (HORIZONTAL_CHARS.has(ch)) continue
+      if (!border.junction.has(ch)) return null
+      junctions++
+    }
+    return junctions > 0 ? junctions + 1 : null
+  }
+  const contentDividers = (line: string): number | null => {
+    const chars = [...line]
+    if (chars.length < 2) return null
+    if (!CONTENT_VERTICAL_CHARS.has(chars[0]!) || !CONTENT_VERTICAL_CHARS.has(chars[chars.length - 1]!)) return null
+    let dividers = 0
+    for (let i = 1; i < chars.length - 1; i++) {
+      const ch = chars[i]!
+      if (CONTENT_VERTICAL_CHARS.has(ch)) dividers++
+      else if (isBoxChar(ch)) return null
+    }
+    return dividers
+  }
+
+  const columns = borderColumns(lines[0]!, 'top')
+  if (columns === null) return false
+  if (borderColumns(lines[lines.length - 1]!, 'bottom') !== columns) return false
+  let contentRows = 0
+  for (let i = 1; i < lines.length - 1; i++) {
+    const line = lines[i]!
+    if (contentDividers(line) === columns - 1) contentRows++
+    else if (borderColumns(line, 'middle') !== columns) return false
+  }
+  return contentRows > 0
+}
 
 const graphemeSegmenter = new Intl.Segmenter('en', { granularity: 'grapheme' })
 
@@ -179,9 +244,12 @@ export function isBoxDiagram(language: string | null, source: string): boolean {
   const normalizedLang = (language ?? '').trim().toLowerCase()
   if (!ALLOWED_LANGUAGES.has(normalizedLang)) return false
   if (!source || source.length > MAX_SOURCE_CHARS) return false
+  // Cheap reject before normalising and grapheme-segmenting every line on each streaming render.
+  if (!OPEN_CORNER_RE.test(source) || !CLOSE_CORNER_RE.test(source)) return false
 
   const lines = normalizeLines(source)
   if (lines.length < MIN_LINES || lines.length > MAX_LINES) return false
+  if (isPlainBoxTable(lines)) return false
 
   let openCorners = 0
   let closeCorners = 0
@@ -365,7 +433,10 @@ function assignWallTracks(rows: readonly CellToken[][]): { rowAnchors: RowAnchor
   }
 
   // Gently unify stacked cards / vertically separated boxes whose walls sit within <= 2 columns
-  // (e.g. two inner cards stacked with a blank separator row between them).
+  // when wide (CJK/emoji) characters before the wall can explain the drift. Pure ASCII diagrams
+  // are exact in a monospace grid, so their authored offsets are kept as columns.
+  const hasWidePrefix = (anchor: RowAnchor): boolean =>
+    rows[anchor.row]!.slice(0, anchor.tokenIndex).some((tok) => tok.width > 1)
   const mergedInto = new Map<number, number>()
   const rootOf = (id: number): number => {
     let cur = id
@@ -381,6 +452,7 @@ function assignWallTracks(rows: readonly CellToken[][]): { rowAnchors: RowAnchor
       if (mergedInto.has(other.id) || other.anchors.length < 2) continue
       if (Math.abs(primary.prefCol - other.prefCol) > 2) continue
       if (tracksOverlapRows(primary, other)) continue
+      if (!primary.anchors.some(hasWidePrefix) || !other.anchors.some(hasWidePrefix)) continue
       mergedInto.set(other.id, primary.id)
       primary.anchors.push(...other.anchors)
       for (const anchor of other.anchors) anchor.trackId = primary.id
@@ -397,7 +469,7 @@ function assignWallTracks(rows: readonly CellToken[][]): { rowAnchors: RowAnchor
 }
 
 type BorderSpanAnalysis =
-  | { kind: 'border'; stroke: Stroke; title: string | null; titleWidth: number }
+  | { kind: 'border'; stroke: Stroke; title: string | null; titleWidth: number; titleRelCol: number }
   | { kind: 'content'; minGap: number }
 
 function analyzeSpan(
@@ -417,16 +489,23 @@ function analyzeSpan(
 
     if (leftRuleEnd === inner.length) {
       const stroke = leftAnchor.arms.right === 'round' ? 'single' : leftAnchor.arms.right
-      return { kind: 'border', stroke, title: null, titleWidth: 0 }
+      return { kind: 'border', stroke, title: null, titleWidth: 0, titleRelCol: 0 }
     }
     if (leftRuleEnd >= 1 && inner.length - rightRuleStart >= 1) {
       const middle = inner.slice(leftRuleEnd, rightRuleStart)
       const hasInnerBox = middle.some((tok) => isBoxChar(tok.grapheme))
       if (!hasInnerBox) {
         const title = middle.map((tok) => tok.grapheme).join('').trim()
-        if (title.length > 0) {
+        const firstNonSpace = middle.find((tok) => tok.grapheme.trim() !== '')
+        if (title.length > 0 && firstNonSpace) {
           const stroke = leftAnchor.arms.right === 'round' ? 'single' : leftAnchor.arms.right
-          return { kind: 'border', stroke, title, titleWidth: lineDisplayWidth(title) }
+          return {
+            kind: 'border',
+            stroke,
+            title,
+            titleWidth: lineDisplayWidth(title),
+            titleRelCol: firstNonSpace.col - leftAnchor.rawCol
+          }
         }
       }
     }
@@ -745,11 +824,11 @@ export function renderBoxDiagramSvg(source: string): RenderedBoxDiagram | null {
         if (!span.title) {
           pushHorizontalLine(strokes, xStart, xEnd, cy, span.stroke)
         } else {
-          const midX = (xStart + xEnd) / 2
-          const halfTitlePx = (span.titleWidth * CELL_W) / 2 + 6
-          pushHorizontalLine(strokes, xStart, Math.max(xStart, midX - halfTitlePx), cy, span.stroke)
-          pushHorizontalLine(strokes, Math.min(xEnd, midX + halfTitlePx), xEnd, cy, span.stroke)
-          pushTextElement(labels, midX, cy, span.title, 'middle', '600')
+          const titleX = PAD_X + (leftCol + span.titleRelCol) * CELL_W
+          const titleEndX = titleX + span.titleWidth * CELL_W
+          pushHorizontalLine(strokes, xStart, Math.max(xStart, titleX - 6), cy, span.stroke)
+          pushHorizontalLine(strokes, Math.min(xEnd, titleEndX + 6), xEnd, cy, span.stroke)
+          pushTextElement(labels, titleX, cy, span.title, 'start', '600')
         }
       } else {
         const slice = tokens.slice(left.tokenIndex + 1, right.tokenIndex)

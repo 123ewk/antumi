@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useOccludesBrowser } from '../browser-occlusion'
+import { exportableSvg } from '../diagram-export'
 import {
   fitWidthView,
   initialDiagramView,
@@ -25,7 +26,7 @@ const MINIMAP_MAX_H = 116
 
 function downloadSvgFile(svg: string, title: string): void {
   const safeBase = title.replace(/[^\p{L}\p{N}_-]+/gu, '-').replace(/^-+|-+$/g, '') || 'diagram'
-  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
+  const blob = new Blob([exportableSvg(svg)], { type: 'image/svg+xml;charset=utf-8' })
   const url = URL.createObjectURL(blob)
   const link = document.createElement('a')
   link.href = url

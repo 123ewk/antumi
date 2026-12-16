@@ -74,6 +74,32 @@ describe('markdown-box-diagram', () => {
     expect(isBoxDiagram('text', '┌──┐\n└──┘')).toBe(false)
     expect(isBoxDiagram('text', 'hello ──── world\nsecond line\nthird line')).toBe(false)
     expect(isBoxDiagram('text', `${SIMPLE_BOX}\n`.repeat(50))).toBe(false)
+
+    // Plain terminal tables rendered as box grids stay plain code blocks, not diagrams.
+    const table = [
+      '┌───────┬───────┐',
+      '│ name  │ age   │',
+      '├───────┼───────┤',
+      '│ alice │ 30    │',
+      '└───────┴───────┘'
+    ].join('\n')
+    expect(isBoxDiagram('text', table)).toBe(false)
+    expect(isBoxDiagram(null, table)).toBe(false)
+    const doubleTable = [
+      '╔═══╦═══╗',
+      '║ a ║ b ║',
+      '║ c ║ d ║',
+      '╚═══╩═══╝'
+    ].join('\n')
+    expect(isBoxDiagram('text', doubleTable)).toBe(false)
+
+    // A diagram with multiple separate boxes or content outside a grid is still rendered.
+    const sideBySideBoxes = [
+      '┌──────┐       ┌──────┐',
+      '│  A   │ ───►  │  B   │',
+      '└──────┘       └──────┘'
+    ].join('\n')
+    expect(isBoxDiagram('text', sideBySideBoxes)).toBe(true)
   })
 
   it('snaps jittery CJK/emoji vertical walls into razor-straight columns with right-aligned badges', () => {
@@ -100,13 +126,49 @@ describe('markdown-box-diagram', () => {
     expect(majorWalls).toHaveLength(5)
     expect(rendered!.width).toBeLessThan(1000)
 
-    // Border titles are rendered centered in bold; badges are right-aligned cleanly.
-    expect(rendered!.svg).toContain('font-weight="600" text-anchor="middle"')
+    // Border titles keep their authored column in bold; badges are right-aligned cleanly.
+    expect(rendered!.svg).toContain('font-weight="600"')
+    expect(rendered!.svg).not.toContain('text-anchor="middle"')
     expect(rendered!.svg).toContain('>左侧目录树</text>')
     expect(rendered!.svg).toContain('>右侧内容/动态区</text>')
     expect(rendered!.svg).toContain('text-anchor="end"')
     expect(rendered!.svg).toContain('>[fresh]</text>')
     expect(rendered!.svg).toContain('>[minor]</text>')
+  })
+
+  it('keeps intentionally staggered ASCII boxes at their authored columns', () => {
+    const rendered = renderBoxDiagramSvg([
+      '┌──────────┐',
+      '│ first    │',
+      '└──────────┘',
+      '  ┌──────────┐',
+      '  │ second   │',
+      '  └──────────┘'
+    ].join('\n'))
+    expect(rendered).not.toBeNull()
+
+    const verticalXs = [...new Set(
+      [...rendered!.svg.matchAll(/<line x1="([\d.]+)" y1="[\d.]+" x2="\1" y2="[\d.]+"/g)].map((match) => Number(match[1]))
+    )].sort((a, b) => a - b)
+    // Two boxes offset by two columns keep all four distinct wall columns.
+    expect(verticalXs).toHaveLength(4)
+    expect(verticalXs[0]).toBeCloseTo(14 + 0 * 8.4 + 4.2)
+    expect(verticalXs[1]).toBeCloseTo(14 + 2 * 8.4 + 4.2)
+    expect(verticalXs[2]).toBeCloseTo(14 + 11 * 8.4 + 4.2)
+    expect(verticalXs[3]).toBeCloseTo(14 + 13 * 8.4 + 4.2)
+  })
+
+  it('draws left-aligned border titles at their original source column', () => {
+    const rendered = renderBoxDiagramSvg([
+      '┌─ project ─────────┐',
+      '│ done              │',
+      '└───────────────────┘'
+    ].join('\n'))
+    expect(rendered).not.toBeNull()
+    // Title starts at column 3: PAD_X + 3 * CELL_W = 39.2.
+    expect(rendered!.svg).toContain('<text x="39.2"')
+    expect(rendered!.svg).toContain('>project</text>')
+    expect(rendered!.svg).not.toContain('text-anchor="middle"')
   })
 
   it('supports rounded corners, double borders, side-by-side arrow links, and strictly escapes XML/HTML', () => {
