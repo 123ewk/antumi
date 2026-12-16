@@ -7,7 +7,15 @@ import {
   type ChatItem, type SmallModelTotals
 } from '@antumi/protocol'
 
+const WikiRun = z.object({
+  id: z.string().uuid(),
+  phase: z.enum(['new', 'supplement', 'reconcile', 'composite', 'condense', 'repair']),
+  promptChars: z.number().int().nonnegative()
+})
+export type WikiRun = z.infer<typeof WikiRun>
+
 const Job = z.object({
+  wikiRun: WikiRun.optional(),
   id: z.string(), kind: SmallModelKind, conversationId: z.string().nullable(), agent: AgentKind,
   model: z.string().nullable(), startedAt: z.number(), endedAt: z.number().nullable(),
   state: z.enum(['running', 'completed', 'failed', 'interrupted']), baseline: CostBaseline,
@@ -89,7 +97,7 @@ export class SmallModelStore {
 
   // unpriced: a job on a model provider's plan, which neither the agent's prices nor the chat's
   // model as a baseline say anything of; its tokens are kept, never a cost or a saving.
-  begin({ unpriced = false, ...fields }: { kind: SmallModelKind; agent: AgentKind; model: string | null; conversationId: string | null; baseline: CostBaseline; id?: string; unpriced?: boolean }): string {
+  begin({ unpriced = false, ...fields }: { kind: SmallModelKind; agent: AgentKind; model: string | null; conversationId: string | null; baseline: CostBaseline; id?: string; unpriced?: boolean; wikiRun?: WikiRun }): string {
     const id = fields.id ?? randomUUID()
     const job: SmallModelJob = {
       ...fields, id, startedAt: this.now(), endedAt: null, state: 'running',

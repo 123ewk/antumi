@@ -9,7 +9,7 @@ import { planLaunch } from '@antumi/protocol/node'
 import type { QuickCommand } from './agents/agent-adapter'
 import { adapterOf } from './agents'
 import { Rejection } from './rejection'
-import type { SmallModelStore } from './small-model-store'
+import type { SmallModelStore, WikiRun } from './small-model-store'
 import { askProvider } from './provider-request'
 import { runDriverQuick } from './driver-quick'
 import { removeScratchDir } from './scratch-dir'
@@ -18,7 +18,7 @@ const TIMEOUT_MS = 120_000
 // Opening an old conversation with translation on asks for many at once; a few run, the rest wait.
 const AT_ONCE = 2
 
-export type QuickTracking = { kind: Exclude<SmallModelKind, 'helper'>; conversationId: string | null; baseline(): CostBaseline }
+export type QuickTracking = { wikiRun?: WikiRun; kind: Exclude<SmallModelKind, 'helper'>; conversationId: string | null; baseline(): CostBaseline }
 export type QuickAskOptions = {
   // Caps the answer on a model provider; an agent's command answers at its own length.
   maxTokens?: number
@@ -86,7 +86,7 @@ export class QuickRequests {
   private async requestProvider(agent: AgentKind, prompt: string, provider: QuickProvider, tracking: QuickTracking | undefined, options: QuickAskOptions): Promise<{ text: string; model: string | null }> {
     const startedAt = Date.now()
     const accounting = this.deps.accounting
-    const job = tracking && accounting ? accounting.begin({ kind: tracking.kind, agent, model: provider.model, conversationId: tracking.conversationId, baseline: tracking.baseline(), unpriced: true }) : undefined
+    const job = tracking && accounting ? accounting.begin({ wikiRun: tracking.wikiRun, kind: tracking.kind, agent, model: provider.model, conversationId: tracking.conversationId, baseline: tracking.baseline(), unpriced: true }) : undefined
     const maxTokens = options.maxTokens ? Math.min(options.maxTokens, PROVIDER_MAX_TOKENS) : PROVIDER_MAX_TOKENS
     const reply = await askProvider(provider, prompt, {
       maxTokens,
@@ -128,7 +128,7 @@ export class QuickRequests {
       const env = account?.env ?? await this.deps.accountEnv?.(agent)
       const base = await quick.command(prompt, model, outputFile)
       const command = { ...base, env: { ...base.env, ...env } }
-      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
+      if (tracking && accounting) job = accounting.begin({ wikiRun: tracking.wikiRun, kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const timeoutMs = options.timeoutMs ?? TIMEOUT_MS
       const output = await agentCliAccess.use(agent, () => this.deps.run ? this.deps.run(command, dir) : runQuick(agent, command, dir, timeoutMs, options.signal))
       const printed = typeof output === 'string' ? output : output.stdout
@@ -164,7 +164,7 @@ export class QuickRequests {
     try {
       const account = await this.deps.account?.(agent)
       const startedAt = Date.now()
-      if (tracking && accounting) job = accounting.begin({ kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
+      if (tracking && accounting) job = accounting.begin({ wikiRun: tracking.wikiRun, kind: tracking.kind, agent, model, conversationId: tracking.conversationId, baseline: tracking.baseline() })
       const outcome = await agentCliAccess.use(agent, () => runDriverQuick({
         agent, prompt, model, cwd: dir, timeoutMs: options.timeoutMs ?? TIMEOUT_MS,
         ...(options.signal ? { signal: options.signal } : {}),

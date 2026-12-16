@@ -1,0 +1,419 @@
+{
+  "revision": "1b75b5cb8e5332f00b49e68d7fa8f73dca30c901",
+  "encoding": "o200k_base",
+  "facts": 25,
+  "setup": {
+    "commands": [
+      "dev",
+      "typecheck",
+      "test",
+      "build"
+    ],
+    "manifest": 455,
+    "overview": 820
+  },
+  "off": {
+    "access": "none",
+    "published": 0,
+    "start": 0,
+    "tools": 0,
+    "map": 0,
+    "filenames": {
+      "direct": 0,
+      "searches": 6,
+      "hints": 0,
+      "results": 49
+    },
+    "silentControls": 5,
+    "silentQuestions": 6,
+    "byBudget": {
+      "1024": {
+        "any": 2,
+        "complete": 0,
+        "facts": 5
+      },
+      "2048": {
+        "any": 6,
+        "complete": 2,
+        "facts": 17
+      },
+      "4096": {
+        "any": 6,
+        "complete": 5,
+        "facts": 23
+      }
+    },
+    "excludingToolSchemas": {
+      "1024": {
+        "any": 2,
+        "complete": 0,
+        "facts": 5
+      },
+      "2048": {
+        "any": 6,
+        "complete": 2,
+        "facts": 17
+      },
+      "4096": {
+        "any": 6,
+        "complete": 5,
+        "facts": 23
+      }
+    },
+    "rows": [
+      {
+        "topic": "archive",
+        "page": 0,
+        "source": 2770,
+        "first": 1320,
+        "complete": 2173,
+        "all": 2770
+      },
+      {
+        "topic": "attachments",
+        "page": 0,
+        "source": 9249,
+        "first": 1070,
+        "complete": 6671,
+        "all": 9249
+      },
+      {
+        "topic": "queue",
+        "page": 0,
+        "source": 2589,
+        "first": 415,
+        "complete": 1490,
+        "all": 2589
+      },
+      {
+        "topic": "moves",
+        "page": 0,
+        "source": 1888,
+        "first": 218,
+        "complete": 1803,
+        "all": 1888
+      },
+      {
+        "topic": "schedule",
+        "page": 0,
+        "source": 4104,
+        "first": 1303,
+        "complete": 3584,
+        "all": 4104
+      },
+      {
+        "topic": "worktrees",
+        "page": 0,
+        "source": 4650,
+        "first": 1180,
+        "complete": 3199,
+        "all": 4650
+      }
+    ],
+    "separateStagesFullResults": 25250,
+    "sharedStageFullResults": 25250
+  },
+  "cold": {
+    "access": "propose",
+    "published": 1,
+    "start": 79,
+    "tools": 532,
+    "map": 83,
+    "filenames": {
+      "direct": 0,
+      "searches": 6,
+      "hints": 0,
+      "results": 49
+    },
+    "silentControls": 5,
+    "silentQuestions": 6,
+    "byBudget": {
+      "1024": {
+        "any": 1,
+        "complete": 0,
+        "facts": 2
+      },
+      "2048": {
+        "any": 6,
+        "complete": 0,
+        "facts": 10
+      },
+      "4096": {
+        "any": 6,
+        "complete": 4,
+        "facts": 22
+      }
+    },
+    "excludingToolSchemas": {
+      "1024": {
+        "any": 2,
+        "complete": 0,
+        "facts": 4
+      },
+      "2048": {
+        "any": 6,
+        "complete": 2,
+        "facts": 16
+      },
+      "4096": {
+        "any": 6,
+        "complete": 5,
+        "facts": 23
+      }
+    },
+    "rows": [
+      {
+        "topic": "archive",
+        "page": 0,
+        "source": 2770,
+        "first": 2014,
+        "complete": 2867,
+        "all": 3464
+      },
+      {
+        "topic": "attachments",
+        "page": 0,
+        "source": 9249,
+        "first": 1764,
+        "complete": 7365,
+        "all": 9943
+      },
+      {
+        "topic": "queue",
+        "page": 0,
+        "source": 2589,
+        "first": 1109,
+        "complete": 2184,
+        "all": 3283
+      },
+      {
+        "topic": "moves",
+        "page": 0,
+        "source": 1888,
+        "first": 912,
+        "complete": 2497,
+        "all": 2582
+      },
+      {
+        "topic": "schedule",
+        "page": 0,
+        "source": 4104,
+        "first": 1997,
+        "complete": 4278,
+        "all": 4798
+      },
+      {
+        "topic": "worktrees",
+        "page": 0,
+        "source": 4650,
+        "first": 1874,
+        "complete": 3893,
+        "all": 5344
+      }
+    ],
+    "separateStagesFullResults": 29414,
+    "sharedStageFullResults": 25944
+  },
+  "ready": {
+    "access": "propose",
+    "published": 7,
+    "start": 79,
+    "tools": 532,
+    "map": 340,
+    "filenames": {
+      "direct": 6,
+      "searches": 0,
+      "hints": 211,
+      "results": 0
+    },
+    "silentControls": 5,
+    "silentQuestions": 6,
+    "byBudget": {
+      "1024": {
+        "any": 0,
+        "complete": 0,
+        "facts": 0
+      },
+      "2048": {
+        "any": 6,
+        "complete": 1,
+        "facts": 15
+      },
+      "4096": {
+        "any": 6,
+        "complete": 5,
+        "facts": 24
+      }
+    },
+    "excludingToolSchemas": {
+      "1024": {
+        "any": 3,
+        "complete": 0,
+        "facts": 7
+      },
+      "2048": {
+        "any": 6,
+        "complete": 3,
+        "facts": 18
+      },
+      "4096": {
+        "any": 6,
+        "complete": 6,
+        "facts": 25
+      }
+    },
+    "rows": [
+      {
+        "topic": "archive",
+        "page": 113,
+        "source": 1710,
+        "first": 1583,
+        "complete": 2436,
+        "all": 2774
+      },
+      {
+        "topic": "attachments",
+        "page": 105,
+        "source": 3658,
+        "first": 1194,
+        "complete": 4624,
+        "all": 4714
+      },
+      {
+        "topic": "queue",
+        "page": 107,
+        "source": 1386,
+        "first": 1473,
+        "complete": 2358,
+        "all": 2444
+      },
+      {
+        "topic": "moves",
+        "page": 92,
+        "source": 765,
+        "first": 1261,
+        "complete": 1723,
+        "all": 1808
+      },
+      {
+        "topic": "schedule",
+        "page": 97,
+        "source": 3528,
+        "first": 2009,
+        "complete": 4056,
+        "all": 4576
+      },
+      {
+        "topic": "worktrees",
+        "page": 100,
+        "source": 2858,
+        "first": 1600,
+        "complete": 3375,
+        "all": 3909
+      }
+    ],
+    "separateStagesFullResults": 20225,
+    "sharedStageFullResults": 15470
+  },
+  "wrongThenFallback": {
+    "access": "propose",
+    "published": 7,
+    "start": 79,
+    "tools": 532,
+    "map": 340,
+    "filenames": {
+      "direct": 6,
+      "searches": 0,
+      "hints": 211,
+      "results": 0
+    },
+    "silentControls": 5,
+    "silentQuestions": 6,
+    "byBudget": {
+      "1024": {
+        "any": 0,
+        "complete": 0,
+        "facts": 0
+      },
+      "2048": {
+        "any": 2,
+        "complete": 0,
+        "facts": 5
+      },
+      "4096": {
+        "any": 6,
+        "complete": 3,
+        "facts": 19
+      }
+    },
+    "excludingToolSchemas": {
+      "1024": {
+        "any": 2,
+        "complete": 0,
+        "facts": 4
+      },
+      "2048": {
+        "any": 6,
+        "complete": 1,
+        "facts": 11
+      },
+      "4096": {
+        "any": 6,
+        "complete": 4,
+        "facts": 22
+      }
+    },
+    "rows": [
+      {
+        "topic": "archive",
+        "page": 105,
+        "source": 2770,
+        "first": 2376,
+        "complete": 3229,
+        "all": 3826
+      },
+      {
+        "topic": "attachments",
+        "page": 107,
+        "source": 9249,
+        "first": 2128,
+        "complete": 7729,
+        "all": 10307
+      },
+      {
+        "topic": "queue",
+        "page": 92,
+        "source": 2589,
+        "first": 1458,
+        "complete": 2533,
+        "all": 3632
+      },
+      {
+        "topic": "moves",
+        "page": 97,
+        "source": 1888,
+        "first": 1266,
+        "complete": 2851,
+        "all": 2936
+      },
+      {
+        "topic": "schedule",
+        "page": 100,
+        "source": 4104,
+        "first": 2354,
+        "complete": 4635,
+        "all": 5155
+      },
+      {
+        "topic": "worktrees",
+        "page": 113,
+        "source": 4650,
+        "first": 2244,
+        "complete": 4263,
+        "all": 5714
+      }
+    ],
+    "separateStagesFullResults": 31570,
+    "sharedStageFullResults": 26815
+  }
+}

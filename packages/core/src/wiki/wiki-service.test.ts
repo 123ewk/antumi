@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { Conversation, WIKI_OVERVIEW_PAGE_ID, type Conversation as ConversationType, type WikiModelChoice } from '@antumi/protocol'
+import { Conversation, WIKI_OVERVIEW_PAGE_ID, wikiHintMessage, type Conversation as ConversationType, type WikiModelChoice } from '@antumi/protocol'
 import { buildHandoff } from '../conversation-handoff'
 import { ProjectWikiService, diffOutputHasStructuralChange } from './wiki-service'
 import { parseWikiModelReply } from './wiki-maintainer'
@@ -57,6 +58,459 @@ describe('ProjectWikiService end-to-end', () => {
   afterEach(async () => {
     store.close()
     await rm(tmpDir, { recursive: true, force: true })
+  })
+
+  function fixture(overrides: Partial<ConstructorParameters<typeof ProjectWikiService>[1]> = {}) {
+    const svc = new ProjectWikiService(store, {
+      resolveProject: async () => repoDir, gitHead: async () => 'bbbbbbb',
+      changed: () => {}, draftsChanged: () => {}, jobChanged: () => {},
+      runModel: async () => ({ text: 'NO_CHANGE', model: 'fixture' }),
+      ...overrides
+    })
+    svc.setEnabled(true)
+    return svc
+  }
+
+  async function populate(svc: ProjectWikiService, base = 'aaaaaaa') {
+    const { repoKey } = await svc.setProject({ projectPath: repoDir, enabled: true })
+    await store.savePage({
+      repoKey, pageId: 'modules/src-auth', sources: ['src/auth/index.ts'],
+      title: '认证模块', summary: '登录与会话鉴权', density: 'compact',
+      lastVerifiedCommit: base, status: 'fresh', body: '## 入口\n\n登录'
+    })
+    return repoKey
+  }
+
+  function verify(svc: ProjectWikiService, conv: ConversationType, failed: boolean, command = 'pnpm test --filter auth', background = false) {
+    svc.observeToolItem(conv, { id: failed ? 'bad' : 'good', stageId: 's1', revision: 1, at: 1,
+      kind: 'tool', name: 'commandExecution', title: command, input: command, status: failed ? 'failed' : 'done',
+      execution: { status: failed ? 'failed' : 'completed', exitCode: failed ? 1 : 0 },
+      output: 'PRIVATE_OUTPUT', diffs: [], background })
+  }
+
+  function edit(svc: ProjectWikiService, conv: ConversationType) {
+    svc.observeToolItem(conv, { id: 'fix', stageId: 's1', revision: 1, at: 2,
+      kind: 'tool', name: 'Edit', title: 'edit', input: '{}', status: 'done', output: null,
+      diffs: [{ path: 'src/auth/index.ts', change: 'update', patch: '+fix' }] })
+  }
+
+  it.each(['cached', 'unresolved'])('keeps retry events ordered and indexes only the accepted lesson for a %s project', async state => {
+    const conv = makeConversation(state === 'cached' ? repoDir : repoDir + path.sep)
+    const prompts: string[] = []
+    const lesson = '登录反复跳转｜延长等待无效，旧请求仍会回写｜比较请求代次｜两次登录逆序返回测试通过'
+    const svc = fixture({ quietDebounceMs: 0, gitDiffNumstat: async () => [], runModel: async (_, prompt) => {
+      prompts.push(prompt)
+      return { text: '## 排障经验\n\n- ' + lesson, model: 'fixture' }
+    } })
+    const repoKey = await populate(svc, 'bbbbbbb')
+    await svc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    verify(svc, conv, true)
+    svc.observeAnswer(conv.id, '延长等待无效，旧请求仍会回写。')
+    edit(svc, conv)
+    verify(svc, conv, false)
+    svc.observeAnswer(conv.id, '改为比较请求代次，逆序返回测试通过。')
+    expect((await svc.onTurnDone(conv)).triggered).toBe(1)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).toContain('延长等待无效')
+    expect(prompts[0]).toContain('逆序返回测试通过')
+    expect(prompts[0]).not.toMatch(/PRIVATE_OUTPUT|--filter auth/)
+    const [draft] = store.listDrafts(repoKey, 'pending')
+    const map = () => readFile(path.join(store.repoDir(repoKey), 'MAP.md'), 'utf8')
+    expect(await map()).not.toContain('登录反复跳转')
+    const accepted = await svc.acceptDraft({ draftId: draft!.id })
+    expect(accepted.page.lessonSymptoms).toEqual(['登录反复跳转'])
+    expect(await map()).toContain('排障:登录反复跳转')
+    expect((await map()).match(/ai\/modules\/src-auth.md/g)).toHaveLength(1)
+    expect(accepted.agentMarkdown).toContain(lesson)
+    await svc.savePageManual({ projectPath: repoDir, pageId: accepted.page.pageId, title: '登录',
+      summary: '入口', sources: ['src/auth/index.ts'], markdown: '## 入口\n\n登录' })
+    expect(await map()).not.toContain('登录反复跳转')
+    svc.close()
+  })
+
+  it('does not infer lessons across discarded turns, different commands or background retries', async () => {
+    const conv = makeConversation(repoDir)
+    const svc = fixture({ quietDebounceMs: 0, gitDiffNumstat: async () => [], runModel: async () => {
+      throw new Error('unexpected maintenance')
+    } })
+    const repoKey = await populate(svc, 'bbbbbbb')
+    for (const scenario of ['discard', 'different', 'no-edit-between', 'failed-again', 'not-a-check', 'background', 'private', 'no-final']) {
+      const command = scenario === 'not-a-check' ? 'git grep auth' : 'pnpm test'
+      verify(svc, conv, true, command)
+      svc.observeAnswer(conv.id, '中间的猜想不足以确认根因')
+      if (scenario === 'discard') svc.discardTurn(conv.id)
+      if (scenario !== 'no-edit-between') edit(svc, conv)
+      verify(svc, conv, false, scenario === 'different' ? 'pnpm build' : command, scenario === 'background')
+      if (scenario === 'no-edit-between') edit(svc, conv)
+      if (scenario === 'failed-again') verify(svc, conv, true, command)
+      if (scenario !== 'no-final') svc.observeAnswer(conv.id, scenario === 'private' ? '文件 C:\\Users\\sample\\notes.txt' : '不应带入')
+      expect((await svc.onTurnDone(conv)).triggered, scenario).toBe(0)
+    }
+    expect(store.getProject(repoKey)?.consecutiveFailures).toBe(0)
+    expect(store.listPendingNotes(repoKey)).toEqual([])
+    svc.close()
+  })
+
+  it('batches source-backed topic and decision notes for review without stealing module updates', async () => {
+    const conv = makeConversation(repoDir)
+    const prompts: string[] = []
+    const svc = fixture({ conversationFor: () => conv, runModel: async (_, prompt) => {
+      prompts.push(prompt)
+      return { text: validModelJson(), model: 'fixture' }
+    } })
+    const repoKey = await populate(svc)
+    await svc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    const evidence = { conversationId: conv.id, evidenceFiles: ['src/auth/index.ts'] }
+    const topic = await svc.recordNote({ ...evidence, kind: 'topic', fact: '面板提交请求经后台保存' })
+    const decision = await svc.recordNote({ ...evidence, kind: 'decision', fact: '只在接收结果时核对代次' })
+    expect(prompts).toHaveLength(0)
+    expect((await svc.flushQuietQueue(repoDir)).triggered).toBe(2)
+    const drafts = store.listDrafts(repoKey, 'pending')
+    expect(drafts.map(item => item.targetPageId).sort()).toEqual([decision.targetPageId, topic.targetPageId])
+    for (const draft of drafts) await svc.acceptDraft({ draftId: draft.id })
+    const note = await svc.recordNote({ ...evidence, kind: 'module', fact: '登录刷新' })
+    expect(note.targetPageId).toBe('modules/src-auth')
+    svc.close()
+  })
+
+  it('keeps the verification point on invalid history and truncated evidence', async () => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', timeout: 10_000 }).trim()
+    git('init', '--quiet')
+    git('add', 'src')
+    const tree = git('write-tree')
+    const svc = fixture()
+    for (const base of ['aaaaaaa', tree]) {
+      const repoKey = await populate(svc, base)
+      await writeFile(path.join(repoDir, 'src/auth/index.ts'), 'export const large = 1\n'.repeat(1500))
+      await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+      expect(store.getPage(repoKey, 'modules/src-auth')?.lastVerifiedCommit).toBe(base)
+    }
+    svc.close()
+  })
+
+  it('updates generated overview on rescan without overwriting manual pages', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc)
+    await writeFile(path.join(repoDir, 'package.json'), JSON.stringify({ name: 'changed-app' }))
+    await svc.lint(repoDir)
+    expect(await store.readPageBody(repoKey, WIKI_OVERVIEW_PAGE_ID)).toContain('changed-app')
+    await store.savePage({ repoKey, pageId: WIKI_OVERVIEW_PAGE_ID, title: 'custom', summary: 'custom',
+      sources: [], density: 'compact', status: 'fresh', lastVerifiedCommit: null, body: '## Custom' })
+    await svc.lint(repoDir)
+    expect(await store.readPageBody(repoKey, WIKI_OVERVIEW_PAGE_ID)).toBe('## Custom')
+    svc.close()
+  })
+
+  it('uses the actual package role rather than a dependency and keeps a topic-specific overview', async () => {
+    const svc = fixture()
+    const pkg = path.join(repoDir, 'packages', 'billing')
+    await mkdir(path.join(pkg, 'src'), { recursive: true })
+    await writeFile(path.join(pkg, 'package.json'), JSON.stringify({ name: 'billing', dependencies: { zod: '1' } }))
+    await writeFile(path.join(pkg, 'src', 'main.ts'), 'export const billing = true')
+    const repoKey = await populate(svc)
+    await store.savePage({ repoKey, pageId: 'modules/packages-billing', title: '开票', summary: '核对订单、开具发票',
+      scopePaths: ['packages/billing'], density: 'compact', status: 'fresh', lastVerifiedCommit: 'bbbbbbb',
+      sources: ['packages/billing/src/main.ts'], body: '## 入口' })
+    await svc.refresh({ projectPath: repoDir, pageId: WIKI_OVERVIEW_PAGE_ID })
+    const body = await store.readPageBody(repoKey, WIKI_OVERVIEW_PAGE_ID)
+    expect(body).toContain('核对订单、开具发票')
+    expect(body).not.toContain('`billing` · Zod')
+    svc.close()
+  })
+
+  it('does not revive an archived page after an asynchronous freshness check', async () => {
+    let start!: () => void
+    let finish!: (files: string[]) => void
+    const started = new Promise<void>(resolve => { start = resolve })
+    const diff = new Promise<string[]>(resolve => { finish = resolve })
+    const svc = fixture({ gitChangedFiles: () => { start(); return diff } })
+    const repoKey = await populate(svc)
+    const read = svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    await started
+    await svc.archivePage(repoDir, 'modules/src-auth')
+    finish(['src/auth/index.ts'])
+    await read.catch(() => null)
+    expect(store.getPage(repoKey, 'modules/src-auth')?.status).toBe('archived')
+    svc.close()
+  })
+
+  it('keeps an archive final when draft acceptance is already saving the page', async () => {
+    const svc = fixture({ runModel: async () => ({ text: validModelJson(), model: 'fixture' }),
+      gitDiff: async () => ({ kind: 'complete', text: '+export function signIn() {}' }) })
+    const repoKey = await populate(svc)
+    const pageId = 'modules/src-auth'
+    const result = await svc.refresh({ projectPath: repoDir, pageId })
+    const draftId = result.draftIds[0]!
+    expect(store.getDraft(draftId)?.status).toBe('pending')
+    const [accept, archive] = await Promise.allSettled([
+      svc.acceptDraft({ draftId }), svc.archivePage(repoDir, pageId)
+    ])
+    expect(archive.status).toBe('fulfilled')
+    expect(store.getPage(repoKey, pageId)?.status).toBe('archived')
+    expect(store.getDraft(draftId)?.status).toBe(accept.status === 'fulfilled' ? 'accepted' : 'rejected')
+    expect(await readFile(path.join(store.repoDir(repoKey), 'MAP.md'), 'utf8')).not.toContain(pageId)
+    await expect(svc.acceptDraft({ draftId })).rejects.toThrow(/已处理/)
+    svc.close()
+  })
+
+  it('checks the selected workspace without changing the shared page', async () => {
+    const workspacePath = path.join(tmpDir, 'branch')
+    const conv = makeConversation(repoDir, { workspacePath })
+    const svc = fixture({ conversationFor: () => conv, gitDiffNumstat: async (dir) =>
+      dir === workspacePath ? [{ file: 'src/auth/index.ts', added: 1, deleted: 0 }] : [] })
+    const repoKey = await populate(svc, 'bbbbbbb')
+    const result = await svc.readPage({ conversationId: conv.id, pageId: 'modules/src-auth' })
+    expect(result.staleWarning).toContain('工作树')
+    expect(store.getPage(repoKey, 'modules/src-auth')?.status).toBe('fresh')
+    svc.close()
+  })
+
+  it('counts distinct shell reads only once and ignores echo', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc, 'bbbbbbb')
+    const dir = store.repoDir(repoKey)
+    const conv = makeConversation(repoDir)
+    for (const command of ['echo', 'cat', 'cat']) {
+      svc.observeToolItem(conv, { id: command, stageId: 's', revision: 1, at: 1, kind: 'tool',
+        name: 'Bash', title: command, input: JSON.stringify({ command: command + ' "' + dir + '/MAP.md" "' + dir + '/modules/src-auth.md"' }),
+        output: null, status: 'done', diffs: [] })
+    }
+    expect(store.indexReadStats(repoKey).indexReadCount).toBe(1)
+    expect(store.getPage(repoKey, 'modules/src-auth')?.readCount).toBe(1)
+    svc.close()
+  })
+
+  it('only hints when explicitly locating one unambiguous filename', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc)
+    const conv = makeConversation(repoDir)
+    for (const query of ['谁调用了 verifySession？', '技术栈是什么？', '认证模块的职责和边界是什么？',
+      '解释 src/auth 的调用流程', '查看登录逻辑的实现', '只改 index.ts 的拼写', 'index.ts 和 user.ts 在哪？',
+      'index.ts 在哪？', 'auth/login.ts 在哪？', 'login.ts 输出有问题', '如何构建？']) {
+      expect(await svc.matchHintForMessage(conv, query), query).toBeNull()
+    }
+    const hint = await svc.matchHintForMessage(conv, 'src/auth/index.ts 在哪里？')
+    expect(hint?.hints[0]).toMatchObject({ direct: true, sourcePath: 'src/auth/index.ts' })
+    expect(wikiHintMessage(hint!.hints, '问题')).not.toContain('认证模块')
+    svc.markHintsSent(repoKey, conv.id, hint!.hints)
+    expect(await svc.matchHintForMessage(conv, 'src/auth/index.ts 在哪？')).toBeNull()
+    svc.close()
+  })
+
+  it('withholds a missing checkout path even when the main checkout still contains it', async () => {
+    const workspacePath = path.join(tmpDir, 'other')
+    await mkdir(path.join(workspacePath, 'src/auth'), { recursive: true })
+    await writeFile(path.join(workspacePath, 'src/auth/renamed.ts'), 'export const login = true')
+    const svc = fixture({ gitDiffNumstat: async () => [] })
+    const repoKey = await populate(svc, 'bbbbbbb')
+    const conv = makeConversation(repoDir, { workspacePath })
+    const question = 'src/auth/index.ts 在哪里？'
+    const missing = await svc.matchHintForMessage(conv, question)
+    expect(missing?.hints[0]?.sourcePath).toBeUndefined()
+    expect(missing).toBeNull()
+    expect(store.getPage(repoKey, 'modules/src-auth')?.status).toBe('fresh')
+    const main = await svc.matchHintForMessage(makeConversation(repoDir), question)
+    expect(main?.hints[0]?.sourcePath).toBe('src/auth/index.ts')
+    svc.close()
+  })
+
+  it('publishes a compact native view and keeps the original diagram for people', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc)
+    const dir = store.repoDir(repoKey)
+    const pageId = 'modules/src-auth'
+    const save = (step: string) => store.savePage({ repoKey, pageId, sources: ['src/auth/index.ts'],
+      title: '登录', summary: '登录', density: 'illustrated', status: 'fresh', lastVerifiedCommit: 'bbbbbbb',
+      body: ['## 结构总览', '```mermaid', 'flowchart LR', 'A-->B', '```', '## 核心链路', step].join('\n') })
+    await save('登录 → 校验')
+    const compact = path.join(dir, 'ai', pageId + '.md')
+    expect(await readFile(path.join(dir, 'MAP.md'), 'utf8')).toContain('ai/modules/src-auth.md')
+    expect(await readFile(store.pageFilePath(repoKey, pageId), 'utf8')).toContain('mermaid')
+    const text = await readFile(compact, 'utf8')
+    expect(text).toContain('登录 → 校验')
+    expect(text).not.toMatch(/mermaid|updated_at|sources:/)
+    await save('登录 → 校验 → 刷新')
+    expect(await readFile(compact, 'utf8')).toContain('刷新')
+    const originalTime = (await stat(compact)).mtimeMs
+    store.close()
+    store = new ProjectWikiStore(wikiRoot)
+    await store.ensureMap(repoKey)
+    expect((await stat(compact)).mtimeMs).toBe(originalTime)
+    store.close()
+    store = new ProjectWikiStore(wikiRoot)
+    await store.archivePage(repoKey, pageId)
+    expect(existsSync(compact)).toBe(false)
+    svc.close()
+  })
+
+  it('splits and collapses a real MAP by volume without losing pages or exporting broken links', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc)
+    const ids: string[] = []
+    for (let i = 0; i < 26; i++) {
+      const pageId = 'modules/group-' + i
+      ids.push(pageId)
+      await store.savePage({ repoKey, pageId, sources: ['packages/widget/src/view' + i + '.ts'],
+        scopePaths: ['packages/widget/src/view' + i], title: '组件操作', summary: '负责组件渲染入口、异步数据请求、失效刷新、异常上报、取消并发任务的顺序与状态同步',
+        density: 'compact', status: 'fresh', lastVerifiedCommit: 'bbbbbbb', body: '## 入口' })
+    }
+    const dir = store.repoDir(repoKey)
+    const files = await store.collectExportFiles(repoKey)
+    const root = await readFile(path.join(dir, 'MAP.md'), 'utf8')
+    const links = [...root.matchAll(/MAP-\d+\.md/g)].map(match => match[0])
+    expect(links.length).toBeGreaterThan(1)
+    const parts = await Promise.all(links.map(link => readFile(path.join(dir, link), 'utf8')))
+    for (const link of links) expect(files.some(file => file.relativePath === link)).toBe(true)
+    for (const part of parts) expect(Buffer.byteLength(part)).toBeLessThanOrEqual(4096)
+    for (const id of ids) {
+      expect(parts.join('\n').split('ai/' + id + '.md')).toHaveLength(2)
+      expect(files.some(file => file.relativePath === 'ai/' + id + '.md')).toBe(true)
+    }
+    for (const id of ids.slice(1)) await store.archivePage(repoKey, id)
+    expect(await readFile(path.join(dir, 'MAP.md'), 'utf8')).toContain('ai/modules/group-0.md')
+    for (const link of links) expect(existsSync(path.join(dir, link))).toBe(false)
+    svc.close()
+  })
+
+  it('discards interrupted observations before late MCP replies or the next turn', async () => {
+    const conv = makeConversation(repoDir)
+    const svc = fixture({ conversationFor: () => conv, gitChangedFiles: async () => ['src/auth/index.ts'],
+      gitDiffNumstat: async () => [{ file: 'src/auth/index.ts', added: 200, deleted: 0 }] })
+    await populate(svc)
+    const pending = svc.readPage({ conversationId: conv.id, pageId: 'modules/src-auth', recordRead: true })
+    svc.discardTurn(conv.id)
+    await pending
+    svc.observeToolItem(conv, { id: 'read', stageId: 's', revision: 1, at: 3, kind: 'tool',
+      name: 'Read', title: 'src/auth/index.ts', input: null, status: 'done', output: null, diffs: [] })
+    const result = await svc.onTurnDone(conv)
+    expect(result.queued ?? 0).toBe(0)
+    svc.close()
+  })
+
+  it('limits incremental prompts to affected sections and repairs only the response', async () => {
+    const prompts: string[] = []
+    const svc = fixture({ gitDiff: async () => ({ kind: 'complete', text: '+++ b/src/auth/index.ts\n+const changed = true' }),
+      runModel: async (_choice, prompt) => {
+        prompts.push(prompt)
+        return { text: prompts.length === 1 ? '## 空章节' : 'NO_CHANGE', model: 'test' }
+      } })
+    const repoKey = await populate(svc)
+    await store.savePage({ repoKey, pageId: 'modules/src-auth', title: '认证', summary: '认证模块',
+      sources: ['src/auth/index.ts'], lastVerifiedCommit: 'aaaaaaa', status: 'fresh', density: 'compact',
+      body: '## 入口\n\nsrc/auth/index.ts\n\n## 用户笔记\n\nUNRELATED_SENTINEL' })
+    await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(prompts[0]).not.toContain('UNRELATED_SENTINEL')
+    expect(prompts[1]).not.toContain('+const changed')
+    expect(prompts[1]).not.toContain('NO_CHANGE')
+    expect(store.getPage(repoKey, 'modules/src-auth')?.lastVerifiedCommit).toBe('aaaaaaa')
+    expect(await store.readPageBody(repoKey, 'modules/src-auth')).toContain('UNRELATED_SENTINEL')
+    svc.close()
+  })
+
+  it('keeps pending notes when a format-only retry returns NO_CHANGE without the diff', async () => {
+    const conv = makeConversation(repoDir)
+    const replies = ['## 入口', 'NO_CHANGE']
+    const svc = fixture({ conversationFor: () => conv,
+      gitDiff: async () => ({ kind: 'complete', text: '+const changed = true' }),
+      runModel: async () => ({ text: replies.shift() ?? '', model: 'fixture' }) })
+    const repoKey = await populate(svc)
+    await svc.recordNote({ conversationId: conv.id, kind: 'module', fact: '检查登录入口变化',
+      targetPageId: 'modules/src-auth', evidenceFiles: ['src/auth/index.ts'] })
+    await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(replies).toHaveLength(0)
+    expect(store.listPendingNotes(repoKey)).toHaveLength(1)
+    expect(store.getPage(repoKey, 'modules/src-auth')?.lastVerifiedCommit).toBe('aaaaaaa')
+    svc.close()
+  })
+
+  it('holds a formatting-only rewrite for review even when the retry returns valid Markdown', async () => {
+    const replies = ['## 入口', '## 入口\n\n入口已更名\n\n## 关键文件\n\n`src/auth/index.ts` 处理登录']
+    const svc = fixture({ gitDiff: async () => ({ kind: 'complete', text: '+export const renamed = true' }),
+      runModel: async () => ({ text: replies.shift() ?? '', model: 'fixture' }) })
+    const repoKey = await populate(svc)
+    await svc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    const result = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(result.updatedPageIds).toEqual([])
+    expect(result.draftIds).toHaveLength(1)
+    expect(store.getDraft(result.draftIds[0]!)?.baseCommit).toBe('aaaaaaa')
+    expect(await store.readPageBody(repoKey, 'modules/src-auth')).toBe('## 入口\n\n登录')
+    svc.close()
+  })
+
+  it('preserves an older baseline when accepting a draft made with incomplete evidence', async () => {
+    const svc = fixture({ runModel: async () => ({ text: validModelJson(), model: 'fixture' }),
+      gitDiff: async () => ({ kind: 'truncated', text: 'partial' }) })
+    const repoKey = await populate(svc)
+    await svc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    const result = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(result.updatedPageIds).toEqual([])
+    await svc.acceptDraft({ draftId: result.draftIds[0]! })
+    expect(store.getPage(repoKey, 'modules/src-auth')?.lastVerifiedCommit).toBe('aaaaaaa')
+    svc.close()
+  })
+
+  it('preserves pending facts and the old baseline when incomplete evidence yields NO_CHANGE', async () => {
+    const conv = makeConversation(repoDir)
+    const svc = fixture({ conversationFor: () => conv, gitDiff: async () => ({ kind: 'failed', text: '' }) })
+    const repoKey = await populate(svc)
+    await svc.recordNote({ conversationId: conv.id, kind: 'module', fact: '保留待核对的线索',
+      targetPageId: 'modules/src-auth', evidenceFiles: ['src/auth/index.ts'] })
+    await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(store.listPendingNotes(repoKey)).toHaveLength(1)
+    expect(store.getPage(repoKey, 'modules/src-auth')?.lastVerifiedCommit).toBe('aaaaaaa')
+    svc.close()
+  })
+
+  it('does not treat a wording edit as verification of later commits', async () => {
+    const svc = fixture({ runModel: async () => ({ text: validModelJson(), model: 'fixture' }),
+      gitDiff: async () => ({ kind: 'truncated', text: 'partial' }) })
+    const repoKey = await populate(svc)
+    const result = await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    await svc.acceptDraft({ draftId: result.draftIds[0]!, editedMarkdown: '## 入口\n\n只改措辞' })
+    expect(store.getPage(repoKey, 'modules/src-auth')?.lastVerifiedCommit).toBe('aaaaaaa')
+    svc.close()
+  })
+
+  it('respects path boundaries and resolves duplicate basenames only within a named directory', async () => {
+    const svc = fixture({ gitDiffNumstat: async () => [] })
+    const repoKey = await populate(svc, 'bbbbbbb')
+    const conv = makeConversation(repoDir)
+    const sources = ['src/ui/View.ts', 'src/ui/View.tsx', 'src/ui-old/View.tsx']
+    for (const source of sources) {
+      await mkdir(path.dirname(path.join(repoDir, source)), { recursive: true })
+      await writeFile(path.join(repoDir, source), 'export const view = true')
+    }
+    await store.savePage({ repoKey, pageId: 'modules/views', title: '展示层', summary: '渲染',
+      density: 'compact', status: 'fresh', lastVerifiedCommit: 'bbbbbbb', sources, body: '## 展示' })
+    const lookup = async (query: string) => (await svc.matchHintForMessage(conv, query))?.hints[0]?.sourcePath
+    expect(await lookup('src\\ui\\View.tsx 在哪里？')).toBe('src/ui/View.tsx')
+    expect(await lookup('src/ui-old 的 View.tsx 在哪里？')).toBe('src/ui-old/View.tsx')
+    expect(await lookup('View.tsx 在哪里？')).toBeUndefined()
+    expect(await lookup('src/ui/View.ts.map 在哪里？')).toBeUndefined()
+    expect(await lookup('src/other/View.ts 在哪里？')).toBeUndefined()
+    svc.close()
+  })
+
+  it('rejects ambiguous or incomplete paths and ignores the same path shared by two pages when counting ambiguity', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc)
+    const conv = makeConversation(repoDir)
+    const save = async (pageId: string, source: string) => {
+      await mkdir(path.dirname(path.join(repoDir, source)), { recursive: true })
+      await writeFile(path.join(repoDir, source), 'export const session = 1')
+      await store.savePage({ repoKey, pageId, title: '登录', summary: '登录', sources: [source],
+        density: 'compact', status: 'fresh', lastVerifiedCommit: 'bbbbbbb', body: '## 登录' })
+    }
+    await save('modules/login', 'src/auth/session.ts')
+    await save('flows/reload', 'src/auth/session.ts')
+    expect((await svc.matchHintForMessage(conv, 'session.ts 在哪？'))?.hints[0]?.sourcePath).toBe('src/auth/session.ts')
+    for (const q of ['session 在哪？', 'session.ts 执行出错了', 'session.ts 和 login.ts 在哪？', '@session.ts 在哪？',
+      'https://demo/session.ts 在哪？', 'old/session.ts 在哪？', '只改 session.ts', 'session.tsx 在哪？']) {
+      expect(await svc.matchHintForMessage(conv, q), q).toBeNull()
+    }
+    await save('modules/other', 'src/other/session.ts')
+    expect(await svc.matchHintForMessage(conv, 'session.ts 在哪？')).toBeNull()
+    svc.close()
   })
 
   it('keeps zero disk/prompt overhead while globally disabled', async () => {
@@ -223,6 +677,7 @@ describe('ProjectWikiService end-to-end', () => {
       isConversationTainted: () => tainted,
       conversationFor: (id) => (id === conv.id ? conv : null),
       resolveProject: async (folder) => folder,
+      gitDiff: async () => ({ kind: 'complete', text: '' }),
       gitHead: async () => 'ccc3333',
       gitChangedFiles: async () => []
     })
@@ -395,6 +850,96 @@ describe('ProjectWikiService end-to-end', () => {
     }
     expect(await svc.onTurnDone(conv)).toEqual({ triggered: 1 })
     expect(modelCalls).toBe(2)
+    svc.close()
+  })
+
+  const traeProError = '2026-12-16T02:42:33Z ERROR Trae chat error: This mode is exclusive to Pro users. Upgrade to unlock the full experience. (1005) code=1005'
+  const traeModel: WikiModelChoice = { mode: 'agent', agent: 'trae', model: 'glm-5.3-flashx' }
+
+  it('pauses background work after the first TRAE Pro denial, keeping manual recovery on the same model', async () => {
+    const calls: WikiModelChoice[] = []
+    const svc = fixture({ runModel: async choice => {
+      calls.push(choice)
+      if (calls.length === 1) throw new Error(traeProError)
+      return { text: validModelJson(), model: 'fixture' }
+    } })
+    svc.updateGlobalSettings({ defaultModel: traeModel })
+    const repoKey = await populate(svc)
+    await svc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    const request = { projectPath: repoDir, pageId: 'modules/src-auth' }
+    await expect(svc.refresh(request)).rejects.toThrow(/TRAE.*1005.*Pro.*汇总模型/)
+    const paused = store.getProject(repoKey)!
+    expect(paused.consecutiveFailures).toBe(1)
+    expect(paused.lastError?.category).toBe('model-unsupported')
+    expect(paused.lastError?.message).not.toContain('ERROR')
+    expect(paused.autoPausedReason).toMatch(/TRAE.*1005/)
+    const conv = makeConversation(repoDir)
+    svc.observeToolItem(conv, { id: 'edit', stageId: 's1', revision: 1, at: 1,
+      kind: 'tool', name: 'Edit', title: 'edit', input: '{}', status: 'done', output: null,
+      diffs: [{ path: path.join(repoDir, 'src/auth/index.ts'), change: 'update', patch: '+x' }] })
+    expect(await svc.onTurnDone(conv)).toEqual({ triggered: 0 })
+    await svc.flushQuietQueue(repoDir)
+    expect(calls).toEqual([traeModel])
+    expect(store.getPage(repoKey, request.pageId)?.lastVerifiedCommit).toBe('aaaaaaa')
+    await svc.refresh(request)
+    expect(calls).toEqual([traeModel, traeModel])
+    expect(store.getProject(repoKey)).toMatchObject({ model: null, consecutiveFailures: 0, lastError: null, autoPausedReason: null })
+    svc.close()
+  })
+
+  it('recognizes a saved TRAE restriction, keeps it paused on dismissal, and resumes on a real model change', async () => {
+    const svc = fixture()
+    const repoKey = await populate(svc)
+    svc.updateGlobalSettings({ defaultModel: traeModel })
+    store.setProjectError(repoKey, { category: 'model-failed', message: '【模型调用失败】' + traeProError, action: 'git-diff:modules/src-auth', at: 55 })
+    store.recordFailure(repoKey, 'legacy')
+    const detail = (await svc.jobState(repoDir)).lastErrorDetail
+    expect(detail?.message).toContain('TRAE')
+    expect(detail?.message).not.toContain('Upgrade')
+    expect(detail?.at).toBe(55)
+    const dismissed = await svc.setProject({ projectPath: repoDir, clearError: true })
+    expect(dismissed.lastError).toBeNull()
+    expect(dismissed.autoPausedReason).toMatch(/TRAE.*1005/)
+    await svc.setProject({ projectPath: repoDir, model: traeModel })
+    svc.updateGlobalSettings({ defaultModel: { mode: 'auto' } })
+    expect(store.getProject(repoKey)?.autoPausedReason).toBeTruthy()
+    const changed = await svc.setProject({ projectPath: repoDir, model: null })
+    expect(changed).toMatchObject({ autoPausedReason: null, consecutiveFailures: 0 })
+    svc.close()
+  })
+
+  it('does not pause a replacement model when a TRAE denial arrives late', async () => {
+    let finish!: () => void
+    let started!: () => void
+    const ready = new Promise<void>(resolve => { started = resolve })
+    const pending = new Promise<void>(resolve => { finish = resolve })
+    const svc = fixture({ runModel: async () => {
+      started()
+      await pending
+      throw new Error(traeProError)
+    } })
+    const repoKey = await populate(svc)
+    svc.updateGlobalSettings({ defaultModel: traeModel })
+    const request = svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    await ready
+    await svc.setProject({ projectPath: repoDir, model: { mode: 'auto' } })
+    finish()
+    await request
+    expect(store.getProject(repoKey)).toMatchObject({ autoPausedReason: null, lastError: null, consecutiveFailures: 0 })
+    expect(await svc.jobState(repoDir)).toMatchObject({ running: false, lastError: null })
+    svc.close()
+  })
+
+  it('only clears the inherited TRAE failure on a new default, without switching explicit models', async () => {
+    const svc = fixture({ runModel: async () => { throw new Error(traeProError) } })
+    const repoKey = await populate(svc)
+    svc.updateGlobalSettings({ defaultModel: traeModel })
+    await expect(svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })).rejects.toThrow()
+    svc.updateGlobalSettings({ defaultModel: { ...traeModel } })
+    expect(store.getProject(repoKey)?.autoPausedReason).toBeTruthy()
+    svc.updateGlobalSettings({ defaultModel: { mode: 'auto' } })
+    expect(store.getProject(repoKey)).toMatchObject({ lastError: null, autoPausedReason: null, consecutiveFailures: 0 })
+    expect((await svc.jobState(repoDir)).lastError).toBeNull()
     svc.close()
   })
 
@@ -607,7 +1152,7 @@ describe('ProjectWikiService end-to-end', () => {
     expect(authRead.markdown).toContain('CURATED_AUTH_BODY_DO_NOT_OVERWRITE')
     expect(authRead.page.status).toBe('fresh')
     expect(authRead.page.freshness).toBe('incomplete')
-    expect(authRead.staleWarning).toContain('已有内容与原源码一致')
+    expect(authRead.staleWarning).not.toContain('与原源码一致')
     expect(authRead.staleWarning).toContain('待补充源码文件')
 
     // When git HEAD changes inside cooldown, index() immediately rescans with 0 tokens.
@@ -1090,6 +1635,43 @@ describe('ProjectWikiService end-to-end', () => {
     svc.close()
   })
 
+  it('checks the daily quota after earlier batches finish and preserves decisions sharing a module source', async () => {
+    const conv = makeConversation(repoDir)
+    const prompts: string[] = []
+    let started!: () => void
+    let release!: () => void
+    const running = new Promise<void>((resolve) => { started = resolve })
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const svc = new ProjectWikiService(store, {
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      conversationFor: () => conv,
+      changed: () => {}, draftsChanged: () => {}, jobChanged: () => {},
+      runModel: async (_model, prompt) => {
+        prompts.push(prompt)
+        started()
+        await blocked
+        return { text: validModelJson(), model: 'test-model' }
+      }
+    })
+    svc.setEnabled(true)
+    svc.updateGlobalSettings({ dailyAutoLimit: 1 })
+    const { repoKey } = await svc.setProject({ projectPath: repoDir, enabled: true, automationMode: 'auto' })
+    const evidence = { conversationId: conv.id, evidenceFiles: ['src/auth/index.ts'] }
+    await svc.recordNote({ ...evidence, kind: 'decision', fact: '必须由人审核的部署取舍' })
+    await svc.recordNote({ ...evidence, kind: 'module', fact: '模块会校验会话' })
+    const first = svc.flushQuietQueue(repoDir)
+    await running
+    await svc.recordNote({ ...evidence, kind: 'module', fact: '新的会话线索' })
+    const second = svc.flushQuietQueue()
+    release()
+    await Promise.all([first, second])
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]).not.toContain('必须由人审核的部署取舍')
+    expect(store.listPendingNotes(repoKey).map((note) => note.fact)).toEqual(expect.arrayContaining(['必须由人审核的部署取舍', '新的会话线索']))
+    svc.close()
+  })
+
   it('batches turn edits in a quiet window with pendingQueue, 30-min page cooldown, daily auto limit, and 5-failure circuit breaker', async () => {
     await mkdir(path.join(repoDir, 'src', 'orders'), { recursive: true })
     await writeFile(path.join(repoDir, 'src', 'orders', 'order.ts'), 'export const order = 1\n', 'utf8')
@@ -1223,6 +1805,7 @@ describe('ProjectWikiService end-to-end', () => {
       pageCooldownMs: 0,
       runModel: async () => ({ text: validModelJson(`认证模块 v${version++}`), model: 'test-model' }),
       resolveProject: async (folder) => folder,
+      gitDiff: async () => ({ kind: 'complete', text: '' }),
       gitHead: async () => 'aaa1111',
       gitChangedFiles: async () => [],
       changed: () => {},
@@ -1271,7 +1854,45 @@ describe('ProjectWikiService end-to-end', () => {
     svc.close()
   })
 
-  it('matches 0-token per-turn micro-hints with guardrails and tracks dual-track native wikiDir reads', async () => {
+  it('routes precise queries ahead of shared slugs, skipping local edits and unrelated substrings', async () => {
+    const conv = makeConversation(repoDir)
+    const svc = new ProjectWikiService(store, {
+      runModel: async () => { throw new Error('unexpected maintenance') },
+      resolveProject: async (folder) => folder,
+      gitHead: async () => 'aaa1111',
+      changed: () => {}, draftsChanged: () => {}, jobChanged: () => {}
+    })
+    svc.setEnabled(true)
+    const { repoKey } = await svc.setProject({ projectPath: repoDir, enabled: true })
+    for (const [pageId, title, summary, sources] of [
+      ['modules/packages-core-src', '核心后端', '会话调度', ['packages/core/src/bootstrap.ts', 'packages/core/src/main.ts']],
+      ['modules/packages-core-src-agent', 'Agent 运行时', '账号与记忆', ['packages/core/src/agent-memory-store.ts']],
+      ['modules/packages-core-src-agents', 'CLI 接入', '统一各 Agent 的适配器契约', ['packages/core/src/agents/agent-adapter.ts']],
+      ['modules/packages-core-src-wiki', '项目 Wiki 内核', '页面生成与自动维护', ['packages/core/src/wiki/wiki-model-runner.ts']],
+      ['modules/packages-desktop-src-renderer', '渲染层 Wiki 面板与设置', '前端状态与设置', ['packages/desktop/src/renderer/wiki.css']]
+    ] as const) {
+      for (const source of sources) {
+        await mkdir(path.dirname(path.join(repoDir, source)), { recursive: true })
+        await writeFile(path.join(repoDir, source), 'export const value = 1')
+      }
+      await store.savePage({
+        repoKey, pageId, title, summary, sources, lastVerifiedCommit: 'aaa1111',
+        density: 'compact', status: 'fresh', body: '## 关键文件\n\n' + sources.join(', ')
+      })
+    }
+    for (const query of ['帮我解释一下 scoreboard 怎么计算', '只改 packages/core/src/wiki/wiki-model-runner.ts 第 88 行', '修一下 wiki-model-runner.ts 的拼写错误']) {
+      expect(await svc.matchHintForMessage(conv, query), query).toBeNull()
+    }
+    for (const query of ['本地如何运行测试和构建？', '技术栈是什么？', 'Wiki 自动维护的入口在哪里？',
+      '项目里如何新增 Agent 适配器，有哪些坑？', '项目 Wiki 的模型路由 wiki-model-runner 在哪里？']) {
+      expect(await svc.matchHintForMessage(conv, query), query).toBeNull()
+    }
+    const byName = await svc.matchHintForMessage(conv, 'wiki-model-runner.ts 在哪里？')
+    expect(byName?.hints[0]).toMatchObject({ sourcePath: 'packages/core/src/wiki/wiki-model-runner.ts', direct: true })
+    svc.close()
+  })
+
+  it('skips generic requests and attributes native group and compact page reads to the original pages', async () => {
     const conv = makeConversation(repoDir)
     const svc = new ProjectWikiService(store, {
       runModel: async () => ({ text: validModelJson(), model: 'test-model' }),
@@ -1299,17 +1920,10 @@ describe('ProjectWikiService end-to-end', () => {
     expect(await svc.matchHintForMessage(conv, '帮我看下 @src/auth/index.ts 里登录怎么写的')).toBeNull()
     expect(await svc.matchHintForMessage(conv, '帮我排查一下认证模块的登录校验逻辑问题', true)).toBeNull()
 
-    // Keyword/title match triggers micro-hint pointing at wikiDir file path; marking sent prevents repeat in same chat.
-    const matched = await svc.matchHintForMessage(conv, '帮我排查一下认证模块的登录校验逻辑问题')
-    expect(matched).not.toBeNull()
-    expect(matched!.pageIds).toEqual(['modules/src-auth'])
-    expect(matched!.hints[0]!.filePath).toContain(path.join('modules', 'src-auth.md'))
+    expect(await svc.matchHintForMessage(conv, '帮我排查一下认证模块的登录校验逻辑问题')).toBeNull()
+    // Previously delivered page hints still count when a pre-upgrade chat reads the page.
+    svc.markHintsSent((await svc.canonicalRepo(repoDir)).repoKey, conv.id, ['modules/src-auth'])
 
-    svc.markHintsSent(matched!.repoKey, conv.id, matched!.pageIds)
-    expect(await svc.matchHintForMessage(conv, '再看下认证模块的令牌刷新逻辑怎么写的')).toBeNull()
-
-    // Dual-track telemetry: native Read(<wikiDir>/MAP.md) increments indexReadCount, and
-    // native Read(<wikiDir>/modules/src-auth.md) increments fileReads + totalReads + hintsFollowed!
     const wikiDir = await svc.wikiDirFor(conv)
     expect(wikiDir).toBeTruthy()
     svc.observeToolItem(conv, {
@@ -1319,8 +1933,8 @@ describe('ProjectWikiService end-to-end', () => {
       at: Date.now(),
       kind: 'tool',
       name: 'Read',
-      title: path.join(wikiDir!, 'MAP.md'),
-      input: JSON.stringify({ file_path: path.join(wikiDir!, 'MAP.md') }),
+      title: path.join(wikiDir!, 'MAP-1.md'),
+      input: JSON.stringify({ file_path: path.join(wikiDir!, 'MAP-1.md') }),
       status: 'done',
       output: null,
       diffs: []
@@ -1332,8 +1946,8 @@ describe('ProjectWikiService end-to-end', () => {
       at: Date.now(),
       kind: 'tool' as const,
       name: 'Read',
-      title: path.join(wikiDir!, 'modules', 'src-auth.md'),
-      input: JSON.stringify({ file_path: path.join(wikiDir!, 'modules', 'src-auth.md') }),
+      title: path.join(wikiDir!, 'ai', 'modules', 'src-auth.md'),
+      input: JSON.stringify({ file_path: path.join(wikiDir!, 'ai', 'modules', 'src-auth.md') }),
       status: 'done' as const,
       output: null,
       diffs: []
@@ -1603,6 +2217,7 @@ describe('ProjectWikiService end-to-end', () => {
         return { text: validReply(title, file), model: 'test-model' }
       },
       resolveProject: async (folder) => folder,
+      gitDiff: async () => ({ kind: 'complete', text: '' }),
       gitHead: async () => 'abc1234',
       gitChangedFiles: async () => [],
       changed: () => {},
@@ -2213,7 +2828,7 @@ describe('ProjectWikiService end-to-end', () => {
   })
 
   it('never bleaches stale pages on git history rewrite/errors, checks working-tree diff on cold pages, and consumes cooldown/notes on NO_CHANGE and dismissed', async () => {
-    let currentHead = 'aaa1111'
+    let currentHead: string | null = 'aaa1111'
     let changedMode: 'none' | 'changed' | 'null' = 'none'
     let workingTreeStructural = false
     let workingTreeLines = 1
@@ -2227,6 +2842,7 @@ describe('ProjectWikiService end-to-end', () => {
         return { text: modelReply, model: 'test-model' }
       },
       resolveProject: async (folder) => folder,
+      gitDiff: async () => ({ kind: 'complete', text: '' }),
       gitHead: async () => currentHead,
       gitChangedFiles: async () => {
         if (changedMode === 'null') return null
@@ -2285,6 +2901,11 @@ describe('ProjectWikiService end-to-end', () => {
     changedMode = 'null'
     const afterGitErr = (await svc.index({ projectPath: repoDir })).entries.find((e) => e.pageId === 'modules/src-auth')!
     expect(afterGitErr.status).toBe('stale')
+    currentHead = null
+    const unknownHead = await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth' })
+    expect(unknownHead.page.freshness).toBe('stale')
+    expect(unknownHead.staleWarning).toContain('核对')
+    currentHead = 'ccc3333'
 
     // 2. Cold unread page working-tree check:
     // Case A: 1-line non-structural uncommitted comment -> skips auto-refresh.
@@ -2572,6 +3193,36 @@ describe('ProjectWikiService end-to-end', () => {
     svc.close()
   })
 
+  it('includes a change beyond the first twenty linked files in the maintenance diff', async () => {
+    const sources = Array.from({ length: 21 }, (_, index) => `src/auth/part-${index}.ts`)
+    for (const source of sources) await writeFile(path.join(repoDir, source), 'export const oldValue = 1\n')
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', timeout: 10_000 }).trim()
+    git('init', '--quiet')
+    git('-c', 'core.autocrlf=false', 'add', '--', ...sources)
+    const tree = git('write-tree')
+    await writeFile(path.join(repoDir, sources[20]!), 'export const changedLastFile = 2\n')
+    let request = ''
+    const svc = new ProjectWikiService(store, {
+      resolveProject: async (folder) => folder,
+      gitHead: async () => tree,
+      changed: () => {}, draftsChanged: () => {}, jobChanged: () => {},
+      runModel: async (_model, prompt) => {
+        request = prompt
+        return { text: 'NO_CHANGE', model: 'test-model' }
+      }
+    })
+    svc.setEnabled(true)
+    const { repoKey } = await svc.setProject({ projectPath: repoDir, enabled: true })
+    const pageId = 'modules/src-auth'
+    await store.savePage({
+      repoKey, pageId, sources, title: '认证', summary: '认证模块', density: 'compact',
+      lastVerifiedCommit: tree, status: 'fresh', body: '## 关键文件\n\n认证入口'
+    })
+    await svc.refresh({ projectPath: repoDir, pageId })
+    expect(request).toContain('+export const changedLastFile = 2')
+    svc.close()
+  })
+
   it('implements V2.1 4-state freshness, live MAP.md sync, 3-mode differentiated prompts, non-scaring hints, and read-triggered lazy refresh', async () => {
     await writeFile(path.join(repoDir, 'src', 'auth', 'index.ts'), 'export function OLD_AUTH_SENTINEL() { return 1 }\n', 'utf8')
     await writeFile(path.join(repoDir, 'src', 'auth', 'legacy.ts'), 'export function LEGACY_TO_DELETE() { return 2 }\n', 'utf8')
@@ -2605,6 +3256,7 @@ describe('ProjectWikiService end-to-end', () => {
         }
       },
       resolveProject: async (folder) => folder,
+      gitDiff: async () => ({ kind: 'complete', text: '' }),
       gitHead: async () => currentHead,
       gitChangedFiles: async () => changedFiles,
       gitDiffNumstat: async (_p, _c, sources) => numstat.filter((entry) => sources.includes(entry.file)),
@@ -2647,11 +3299,20 @@ describe('ProjectWikiService end-to-end', () => {
 
     const repoKey = (await svc.canonicalRepo(repoDir)).repoKey
     const mapAfterAdd = await readFile(path.join(store.repoDir(repoKey), 'MAP.md'), 'utf8')
-    expect(mapAfterAdd).toContain('[待补充: 原文准确 · +1 新]')
+    expect(mapAfterAdd).toContain('[待补充: +1 新]')
 
-    // Non-scaring per-turn micro-hint reflects live 'incomplete' freshness.
-    const incHints = await svc.matchHintForMessage(conv, '帮我看看认证模块 src/auth/index.ts')
-    expect(incHints?.hints.some((h) => h.pageId === 'modules/src-auth' && h.freshness === 'incomplete' && h.addedCount === 1)).toBe(true)
+    await svc.refresh({ projectPath: repoDir, pageId: WIKI_OVERVIEW_PAGE_ID })
+    await svc.index({ projectPath: repoDir })
+    expect.soft(await readFile(path.join(store.repoDir(repoKey), 'MAP.md'), 'utf8')).toContain('[待补充: +1 新]')
+
+    await unlink(path.join(repoDir, 'src/auth/oauth.ts'))
+    for (let pass = 0; pass < 2; pass++) {
+      const current = await svc.index({ projectPath: repoDir })
+      expect.soft(current.entries.find((page) => page.pageId === 'modules/src-auth')?.freshness).toBe('fresh')
+    }
+    await writeFile(path.join(repoDir, 'src/auth/oauth.ts'), 'export function NEW_OAUTH_SENTINEL() { return 99 }\n')
+
+    expect(await svc.matchHintForMessage(conv, '帮我看看认证模块 src/auth/index.ts')).toBeNull()
 
     // Supplement prompt reads ONLY newly added file excerpt (skips unchanged OLD_AUTH_SENTINEL).
     await svc.refresh({ projectPath: repoDir, pageId: 'modules/src-auth' })
@@ -2706,6 +3367,17 @@ describe('ProjectWikiService end-to-end', () => {
     await svc.onTurnDone(conv)
     expect(await svc.pendingQueue(repoDir)).toEqual([])
 
+    await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', conversationId: conv.id, recordRead: true })
+    await mkdir(path.join(repoDir, 'src/auth/other'), { recursive: true })
+    await writeFile(path.join(repoDir, 'src/auth/other/worker.ts'), 'export const unrelated = true')
+    svc.observeToolItem(conv, {
+      id: 'sibling-read', stageId: 's1', revision: 1, at: 15, kind: 'tool',
+      name: 'Read', title: 'src/auth/other/worker.ts', input: null, status: 'done', output: null, diffs: []
+    })
+    await svc.onTurnDone(conv)
+    expect.soft(await svc.pendingQueue(repoDir)).toEqual([])
+    await svc.dismissPending({ projectPath: repoDir })
+
     // 3c. Native Read of the stale wiki markdown + reading real source file in that module queues 1 lazy refresh!
     const authWikiFile = path.join(store.repoDir(repoKey), 'modules', 'src-auth.md')
     svc.observeToolItem(conv, {
@@ -2724,8 +3396,18 @@ describe('ProjectWikiService end-to-end', () => {
     expect(queued[0]!.targetPageId).toBe('modules/src-auth')
     expect(queued[0]!.files).toContain('src/auth/index.ts')
 
+    const beforeFlush = seenPrompts.length
+    await svc.savePageManual({
+      projectPath: repoDir, pageId: 'modules/src-auth', title: '认证模块', summary: '已手动更新',
+      sources: ['src/auth/index.ts', 'src/auth/oauth.ts'], markdown: authBody.replace('legacy.ts', 'oauth.ts')
+    })
+    await svc.flushQuietQueue(repoDir)
+    expect(seenPrompts).toHaveLength(beforeFlush)
+
     // 3d. Manual mode never queues read-triggered lazy refresh.
-    await svc.dismissPending({ projectPath: repoDir, targetPageId: 'modules/src-auth' })
+    currentHead = 'eee5555'
+    changedFiles = ['src/auth/index.ts']
+    numstat = [{ file: 'src/auth/index.ts', added: 90, deleted: 20 }]
     await svc.setProject({ projectPath: repoDir, automationMode: 'manual' })
     await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', conversationId: conv.id, recordRead: true })
     svc.observeToolItem(conv, {
@@ -2735,6 +3417,19 @@ describe('ProjectWikiService end-to-end', () => {
     })
     await svc.onTurnDone(conv)
     expect(await svc.pendingQueue(repoDir)).toEqual([])
+
+    await svc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    await svc.readPage({ projectPath: repoDir, pageId: 'modules/src-auth', conversationId: conv.id, recordRead: true })
+    svc.observeToolItem(conv, {
+      id: 'queued-before-archive', stageId: 's4', revision: 1, at: 40, kind: 'tool',
+      name: 'Read', title: 'src/auth/index.ts', input: null, status: 'done', output: null, diffs: []
+    })
+    await svc.onTurnDone(conv)
+    expect(await svc.pendingQueue(repoDir)).toHaveLength(1)
+    await svc.archivePage(repoDir, 'modules/src-auth')
+    await svc.flushQuietQueue(repoDir)
+    expect(seenPrompts).toHaveLength(beforeFlush)
+    expect(store.getPage(repoKey, 'modules/src-auth')?.status).toBe('archived')
 
     svc.close()
   })

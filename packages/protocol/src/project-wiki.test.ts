@@ -9,6 +9,9 @@ import {
   ensureWikiFileCodeSpans,
   formatWikiFreshnessTag,
   formatWikiIndexText,
+  buildWikiMap,
+  wikiLessons,
+  WIKI_MAP_BYTES,
   hasWikiHintNote,
   inferWikiTopicKind,
   isWikiStartNoteParagraph,
@@ -33,6 +36,17 @@ import {
 } from './project-wiki'
 
 describe('project-wiki protocol pure functions', () => {
+  it('indexes complete troubleshooting records only, outside examples, with bounded symptom labels', () => {
+    const entry = '- 归档页重现｜只取消按钮，后台仍写入｜保存前核对版本｜并发归档测试通过'
+    const body = [
+      '## 核心链路', entry, '## 排障经验', '```md', entry.replace('归档页重现', '示例'), '```',
+      '- 报错｜重试｜通过', entry, entry, '- 故障｜猜测｜｜未验证'
+    ].join('\n')
+    expect(wikiLessons(body)).toEqual([{
+      symptom: '归档页重现', failed: '只取消按钮，后台仍写入', fix: '保存前核对版本', check: '并发归档测试通过'
+    }])
+  })
+
   it('normalizes repo-relative paths and rejects traversal or absolute paths', () => {
     expect(normalizeWikiRelPath('./packages\\core\\src\\main.ts')).toBe('packages/core/src/main.ts')
     expect(normalizeWikiRelPath('../secret.txt')).toBeNull()
@@ -185,6 +199,12 @@ describe('project-wiki protocol pure functions', () => {
     expect(classifyWikiError(new Error('HTTP 429 rate limited')).category).toBe('model-failed')
   })
 
+  it('distinguishes the TRAE Pro restriction from unrelated 1005 errors', () => {
+    expect(classifyWikiError(new Error('Trae chat error: This mode is exclusive to Pro users. (1005) code=1005')).category).toBe('model-unsupported')
+    expect(classifyWikiError(new Error('Trae chat error: internal failure code=1005')).category).toBe('model-failed')
+    expect(classifyWikiError(new Error('other service: This mode is exclusive to Pro users. (1005)')).category).toBe('model-failed')
+  })
+
   it('keeps fixed L0 wiki start note concise, cache-stable, and strips both legacy and v2 formats', () => {
     const readOnly = buildWikiStartNote(false)
     const writable = buildWikiStartNote(true)
@@ -208,13 +228,15 @@ describe('project-wiki protocol pure functions', () => {
     expect(withDir).toContain('mcp__antumi__wiki_note')
     expect(writable).toContain('wiki_note')
     expect(coldStart).toContain('wiki_note')
-    expect(coldStart).toContain('暂无需查阅')
+    expect(coldStart).toContain('暂无已整理页')
     expect(readOnly).not.toContain('wiki_note')
     // No dynamic page catalog in L0 start note so prompt cache stays warm across turns.
     expect(withDir).not.toContain('已整理页面')
     expect(readOnly).toContain('优先查 Wiki')
     expect(readOnly).toContain('以真实源码为准')
-    expect(readOnly).toContain('单文件小修直接看源码')
+    expect(readOnly).not.toContain('单文件小修')
+    expect(withDir).toContain('调用链')
+    expect(withDir).toContain('优先查 Wiki')
   })
 
   it('derives 4-section directory taxonomy and classifies graded freshness cleanly', () => {
@@ -294,6 +316,9 @@ describe('project-wiki protocol pure functions', () => {
   })
 
   it('builds and strips per-turn wikiHintMessage cleanly across all 4 freshness states without touching user quotes', () => {
+    const direct = wikiHintMessage([{ pageId: 'modules/core', title: '核心', sourcePath: 'src/agent-memory-store.ts' }], '文件在哪里？')
+    expect(direct).toContain('src/agent-memory-store.ts')
+    expect(withoutWikiHintNote(direct)).toBe('文件在哪里？')
     const hinted = wikiHintMessage(
       [{ pageId: 'modules/apps-server', title: '后端服务', filePath: 'D:\\wikis\\abc\\modules\\apps-server.md', stale: true }],
       '帮我排查登录接口报错'
@@ -309,12 +334,13 @@ describe('project-wiki protocol pure functions', () => {
       [{ pageId: 'modules/a', title: 'A', filePath: '/w/a.md', freshness: 'minor-drift', changedCount: 2 }],
       '看看 A'
     )
-    expect(minorHint).toContain('结构有效·仅 2 个文件小幅微调')
+    expect(minorHint).toContain('2 个文件微调')
     const incompleteHint = wikiHintMessage(
       [{ pageId: 'modules/b', title: 'B', filePath: '/w/b.md', freshness: 'incomplete', addedCount: 3 }],
       '看看 B'
     )
-    expect(incompleteHint).toContain('已有内容准确·仅新增 3 个文件未收录')
+    expect(incompleteHint).toContain('新增 3 个文件未收录')
+    expect(incompleteHint).not.toContain('已有内容准确')
     const compositeHint = wikiHintMessage(
       [{ pageId: 'modules/c', title: 'C', filePath: '/w/c.md', freshness: 'stale', deletedCount: 1, changedCount: 2, addedCount: 1 }],
       '看看 C'
@@ -426,6 +452,7 @@ describe('project-wiki protocol pure functions', () => {
     expect(stripped).not.toContain('flowchart LR')
     expect(stripped).toContain('## 定位与边界')
     expect(stripped).toContain('## 关键文件')
+    expect(stripped).toContain('请求入口 (entry) → 校验 → 核心服务 (svc)')
 
     const upgradedDiagram = applyWikiSectionPatches(
       '## 0. 背景与结构图\n\n旧图\n\n## 定位与边界\n\n旧边界',
@@ -484,6 +511,8 @@ describe('project-wiki protocol pure functions', () => {
     expect(strippedCompact).not.toContain('结构总览')
     expect(strippedCompact).not.toContain('flowchart LR')
     expect(strippedCompact).toContain('## 定位与边界')
+    expect(strippedCompact).toContain('入口 → 核心')
+    expect(stripWikiForAgent(downgradedBody + '\n## 核心链路\n入口 → 核心', 'illustrated')).not.toContain('图中调用')
 
     // 5. wikiHintMessage sanitizes newlines and closing delimiter; hasWikiHintNote rejects cross-line spoofing.
     const hostileHint = wikiHintMessage(
@@ -515,6 +544,29 @@ describe('project-wiki protocol pure functions', () => {
       unverifiedSources: [],
       deletedSources: []
     }
+    const crowded = Array.from({ length: 80 }, (_, i) => ({
+      ...baseEntry, pageId: `modules/component-${i}`, title: '数据层', summary: '负责处理数据',
+      sources: [`packages/core/src/load-${i}.ts`], scopePaths: ['packages/core/src']
+    }))
+    const big = buildWikiMap(crowded, 'native')
+    expect(big.groups.length).toBeGreaterThan(1)
+    expect(big.root).toContain('MAP-1.md')
+    for (const group of big.groups) {
+      const anchors = [...group.matchAll(/load-\d+\.ts/g)]
+      expect(big.root).toContain(anchors[0]![0])
+      expect(big.root).toContain(anchors.at(-1)![0])
+    }
+    const lines = big.groups.join('\n')
+    expect(lines).toContain('load-79.ts')
+    expect(lines).not.toContain('负责处理数据')
+    for (const page of crowded) expect(lines.split('/' + page.pageId + '.md')).toHaveLength(2)
+    for (const file of [big.root, ...big.groups]) expect(new TextEncoder().encode(file).length).toBeLessThanOrEqual(WIKI_MAP_BYTES)
+    expect(buildWikiMap([...crowded].reverse(), 'native')).toEqual(big)
+    const toc = formatWikiIndexText({ headCommit: 'x', entries: crowded })
+    expect(toc).toContain('wiki_index(group=1)')
+    const groups = [...toc.matchAll(/group=(\d+)/g)].map(m => formatWikiIndexText({ headCommit: 'x', entries: crowded, group: Number(m[1]) }))
+    for (const page of crowded) expect(groups.join('\n').split(page.pageId + ' [')).toHaveLength(2)
+    expect(formatWikiIndexText({ headCommit: 'x', entries: crowded, group: 999 })).toContain('重新查看')
     const formatted = formatWikiIndexText({
       headCommit: 'def4567',
       entries: [
@@ -525,10 +577,14 @@ describe('project-wiki protocol pure functions', () => {
       ]
     })
     expect(formatWikiFreshnessTag({ status: 'fresh', freshness: 'fresh' })).toBe('[fresh]')
-    expect(formatted).toContain('modules/a [微调: 结构可信 · 1 改]')
+    expect(formatted).toContain('modules/a [微调: 1 改]')
     expect(formatted).toContain('modules/b [需核对: 1 删 · 2 改 · +1 新]')
-    expect(formatted).toContain('modules/c [待补充: 原文准确 · +1 新]')
-    expect(formatted).toContain('modules/d [待补充: 原文准确 · +1 新 · 1 微调]')
+    expect(formatted).toContain('modules/c [待补充: +1 新]')
+    expect(formatted).toContain('modules/d [待补充: +1 新 · 1 微调]')
+    const skeleton = { ...baseEntry, status: 'empty' as const }
+    for (const entries of [[skeleton], [baseEntry, skeleton]]) {
+      expect(formatWikiIndexText({ headCommit: null, entries })).not.toContain('wiki_propose')
+    }
 
     // 7. dailyAutoLimit accepts 0 (unlimited) and falls back to default on negative values.
     expect(WikiGlobalSettings.parse({ dailyAutoLimit: 0 }).dailyAutoLimit).toBe(0)

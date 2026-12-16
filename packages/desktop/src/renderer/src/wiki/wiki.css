@@ -807,6 +807,28 @@
   color: var(--text-muted);
 }
 
+.wiki-lesson {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+
+.wiki-lesson dl {
+  display: grid;
+  width: 100%;
+  gap: 4px;
+  margin: 0;
+}
+
+.wiki-lesson dt {
+  color: var(--text-muted);
+  font-size: var(--chat-font-small);
+}
+
+.wiki-lesson dd {
+  margin: 0 0 8px;
+  line-height: 1.6;
+}
+
 .wiki-index-group {
   gap: 0;
   padding: 0;

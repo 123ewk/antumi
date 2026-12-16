@@ -5,6 +5,7 @@ import {
   WIKI_OVERVIEW_PAGE_ID,
   deriveModulePageId,
   normalizeWikiRelPath,
+  type WikiPageMeta,
   type WikiPageId
 } from '@antumi/protocol'
 import { discoverNativeRuleFiles } from '../native-rule-discovery'
@@ -92,7 +93,6 @@ export function buildModuleTopology(
   const dirEntries = [...grouped.entries()].sort((a, b) => a[0].localeCompare(b[0]))
 
   for (const [dir, allFiles] of dirEntries) {
-    if (nodes.length >= maxModules) break
     const sorted = [...allFiles].sort()
     if (sorted.length > WIKI_CLUSTER_DIR_THRESHOLD && dir !== 'root') {
       const byPrefix = new Map<string, string[]>()
@@ -115,7 +115,6 @@ export function buildModuleTopology(
       if (qualified.length >= 2) {
         const clusteredSet = new Set<string>()
         for (const [prefix, clusterFiles] of qualified) {
-          if (nodes.length >= maxModules) break
           for (const f of clusterFiles) clusteredSet.add(f)
           const subDir = `${dir}/${prefix}`
           const rawTitle = `${dir} · ${prefix}`
@@ -129,7 +128,7 @@ export function buildModuleTopology(
           })
         }
         const remainder = sorted.filter((f) => !clusteredSet.has(f))
-        if (remainder.length > 0 && nodes.length < maxModules) {
+        if (remainder.length > 0) {
           nodes.push({
             dir,
             pageId: deriveModulePageId(dir),
@@ -153,7 +152,14 @@ export function buildModuleTopology(
     })
   }
 
-  return nodes.slice(0, maxModules)
+  if (nodes.length <= maxModules) return nodes
+  const counts = new Map<string, number>()
+  return nodes.map(node => {
+    const bucket = topPackageBucketOf(node.files[0]!)
+    const round = counts.get(bucket) ?? 0
+    counts.set(bucket, round + 1)
+    return { node, round }
+  }).sort((a, b) => a.round - b.round).slice(0, maxModules).map(item => item.node)
 }
 
 function readJsonObj(raw: string | null): Record<string, unknown> | null {
@@ -338,7 +344,7 @@ export function renderOverviewMarkdown(params: {
       if (meta?.description) roleParts.push(meta.description)
       else if (subList.length > 0) roleParts.push(`主要子目录：${subList.map((s) => `\`${s}\``).join('、')}`)
       else if (dir === 'root') roleParts.push('根目录配置与脚本入口')
-      else roleParts.push('核心模块目录')
+      else if (!meta?.name) roleParts.push('—')
 
       const countText = counts.test > 0
         ? `${counts.source} 源码 / ${counts.test} 测试`
@@ -379,6 +385,8 @@ export function renderOverviewMarkdown(params: {
     `- **代码规模**：${scaleLine}`,
     ...(auxDirs.length > 0 ? [`- **其他顶层目录**：${auxDirs.map((d) => `\`${d}/\``).join('、')}`] : []),
     '',
+    `- 扫描范围：最多 6 层、5,000 个文件，以下列出 ${groupRows.length}/${bucketStats.size} 个目录分组。每页最多关联 ${WIKI_MAX_SOURCES_PER_PAGE} 个来源。`,
+    '',
     '## 核心包与目录拓扑',
     '',
     '| 包 / 目录 | 包名与核心定位 | 规模（业务 / 测试） |',
@@ -396,8 +404,7 @@ export function renderOverviewMarkdown(params: {
       : ['- 暂未发现项目内架构文档或规范入口（如 `README.md` / `AGENTS.md`）。'])
   ].join('\n')
 
-  const shortDesc = params.description ? `（${params.description.slice(0, 48)}）` : ''
-  const rawSummary = `${params.projectName}${shortDesc} 全局包拓扑、开发校验命令与规范入口`
+  const rawSummary = `${params.projectName}｜包分布、技术栈、开发命令与规范入口`
   return {
     pageId: WIKI_OVERVIEW_PAGE_ID,
     title: '项目概览与开发命令',
@@ -411,7 +418,8 @@ export function renderOverviewMarkdown(params: {
 export async function buildZeroTokenOverview(
   projectPath: string,
   modules: readonly WikiModuleNode[],
-  allFiles?: readonly string[]
+  allFiles?: readonly string[],
+  pages: readonly WikiPageMeta[] = []
 ): Promise<{ pageId: typeof WIKI_OVERVIEW_PAGE_ID; title: string; summary: string; body: string }> {
   const root = path.resolve(projectPath)
   const [suggestion, nativeRules, rootPkgRaw, agentsRaw, readmeRaw, rootEntries] = await Promise.all([
@@ -458,8 +466,10 @@ export async function buildZeroTokenOverview(
     for (const tag of detectTechFromPkg(subPkg)) techSignals.add(tag)
     const subName = stringField(subPkg, 'name') ?? undefined
     const subDesc = stringField(subPkg, 'description') ?? undefined
-    const subTags = detectTechFromPkg(subPkg).filter((t) => !t.startsWith('Node ') && t !== 'TypeScript' && t !== 'Vitest')
-    const combinedDesc = subDesc ?? (subTags.length > 0 ? subTags.slice(0, 3).join(' + ') : undefined)
+    // A shared dependency says little about responsibilities. Only use an exact package scope.
+    const module = pages.find(page => page.category === 'modules' && page.status === 'fresh' &&
+      page.scopePaths?.length === 1 && page.scopePaths[0] === dir)
+    const combinedDesc = (module?.summary || subDesc)?.replace(/[\r\n|`]/g, ' ').trim().slice(0, 96)
     packageSummaries.set(dir, {
       ...(subName ? { name: subName } : {}),
       ...(combinedDesc ? { description: combinedDesc } : {})
@@ -494,7 +504,7 @@ export async function buildZeroTokenOverview(
     modules,
     allFiles,
     description,
-    techSignals: [...techSignals].slice(0, 8),
+    techSignals: [...techSignals].sort().slice(0, 8),
     packageSummaries,
     scripts,
     docEntries,

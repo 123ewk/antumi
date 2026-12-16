@@ -1,0 +1,87 @@
+{
+  "revision": "0a90b37a7910a72e9849f87d70bbd735f52c656f",
+  "question": "刚恢复的旧对话怎样既不被马上收走，又不改变列表顺序？说明触发路径、失败方案和验证办法。",
+  "alternatives": {
+    "clearOnly": {
+      "staysVisible": false,
+      "keepsOrder": true
+    },
+    "changeOrderTime": {
+      "staysVisible": true,
+      "keepsOrder": false
+    },
+    "separateTime": {
+      "staysVisible": true,
+      "keepsOrder": true
+    }
+  },
+  "model": "fixture",
+  "drafts": 3,
+  "calls": 3,
+  "wikiOnly": {
+    "off": {
+      "symptomInMap": false,
+      "chain": false,
+      "decision": false,
+      "failedAttempts": 0,
+      "fix": false,
+      "verification": false
+    },
+    "cold": {
+      "symptomInMap": false,
+      "chain": false,
+      "decision": false,
+      "failedAttempts": 0,
+      "fix": false,
+      "verification": false
+    },
+    "pending": {
+      "symptomInMap": false,
+      "chain": false,
+      "decision": false,
+      "failedAttempts": 0,
+      "fix": false,
+      "verification": false
+    },
+    "warm": {
+      "symptomInMap": true,
+      "chain": true,
+      "decision": true,
+      "failedAttempts": 2,
+      "fix": true,
+      "verification": true
+    }
+  },
+  "sourcePoints": 7,
+  "readingTokens": {
+    "off": {
+      "navigation": 0,
+      "sourcePointsWithin4096": 7,
+      "allSource": 2323,
+      "history": 202,
+      "sourceAndDecision": 2525
+    },
+    "cold": {
+      "navigation": 694,
+      "sourcePointsWithin4096": 7,
+      "allSource": 3017,
+      "history": 202,
+      "sourceAndDecision": 3219
+    },
+    "pending": {
+      "navigation": 694,
+      "sourcePointsWithin4096": 7,
+      "allSource": 3017,
+      "history": 202,
+      "sourceAndDecision": 3219
+    },
+    "warm": {
+      "navigation": 1068,
+      "sourcePointsWithin4096": 7,
+      "allSource": 2483,
+      "history": 0,
+      "sourceAndDecision": 2483
+    }
+  },
+  "liveModelSuccess": null
+}

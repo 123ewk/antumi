@@ -185,6 +185,9 @@ export const WikiProjectSettings = z.object({
 })
 export type WikiProjectSettings = z.infer<typeof WikiProjectSettings>
 
+export const WIKI_LESSON_LIMIT = 3
+export const WikiLessonSymptoms = z.array(z.string().trim().min(1).max(80)).max(WIKI_LESSON_LIMIT)
+
 export const WikiPageMeta = z.object({
   repoKey: z.string().min(1),
   pageId: WikiPageId,
@@ -194,6 +197,7 @@ export const WikiPageMeta = z.object({
   parentId: z.string().nullable().optional(),
   scopePaths: z.array(z.string()).optional(),
   whenToRead: z.string().max(200).nullable().optional(),
+  lessonSymptoms: WikiLessonSymptoms.optional(),
   topicKind: WikiTopicKind.nullable().optional(),
   title: z.string().trim().min(1).max(120),
   summary: z.string().trim().min(1).max(240),
@@ -307,6 +311,7 @@ export function classifyWikiFreshness(params: {
 }
 
 export const WikiIndexEntry = WikiPageMeta.extend({
+  checkIncomplete: z.boolean().optional(),
   changedSources: z.array(z.string()).default([]),
   unverifiedSources: z.array(z.string()).default([]),
   deletedSources: z.array(z.string()).default([])
@@ -732,6 +737,26 @@ export function parseWikiSections(body: string): { preamble: string; sections: W
   return { preamble: preambleLines.join('\n').trim(), sections }
 }
 
+export function wikiLessons(body: string) {
+  const lessons: { symptom: string; failed: string; fix: string; check: string }[] = []
+  if (!body.includes('排障经验')) return lessons
+  for (const section of parseWikiSections(body).sections) {
+    if (section.key !== '## 排障经验') continue
+    let fenced = false
+    for (const line of section.content.split('\n')) {
+      if (/^\s*```/.test(line)) fenced = !fenced
+      if (fenced || !/^[-*] /.test(line) || line.length > 640) continue
+      const fields = line.slice(2).split('｜').map(field => field.replaceAll('`', '').trim())
+      const [symptom, failed, fix, check] = fields
+      if (fields.length !== 4 || !symptom || symptom.length > 80 || !failed || !fix || !check) continue
+      if (lessons.some(item => item.symptom === symptom)) continue
+      lessons.push({ symptom, failed, fix, check })
+      if (lessons.length >= WIKI_LESSON_LIMIT) return lessons
+    }
+  }
+  return lessons
+}
+
 export function applyWikiSectionPatches(
   existingBody: string,
   patches: ReadonlyArray<{ heading: string; content: string }>
@@ -835,22 +860,52 @@ export function ensureWikiFileCodeSpans(markdown: string, sources: readonly stri
     .join('\n')
 }
 
-// 0-token stripping for AI consumption: drops human-only visual overview sections (## 0. / ## 结构总览 / etc.)
-// and fenced mermaid blocks regardless of current density tag (e.g. pages downgraded from illustrated to compact).
+// Older illustrated pages may have no written flow. Recover only explicit, labelled
+// edges in the supported diagram forms, without inferring links from a list of nodes.
+function wikiDiagramSteps(diagram: string): string[] {
+  const labels = new Map<string, string>()
+  for (const [, id, text] of diagram.matchAll(/([\w-]+)\["([^"\n]{1,120})"\]/g)) {
+    if (id && text) labels.set(id, text)
+  }
+  const steps = new Set<string>()
+  for (const raw of diagram.split('\n')) {
+    if (raw.length > 400) continue
+    const line = raw.trim().replace(/([\w-]+)\["[^"\n]+"\]/g, '$1')
+    const edge = /^([\w-]+)\s*-->\s*\|"?([^|"\n]+)"?\|\s*([\w-]+);?$/.exec(line)
+    const message = /^([\w-]+?)\s*--?>>\s*([\w-]+)\s*:\s*(.+)$/.exec(line)
+    const from = edge?.[1] ?? message?.[1]
+    const to = edge?.[3] ?? message?.[2]
+    const action = edge?.[2] ?? message?.[3]
+    if (from && action && to) {
+      steps.add([labels.get(from) ?? from, action, labels.get(to) ?? to].join(' → '))
+    } else {
+      const pair = /^([\w-]+)\s*-->\s*([\w-]+);?$/.exec(line)
+      const start = pair?.[1] && labels.get(pair[1])
+      const end = pair?.[2] && labels.get(pair[2])
+      if (start && end) steps.add(start + ' → ' + end)
+    }
+    if (steps.size >= 9) break
+  }
+  return [...steps]
+}
+
 export function stripWikiForAgent(body: string, _density: WikiDensity, includeIllustration = false): string {
   if (includeIllustration) return body.trim()
-  const { preamble, sections } = parseWikiSections(body)
-  const kept = sections
-    .filter((section) => !isWikiIllustrationSection(section))
-    .map((section) => ({
-      ...section,
-      content: section.content.replace(/```mermaid[\s\S]*?```/gi, '').replace(/\n{3,}/g, '\n\n').trim()
-    }))
-    .filter((section) => section.content.length > 0)
-  const parts: string[] = []
-  if (preamble) parts.push(preamble)
-  for (const sec of kept) parts.push(`${sec.heading}\n\n${sec.content}`)
-  return parts.join('\n\n').trim()
+  const diagrams: string[] = []
+  const plain = body.replace(/```mermaid\b([\s\S]*?)```/gi, (_, diagram: string) => {
+    diagrams.push(diagram)
+    return ''
+  })
+  const { preamble, sections } = parseWikiSections(plain)
+  const parts = preamble ? [preamble] : []
+  for (const section of sections) {
+    if (isWikiIllustrationSection(section) || !section.content.trim()) continue
+    parts.push(`${section.heading}\n\n${section.content.replace(/\n{3,}/g, '\n\n').trim()}`)
+  }
+  const text = parts.join('\n\n').trim()
+  if (!diagrams.length || /→|^##[^\n]*(?:核心链路|跨模块流转|核心流程)/m.test(text)) return text
+  const steps = diagrams.flatMap(wikiDiagramSteps).slice(0, 9)
+  return steps.length ? `${text}\n\n图中调用\n${steps.join('\n')}`.trim() : text
 }
 
 export function wikiTargetCharsFor(density: WikiDensity, pageId?: WikiPageId): number {
@@ -862,12 +917,24 @@ export function wikiTargetCharsFor(density: WikiDensity, pageId?: WikiPageId): n
 
 // Classifies any Wiki maintenance failure into a clear category so users immediately see whether
 // the issue is model incompatibility, tool invocation during driverQuick, timeout, bad JSON, etc.
+export const WIKI_TRAE_PRO_PAUSE = 'TRAE 1005 · 当前模式需要 Pro 权限'
+const TRAE_PRO_MESSAGE = '【TRAE 1005】当前模式仅限 Pro 用户。请在项目 Wiki 设置中选择账号可用的汇总模型，或在权限恢复后手动刷新。'
+
+// The numeric code alone has different meanings across providers. Older records include CLI stderr.
+export function isWikiTraeProRestriction(message: string | null | undefined): boolean {
+  if (!message) return false
+  return message === WIKI_TRAE_PRO_PAUSE || message === TRAE_PRO_MESSAGE ||
+    (/Trae chat error:\s*This mode is exclusive to Pro users\b/i.test(message) && /(?:\(1005\)|\bcode=1005\b)/i.test(message))
+}
+
 export function classifyWikiError(error: unknown): { category: WikiErrorCategory; message: string } {
   const reason = typeof error === 'object' && error !== null && 'reason' in error && typeof error.reason === 'string'
     ? error.reason
     : ''
   const raw = (error instanceof Error ? error.message : String(error ?? '')).trim()
   const lower = `${reason} ${raw}`.toLowerCase()
+
+  if (isWikiTraeProRestriction(raw)) return { category: 'model-unsupported', message: TRAE_PRO_MESSAGE }
 
   if (
     reason === 'quick-unsupported' ||
@@ -984,8 +1051,8 @@ export type WikiStartNoteOptions = {
   tool?: (name: string) => string
 }
 
-// Fixed L0 system guidance (<= 80 tokens, no dynamic page catalog) so prompt cache prefix stays 100% stable
-// across turns and resumed stages; per-turn page targeting is delivered via wikiHintMessage instead.
+// Fixed guidance without a dynamic catalog keeps the Wiki prefix stable
+// across turns and resumed stages.
 export function buildWikiStartNote(
   canPropose: boolean,
   hasPopulatedPages = true,
@@ -999,15 +1066,13 @@ export function buildWikiStartNote(
 
   if (!hasPopulatedPages && canPropose) {
     const loc = wikiDir ? `只读目录：${wikiDir}` : `MCP 工具 ${indexTool}/${readTool}`
-    return `${WIKI_START_NOTE_PREFIX}（${loc}）。当前尚无已整理页面，暂无需查阅；读完或改完模块源码后可用 ${noteTool} 记录关键边界与踩坑线索。`
+    return `${WIKI_START_NOTE_PREFIX}（${loc}）。暂无已整理页；读完或改完模块源码后可用 ${noteTool} 记录关键边界与踩坑线索。`
   }
 
   const entry = wikiDir
     ? `只读目录：${wikiDir}，入口 MAP.md；也可通过 ${indexTool}/${readTool} 查阅`
     : `MCP 工具 ${indexTool}/${readTool}`
-  const readGuidance = wikiDir
-    ? '问架构、模块职责或文件定位时优先读 MAP.md 或对应页；改代码前以真实源码为准，单文件小修直接看源码。'
-    : '问架构、模块职责或文件定位时优先查 Wiki；改代码前以真实源码为准，单文件小修直接看源码。'
+  const readGuidance = '优先查 Wiki 了解职责、调用链和踩坑。已知页面直接读，改动前以真实源码为准。'
   const writeGuidance = canPropose ? `发现文档过时或遗漏关键踩坑时可用 ${noteTool} 记录线索。` : ''
   return `${WIKI_START_NOTE_PREFIX}（${entry}）。${readGuidance}${writeGuidance}`
 }
@@ -1022,6 +1087,13 @@ const WIKI_HINT_END = '。仅供参考。）'
 export type WikiHintTarget = {
   pageId: WikiPageId
   title: string
+  direct?: boolean
+  summary?: string
+  symbol?: string
+  line?: number
+  relatedPaths?: readonly string[]
+  workspaceWarning?: string
+  sourcePath?: string
   // Absolute path under wikiDir for 1-step native Read, or null to guide toward MCP wiki_read.
   filePath?: string | null
   stale?: boolean
@@ -1031,9 +1103,7 @@ export type WikiHintTarget = {
   deletedCount?: number
 }
 
-// Per-turn 0-token dynamic micro-hint attached ahead of the latest user message (preserving KV cache
-// on the system prompt and prior turns) and transparently stripped by withoutMessageNotes in clients.
-// Uses non-scaring, state-aware wording so AI trusts valid sections while verifying only drifted files.
+// Rendering is local. The text still consumes input tokens, so only attach it to the latest message.
 export function wikiHintMessage(hints: readonly WikiHintTarget[], text: string): string {
   if (hints.length === 0) return text
   const parts = hints.slice(0, 2).map((hint) => {
@@ -1045,11 +1115,10 @@ export function wikiHintMessage(hints: readonly WikiHintTarget[], text: string):
     const added = hint.addedCount ?? 0
     let stateNote = ''
     if (freshness === 'minor-drift') {
-      stateNote = changed > 0 ? `，结构有效·仅 ${changed} 个文件小幅微调` : '，结构有效·仅小幅微调'
+      stateNote = changed > 0 ? `，${changed} 个文件微调` : '，源码微调'
     } else if (freshness === 'incomplete') {
-      stateNote = added > 0
-        ? `，已有内容准确·仅新增 ${added} 个文件未收录`
-        : '，已有内容准确·有新增文件待补充'
+      stateNote = added > 0 ? `，新增 ${added} 个文件未收录` : '，有新增文件待补充'
+      if (changed > 0) stateNote += `，${changed} 个文件微调`
     } else if (freshness === 'stale') {
       const detail = [
         deleted > 0 ? `${deleted} 删` : '',
@@ -1058,7 +1127,13 @@ export function wikiHintMessage(hints: readonly WikiHintTarget[], text: string):
       ].filter(Boolean).join('/')
       stateNote = detail ? `，边界可参考·有 ${detail} 请核对源码` : '，边界可参考·已过时请核对源码'
     }
-    return `「${safeTitle}」(${loc}${stateNote})`
+    if (hint.workspaceWarning) stateNote += `，${hint.workspaceWarning}`
+    const line = hint.line ? ':' + hint.line : ''
+    const related = hint.relatedPaths?.length ? '，引用候选 ' + hint.relatedPaths.join('、') : ''
+    const source = hint.sourcePath ? '源码 ' + hint.sourcePath + line + (hint.symbol ? ' ' + hint.symbol : '') + related : ''
+    if (hint.direct && source) return source + stateNote
+    const summary = hint.summary?.slice(0, 72).replace(/[\r\n]+/g, ' ').replaceAll(WIKI_HINT_END, '').replace(/[。，\s]+$/, '')
+    return '「' + safeTitle + '」(' + [summary, loc, source].filter(Boolean).join('，') + stateNote + ')'
   })
   return `${WIKI_HINT_PREFIX}${parts.join('、')}${WIKI_HINT_END}\n\n${text}`
 }
@@ -1084,20 +1159,22 @@ export function formatWikiFreshnessTag(entry: {
   changedSources?: readonly string[]
   unverifiedSources?: readonly string[]
   deletedSources?: readonly string[]
+  checkIncomplete?: boolean
 }): string {
+  if (entry.checkIncomplete) return '[检查未完成]'
   const freshness = entry.freshness ?? entry.status
   const deleted = entry.deletedSources?.length ?? 0
   const changed = entry.changedSources?.length ?? 0
   const added = entry.unverifiedSources?.length ?? 0
   if (freshness === 'minor-drift') {
-    return changed > 0 ? `[微调: 结构可信 · ${changed} 改]` : '[微调: 结构可信]'
+    return changed > 0 ? `[微调: ${changed} 改]` : '[微调]'
   }
   if (freshness === 'incomplete') {
     const parts = [
       added > 0 ? `+${added} 新` : '+新文件',
       changed > 0 ? `${changed} 微调` : ''
     ].filter(Boolean).join(' · ')
-    return `[待补充: 原文准确 · ${parts}]`
+    return `[待补充: ${parts}]`
   }
   if (freshness === 'stale') {
     const parts = [
@@ -1110,22 +1187,149 @@ export function formatWikiFreshnessTag(entry: {
   return `[${entry.status}]`
 }
 
-// Single source of truth for the compact `wiki_index` text returned to agents via MCP
-// and mirrored inside Desktop's "AI View" preview.
+// UTF-8 bytes bound Chinese prose and code paths without a model-specific tokenizer.
+export const WIKI_MAP_BYTES = 4096
+const mapHeadings = {
+  overview: '1. 项目概览',
+  modules: '2. 模块树',
+  topics: '3. 跨模块专题（链路 / 对比 / 规范）',
+  decisions: '4. 关键决策（ADR · 改架构前必看）'
+}
+
+function mapText(raw: string, limit: number): string {
+  const line = raw.replace(/[\x00-\x1f`]+/g, ' ').replace(/\s+/g, ' ').trim()
+  if (line.length <= limit) return line
+  const head = [...line].slice(0, limit).join('')
+  const boundary = Math.max(...['，', '、', '。', '；', ' '].map(mark => head.lastIndexOf(mark)))
+  return boundary > limit / 2 ? head.slice(0, boundary) + '…' : head + '…'
+}
+
+// Avoid repeating a scope or heading as the summary. Preserve contrasting details and page IDs.
+function mapDescription(page: WikiPageMeta, scope: string): string {
+  let title = mapText(page.title, 60)
+  if (scope && title.startsWith(scope) && /^(?:[：:\s—-]|$)/.test(title.slice(scope.length))) {
+    title = title.slice(scope.length).replace(/^[：:\s—-]+/, '')
+  }
+  if (page.pageId === WIKI_OVERVIEW_PAGE_ID && page.summary.endsWith('全局包拓扑、开发校验命令与规范入口')) {
+    return '项目概览｜包分布、技术栈、开发命令与规范入口'
+  }
+  let detail = mapText(page.summary, 240).replace(/^(?:本模块|该模块)?(?:主要)?负责[：:\s]*/, '')
+  if (title && (detail === title || detail.startsWith(title + '：'))) detail = detail.slice(title.length).replace(/^：/, '')
+  if ((!detail || detail === scope) && page.whenToRead) detail = page.whenToRead
+  const symptoms = page.lessonSymptoms?.filter(item => !title.includes(item) && !detail.slice(0, 28).includes(item))
+  const lesson = symptoms?.length ? '排障:' + mapText(symptoms.join('、'), 24) : ''
+  return [mapText(title, 28), mapText(detail.replace(/[。；]$/, ''), lesson ? 28 : 56), lesson].filter(Boolean).join('｜')
+}
+
+// Retain both ends so the last pages in one group are distinguishable from the next group.
+function mapGroupLabels(labels: string[], limit: number): string {
+  const all = labels.join('、')
+  if (labels.length < 2 || all.length <= limit) return mapText(all, limit)
+  const last = mapText(labels.at(-1)!, Math.max(1, Math.floor((limit - 2) / 2)))
+  const room = Math.max(1, limit - last.length - 1)
+  let first = labels[0]!
+  for (const label of labels.slice(1, -1)) {
+    if (first.length + label.length + 1 > room) break
+    first += '、' + label
+  }
+  return mapText(first, room).replace(/…$/, '') + '…' + last
+}
+
+export function buildWikiMap(
+  pages: readonly WikiPageMeta[],
+  target: 'native' | 'tool',
+  tag: (page: WikiPageMeta) => string = formatWikiFreshnessTag
+): { root: string; groups: string[] } {
+  const native = target === 'native'
+  const intro = native
+    ? '# Project Wiki Map\n\n> 路径相对 Wiki 根目录。优先读相关页的调用链与踩坑，改动前核对源码。\n'
+    : ''
+  const visible = pages.filter(p => p.status !== 'empty' && p.status !== 'archived')
+  const rows = visible.map(page => {
+    const section = wikiSectionOf(page)
+    const kind = page.topicKind ?? inferWikiTopicKind(page.title + '\n' + page.summary)
+    const badge = section === 'decisions' ? '[ADR] ' : section !== 'topics' ? ''
+      : kind === 'compare' ? '[对比] ' : kind === 'convention' ? '[规范] ' : '[链路] '
+    const scope = mapText(section === 'topics' || section === 'decisions'
+      ? wikiScopeSpanOf(page.sources) ?? '' : page.scopePaths?.[0] ?? '', 72)
+    const label = mapDescription(page, scope)
+    const address = native ? `\`ai/${page.pageId}.md\`` : page.pageId
+    const prefix = `- ${badge}${address} ${tag(page)} ${scope ? '(' + scope + ') ' : ''}`
+    const bucket = section === 'modules' ? wikiScopeSpanOf(scope ? [scope + '/'] : page.sources, 1) ?? 'root'
+      : mapHeadings[section].split(' ')[1]!
+    return { prefix, label, section, bucket, page, scope }
+  })
+  // Disambiguate identical descriptions with real scope or source names, never invented responsibilities.
+  const byLabel = new Map<string, { count: number; scopeCount: Map<string, number>; files: Map<string, number> }>()
+  for (const row of rows) {
+    const siblings = byLabel.get(row.label) ?? { count: 0, scopeCount: new Map<string, number>(), files: new Map<string, number>() }
+    siblings.count++
+    siblings.scopeCount.set(row.scope, (siblings.scopeCount.get(row.scope) ?? 0) + 1)
+    for (const name of new Set(row.page.sources.map(f => f.split('/').at(-1)!))) {
+      siblings.files.set(name, (siblings.files.get(name) ?? 0) + 1)
+    }
+    byLabel.set(row.label, siblings)
+  }
+  rows.sort((a, b) => mapHeadings[a.section].localeCompare(mapHeadings[b.section]) ||
+    (a.section === 'decisions' ? b.page.updatedAt - a.page.updatedAt : a.bucket.localeCompare(b.bucket)) ||
+    a.page.pageId.localeCompare(b.page.pageId))
+  const encoder = new TextEncoder()
+  const bytes = (text: string) => encoder.encode(text).length
+  const chunks: Array<{ text: string; labels: string[]; scopes: Set<string>; section?: WikiPageSection }> = []
+  for (const row of rows) {
+    const siblings = byLabel.get(row.label)!
+    let key = row.label.split('｜')[0] || row.page.pageId
+    let anchor = ''
+    if (siblings.count > 1) {
+      if (row.scope && siblings.scopeCount.get(row.scope) === 1) key = row.scope
+      else {
+        const names = row.page.sources.map(f => f.split('/').at(-1)!)
+        const unique = names.find(name => siblings.files.get(name) === 1)
+        if (unique) anchor = ' · ' + mapText(unique, 32)
+        key = unique ?? row.page.pageId
+      }
+    }
+    const line = row.prefix + row.label + anchor + '\n'
+    let chunk = chunks.at(-1)
+    const heading = `\n## ${mapHeadings[row.section]}\n`
+    const prefix = chunk?.section === row.section ? '' : heading
+    if (!chunk || bytes(chunk.text + prefix + line) > WIKI_MAP_BYTES) {
+      chunk = { text: intro, labels: [], scopes: new Set() }
+      chunks.push(chunk)
+    }
+    chunk.text += (chunk.section === row.section ? '' : heading) + line
+    chunk.labels.push(key)
+    chunk.scopes.add(row.bucket)
+    chunk.section = row.section
+  }
+  if (chunks.length < 2) return { root: chunks[0]?.text ?? intro + '\n暂无已整理页面。\n', groups: [] }
+
+  // Reserve the address and count on each link, then budget up to four bytes per character.
+  const labelLimit = Math.max(6, Math.min(66, Math.floor(((WIKI_MAP_BYTES - bytes(intro) - 64) / chunks.length - 50) / 4)))
+  const links = chunks.map((chunk, i) => {
+    const scopes = [...chunk.scopes]
+    const titles = chunk.labels
+    const address = native ? `\`MAP-${i + 1}.md\`` : `wiki_index(group=${i + 1})`
+    const scope = mapGroupLabels(scopes, Math.floor(labelLimit / 3))
+    return `- ${address} ${scope}（${chunk.labels.length} 页）${mapGroupLabels(titles, Math.floor(labelLimit * 2 / 3))}`
+  })
+  return { root: intro + '\n## 分组目录\n' + links.join('\n') + '\n', groups: chunks.map(chunk => chunk.text) }
+}
+
 export function formatWikiIndexText(params: {
   headCommit: string | null
   entries: readonly WikiIndexEntry[]
+  group?: number
 }): string {
-  const populated = params.entries.filter((entry) => entry.status !== 'empty' && entry.status !== 'archived')
-  const emptyCount = params.entries.filter((entry) => entry.status === 'empty').length
-  if (populated.length === 0) {
-    return emptyCount > 0
-      ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架），请直接阅读源码；读完某模块源码后，用 wiki_propose 回写该模块草稿，无需用户另行要求。`
-      : '当前项目 Wiki 暂无可查阅页面，请直接阅读源码。'
-  }
-  const lines = populated.map((entry) => `- ${entry.pageId} ${formatWikiFreshnessTag(entry)} — ${entry.title}：${entry.summary}`)
-  const footer = emptyCount > 0 ? `\n（另有 ${emptyCount} 个未整理模块骨架未列出，按需可通过 wiki_propose 补充）` : ''
-  return `项目 Wiki 目录（HEAD: ${params.headCommit ?? 'unknown'}，已整理 ${populated.length} 页）：\n${lines.join('\n')}${footer}`
+  const populated = params.entries.filter(entry => entry.status !== 'empty' && entry.status !== 'archived')
+  const emptyCount = params.entries.filter(entry => entry.status === 'empty').length
+  if (populated.length === 0) return emptyCount > 0
+    ? `当前项目 Wiki 尚无已整理页面（另有 ${emptyCount} 个待整理模块骨架）。`
+    : '当前项目 Wiki 暂无可查阅页面。'
+  const map = buildWikiMap(populated, 'tool')
+  if (params.group !== undefined) return map.groups[params.group - 1] ?? '目录已变化，请重新查看 wiki_index。'
+  const footer = emptyCount > 0 ? `（另有 ${emptyCount} 个未整理模块骨架未列出）` : ''
+  return `项目 Wiki 目录（HEAD: ${params.headCommit ?? 'unknown'}，已整理 ${populated.length} 页）：\n${map.root}${footer}`
 }
 
 export function renderEmptyModuleTemplate(moduleDir: string, sampleFiles: readonly string[], density: WikiDensity): string {

@@ -1,0 +1,193 @@
+[
+  {
+    "pageId": "flows/project-overview",
+    "title": "项目概览与开发命令",
+    "summary": "antumi（Task-first multi-agent manager. See docs/ARCHITE） 全局包拓扑、开发校验命令与规范入口",
+    "sources": []
+  },
+  {
+    "pageId": "modules/packages-core",
+    "title": "packages/core 核心运行时包",
+    "summary": "Antumi 私有核心运行时，负责主进程启动、依赖装配与版本升级兼容校验。",
+    "sources": [
+      "packages/core/package.json",
+      "packages/core/scripts/check-release-upgrade.ts",
+      "packages/core/tsconfig.json"
+    ]
+  },
+  {
+    "pageId": "modules/packages-core-src",
+    "title": "核心后端服务层",
+    "summary": "装配 Antumi 后端进程，编排会话与工具审批，并管理附件、持久化与后端隧道。",
+    "sources": [
+      "packages/core/src/rpc-handlers.ts",
+      "packages/core/src/main.ts",
+      "packages/core/src/conversation-service.ts",
+      "packages/core/src/ansi-text.ts",
+      "packages/core/src/antumi-mcp-server.ts",
+      "packages/core/src/antumi-requests.ts",
+      "packages/core/src/antumi-tool-answer.ts",
+      "packages/core/src/approval-choices.ts",
+      "packages/core/src/attachment-store.ts",
+      "packages/core/src/attachment-sweep.ts",
+      "packages/core/src/attachment-uploads.ts",
+      "packages/core/src/awake-config.ts",
+      "packages/core/src/backend-control-main.ts",
+      "packages/core/src/backend-control.ts",
+      "packages/core/src/backend-tunnel-main.ts",
+      "packages/core/src/backend-tunnel.ts",
+      "packages/core/src/background-work.ts",
+      "packages/core/src/bookmarks.ts",
+      "packages/core/src/branch-slug.ts",
+      "packages/core/src/browser-history.ts",
+      "packages/core/src/browser-host-client.ts",
+      "packages/core/src/account-checkins.ts",
+      "packages/core/src/browser-host-file.ts",
+      "packages/core/src/browser-service.ts",
+      "packages/core/src/browser-sites.ts",
+      "packages/core/src/browser-tools.ts",
+      "packages/core/src/browser-upload.ts",
+      "packages/core/src/cc-switch-import.ts",
+      "packages/core/src/cnb-client.ts",
+      "packages/core/src/codearts-bridge-command.ts"
+    ]
+  },
+  {
+    "pageId": "modules/packages-core-src-agent",
+    "title": "Agent 运行时支撑层",
+    "summary": "编排智能体档案、账号、CLI、记忆与进程环境，不定义跨端数据形状。",
+    "sources": [
+      "packages/core/src/agent-account-home.ts",
+      "packages/core/src/agent-accounts.ts",
+      "packages/core/src/agent-cli-access.ts",
+      "packages/core/src/agent-cli-installation.ts",
+      "packages/core/src/agent-cli-maintenance.ts",
+      "packages/core/src/agent-cli-target.ts",
+      "packages/core/src/agent-command.ts",
+      "packages/core/src/agent-commands.ts",
+      "packages/core/src/agent-memory-note.ts",
+      "packages/core/src/agent-memory-review.ts",
+      "packages/core/src/agent-memory-service.ts",
+      "packages/core/src/agent-memory-store.ts",
+      "packages/core/src/agent-process-check.ts",
+      "packages/core/src/agent-profile-service.ts",
+      "packages/core/src/agent-profile-store.ts",
+      "packages/core/src/agent-prompt.ts",
+      "packages/core/src/agent-proxy.ts",
+      "packages/core/src/agent-pull-requests.ts",
+      "packages/core/src/agent-run-store.ts",
+      "packages/core/src/agent-terminals.ts",
+      "packages/core/src/agent-transcripts.ts",
+      "packages/core/src/agent-work.ts"
+    ]
+  },
+  {
+    "pageId": "modules/packages-core-src-agents",
+    "title": "packages/core/src/agents",
+    "summary": "把各 Agent CLI 的差异统一成适配器契约与注册表，并提供启动校验、隔离目录、MCP 就绪握手、只读命令判定等公共能力。",
+    "sources": [
+      "packages/core/src/agents/agent-adapter.ts",
+      "packages/core/src/agents/agent-registry.test.ts",
+      "packages/core/src/agents/browser-sign-in.ts",
+      "packages/core/src/agents/cli-version-check.test.ts",
+      "packages/core/src/agents/cli-version-check.ts",
+      "packages/core/src/agents/index.ts",
+      "packages/core/src/agents/isolated-history.ts",
+      "packages/core/src/agents/lockdown-live.test.ts",
+      "packages/core/src/agents/lockdown.test.ts",
+      "packages/core/src/agents/mcp-ready-file.ts",
+      "packages/core/src/agents/read-only-command.ts",
+      "packages/core/src/agents/acp/acp-dialect.ts",
+      "packages/core/src/agents/acp/acp-driver.test.ts",
+      "packages/core/src/agents/acp/acp-driver.ts",
+      "packages/core/src/agents/acp/acp-schema.test.ts",
+      "packages/core/src/agents/acp/acp-schema.ts",
+      "packages/core/src/agents/antigravity/gemini-relay.test.ts",
+      "packages/core/src/agents/antigravity/gemini-relay.ts",
+      "packages/core/src/agents/codearts/codearts-acp.test.ts",
+      "packages/core/src/agents/codearts/codearts-adapter.ts",
+      "packages/core/src/agents/codearts/codearts-bridge.test.ts",
+      "packages/core/src/agents/codearts/codearts-bridge.ts",
+      "packages/core/src/agents/codearts/codearts-cli.test.ts",
+      "packages/core/src/agents/codearts/codearts-cli.ts",
+      "packages/core/src/agents/codearts/codearts-config.ts",
+      "packages/core/src/agents/codearts/codearts-dialect.ts",
+      "packages/core/src/agents/codearts/codearts-memory.test.ts",
+      "packages/core/src/agents/codearts/codearts-memory.ts",
+      "packages/core/src/agents/codearts/codearts-permissions.test.ts",
+      "packages/core/src/agents/codearts/codearts-permissions.ts"
+    ]
+  },
+  {
+    "pageId": "modules/packages-core-src-wiki",
+    "title": "packages/core/src/wiki：项目 Wiki 内核",
+    "summary": "负责 Wiki 页面生成、读写校验、自动维护、工具回写与 RPC 暴露。",
+    "sources": [
+      "packages/core/src/wiki/wiki-maintainer.ts",
+      "packages/core/src/wiki/wiki-service.ts",
+      "packages/core/src/wiki/wiki-topology.ts",
+      "packages/core/src/wiki/wiki-rpc-handlers.ts",
+      "packages/core/src/wiki/wiki-store.ts",
+      "packages/core/src/wiki/mcp-wiki-tools.ts",
+      "packages/core/src/wiki/wiki-file-tracker.ts",
+      "packages/core/src/wiki/wiki-model-runner.ts"
+    ]
+  },
+  {
+    "pageId": "modules/packages-desktop-src-renderer",
+    "title": "渲染层 Wiki 面板与设置",
+    "summary": "负责 Wiki 面板、设置页的前端状态、RPC 调用与按 repo 增量刷新，不生成内容也不读写仓库文件。",
+    "sources": [
+      "packages/desktop/src/renderer/src/wiki/ProjectWikiSettings.tsx",
+      "packages/desktop/src/renderer/src/wiki/WikiPanel.tsx",
+      "packages/desktop/src/renderer/src/wiki/wiki.css",
+      "packages/desktop/src/renderer/src/wiki/wiki-store.ts",
+      "packages/desktop/src/renderer/src/core-store.ts",
+      "packages/desktop/src/renderer/index.html"
+    ]
+  },
+  {
+    "pageId": "modules/packages-protocol-src",
+    "title": "协议层 Wiki 与自动化契约",
+    "summary": "统一定义 Wiki 分档、写入策略、自动化档位与阈值契约，并解析旧配置。",
+    "sources": [
+      "packages/protocol/src/project-wiki.ts"
+    ]
+  },
+  {
+    "pageId": "modules/root",
+    "title": "root",
+    "summary": "Antumi 的 pnpm workspace 根入口，统一包范围、依赖版本、开发测试与构建发布命令。",
+    "sources": [
+      "pnpm-workspace.yaml",
+      "vitest.config.ts",
+      "package.json"
+    ]
+  },
+  {
+    "pageId": "flows/wikipanel-wiki-store-wiki-refresh-w-41df820b",
+    "title": "Wiki 手动刷新与归档端到端链路",
+    "summary": "串联桌面面板触发、RPC 协议校验、核心单写队列汇总与状态回推全路径。",
+    "sources": [
+      "packages/protocol/src/project-wiki.ts",
+      "packages/protocol/src/rpc.ts",
+      "packages/protocol/src/client.ts",
+      "packages/desktop/src/renderer/src/wiki/WikiPanel.tsx",
+      "packages/desktop/src/renderer/src/wiki/wiki-store.ts",
+      "packages/desktop/src/renderer/src/core-store.ts",
+      "packages/core/src/wiki/wiki-rpc-handlers.ts",
+      "packages/core/src/wiki/wiki-service.ts",
+      "packages/core/src/wiki/wiki-store.ts",
+      "packages/core/src/main.ts"
+    ]
+  },
+  {
+    "pageId": "decisions/wiki-80-3-5c0d4c22",
+    "title": "零 Token 概览与按变更量分级刷新策略",
+    "summary": "结构性问题先用零 Token 概览回答，只有真实结构性变更才升级到模型改写，小改保持温和漂移。",
+    "sources": [
+      "packages/core/src/wiki/wiki-service.ts",
+      "packages/core/src/wiki/wiki-store.ts"
+    ]
+  }
+]

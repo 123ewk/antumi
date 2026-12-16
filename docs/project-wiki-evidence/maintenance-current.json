@@ -1,0 +1,64 @@
+[
+  {
+    "mode": "small",
+    "attempts": [
+      {
+        "phase": "reconcile",
+        "chars": 1191,
+        "includedUnrelated": false,
+        "actualUsage": null
+      }
+    ],
+    "totalChars": 1191,
+    "baselineAdvanced": true,
+    "retainedOriginal": false
+  },
+  {
+    "mode": "repair",
+    "attempts": [
+      {
+        "phase": "reconcile",
+        "chars": 1191,
+        "includedUnrelated": false,
+        "actualUsage": null
+      },
+      {
+        "phase": "repair",
+        "chars": 276,
+        "includedUnrelated": false,
+        "actualUsage": null
+      }
+    ],
+    "totalChars": 1467,
+    "baselineAdvanced": false,
+    "retainedOriginal": true
+  },
+  {
+    "mode": "missing-base",
+    "attempts": [
+      {
+        "phase": "reconcile",
+        "chars": 5145,
+        "includedUnrelated": true,
+        "actualUsage": null
+      }
+    ],
+    "totalChars": 5145,
+    "baselineAdvanced": false,
+    "retainedOriginal": true
+  },
+  {
+    "mode": "truncated",
+    "attempts": [
+      {
+        "phase": "reconcile",
+        "chars": 15720,
+        "includedUnrelated": true,
+        "actualUsage": null
+      }
+    ],
+    "totalChars": 15720,
+    "baselineAdvanced": false,
+    "retainedOriginal": true
+  }
+]

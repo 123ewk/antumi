@@ -5,6 +5,7 @@ import {
   formatWikiIndexText,
   inferWikiTopicKind,
   normalizeWikiRepoKey,
+  wikiLessons,
   wikiScopeSpanOf,
   wikiSectionOf,
   wikiTargetCharsFor,
@@ -27,6 +28,7 @@ import { askConfirm } from '../confirm-dialog'
 import { setWikiMaximized, showError, toggleWikiPanel, useCore, useWikiContextRoots } from '../core-store'
 import { canPickFolder, canRevealFile, pickFolder, revealFile } from '../desktop-bridge'
 import { t } from '../i18n'
+import { lessonLinks } from './wiki-lessons'
 import { useReadingStyle } from '../reading-style'
 import { ChatMarkdown, ChatRoots } from '../components/ChatMarkdown'
 import { ChatPicker, type PickerOption } from '../components/ChatPicker'
@@ -213,6 +215,8 @@ export function WikiPanel() {
   const [tab, setTab] = useState<WikiTab>('docs')
   const [indexData, setIndexData] = useState<WikiIndexResult | null>(null)
   const [selectedPageId, setSelectedPageId] = useState<WikiPageId | typeof INDEX_VIEW | null>(INDEX_VIEW)
+  const [selectedSymptom, setSelectedSymptom] = useState<string | null>(null)
+  const [lessonsOpen, setLessonsOpen] = useState(true)
   const selectedPageIdRef = useRef<WikiPageId | typeof INDEX_VIEW | null>(selectedPageId)
   selectedPageIdRef.current = selectedPageId
   const [pageData, setPageData] = useState<WikiReadResult | null>(null)
@@ -260,7 +264,8 @@ export function WikiPanel() {
   const [expandedDraftIds, setExpandedDraftIds] = useState<Record<string, boolean>>({})
   const [optimizingDraftId, setOptimizingDraftId] = useState<string | null>(null)
 
-  const selectPage = useCallback((nextId: WikiPageId | typeof INDEX_VIEW) => {
+  const selectPage = useCallback((nextId: WikiPageId | typeof INDEX_VIEW, symptom: string | null = null) => {
+    setSelectedSymptom(symptom)
     setEditing(false)
     setSourcesExpanded(false)
     setSelectedPageId(nextId)
@@ -295,6 +300,8 @@ export function WikiPanel() {
     setEditing(false)
     setNotice(null)
     setLintReport(null)
+    setSelectedSymptom(null)
+    setLessonsOpen(true)
     setSelectedPageId(INDEX_VIEW)
     setPageData(null)
     setRevisions([])
@@ -437,6 +444,7 @@ export function WikiPanel() {
   )
 
   const trimmedQuery = catalogQuery.trim()
+  const lessons = useMemo(() => lessonLinks(indexData?.entries ?? [], trimmedQuery), [indexData, trimmedQuery])
   const filteredCatalog = useMemo(() => {
     const match = (entry: WikiIndexEntry) => matchesCatalogQuery(entry, trimmedQuery)
     const overview = groupedSections.overview.filter(match)
@@ -490,6 +498,9 @@ export function WikiPanel() {
   const visiblePageData = pageData && selectedPageId && selectedPageId !== INDEX_VIEW && pageData.page.pageId === selectedPageId
     ? pageData
     : null
+  const lesson = useMemo(() => selectedSymptom && visiblePageData
+    ? wikiLessons(visiblePageData.markdown).find(item => item.symptom === selectedSymptom)
+    : null, [selectedSymptom, visiblePageData])
 
   const startEdit = () => {
     if (!visiblePageData) return
@@ -791,7 +802,7 @@ export function WikiPanel() {
         type="button"
         className="wiki-catalog-item"
         data-nested={nested || undefined}
-        data-active={selectedPageId === entry.pageId || undefined}
+        data-active={(selectedPageId === entry.pageId && !lesson) || undefined}
         title={`${entry.title}${scopeSpan ? ` (${scopeSpan})` : scopeHint ? ` (${scopeHint})` : ''} · ${statusLabel(entry.status, entry.freshness)}`}
         onClick={() => selectPage(entry.pageId)}
       >
@@ -870,7 +881,7 @@ export function WikiPanel() {
       <button
         type="button"
         className="wiki-catalog-item wiki-tree-leaf-btn"
-        data-active={selectedPageId === entry.pageId || undefined}
+        data-active={(selectedPageId === entry.pageId && !lesson) || undefined}
         title={itemTooltip}
         onClick={() => selectPage(entry.pageId)}
       >
@@ -1183,7 +1194,7 @@ export function WikiPanel() {
                     <BookIcon />
                     <span className="wiki-catalog-item-title">{t('ProjectWiki.indexViewTitle')}</span>
                   </button>
-                  {trimmedQuery && filteredCatalog.totalMatches === 0 && (
+                  {trimmedQuery && filteredCatalog.totalMatches === 0 && lessons.length === 0 && (
                     <div className="wiki-catalog-filter-empty">{t('ProjectWiki.catalogFilterEmpty')}</div>
                   )}
                   {filteredCatalog.overview.length > 0 && (
@@ -1250,6 +1261,36 @@ export function WikiPanel() {
                       ) : (
                         filteredCatalog.decisions.map((entry) => renderCatalogEntry(entry))
                       )}
+                    </div>
+                  )}
+                  {lessons.length > 0 && (
+                    <div className="wiki-catalog-section">
+                      <button
+                        type="button"
+                        className="wiki-tree-folder"
+                        aria-expanded={Boolean(trimmedQuery) || lessonsOpen}
+                        onClick={() => setLessonsOpen(open => !open)}
+                      >
+                        <ChevronDownIcon />
+                        <span className="wiki-tree-folder-label">{t('ProjectWiki.sectionLessons')}</span>
+                        <span className="wiki-tree-count">{lessons.length}</span>
+                      </button>
+                      {(trimmedQuery || lessonsOpen) && lessons.map(({ page, symptom }) => (
+                        <button
+                          key={page.pageId + ':' + symptom}
+                          type="button"
+                          className="wiki-catalog-item"
+                          title={symptom + ' · ' + statusLabel(page.status, page.freshness)}
+                          data-active={(selectedPageId === page.pageId && selectedSymptom === symptom) || undefined}
+                          onClick={() => selectPage(page.pageId, symptom)}
+                        >
+                          <span className="wiki-status-dot" data-status={statusDotAttr(page.status, page.freshness)} aria-hidden="true" />
+                          <span className="wiki-catalog-item-text">
+                            <span className="wiki-catalog-item-title">{symptom}</span>
+                            <span className="wiki-catalog-item-sub">{page.title}</span>
+                          </span>
+                        </button>
+                      ))}
                     </div>
                   )}
                   {filteredCatalog.archived.length > 0 && (
@@ -1554,6 +1595,19 @@ export function WikiPanel() {
                           {visiblePageData.staleWarning}
                         </div>
                       )}
+                      {lesson && !editing && (
+                        <div className="wiki-card wiki-lesson">
+                          <div className="wiki-field-label">{lesson.symptom}</div>
+                          <dl>
+                            <dt>{t('ProjectWiki.lessonFailed')}</dt><dd>{lesson.failed}</dd>
+                            <dt>{t('ProjectWiki.lessonFix')}</dt><dd>{lesson.fix}</dd>
+                            <dt>{t('ProjectWiki.lessonCheck')}</dt><dd>{lesson.check}</dd>
+                          </dl>
+                          <button type="button" className="wiki-btn-subtle" onClick={() => setSelectedSymptom(null)}>
+                            {t('ProjectWiki.lessonOpenPage')}
+                          </button>
+                        </div>
+                      )}
                       {v2Supported && !editing && revisions.length > 0 && (
                         <div className="wiki-revision-bar" role="status">
                           <span className="wiki-revision-text">
@@ -1611,7 +1665,7 @@ export function WikiPanel() {
                             <button type="button" className="wiki-btn-subtle" onClick={() => setEditing(false)}>{t('ProjectWiki.cancel')}</button>
                           </div>
                         </div>
-                      ) : (
+                      ) : lesson ? null : (
                         <div className="wiki-markdown-body">
                           <ChatRoots.Provider value={[activeProject.projectPath]}>
                             <ChatMarkdown text={ensureWikiFileCodeSpans(visiblePageData.markdown, visiblePageData.page.sources)} />

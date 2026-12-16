@@ -250,7 +250,7 @@ export class ChatHost {
       turnStartedAt: null,
       lastTurn: null,
       settledTurns: new Set(driver.items.list().filter((item) => item.kind === 'turn').map((item) => item.id)),
-      replayedDoneTools: new Set(driver.items.list().filter((item) => item.kind === 'tool' && item.status === 'done').map((item) => item.id)),
+      replayedDoneTools: new Set(driver.items.list().filter((item) => item.kind === 'tool' && (item.status === 'done' || item.status === 'failed')).map((item) => item.id)),
       suggestion: driver.suggestion?.() ?? null,
       requests: '',
       doing: '',

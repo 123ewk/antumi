@@ -18,45 +18,41 @@ const errResult = (text: string): ToolResult => ({ content: [{ type: 'text', tex
 
 const ReadArgs = z.object({
   pageId: WikiPageId,
-  includeIllustration: z.boolean().optional()
+  includeIllustration: z.boolean().optional(),
+  includeSources: z.boolean().optional()
 })
 
+const FACT_LIMIT = 2_000
+const NOTES_LIMIT = 4_000
 const NoteArgs = z.object({
   kind: WikiPendingNoteKind.default('module'),
   targetPageId: WikiPageId.optional(),
-  fact: z.string().trim().min(1).max(2_000),
+  fact: z.string().trim().min(1).max(FACT_LIMIT),
   evidenceFiles: z.array(z.string().trim().min(1)).max(30).default([])
 })
 
 const ProposeArgs = z.object({
   targetPageId: WikiPageId.optional(),
   relatedFiles: z.array(z.string().trim().min(1)).min(1).max(30),
-  summaryOfChanges: z.string().trim().min(1).max(2_000),
-  notes: z.string().trim().max(4_000).optional()
+  summaryOfChanges: z.string().trim().min(1).max(FACT_LIMIT),
+  notes: z.string().trim().max(NOTES_LIMIT).optional()
 })
 
 const DESCRIPTIONS: Record<WikiToolKind, string> = {
-  index:
-    '查看当前项目的本地 Wiki 目录（仅含页面 ID、标题、一句话摘要与 fresh/stale 新鲜度状态，极省 Token）。' +
-    '问技术栈、架构、模块职责或文件位置时优先调用。',
-  read:
-    `按页面 ID 读取 1 页高密度项目 Wiki（每轮最多读 ${WIKI_MAX_READS_PER_TURN} 页），适合快速了解模块概况和定位文件。` +
-    '返回前会实时校验关联源码是否有新提交；如提示过时或与源码冲突，一律以真实源码为准。',
-  note:
-    '零开销记录 1 条项目 Wiki 事实或踩坑线索（不立即触发后台汇总模型，极快返回）。' +
-    '改完代码或排查出跨文件联动、隐性约束、架构决策时优先用本工具记下要点，系统会在静默期或用户点整理时合批融合进目标页。',
-  propose:
-    '改完代码或读完某模块源码后，立即请求后台模型为目标页面生成一份 Wiki 更新草稿（一般场景优先使用更轻量的 wiki_note）。' +
-    '传入真实读过或改动的项目相对路径和要点；页面与源码一致时不要调用，同一页面一次任务只提交一次。'
+  index: '按目录选页，分组用 group，已知页直接 wiki_read。',
+  read: `查调用链、决策和坑点，修改前核对源码。同页每30秒限${WIKI_MAX_READS_PER_TURN}次。`,
+  note: '合批记录已核实的模块事实、跨模块链路(topic)或取舍(decision)。排障写「现象｜无效方案及原因｜有效处理｜验证依据」。勿含密钥，附已查源码相对路径。',
+  propose: '据已查源码相对路径和差异立即请求模型整理，每任务每页一次。一般线索用 wiki_note。'
 }
 
 const SCHEMAS: Record<WikiToolKind, object> = {
-  index: { type: 'object', properties: {}, additionalProperties: false },
+  index: { type: 'object', properties: { group: { type: 'integer', minimum: 1 } }, additionalProperties: false },
   read: {
     type: 'object',
     properties: {
-      pageId: { type: 'string', description: '目录里返回的 pageId，如 modules/core-coding-rules' },
-      includeIllustration: { type: 'boolean', description: '默认 false（剥离仅给人看的结构图与背景以省 Token）' }
+      pageId: { type: 'string' },
+      includeSources: { type: 'boolean' },
+      includeIllustration: { type: 'boolean' }
     },
     required: ['pageId'],
     additionalProperties: false
@@ -64,10 +60,10 @@ const SCHEMAS: Record<WikiToolKind, object> = {
   note: {
     type: 'object',
     properties: {
-      kind: { type: 'string', enum: ['module', 'topic', 'decision'], description: '线索类别：module（单模块事实/踩坑）、topic（跨模块流程/约定）、decision（架构取舍）' },
-      targetPageId: { type: 'string', description: '可选，已有页面 pageId；单模块不填时按 evidenceFiles 自动匹配' },
-      fact: { type: 'string', description: '1-3 句凝练事实、联动关系或踩坑约束（≤2000字，不得包含密钥/令牌）' },
-      evidenceFiles: { type: 'array', items: { type: 'string' }, maxItems: 30, description: '真实读过或改动的仓库相对路径列表' }
+      kind: { type: 'string', enum: WikiPendingNoteKind.options },
+      targetPageId: { type: 'string' },
+      fact: { type: 'string', maxLength: FACT_LIMIT },
+      evidenceFiles: { type: 'array', items: { type: 'string' }, maxItems: 30 }
     },
     required: ['fact'],
     additionalProperties: false
@@ -75,10 +71,10 @@ const SCHEMAS: Record<WikiToolKind, object> = {
   propose: {
     type: 'object',
     properties: {
-      targetPageId: { type: 'string', description: '可选，已有页面 pageId；不填由系统按文件反向索引自动匹配防重复' },
-      relatedFiles: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 30, description: '本次真正读过或改动的仓库相对文件路径列表' },
-      summaryOfChanges: { type: 'string', description: '一句话说明需要补充或更正的内容：模块职责、关键文件、流程或隐性约束（≤2000字）' },
-      notes: { type: 'string', description: '可选补充：踩坑点、设计权衡（≤4000字）' }
+      targetPageId: { type: 'string' },
+      relatedFiles: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 30 },
+      summaryOfChanges: { type: 'string', maxLength: FACT_LIMIT },
+      notes: { type: 'string', maxLength: NOTES_LIMIT }
     },
     required: ['relatedFiles', 'summaryOfChanges'],
     additionalProperties: false
@@ -98,9 +94,9 @@ export function wikiToolsOverCore(
   conversationId: string,
   access: Exclude<WikiAccess, 'none'>
 ) {
-  // Tracks reads within a rolling 30-second burst so a single turn cannot loop endlessly over wiki_read.
+  // Limit repeated reads of one page, without blocking a cross-module investigation.
   let burstStart = 0
-  let burstReads = 0
+  let reads = new Map<string, number>()
 
   const run = async (kind: WikiToolKind, raw: Record<string, unknown>): Promise<ToolResult> => {
     try {
@@ -108,27 +104,41 @@ export function wikiToolsOverCore(
         const refusal = await turnedOff(rpc, 'wikiEnabled')
         if (refusal) return okResult(refusal)
         if (kind === 'index') {
+          const group = z.number().int().positive().optional().safeParse(raw.group)
+          if (!group.success) return errResult('group 须为目录列出的正整数')
           const res = await rpc.call('wiki.index', { conversationId })
-          return okResult(formatWikiIndexText({ headCommit: res.headCommit, entries: res.entries }))
+          return okResult(formatWikiIndexText({ headCommit: res.headCommit, entries: res.entries, group: group.data }))
         }
         if (kind === 'read') {
           const parsed = ReadArgs.safeParse(raw)
           if (!parsed.success) return errResult(`参数错误：${parsed.error.issues.map((i) => i.message).join('；')}`)
           const now = Date.now()
-          if (now - burstStart > 30_000) { burstStart = now; burstReads = 0 }
-          if (burstReads >= WIKI_MAX_READS_PER_TURN) {
-            return okResult(`本轮已达到项目 Wiki 查阅上限（${WIKI_MAX_READS_PER_TURN} 页），请直接阅读真实源码继续任务。`)
-          }
+          if (now - burstStart >= 30_000) { burstStart = now; reads = new Map() }
+          const window = reads
+          const id = parsed.data.pageId
+          const count = window.get(id) ?? 0
+          if (count >= WIKI_MAX_READS_PER_TURN) return okResult('此页短时重复读取达到上限，请复用已读内容或查阅关联页。')
+          window.set(id, count + 1)
           const res = await rpc.call('wiki.readPage', {
             conversationId,
-            pageId: parsed.data.pageId,
+            pageId: id,
             includeIllustration: parsed.data.includeIllustration ?? false,
             recordRead: true
+          }).catch(error => {
+            const remaining = (window.get(id) ?? 1) - 1
+            if (remaining) window.set(id, remaining)
+            else window.delete(id)
+            throw error
           })
-          burstReads++
+          const extraSources = res.page.sources.filter((source) =>
+            !res.page.deletedSources?.includes(source) &&
+            !res.agentMarkdown.includes(source) &&
+            !res.staleWarning?.includes(source))
           const header = [
             `# ${res.page.title} (${res.page.pageId})`,
-            res.page.sources.length > 0 ? `关联源码：${res.page.sources.join(', ')}` : '',
+            !parsed.data.includeSources && extraSources.length > 2
+              ? `另有 ${extraSources.length} 个关联文件（includeSources 可展开）`
+              : extraSources.length > 0 ? `关联源码：${extraSources.join(', ')}` : '',
             res.staleWarning ? `\n⚠️ ${res.staleWarning}\n` : ''
           ].filter(Boolean).join('\n')
           return okResult(`${header}\n\n${res.agentMarkdown}`)

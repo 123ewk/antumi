@@ -853,6 +853,12 @@ Agent 可用之后、任务来源之前是「接着聊」一步：从零用一�
 
 回复里的 `obsidian://` 链接在桌面端由主进程用 `shell.openExternal` 打开，在手机上交给系统打开，是回复里唯一允许启动的应用协议；其他不是 http(s) 的链接在桌面和两个手机 App 上都只显示为文字（手机上的规则在 `safeMarkdownLink`）。
 
+### 项目 Wiki
+
+全局和当前项目都启用后，core 根据正式页生成本机 `MAP.md` 和精简阅读页。智能体按目录自主查阅职责、链路与约束，目录较大时再选分组。仅在明确询问文件位置且关联路径唯一时，core 核对会话所在工作树并提示路径。项目页由多个工作树共享。桌面端负责配置、查看完整图解和审稿。
+
+core 将同回合的检查失败、源码修改与复验成功作为排查线索。整理模型提出的排障经验需审核，面板按现象索引已采纳的正文，不单独复制页面。参见[项目 Wiki 设计与取舍](PROJECT-WIKI.md)和[跨会话回放、开关对照与复现](PROJECT-WIKI-TESTING.md)。
+
 ### 技能库
 
 设置 → 扩展 → 技能 管理 Agent Skills（`SKILL.md` 目录）。core 从 https 地址 `git clone` 到 `~/.antumi/skills/repos/<id>/`，固定在安装时的提交（detached HEAD），把扫描到的技能写进 `skills.json`。依次递归扫描 `skills/`、`.agents/skills/`、`.claude/skills/`、`.codex/skills/`，取第一个包含 `SKILL.md` 的集合，支持 `skills/<分类>/<名字>/SKILL.md` 等多层布局；都没有再看根目录的 `SKILL.md`，整个仓库是一个技能，名字取 frontmatter 的 `name`（目录是仓库名，对不上也不算错）；仍没有就递归扫描仓库的其他子目录，兼容插件里的技能。遇到 `SKILL.md` 后不再扫描该技能内部的示例等文件，跳过隐藏目录、`node_modules`、`vendor` 和目录软链接，普通分类目录不列为缺失技能。同一集合中重名的技能标为不可用；没有可用技能时 core 返回具体的校验错误。「检查更新」只 fetch 并从 git 对象里读新版本的技能列表，使用同一套扫描规则；用户确认后才移动 pin，并记住上一个提交供回退。不改用户自己的 `~/.claude`、`~/.codex`。

@@ -104,9 +104,11 @@ type ProjectWikiHooks = {
   copyStartNote(from: { conversationId: string; stageId: string }, to: { conversationId: string; stageId: string }): void
   copyConversationHints(fromConversationId: string, toConversationId: string): void
   givenStartNote(conversationId: string, stageId?: string | null): string | null
-  matchHintForMessage(conversation: Conversation, userText: string, hasReferences?: boolean, allowFilePath?: boolean): Promise<{ repoKey: string; hints: WikiHintTarget[]; pageIds: WikiPageId[] } | null>
-  markHintsSent(repoKey: string, conversationId: string, pageIds: readonly WikiPageId[]): void
+  matchHintForMessage(conversation: Conversation, userText: string, hasReferences?: boolean): Promise<{ repoKey: string; hints: WikiHintTarget[]; pageIds: WikiPageId[] } | null>
+  markHintsSent(repoKey: string, conversationId: string, hints: readonly WikiHintTarget[]): void
   observeToolItem(conversation: Conversation, item: Extract<ChatItem, { kind: 'tool' }>): void
+  observeAnswer?(conversationId: string, text: string): void
+  discardTurn?(conversationId: string): void
   onTurnDone(conversation: Conversation): Promise<unknown>
   flushConversationOnHandoff(conversation: Conversation): Promise<unknown>
   dropConversation(conversationId: string): void
@@ -407,7 +409,11 @@ export class ConversationService {
       settled: (stage, items, newlySettledTurns) => {
         this.titles.observe(stage.conversationId, items)
         const settledTurns = newlySettledTurns ?? items.filter((item): item is Extract<ChatItem, { kind: 'turn' }> => item.kind === 'turn')
-        if (this.projectWiki?.isEnabled() && settledTurns.some((item) => item.state === 'completed' && !item.resumed)) {
+        if (this.projectWiki?.isEnabled() && settledTurns.length) {
+          if (settledTurns.length !== 1 || settledTurns[0]?.state !== 'completed' || settledTurns[0].resumed) {
+            this.projectWiki.discardTurn?.(stage.conversationId)
+            return
+          }
           const conv = this.store.get(stage.conversationId)
           if (conv) {
             void this.projectWiki.onTurnDone(conv).catch((error: unknown) => {
@@ -436,8 +442,10 @@ export class ConversationService {
             const conv = this.store.get(conversationId)
             if (conv) {
               for (const item of items) {
-                if (item.kind === 'tool' && item.status === 'done' && !replayedIds?.has(item.id)) {
+                if (item.kind === 'tool' && (item.status === 'done' || item.status === 'failed') && !replayedIds?.has(item.id)) {
                   this.projectWiki.observeToolItem(conv, item)
+                } else if (item.kind === 'assistant' && !item.streaming) {
+                  this.projectWiki.observeAnswer?.(conversationId, item.text)
                 }
               }
             }
@@ -3556,15 +3564,13 @@ export class ConversationService {
       // What changed in its memory since its session was given it: never in the way of the message.
       const memory = how.strict || (how.retry && hasMemoryUpdateNote(withoutWorkNote(text))) ? null
         : await this.agentMemory?.changes?.(id).catch((error: unknown) => { console.error('[antumi-core] reading memory changes failed', error); return null }) ?? null
-      // 0-token per-turn Wiki micro-hint (<= 60 chars, once per page per conversation), attached right
-      // ahead of the latest user turn so earlier turns & system prompt keep full KV cache hit.
+      // Keep dynamic Wiki locations on the latest user message to preserve the cached prefix.
       const convForWiki = !how.strict && !how.retry && !how.queue && this.projectWiki?.isEnabled() ? this.store.get(id) ?? null : null
       const wikiHint = convForWiki
         ? await this.projectWiki!.matchHintForMessage(
             convForWiki,
             text,
-            Boolean(references?.length),
-            this.allowWikiDirForStage(convForWiki, convForWiki.agent)
+            Boolean(references?.length)
           ).catch((error: unknown) => {
             console.warn('[antumi-core] matching wiki hint failed', { conversationId: id, error: error instanceof Error ? error.message : String(error) })
             return null
@@ -3594,7 +3600,7 @@ export class ConversationService {
       if (renewal && this.renewalHandoffs.get(id) === renewal) this.renewalHandoffs.delete(id)
       if (work) this.workNotes?.told(id, work.signature)
       if (memory) this.agentMemory?.told?.(id, memory.known)
-      if (wikiHint) this.projectWiki?.markHintsSent(wikiHint.repoKey, id, wikiHint.pageIds)
+      if (wikiHint) this.projectWiki?.markHintsSent(wikiHint.repoKey, id, wikiHint.hints)
     } finally { const pending = (this.gitSending.get(id) ?? 1) - 1; if (pending) this.gitSending.set(id, pending); else this.gitSending.delete(id) }
   }
 

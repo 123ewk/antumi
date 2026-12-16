@@ -1,0 +1,11 @@
+[
+  {
+    "id": 1, "success": true, "durationMs": 720, "usage": null,
+    "tools": [
+      { "ms": 20, "kind": "wiki", "wikiTokens": 112, "verifiedReuse": true },
+      { "ms": 70, "kind": "search" },
+      { "ms": 130, "kind": "read", "target": false, "bytes": 57 },
+      { "ms": 180, "kind": "read", "target": true }
+    ]
+  }
+]

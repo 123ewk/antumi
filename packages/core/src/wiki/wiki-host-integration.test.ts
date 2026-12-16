@@ -22,6 +22,7 @@ describe('ProjectWiki ConversationService host integration', () => {
   let daemon: ReturnType<typeof fakeChatDaemon>
   let wikiStore: ProjectWikiStore
   let wikiSvc: ProjectWikiService
+  let lastPrompt: string
   let service: ConversationService
   const services: ConversationService[] = []
 
@@ -60,11 +61,15 @@ describe('ProjectWiki ConversationService host integration', () => {
     projects = new ProjectRegistry(database)
     daemon = fakeChatDaemon()
     wikiStore = new ProjectWikiStore(wikiRoot)
+    lastPrompt = ''
     wikiSvc = new ProjectWikiService(wikiStore, {
-      runModel: async () => ({
-        text: 'TITLE: 认证模块\nSUMMARY: 登录校验\n\n## 定位与边界\n\n处理认证。\n\n## 关键文件\n\n| `src/auth/index.ts` | 登录入口 |',
-        model: 'test-model'
-      }),
+      runModel: async (_, prompt) => {
+        lastPrompt = prompt
+        return {
+          text: 'TITLE: 认证模块\nSUMMARY: 登录校验\n\n## 定位与边界\n\n处理认证。\n\n## 关键文件\n\n| `src/auth/index.ts` | 登录入口 |',
+          model: 'test-model'
+        }
+      },
       resolveProject: async (folder) => folder,
       gitHead: async () => 'abc1234',
       gitChangedFiles: async () => [],
@@ -126,11 +131,12 @@ describe('ProjectWiki ConversationService host integration', () => {
 
   it('copies wiki_hint_sent on fork so forked chats do not repeat already-sent micro-hints', async () => {
     const conv = await service.create('claude', [repoDir])
-    await service.send(conv.id, '帮我排查一下认证模块的登录令牌校验问题', [])
+    expect(await wikiSvc.matchHintForMessage(conv, 'src/auth/index.ts 在哪？')).not.toBeNull()
+    await service.send(conv.id, 'src/auth/index.ts 在哪？', [])
     await new Promise((r) => setTimeout(r, 30))
 
     // Confirm hint was sent on the original conversation.
-    const matchedAgain = await wikiSvc.matchHintForMessage(conv, '继续排查认证模块的登录令牌校验问题')
+    const matchedAgain = await wikiSvc.matchHintForMessage(conv, 'src/auth/index.ts 在哪？')
     expect(matchedAgain).toBeNull()
 
     // Fork at the first assistant reply -> wiki_hint_sent must carry over to the forked conversation.
@@ -139,8 +145,66 @@ describe('ProjectWiki ConversationService host integration', () => {
     const replyItem = items.items.find((item) => item.kind === 'assistant')!
     expect(replyItem).toBeDefined()
     const forked = await service.fork(conv.id, stage.id, replyItem.id)
-    const matchedAfterFork = await wikiSvc.matchHintForMessage(forked, '继续排查认证模块的登录令牌校验问题')
+    const matchedAfterFork = await wikiSvc.matchHintForMessage(forked, 'src/auth/index.ts 在哪？')
     expect(matchedAfterFork).toBeNull()
+  })
+
+  it('deduplicates delivered source hints without hiding other files or guessing symbols', async () => {
+    const { repoKey } = await wikiSvc.canonicalRepo(repoDir)
+    writeFileSync(path.join(repoDir, 'src/auth/index.ts'), 'export function login() {}\nexport function logout() {}\n')
+    writeFileSync(path.join(repoDir, 'src/auth/session.ts'), 'export function renewSession() {}\n')
+    await wikiStore.mergePageSources(repoKey, 'modules/src-auth', ['src/auth/session.ts'], false)
+    const conv = await service.create('claude', [repoDir])
+    const first = 'src/auth/index.ts 在哪？'
+    await service.send(conv.id, first, [])
+    expect(await wikiSvc.matchHintForMessage(conv, first)).toBeNull()
+    const next = await wikiSvc.matchHintForMessage(conv, 'session.ts 在哪里？')
+    expect(next?.hints[0]?.sourcePath).toBe('src/auth/session.ts')
+    expect(await wikiSvc.matchHintForMessage(conv, 'logout 定义在哪？')).toBeNull()
+    expect(await wikiSvc.matchHintForMessage(conv, '认证模块的职责和边界是什么？')).toBeNull()
+    const fork = { ...conv, id: '22222222-2222-4222-8222-222222222222' }
+    wikiSvc.copyConversationHints(conv.id, fork.id)
+    expect(await wikiSvc.matchHintForMessage(fork, first)).toBeNull()
+    wikiSvc.dropConversation(fork.id)
+    expect((await wikiSvc.matchHintForMessage(fork, first))?.hints[0]?.sourcePath).toBe('src/auth/index.ts')
+  })
+
+  it('carries a completed investigation through the host even when a failed check has no exit code', async () => {
+    await wikiSvc.setProject({ projectPath: repoDir, automationMode: 'auto' })
+    let finish!: () => void
+    const done = new Promise<void>(resolve => { finish = resolve })
+    const settle = wikiSvc.onTurnDone.bind(wikiSvc)
+    wikiSvc.onTurnDone = async conversation => {
+      const result = await settle(conversation)
+      finish()
+      return result
+    }
+    daemon.reply = sessionId => {
+      const tool = (id: string, name: string, input: Record<string, string>, failed = false) => {
+        daemon.emit(sessionId, {
+          type: 'assistant', uuid: 'ask-' + id, parent_tool_use_id: null,
+          message: { id, content: [{ type: 'tool_use', id, name, input }] }
+        })
+        daemon.emit(sessionId, {
+          type: 'user', uuid: 'reply-' + id, parent_tool_use_id: null,
+          message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'output', is_error: failed }] }
+        })
+      }
+      tool('first', 'Bash', { command: 'pnpm test' }, true)
+      tool('fix', 'Edit', { file_path: 'src/auth/index.ts', old_string: 'old', new_string: 'new' })
+      tool('again', 'Bash', { command: 'pnpm test' })
+      daemon.emit(sessionId, {
+        type: 'assistant', uuid: 'answer', parent_tool_use_id: null,
+        message: { id: 'summary', content: [{ type: 'text', text: '等待无效，修正回写条件后复测通过。' }] }
+      })
+      daemon.emit(sessionId, { type: 'result', subtype: 'success', is_error: false, result: 'done', terminal_reason: 'completed', duration_ms: 5 })
+    }
+    const conv = await service.create('claude', [repoDir])
+    await service.send(conv.id, '修复问题', [])
+    await done
+    await wikiSvc.flushQuietQueue(repoDir)
+    expect(lastPrompt).toContain('等待无效，修正回写条件后复测通过')
+    expect(await wikiSvc.listDrafts({ projectPath: repoDir, status: 'pending' })).toHaveLength(1)
   })
 
   it('does not double-count native wiki reads or re-trigger onTurnDone when reconcile replays history after a core restart', async () => {

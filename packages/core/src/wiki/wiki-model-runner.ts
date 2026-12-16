@@ -80,6 +80,7 @@ export function createWikiModelRunner(deps: WikiModelRunnerDeps): WikiModelRunne
     // from SmallModelStore accounting to avoid deleting a conversation truncating in-flight Wiki cost logs.
     const tracking: QuickTracking = {
       kind: 'wiki',
+      wikiRun: options?.wikiRun,
       conversationId: null,
       baseline: () => EMPTY_BASELINE
     }

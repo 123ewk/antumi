@@ -8,6 +8,7 @@ import { Rejection } from '../rejection'
 import {
   DEFAULT_WIKI_GLOBAL_SETTINGS,
   WIKI_FAILURES_TO_PAUSE,
+  WIKI_TRAE_PRO_PAUSE,
   WIKI_MAX_REVISIONS_PER_PAGE,
   WIKI_MAX_SOURCES_PER_PAGE,
   WikiAutoMaintain,
@@ -19,6 +20,7 @@ import {
   WikiDraftStatus,
   WikiGlobalSettings,
   WikiLastError,
+  WikiLessonSymptoms,
   WikiModelChoice,
   WikiPageId,
   WikiPageMeta,
@@ -30,12 +32,16 @@ import {
   WikiPageSection,
   WikiTopicKind,
   WikiWritePolicy,
+  buildWikiMap,
+  classifyWikiError,
+  isWikiTraeProRestriction,
   formatWikiFreshnessTag,
+  stripWikiForAgent,
   inferWikiTopicKind,
   normalizeWikiRelPath,
   parseWikiFrontmatter,
   renderWikiMarkdown,
-  wikiScopeSpanOf,
+  wikiLessons,
   wikiSectionOf,
   type WikiAutoMaintain as WikiAutoMaintainType,
   type WikiAutoThresholds as WikiAutoThresholdsType,
@@ -60,7 +66,7 @@ import {
 
 const PAGE_ROW_SELECT = `SELECT repo_key AS repoKey, page_id AS pageId, category,
   section, parent_id AS parentId, scope_paths_json AS scopePathsJson,
-  when_to_read AS whenToRead, topic_kind AS topicKind,
+  when_to_read AS whenToRead, topic_kind AS topicKind, lesson_symptoms_json AS lessonSymptomsJson,
   title, summary, sources_json AS sourcesJson, last_verified_commit AS lastVerifiedCommit,
   density, status, char_count AS charCount, read_count AS readCount, last_read_at AS lastReadAt,
   updated_at AS updatedAt`
@@ -213,12 +219,23 @@ const WIKI_MIGRATIONS: readonly string[] = [
     at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_wiki_dismissed_repo ON wiki_dismissed (repo_key, at DESC);`,
-  `ALTER TABLE wiki_drafts ADD COLUMN topic_kind TEXT;`
+  `ALTER TABLE wiki_drafts ADD COLUMN topic_kind TEXT;`,
+  `CREATE TABLE IF NOT EXISTS wiki_generated_overview (
+    repo_key TEXT PRIMARY KEY,
+    digest TEXT NOT NULL
+  );`,
+  `CREATE TABLE IF NOT EXISTS wiki_source_hint_sent (
+    conversation_id TEXT NOT NULL,
+    repo_key TEXT NOT NULL,
+    source_key TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, repo_key, source_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_wiki_source_hint_repo ON wiki_source_hint_sent (repo_key);`,
+  `ALTER TABLE wiki_pages ADD COLUMN lesson_symptoms_json TEXT;`
 ]
 
 const LOG_MAX_BYTES = 200 * 1024
 const LOG_KEEP_ENTRIES = 300
-const MAP_MAX_PAGES = 50
 
 const PROJECT_ROW_SELECT = `SELECT repo_key AS repoKey, project_path AS projectPath, enabled,
   model_json AS modelJson, density, write_policy AS writePolicy, auto_maintain AS autoMaintain,
@@ -276,6 +293,7 @@ const PageRow = z.object({
   parentId: z.string().nullable().optional(),
   scopePathsJson: z.string().nullable().optional(),
   whenToRead: z.string().nullable().optional(),
+  lessonSymptomsJson: z.string().nullable(),
   topicKind: z.string().nullable().optional(),
   title: z.string(),
   summary: z.string(),
@@ -337,6 +355,15 @@ function isRetryableFsError(error: unknown): boolean {
 }
 
 // Windows antivirus / search indexer may hold a transient handle on freshly written files.
+async function readGeneratedText(file: string): Promise<string | null> {
+  try {
+    return await readFile(file, 'utf8')
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+    throw error
+  }
+}
+
 async function writeAtomicText(filePath: string, content: string): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true })
   const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomUUID().slice(0, 8)}`
@@ -441,6 +468,13 @@ async function unlinkWithRetry(filePath: string): Promise<void> {
 
 export class ProjectWikiStore {
   private db: DatabaseSync | null = null
+  private readonly mapTags = new Map<string, Map<string, { updatedAt: number; status: string; tag: string }>>()
+  private readonly mapWrites = new Map<string, {
+    versions: Map<string, number>
+    root: string
+    groups: string[]
+    done: Promise<void>
+  }>()
   private closed = false
   private migrating = false
 
@@ -510,6 +544,9 @@ export class ProjectWikiStore {
 
     this.migrating = true
     try {
+      await Promise.all([...this.mapWrites.values()].map((write) => write.done))
+      this.mapWrites.clear()
+      this.mapTags.clear()
       const oldDbFile = path.join(oldDir, 'wiki.sqlite')
       const hasOldDb = Boolean((await stat(oldDbFile).catch(() => null))?.isFile())
       if (!this.db && migrate && hasOldDb) {
@@ -674,6 +711,8 @@ export class ProjectWikiStore {
 
   close(): void {
     this.closed = true
+    this.mapWrites.clear()
+    this.mapTags.clear()
     if (this.db) {
       this.db.close()
       this.db = null
@@ -730,13 +769,21 @@ export class ProjectWikiStore {
       .run(error ? JSON.stringify(error) : null, repoKey)
   }
 
+  dismissProjectError(repoKey: string): void {
+    // Keep the pause even when dismissing a pre-upgrade error that only stored the raw CLI message.
+    const pause = this.getProject(repoKey)?.autoPausedReason ?? null
+    this.open().prepare('UPDATE wiki_projects SET last_error_json = NULL, auto_paused_reason = ? WHERE repo_key = ?')
+      .run(pause, repoKey)
+  }
+
   recordFailure(repoKey: string, pauseReason?: string): { consecutiveFailures: number; paused: boolean } {
     const db = this.open()
     const row = db.prepare('SELECT consecutive_failures AS count FROM wiki_projects WHERE repo_key = ?').get(repoKey)
     const prev = typeof row === 'object' && row !== null && 'count' in row && typeof row.count === 'number' ? row.count : 0
     const next = prev + 1
-    const paused = next >= WIKI_FAILURES_TO_PAUSE
-    const reason = paused ? (pauseReason ?? `连续失败 ${next} 次，已自动暂停后台整理`) : null
+    const restricted = isWikiTraeProRestriction(pauseReason)
+    const paused = restricted || next >= WIKI_FAILURES_TO_PAUSE
+    const reason = restricted ? WIKI_TRAE_PRO_PAUSE : paused ? (pauseReason ?? `连续失败 ${next} 次，已自动暂停后台整理`) : null
     db.prepare('UPDATE wiki_projects SET consecutive_failures = ?, auto_paused_reason = COALESCE(?, auto_paused_reason) WHERE repo_key = ?')
       .run(next, reason, repoKey)
     return { consecutiveFailures: next, paused }
@@ -841,7 +888,11 @@ export class ProjectWikiStore {
     const writePolicy = raw.writePolicy ? parseJsonSafe(JSON.stringify(raw.writePolicy), WikiWritePolicy.nullable(), null) : null
     const autoMaintain = raw.autoMaintain ? parseJsonSafe(JSON.stringify(raw.autoMaintain), WikiAutoMaintain.nullable(), null) : null
     const automationMode = raw.automationMode ? parseJsonSafe(JSON.stringify(raw.automationMode), WikiAutomationMode.nullable(), null) : null
-    const lastError = raw.lastErrorJson ? parseJsonSafe(raw.lastErrorJson, WikiLastError.nullable(), null) : null
+    const savedError = raw.lastErrorJson ? parseJsonSafe(raw.lastErrorJson, WikiLastError.nullable(), null) : null
+    const restricted = isWikiTraeProRestriction(savedError?.message)
+    const lastError = savedError && restricted ? { ...savedError, ...classifyWikiError(savedError.message) } : savedError
+    const restrictedPause = isWikiTraeProRestriction(raw.autoPausedReason) ||
+      (restricted && !raw.autoPausedReason && (raw.consecutiveFailures ?? 0) > 0)
     const autoRunsToday = raw.autoRunsDay === this.dayKey() ? (raw.autoRunsCount ?? 0) : 0
     return WikiProjectSettings.parse({
       repoKey: raw.repoKey,
@@ -853,7 +904,7 @@ export class ProjectWikiStore {
       autoMaintain,
       automationMode,
       consecutiveFailures: raw.consecutiveFailures ?? 0,
-      autoPausedReason: raw.autoPausedReason ?? null,
+      autoPausedReason: restrictedPause ? WIKI_TRAE_PRO_PAUSE : raw.autoPausedReason ?? null,
       autoRunsToday,
       pageCount: num(counts, 'total'),
       freshCount: num(counts, 'fresh'),
@@ -888,6 +939,7 @@ export class ProjectWikiStore {
       parentId: raw.parentId ?? null,
       ...(scopePaths ? { scopePaths } : {}),
       whenToRead: raw.whenToRead ?? null,
+      ...(raw.lessonSymptomsJson ? { lessonSymptoms: parseJsonSafe(raw.lessonSymptomsJson, WikiLessonSymptoms, []) } : {}),
       topicKind,
       title: raw.title,
       summary: raw.summary,
@@ -903,7 +955,7 @@ export class ProjectWikiStore {
   }
 
   reverseIndex(repoKey: string): Map<string, WikiPageIdType> {
-    const rows = this.open().prepare('SELECT rel_path AS relPath, page_id AS pageId FROM wiki_page_sources WHERE repo_key = ? ORDER BY page_id').all(repoKey)
+    const rows = this.open().prepare("SELECT rel_path AS relPath, page_id AS pageId FROM wiki_page_sources WHERE repo_key = ? AND page_id LIKE 'modules/%' ORDER BY page_id").all(repoKey)
     const map = new Map<string, WikiPageIdType>()
     for (const row of rows) {
       if (typeof row !== 'object' || row === null || !('relPath' in row) || !('pageId' in row)) continue
@@ -943,6 +995,7 @@ export class ProjectWikiStore {
     whenToRead?: string | null
     topicKind?: WikiTopicKindType | null
     logAction?: string
+    generatedOverview?: boolean
   }): Promise<WikiPageMetaType> {
     const category: WikiCategoryType = params.pageId.startsWith('flows/')
       ? 'flows'
@@ -997,8 +1050,9 @@ export class ProjectWikiStore {
       : (section === 'topics'
         ? (existing?.topicKind ?? inferWikiTopicKind(`${safeTitle}\n${safeSummary}\n${params.body.slice(0, 400)}`))
         : null)
-    const updatedAt = this.now()
+    const updatedAt = Math.max(this.now(), (existing?.updatedAt ?? -1) + 1)
     const body = params.body.trim()
+    const symptoms = wikiLessons(body).map(lesson => lesson.symptom)
     const fullMarkdown = renderWikiMarkdown({
       title: safeTitle,
       summary: safeSummary,
@@ -1014,9 +1068,9 @@ export class ProjectWikiStore {
     try {
       db.prepare(`INSERT INTO wiki_pages (
           repo_key, page_id, category, section, parent_id, scope_paths_json, when_to_read, topic_kind,
-          title, summary, sources_json, last_verified_commit,
+          title, summary, lesson_symptoms_json, sources_json, last_verified_commit,
           density, status, char_count, read_count, unverified_sources_json, last_read_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, ?)
         ON CONFLICT(repo_key, page_id) DO UPDATE SET
           category = excluded.category,
           section = excluded.section,
@@ -1024,6 +1078,7 @@ export class ProjectWikiStore {
           scope_paths_json = excluded.scope_paths_json,
           when_to_read = excluded.when_to_read,
           topic_kind = excluded.topic_kind,
+          lesson_symptoms_json = excluded.lesson_symptoms_json,
           title = excluded.title,
           summary = excluded.summary,
           sources_json = excluded.sources_json,
@@ -1043,6 +1098,7 @@ export class ProjectWikiStore {
         topicKind,
         safeTitle,
         safeSummary,
+        symptoms.length ? JSON.stringify(symptoms) : null,
         JSON.stringify(normalizedSources),
         params.lastVerifiedCommit,
         params.density,
@@ -1052,6 +1108,12 @@ export class ProjectWikiStore {
       )
       db.prepare('DELETE FROM wiki_page_sources WHERE repo_key = ? AND page_id = ?').run(params.repoKey, params.pageId)
       const insertSource = db.prepare('INSERT OR IGNORE INTO wiki_page_sources (repo_key, rel_path, page_id) VALUES (?, ?, ?)')
+      if (section === 'overview') {
+        db.prepare('DELETE FROM wiki_generated_overview WHERE repo_key = ?').run(params.repoKey)
+        if (params.generatedOverview) {
+          db.prepare('INSERT INTO wiki_generated_overview VALUES (?, ?)').run(params.repoKey, createHash('sha256').update(body).digest('hex'))
+        }
+      }
       for (const rel of normalizedSources) insertSource.run(params.repoKey, rel, params.pageId)
       db.exec('COMMIT')
     } catch (error) {
@@ -1068,13 +1130,18 @@ export class ProjectWikiStore {
     return saved
   }
 
+  ownsOverview(repoKey: string, body: string): boolean {
+    const digest = createHash('sha256').update(body.trim()).digest('hex')
+    return Boolean(this.open().prepare('SELECT 1 FROM wiki_generated_overview WHERE repo_key = ? AND digest = ?').get(repoKey, digest))
+  }
+
   updatePageStatus(repoKey: string, pageId: WikiPageIdType, status: z.infer<typeof WikiPageStatus>): void {
     this.open().prepare('UPDATE wiki_pages SET status = ? WHERE repo_key = ? AND page_id = ?').run(status, repoKey, pageId)
   }
 
   markPageVerified(repoKey: string, pageId: WikiPageIdType, commit: string): void {
     this.open()
-      .prepare(`UPDATE wiki_pages SET last_verified_commit = ?, status = 'fresh', unverified_sources_json = NULL, updated_at = ? WHERE repo_key = ? AND page_id = ?`)
+      .prepare(`UPDATE wiki_pages SET last_verified_commit = ?, status = 'fresh', unverified_sources_json = NULL, updated_at = MAX(updated_at + 1, ?) WHERE repo_key = ? AND page_id = ?`)
       .run(commit, this.now(), repoKey, pageId)
   }
 
@@ -1096,10 +1163,11 @@ export class ProjectWikiStore {
   }
 
   async archivePage(repoKey: string, pageId: WikiPageIdType): Promise<void> {
+    await this.ensureMap(repoKey)
     const db = this.open()
     db.exec('BEGIN')
     try {
-      db.prepare('UPDATE wiki_pages SET status = ?, unverified_sources_json = NULL, updated_at = ? WHERE repo_key = ? AND page_id = ?')
+      db.prepare('UPDATE wiki_pages SET status = ?, unverified_sources_json = NULL, updated_at = MAX(updated_at + 1, ?) WHERE repo_key = ? AND page_id = ?')
         .run('archived', this.now(), repoKey, pageId)
       db.prepare('DELETE FROM wiki_page_sources WHERE repo_key = ? AND page_id = ?').run(repoKey, pageId)
       db.exec('COMMIT')
@@ -1113,6 +1181,7 @@ export class ProjectWikiStore {
   async deletePage(repoKey: string, pageId: WikiPageIdType): Promise<boolean> {
     const existing = this.getPage(repoKey, pageId)
     if (!existing) return false
+    await this.ensureMap(repoKey)
     const db = this.open()
     db.exec('BEGIN')
     try {
@@ -1156,7 +1225,7 @@ export class ProjectWikiStore {
       ? [...new Set([...this.unverifiedSources(repoKey, pageId), ...additions])]
       : this.unverifiedSources(repoKey, pageId)
     const nextStatus = markStale && existing.status === 'fresh' ? 'stale' : existing.status
-    const updatedAt = this.now()
+    const updatedAt = Math.max(this.now(), existing.updatedAt + 1)
     const fullMarkdown = renderWikiMarkdown({
       title: existing.title,
       summary: existing.summary,
@@ -1266,13 +1335,24 @@ export class ProjectWikiStore {
     return set
   }
 
-  markHintsSent(repoKey: string, conversationId: string, pageIds: readonly WikiPageIdType[]): number {
-    if (pageIds.length === 0) return 0
+  hasSentSourceHint(repoKey: string, conversationId: string, sourceKey: string): boolean {
+    return Boolean(this.open().prepare(
+      'SELECT 1 FROM wiki_source_hint_sent WHERE conversation_id = ? AND repo_key = ? AND source_key = ?'
+    ).get(conversationId, repoKey, sourceKey))
+  }
+
+  markHintsSent(repoKey: string, conversationId: string, pageIds: readonly WikiPageIdType[], sourceKeys: readonly string[] = []): number {
+    if (pageIds.length === 0 && sourceKeys.length === 0) return 0
     const db = this.open()
     const ts = this.now()
     let inserted = 0
     db.exec('BEGIN')
     try {
+      // Direct source locations offer no Wiki page to follow. Keep them out of the page read ratio.
+      if (sourceKeys.length) {
+        const insertSource = db.prepare('INSERT OR IGNORE INTO wiki_source_hint_sent (conversation_id, repo_key, source_key) VALUES (?, ?, ?)')
+        for (const key of sourceKeys) insertSource.run(conversationId, repoKey, key)
+      }
       const insertHint = db.prepare('INSERT OR IGNORE INTO wiki_hint_sent (conversation_id, page_id, repo_key, followed, at) VALUES (?, ?, ?, 0, ?)')
       for (const pageId of pageIds) {
         const res = insertHint.run(conversationId, pageId, repoKey, ts)
@@ -1301,10 +1381,13 @@ export class ProjectWikiStore {
     const db = this.open()
     db.prepare(`INSERT OR IGNORE INTO wiki_hint_sent (conversation_id, repo_key, page_id, at)
       SELECT ?, repo_key, page_id, ? FROM wiki_hint_sent WHERE conversation_id = ?`).run(toConversationId, this.now(), fromConversationId)
+    db.prepare(`INSERT OR IGNORE INTO wiki_source_hint_sent (conversation_id, repo_key, source_key)
+      SELECT ?, repo_key, source_key FROM wiki_source_hint_sent WHERE conversation_id = ?`).run(toConversationId, fromConversationId)
   }
 
   dropConversationHints(conversationId: string): void {
     this.open().prepare('DELETE FROM wiki_hint_sent WHERE conversation_id = ?').run(conversationId)
+    this.open().prepare('DELETE FROM wiki_source_hint_sent WHERE conversation_id = ?').run(conversationId)
   }
 
   addPendingNote(input: Omit<WikiPendingNoteType, 'id' | 'createdAt'>): WikiPendingNoteType {
@@ -1816,68 +1899,75 @@ export class ProjectWikiStore {
   }
 
   async writeMapFile(repoKey: string, hydratedEntries?: readonly WikiIndexEntryType[]): Promise<void> {
-    const pages: readonly (WikiPageMetaType | WikiIndexEntryType)[] = hydratedEntries ?? this.listPages(repoKey)
-    // Compact <= 60-line MAP.md grouped by the 4 mutually-exclusive V2 sections (populated pages only).
-    const populated = pages
-      .filter((page) => page.status !== 'empty' && page.status !== 'archived')
-      .slice(0, MAP_MAX_PAGES)
-    const bySection: Record<WikiPageSectionType, Array<WikiPageMetaType | WikiIndexEntryType>> = {
-      overview: [],
-      modules: [],
-      topics: [],
-      decisions: []
+    const pages = this.listPages(repoKey)
+    if (hydratedEntries) {
+      const tags = new Map(hydratedEntries.map((entry) => [entry.pageId, {
+        updatedAt: entry.updatedAt, status: entry.status, tag: formatWikiFreshnessTag(entry)
+      }]))
+      this.mapTags.set(repoKey, tags)
     }
-    for (const page of populated) bySection[wikiSectionOf(page)].push(page)
-    const formatTopicBadge = (item: WikiPageMetaType): string => {
-      const kind = item.topicKind ?? inferWikiTopicKind(`${item.title}\n${item.summary}`)
-      if (kind === 'compare') return '[对比] '
-      if (kind === 'convention') return '[规范] '
-      return '[链路] '
+    const tags = this.mapTags.get(repoKey)
+    const visible = pages.filter(page => page.status !== 'empty' && page.status !== 'archived')
+    const map = buildWikiMap(visible, 'native', item => {
+      const cached = tags?.get(item.pageId)
+      return cached && cached.updatedAt === item.updatedAt && cached.status === item.status
+        ? cached.tag : formatWikiFreshnessTag(item)
+    })
+    const dir = this.repoDir(repoKey)
+    const versions = new Map(visible.map(page => [page.pageId, page.updatedAt]))
+    const previous = this.mapWrites.get(repoKey)
+    const write = async (reuse: boolean) => {
+      const prior = reuse ? previous : undefined
+      const root = path.join(dir, 'MAP.md')
+      const oldRoot = prior?.root ?? await readGeneratedText(root)
+      const oldGroupCount = prior?.groups.length ?? (oldRoot?.startsWith('# Project Wiki Map\n\n> 路径相对')
+        ? [...oldRoot.matchAll(/^- `MAP-\d+\.md` /gm)].length : 0)
+      // Derive from the human Markdown, never use an agent copy as a maintenance input.
+      for (const page of visible) {
+        if (prior?.versions.get(page.pageId) === page.updatedAt) continue
+        const target = await this.agentFilePath(repoKey, page.pageId)
+        const body = await this.readPageBody(repoKey, page.pageId)
+        const content = body === null ? '当前页面不可用，请重新查看目录。'
+          : stripWikiForAgent(body, page.density)
+        const text = `# ${page.title}\n\n${content}\n`
+        if (!prior && await readGeneratedText(target) === text) continue
+        await writeAtomicText(target, text)
+      }
+      for (const [i, text] of map.groups.entries()) {
+        if (prior?.groups[i] !== text) await writeAtomicText(path.join(dir, `MAP-${i + 1}.md`), text)
+      }
+      if (oldRoot !== map.root) await writeAtomicText(root, map.root)
+      // Retire only generated files after publishing the new navigation.
+      for (const id of previous?.versions.keys() ?? []) {
+        if (!versions.has(id)) await unlinkWithRetry(await this.agentFilePath(repoKey, id))
+      }
+      for (let i = map.groups.length; i < oldGroupCount; i++) {
+        await unlinkWithRetry(path.join(dir, `MAP-${i + 1}.md`))
+      }
     }
-    const formatMapSection = (
-      heading: string,
-      items: ReadonlyArray<WikiPageMetaType | WikiIndexEntryType>,
-      sectionKind: WikiPageSectionType
-    ) => {
-      if (items.length === 0) return []
-      const ordered = sectionKind === 'decisions'
-        ? [...items].sort((a, b) => b.updatedAt - a.updatedAt)
-        : items
-      return [
-        `## ${heading}`,
-        ...ordered.map((item) => {
-          const tag = formatWikiFreshnessTag(item)
-          if (sectionKind === 'topics') {
-            const span = wikiScopeSpanOf(item.sources)
-            const spanTag = span ? ` (${span})` : ''
-            return `- ${formatTopicBadge(item)}\`${item.pageId}.md\`${spanTag} — **${item.title}** ${tag}：${item.summary}`
-          }
-          if (sectionKind === 'decisions') {
-            const span = wikiScopeSpanOf(item.sources)
-            const spanTag = span ? ` (${span})` : ''
-            return `- [ADR] \`${item.pageId}.md\`${spanTag} — **${item.title}** ${tag}：${item.summary}`
-          }
-          const scopeTag = item.scopePaths?.length ? ` (${item.scopePaths[0]})` : ''
-          return `- \`${item.pageId}.md\`${scopeTag} — **${item.title}** ${tag}：${item.summary}`
-        }),
-        ''
-      ]
+    const done = previous ? previous.done.then(() => write(true), () => write(false)) : write(false)
+    this.mapWrites.set(repoKey, { ...map, versions, done })
+    try {
+      await done
+    } catch (error) {
+      if (this.mapWrites.get(repoKey)?.done === done) this.mapWrites.delete(repoKey)
+      throw error
     }
-    const mapLines = [
-      '# Project Wiki Map',
-      '',
-      '> 只读速查导航（仅含已整理页面）。直接 Read 对应 `.md` 文件；`[fresh]` / `[微调]` / `[待补充]` 已有正文均可靠，`[需核对]` 仅在涉及变动或已删文件时核对源码；改代码前以真实源码为准。',
-      '',
-      ...(populated.length === 0
-        ? ['- （尚无已整理页面）', '']
-        : [
-            ...formatMapSection('1. 项目概览', bySection.overview, 'overview'),
-            ...formatMapSection('2. 模块树', bySection.modules, 'modules'),
-            ...formatMapSection('3. 跨模块专题（链路 / 对比 / 规范）', bySection.topics, 'topics'),
-            ...formatMapSection('4. 关键决策（ADR · 改架构前必看）', bySection.decisions, 'decisions')
-          ])
-    ].join('\n')
-    await writeAtomicText(path.join(this.repoDir(repoKey), 'MAP.md'), mapLines)
+  }
+
+  private async agentFilePath(repoKey: string, pageId: string): Promise<string> {
+    const dir = this.repoDir(repoKey)
+    const file = path.join(dir, 'ai', `${WikiPageId.parse(pageId)}.md`)
+    const base = await resolveRealOrAncestorPath(dir)
+    const resolved = await resolveRealOrAncestorPath(file)
+    if (!sameFsPath(resolved, path.join(base, 'ai', `${pageId}.md`))) {
+      throw new Rejection('wiki-invalid-path', 'Wiki 阅读目录不能重定向到其他位置')
+    }
+    return file
+  }
+
+  async ensureMap(repoKey: string): Promise<void> {
+    await (this.mapWrites.get(repoKey)?.done ?? this.writeMapFile(repoKey))
   }
 
   async appendLog(repoKey: string, action: string, detail: string): Promise<void> {
@@ -1898,13 +1988,24 @@ export class ProjectWikiStore {
   async collectExportFiles(repoKey: string): Promise<Array<{ relativePath: string; content: string }>> {
     const dir = this.repoDir(repoKey)
     const results: Array<{ relativePath: string; content: string }> = []
-    for (const fixed of ['MAP.md', 'index.md', 'log.md']) {
+    await this.ensureMap(repoKey)
+    const map = this.mapWrites.get(repoKey)
+    if (map) {
+      results.push({ relativePath: 'MAP.md', content: map.root })
+      for (const [i, content] of map.groups.entries()) results.push({ relativePath: `MAP-${i + 1}.md`, content })
+    }
+    for (const fixed of ['index.md', 'log.md']) {
       const content = await readFile(path.join(dir, fixed), 'utf8').catch(() => null)
       if (content !== null) results.push({ relativePath: fixed, content })
     }
     for (const page of this.listPages(repoKey)) {
       const content = await this.readPageRaw(repoKey, page.pageId)
-      if (content !== null) results.push({ relativePath: `${page.pageId}.md`, content })
+      if (content === null) continue
+      results.push({ relativePath: `${page.pageId}.md`, content })
+      if (map?.versions.has(page.pageId)) {
+        const body = stripWikiForAgent(parseWikiFrontmatter(content).body, page.density)
+        results.push({ relativePath: `ai/${page.pageId}.md`, content: `# ${page.title}\n\n${body}\n` })
+      }
     }
     return results
   }
@@ -1935,9 +2036,13 @@ export class ProjectWikiStore {
   }
 
   async clearProject(repoKey: string): Promise<void> {
+    await this.mapWrites.get(repoKey)?.done
+    this.mapWrites.delete(repoKey)
+    this.mapTags.delete(repoKey)
     const db = this.open()
     db.exec('BEGIN')
     try {
+      db.prepare('DELETE FROM wiki_generated_overview WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_pages WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_page_sources WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_drafts WHERE repo_key = ?').run(repoKey)
@@ -1945,6 +2050,7 @@ export class ProjectWikiStore {
       db.prepare('DELETE FROM wiki_telemetry WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_stage_notes WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_hint_sent WHERE repo_key = ?').run(repoKey)
+      db.prepare('DELETE FROM wiki_source_hint_sent WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_pending_notes WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_page_revisions WHERE repo_key = ?').run(repoKey)
       db.prepare('DELETE FROM wiki_dismissed WHERE repo_key = ?').run(repoKey)

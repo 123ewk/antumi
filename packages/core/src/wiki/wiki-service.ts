@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { promisify } from 'node:util'
+import { isDeepStrictEqual, promisify } from 'node:util'
 import {
   DEFAULT_WIKI_GLOBAL_SETTINGS,
   WIKI_MAX_PAGES_DEFAULT,
@@ -14,10 +14,10 @@ import {
   deriveDecisionPageId,
   deriveModulePageId,
   deriveTopicPageId,
-  formatWikiFreshnessTag,
   isHelper,
   isLocked,
   isWikiIllustrationSection,
+  isWikiTraeProRestriction,
   normalizeWikiRelPath,
   normalizeWikiRepoKey,
   parseWikiSections,
@@ -70,6 +70,7 @@ import {
   moduleDirOf
 } from './wiki-file-tracker'
 import { WikiMaintainer, existingRepoPaths, type WikiModelRunner } from './wiki-maintainer'
+import { requestedWikiFile, uniqueWikiSource } from './wiki-hints'
 import { ProjectWikiStore, resolveRealOrAncestorPath } from './wiki-store'
 import { buildModuleTopology, buildZeroTokenOverview, type WikiModuleNode } from './wiki-topology'
 
@@ -77,6 +78,7 @@ const execFileAsync = promisify(execFile)
 const MAX_SKELETON_ENTRIES = 5_000
 const MAX_SKELETON_MODULES = WIKI_MAX_PAGES_DEFAULT
 const SKELETON_SYNC_COOLDOWN_MS = 10 * 60_000
+const COLD_PAGE_MS = 30 * 86_400_000
 
 const SKIP_SCAN_DIRS = new Set([
   'node_modules', '.git', 'dist', 'build', 'out', 'coverage', '.next', '.nuxt',
@@ -84,20 +86,6 @@ const SKIP_SCAN_DIRS = new Set([
   'assets', 'public', 'static', 'docs', 'doc', 'test-results', 'playwright-report',
   'artifacts', 'release', 'outputs', 'fixtures', '__fixtures__', 'work'
 ])
-
-const BROAD_OVERVIEW_RE = /架构|哪些模块|模块划分|模块结构|目录结构|整体|怎么组织|负责什么|梳理|全貌|流程图|技术栈|overview|architecture|structure/i
-const HINT_STOP_WORDS = new Set(['src', 'index', 'main', 'app', 'apps', 'packages', 'package', 'test', 'tests', 'modules', 'flows', 'decisions', 'module', 'file', 'files', 'code', 'utils', 'types', 'common', 'root'])
-
-function extractHintKeywords(text: string): string[] {
-  const out = new Set<string>()
-  for (const match of text.toLowerCase().matchAll(/[a-z0-9_]{4,}|[\u4e00-\u9fff]{2,6}/g)) {
-    const token = match[0]
-    if (!token || HINT_STOP_WORDS.has(token)) continue
-    out.add(token)
-    if (out.size >= 16) break
-  }
-  return [...out]
-}
 
 // Empty skeletons and archived pages carry no content, so they count as absent for agents.
 function isPopulatedWikiPage(page: WikiPageMeta): boolean {
@@ -135,7 +123,7 @@ async function defaultGitChangedFilesDetailed(projectPath: string, sinceCommit: 
   try {
     const { stdout } = await execFileAsync(
       'git',
-      ['-c', 'core.quotepath=false', '--no-optional-locks', 'diff', '--name-only', `${sinceCommit}..HEAD`],
+      ['-c', 'core.quotepath=false', '--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', `${sinceCommit}..HEAD`],
       {
         cwd: projectPath,
         timeout: 5_000,
@@ -178,7 +166,7 @@ async function defaultGitDiffNumstat(
     const rangeArg = workingTree ? sinceCommit : `${sinceCommit}..HEAD`
     const { stdout } = await execFileAsync(
       'git',
-      ['-c', 'core.quotepath=false', '--no-optional-locks', 'diff', '--numstat', rangeArg, '--', ...sources.slice(0, WIKI_MAX_SOURCES_PER_PAGE)],
+      ['-c', 'core.quotepath=false', '--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--numstat', rangeArg, '--', ...sources.slice(0, WIKI_MAX_SOURCES_PER_PAGE)],
       {
         cwd: projectPath,
         timeout: 5_000,
@@ -235,7 +223,7 @@ async function defaultGitHasStructuralDiff(
     const rangeArg = workingTree ? sinceCommit : `${sinceCommit}..HEAD`
     const { stdout } = await execFileAsync(
       'git',
-      ['-c', 'core.quotepath=false', '--no-optional-locks', 'diff', '-U0', '--no-color', rangeArg, '--', ...sources.slice(0, WIKI_MAX_SOURCES_PER_PAGE)],
+      ['-c', 'core.quotepath=false', '--no-optional-locks', '--literal-pathspecs', 'diff', '--no-ext-diff', '--no-textconv', '--no-renames', '-U0', '--no-color', rangeArg, '--', ...sources.slice(0, WIKI_MAX_SOURCES_PER_PAGE)],
       {
         cwd: projectPath,
         timeout: 5_000,
@@ -270,6 +258,7 @@ async function scanRepositoryTopology(
   const visitedDirs = new Set<string>()
   let visitedSources = 0
 
+  const pending = [{ abs: root, rel: '', depth: 6 }]
   const scanDir = async (absDir: string, relDir: string, depthLeft: number) => {
     if (visitedSources >= MAX_SKELETON_ENTRIES) return
     const real = await realpath(absDir).catch(() => absDir)
@@ -306,12 +295,15 @@ async function scanRepositoryTopology(
     }
     for (const sub of subDirs) {
       if (visitedSources >= MAX_SKELETON_ENTRIES) break
-      await scanDir(sub.abs, sub.rel, depthLeft - 1)
+      pending.push({ ...sub, depth: depthLeft - 1 })
     }
   }
 
   // Depth 6 covers root -> packages -> <pkg> -> src -> <layer> -> <feature> -> files.
-  await scanDir(root, '', 6)
+  for (const dir of pending) {
+    if (visitedSources >= MAX_SKELETON_ENTRIES) break
+    await scanDir(dir.abs, dir.rel, dir.depth)
+  }
 
   return {
     modules: buildModuleTopology(collectedFiles, maxModules),
@@ -323,6 +315,11 @@ export type WikiMessageHint = {
   repoKey: string
   hints: WikiHintTarget[]
   pageIds: WikiPageId[]
+}
+
+function sourceHintKey(hint: WikiHintTarget): string | undefined {
+  // Preserve existing deduplication keys for conversations started before filename-only hints.
+  return hint.sourcePath ? JSON.stringify([hint.sourcePath, hint.symbol, hint.relatedPaths]) : undefined
 }
 
 export type ProjectWikiServiceDeps = {
@@ -337,6 +334,7 @@ export type ProjectWikiServiceDeps = {
   discussionSummaryFor?: (discussionId: string) => { title: string; text: string } | null
   resolveProject?: (folder: string) => Promise<string>
   gitHead?: (projectPath: string) => Promise<string | null>
+  gitDiff?: import('./wiki-maintainer').WikiMaintainerDeps['gitDiff']
   gitChangedFiles?: (projectPath: string, sinceCommit: string) => Promise<string[] | null>
   gitDiffNumstat?: (projectPath: string, sinceCommit: string, sources: readonly string[], workingTree?: boolean) => Promise<GitDiffNumstatEntry[] | null>
   gitHasStructuralDiff?: (projectPath: string, sinceCommit: string, sources: readonly string[], workingTree?: boolean) => Promise<boolean | null>
@@ -356,6 +354,8 @@ type QuietModuleEntry = {
   tainted: boolean
   updatedAt: number
   targetPageId?: WikiPageId
+  recovery?: { conversationId: string; text: string }
+  noteOnly?: boolean
 }
 
 type QuietRepoBucket = {
@@ -390,13 +390,16 @@ export class ProjectWikiService {
   private readonly lastProposedAt = new Map<string, number>()
   private readonly lastAutoPageAt = new Map<string, number>()
   private readonly quietBuckets = new Map<string, QuietRepoBucket>()
+  private readonly quietBatches = new Map<string, Promise<{ triggered: number }>>()
+  private readonly pageChanges = new Map<string, Promise<unknown>>()
   private readonly lastSkeletonSync = new Map<string, { head: string | null; at: number }>()
   private readonly syncInFlight = new Map<string, Promise<{ addedPages: number; addedFiles: number }>>()
-  private readonly lastMapSignature = new Map<string, string>()
+  private nextTurn = 0
+  private readonly turnKeys = new Map<string, string>()
   private readonly readPagesInTurn = new Map<string, Set<WikiPageId>>()
   private readonly repoEpochs = new Map<string, number>()
   private globalEpoch = 0
-  private readonly pendingObservations = new Map<string, Set<Promise<void>>>()
+  private readonly pendingObservations = new Map<string, Promise<void>>()
 
   constructor(
     private readonly store: ProjectWikiStore,
@@ -420,6 +423,7 @@ export class ProjectWikiService {
       onChanged: (repoKey) => deps.changed(repoKey),
       onDraftsChanged: (repoKey) => deps.draftsChanged(repoKey),
       gitHead: this.gitHead,
+      gitDiff: deps.gitDiff,
       epochOf: (repoKey) => this.epochFor(repoKey),
       isStillActive: (repoKey, epoch) => this.isRepoStillActive(repoKey, epoch),
       now: this.now
@@ -474,6 +478,10 @@ export class ProjectWikiService {
     this.enabled = next
     if (!next) {
       this.globalEpoch++
+      this.turnKeys.clear()
+      this.readPagesInTurn.clear()
+      this.pendingObservations.clear()
+      this.tracker.clearTurns()
       this.clearAllQuietBuckets()
       this.maintainer.abortAll()
       this.tracker.flushNow()
@@ -488,7 +496,7 @@ export class ProjectWikiService {
     this.enabled = false
     this.globalEpoch++
     this.clearAllQuietBuckets()
-    this.lastMapSignature.clear()
+    this.turnKeys.clear()
     this.readPagesInTurn.clear()
     this.maintainer.abortAll()
     this.tracker.close()
@@ -557,7 +565,13 @@ export class ProjectWikiService {
     patch: Omit<Partial<WikiGlobalSettings>, 'autoThresholds'> & { autoThresholds?: Partial<WikiAutoThresholds> }
   ): WikiGlobalSettings {
     this.requireEnabled()
+    const previous = patch.defaultModel && this.store.globalSettings().defaultModel
     const next = this.store.updateGlobalSettings(patch)
+    if (previous && !isDeepStrictEqual(previous, next.defaultModel)) {
+      for (const project of this.store.listProjects()) {
+        if (!project.model) this.clearModelRestriction(project)
+      }
+    }
     this.deps.changed(null)
     return {
       ...next,
@@ -613,22 +627,19 @@ export class ProjectWikiService {
 
     this.globalEpoch++
     this.clearAllQuietBuckets()
-    this.lastMapSignature.clear()
+    this.turnKeys.clear()
     this.readPagesInTurn.clear()
     this.maintainer.abortAll()
     this.tracker.flushNow()
+    this.tracker.clearTurns()
+    this.pendingObservations.clear()
     this.tracker.setPaused(true)
     try {
+      await Promise.allSettled(this.pageChanges.values())
       await this.maintainer.whenAllStoreIdle()
       if (this.syncInFlight.size > 0) {
         await Promise.all([...this.syncInFlight.values()].map((p) => p.catch(() => {})))
       }
-      if (this.pendingObservations.size > 0) {
-        const allObs: Promise<void>[] = []
-        for (const set of this.pendingObservations.values()) allObs.push(...set)
-        await Promise.all(allObs.map((p) => p.catch(() => {})))
-      }
-
       const { migrated } = await this.store.switchRootDir(targetDir, migrate, {
         beforeCleanup: async () => {
           await this.deps.onStorageDirChanged?.(persistedValue)
@@ -639,7 +650,7 @@ export class ProjectWikiService {
       this.structuralDiffCache.clear()
       this.lastSkeletonSync.clear()
       this.stageNotes.clear()
-      this.lastMapSignature.clear()
+      this.turnKeys.clear()
       this.readPagesInTurn.clear()
       this.lastAutoPageAt.clear()
       this.maintainer.clearAllStates()
@@ -657,6 +668,11 @@ export class ProjectWikiService {
   listProjects(): WikiProjectSettings[] {
     if (!this.enabled) return []
     return this.store.listProjects()
+  }
+
+  private clearModelRestriction(project: WikiProjectSettings): void {
+    if (isWikiTraeProRestriction(project.autoPausedReason)) this.store.resetFailures(project.repoKey)
+    if (isWikiTraeProRestriction(project.lastError?.message)) this.maintainer.clearError(project.repoKey)
   }
 
   async setProject(input: {
@@ -680,6 +696,7 @@ export class ProjectWikiService {
       this.bumpRepoEpoch(repoKey)
       this.clearQuietBucket(repoKey)
       this.maintainer.abortRepo(repoKey)
+      this.tracker.clearRepo(repoKey)
       this.lastSkeletonSync.delete(repoKey)
     }
     const saved = this.store.upsertProject({
@@ -693,6 +710,10 @@ export class ProjectWikiService {
       ...(input.automationMode !== undefined ? { automationMode: input.automationMode } : {}),
       ...(input.resumeAuto !== undefined ? { resumeAuto: input.resumeAuto } : {})
     })
+    if (prev && input.model !== undefined) {
+      const fallback = this.store.globalSettings().defaultModel
+      if (!isDeepStrictEqual(prev.model ?? fallback, saved.model ?? fallback)) this.clearModelRestriction(saved)
+    }
     if (saved.enabled && (!prev?.enabled || this.store.listPages(repoKey).length === 0)) {
       await this.initSkeleton(repoKey, canonicalPath, saved.density ?? this.store.globalSettings().defaultDensity)
     }
@@ -703,15 +724,18 @@ export class ProjectWikiService {
   // 0-token cold start: scans hierarchical module topology (with >40-file prefix clustering) and
   // generates an immediately useful 0-token Project Overview page + compact MAP.md.
   async initSkeleton(repoKey: string, projectPath: string, density: WikiDensity): Promise<void> {
+    const epoch = this.epochFor(repoKey)
     const existing = this.store.listPages(repoKey)
     if (existing.length > 0) return
     const head = await this.gitHead(projectPath)
     const maxModules = Math.max(1, this.store.globalSettings().maxPagesPerProject - 1)
     const { modules, allFiles } = await scanRepositoryTopology(projectPath, maxModules)
     const overview = await buildZeroTokenOverview(projectPath, modules, allFiles)
+    if (!this.isRepoStillActive(repoKey, epoch) || this.store.listPages(repoKey).length) return
     await this.store.savePage({
       repoKey,
       pageId: overview.pageId,
+      generatedOverview: true,
       section: 'overview',
       parentId: null,
       scopePaths: [],
@@ -725,6 +749,8 @@ export class ProjectWikiService {
       body: overview.body
     })
     for (const mod of modules) {
+      if (!this.isRepoStillActive(repoKey, epoch)) return
+      if (this.store.getPage(repoKey, mod.pageId)) continue
       const body = renderEmptyModuleTemplate(mod.dir, mod.files, density)
       await this.store.savePage({
         repoKey,
@@ -741,6 +767,7 @@ export class ProjectWikiService {
         body
       })
     }
+    if (!this.isRepoStillActive(repoKey, epoch)) return
     await this.store.rebuildIndexFile(repoKey)
     await this.store.appendLog(repoKey, 'init-skeleton', `创建项目概览页 + ${modules.length} 个待整理模块骨架（0 Token）`)
     this.lastSkeletonSync.set(repoKey, { head, at: this.now() })
@@ -808,11 +835,26 @@ export class ProjectWikiService {
     if (!project?.enabled) return { addedPages: 0, addedFiles: 0 }
     const cfg = this.effectiveConfig(project)
     const maxSkeletons = Math.max(1, cfg.maxPages)
-    const { modules } = await scanRepositoryTopology(projectPath, maxSkeletons)
+    const { modules, allFiles } = await scanRepositoryTopology(projectPath, maxSkeletons)
     if (!this.isRepoStillActive(repoKey, epoch)) return { addedPages: 0, addedFiles: 0 }
 
     const existingPages = this.store.listPages(repoKey)
     const byId = new Map<WikiPageId, WikiPageMeta>(existingPages.map((p) => [p.pageId, p]))
+    const previous = byId.get(WIKI_OVERVIEW_PAGE_ID)
+    if (previous) {
+      const body = await this.store.readPageBody(repoKey, previous.pageId)
+      if (!this.isRepoStillActive(repoKey, epoch)) return { addedPages: 0, addedFiles: 0 }
+      if (body && this.store.ownsOverview(repoKey, body)) {
+        const next = await buildZeroTokenOverview(projectPath, modules, allFiles, existingPages)
+        if (!this.isRepoStillActive(repoKey, epoch)) return { addedPages: 0, addedFiles: 0 }
+        if (next.body.trim() !== body.trim() && !redact(next.body).redacted &&
+            this.store.getPage(repoKey, previous.pageId)?.updatedAt === previous.updatedAt) {
+          await this.store.savePage({ ...next, repoKey, generatedOverview: true, sources: [],
+            lastVerifiedCommit: head, density: 'compact', status: 'fresh' })
+          this.deps.changed(repoKey)
+        }
+      }
+    }
     const reverse = this.store.reverseIndex(repoKey)
     const root = path.resolve(projectPath)
 
@@ -990,6 +1032,7 @@ export class ProjectWikiService {
     const scope = await this.scopeForConversation(conversation)
     if (scope.access === 'none' || !scope.repoKey) return null
     if (scope.populatedPages === 0 && scope.access !== 'propose') return null
+    await this.store.ensureMap(scope.repoKey)
     return this.store.repoDir(scope.repoKey)
   }
 
@@ -998,8 +1041,8 @@ export class ProjectWikiService {
     return dir ? path.join(dir, 'MAP.md') : null
   }
 
-  // Fixed L0 system guidance (<= 80 tokens, no dynamic page catalog) so the prompt cache stays warm
-  // across turns and resumed stages; per-turn page targeting is delivered via matchHintForMessage.
+  // Freeze the Wiki entry point without a dynamic catalog to keep the prompt prefix stable
+  // across turns and resumed stages. Only explicit filename lookups get a separate hint.
   async startNoteFor(
     conversation: Conversation,
     options?: { tool?: (name: string) => string; allowWikiDir?: boolean }
@@ -1078,121 +1121,78 @@ export class ProjectWikiService {
     return null
   }
 
-  // 0-token local matching (< 1ms) over populated page metadata; skips short/file-targeted prompts
-  // and pages already hinted in this conversation so KV prompt cache stays intact and noise stays zero.
   async matchHintForMessage(
     conversation: Conversation,
     userText: string,
-    hasReferences = false,
-    allowFilePath = true
+    hasReferences = false
   ): Promise<WikiMessageHint | null> {
     if (!this.enabled) return null
-    const trimmed = userText.trim()
-    if (trimmed.length < 10 || hasReferences) return null
-    if (/(?:^|\s)@[\w./\\-]+/.test(trimmed)) return null
-
+    const filename = requestedWikiFile(userText)
+    if (hasReferences || !filename) return null
     const scope = await this.scopeForConversation(conversation)
-    if (scope.access === 'none' || !scope.repoKey || scope.populatedPages === 0) return null
+    if (scope.access === 'none' || !scope.repoKey || !scope.projectPath || !scope.populatedPages) return null
 
-    const alreadySent = this.store.sentHintPageIds(conversation.id)
-    const allPopulated = this.store.listPages(scope.repoKey).filter((page) => isPopulatedWikiPage(page))
-    if (allPopulated.length === 0) return null
-
-    const lowerText = trimmed.toLowerCase()
-    const scored: Array<{ page: WikiPageMeta; score: number }> = []
-    let matchedAlreadySent = false
-    for (const page of allPopulated) {
-      let score = 0
-      // 1) Path / module slug / source filename hits (highest precision)
-      const slugParts = page.pageId.replace(/^(?:modules|flows|decisions)\//, '').split('-').filter((t) => t.length >= 3 && !HINT_STOP_WORDS.has(t))
-      if (slugParts.some((part) => lowerText.includes(part))) score += 5
-      if (score === 0) {
-        for (const src of page.sources) {
-          const lowerSrc = src.toLowerCase()
-          if (lowerText.includes(lowerSrc)) { score += 6; break }
-          const base = path.posix.basename(lowerSrc, path.posix.extname(lowerSrc))
-          if (base.length >= 4 && !HINT_STOP_WORDS.has(base) && lowerText.includes(base)) {
-            score += 5
-            break
-          }
-        }
-      }
-      // 2) Title & summary keyword hits
-      const lowerTitle = page.title.trim().toLowerCase()
-      if (lowerTitle.length >= 2 && !HINT_STOP_WORDS.has(lowerTitle) && lowerText.includes(lowerTitle)) {
-        score += 4
-      } else {
-        const keywords = extractHintKeywords(`${page.title} ${page.summary}`)
-        let keywordHits = 0
-        for (const kw of keywords) {
-          if (lowerText.includes(kw)) keywordHits++
-        }
-        if (keywordHits >= 2) score += 3
-      }
-      if (score >= 3) {
-        if (alreadySent.has(page.pageId)) matchedAlreadySent = true
-        else scored.push({ page, score })
-      }
-    }
-
-    const unsentPopulated = allPopulated.filter((page) => !alreadySent.has(page.pageId))
-    let picked: WikiPageMeta[] = []
-    if (scored.length > 0) {
-      scored.sort((a, b) => b.score - a.score || b.page.sources.length - a.page.sources.length || (a.page.pageId < b.page.pageId ? -1 : 1))
-      picked = scored.slice(0, 2).map((entry) => entry.page)
-    } else if (!matchedAlreadySent && unsentPopulated.length > 0 && BROAD_OVERVIEW_RE.test(trimmed)) {
-      const sorted = [...unsentPopulated].sort((a, b) => {
-        const rank = (p: WikiPageMeta) => (p.pageId === WIKI_OVERVIEW_PAGE_ID ? 3 : p.category === 'flows' ? 2 : p.category === 'modules' ? 1 : 0)
-        return rank(b) - rank(a) || b.sources.length - a.sources.length
-      })
-      picked = sorted.slice(0, 1)
-    }
-    if (picked.length === 0) return null
-
-    const repoDir = this.store.repoDir(scope.repoKey)
-    const { entries: hydratedPicked } = scope.projectPath
-      ? await this.hydrateEntries(scope.repoKey, scope.projectPath, picked)
-      : { entries: picked.map((page) => ({ ...page, changedSources: [], unverifiedSources: [], deletedSources: [] })) }
-    const hints: WikiHintTarget[] = hydratedPicked.map((entry) => ({
-      pageId: entry.pageId,
-      title: entry.title,
-      filePath: allowFilePath ? path.join(repoDir, `${entry.pageId}.md`) : null,
-      stale: entry.freshness === 'stale' || entry.status === 'stale',
-      freshness: entry.freshness ?? entry.status,
-      deletedCount: entry.deletedSources.length,
-      changedCount: entry.changedSources.length,
-      addedCount: entry.unverifiedSources.length
-    }))
-    return { repoKey: scope.repoKey, hints, pageIds: hydratedPicked.map((entry) => entry.pageId) }
+    const epoch = this.epochFor(scope.repoKey)
+    const match = uniqueWikiSource(this.store.listPages(scope.repoKey).filter(isPopulatedWikiPage), filename)
+    if (!match) return null
+    const { sourcePath, page } = match
+    if (!/^[\w./-]{1,160}$/.test(sourcePath)) return null
+    const hint: WikiHintTarget = { pageId: page.pageId, title: page.title, sourcePath, filePath: null, direct: true }
+    const key = sourceHintKey(hint)
+    if (!key || this.store.hasSentSourceHint(scope.repoKey, conversation.id, key)) return null
+    const present = await existingRepoPaths(conversation.workspacePath || scope.projectPath, [sourcePath])
+    if (!present.has(sourcePath) || !this.isRepoStillActive(scope.repoKey, epoch) ||
+        this.store.getPage(scope.repoKey, page.pageId)?.updatedAt !== page.updatedAt) return null
+    return { repoKey: scope.repoKey, hints: [hint], pageIds: [page.pageId] }
   }
 
-  markHintsSent(repoKey: string, conversationId: string, pageIds: readonly WikiPageId[]): void {
-    if (!this.enabled || pageIds.length === 0) return
-    this.store.markHintsSent(repoKey, conversationId, pageIds)
+  markHintsSent(repoKey: string, conversationId: string, targets: readonly (WikiHintTarget | WikiPageId)[]): void {
+    if (!this.enabled || targets.length === 0) return
+    const pageIds: WikiPageId[] = []
+    const sourceKeys: string[] = []
+    for (const target of targets) {
+      if (typeof target === 'string') {
+        pageIds.push(target)
+        continue
+      }
+      if (!target.direct) pageIds.push(target.pageId)
+      const key = sourceHintKey(target)
+      if (key) sourceKeys.push(key)
+    }
+    this.store.markHintsSent(repoKey, conversationId, pageIds, sourceKeys)
   }
 
-  private recordWikiDirReadHit(repoKey: string, conversationId: string, item: Extract<ChatItem, { kind: 'tool' }>): void {
-    const hit = this.tracker.observeWikiDirRead({
+  private turnKey(conversationId: string): string {
+    const current = this.turnKeys.get(conversationId)
+    if (current) return current
+    const key = String(++this.nextTurn)
+    this.turnKeys.set(conversationId, key)
+    return key
+  }
+
+  private recordWikiDirReadHit(repoKey: string, conversationId: string, turnKey: string, item: Extract<ChatItem, { kind: 'tool' }>): void {
+    const hits = this.tracker.observeWikiDirRead({
       repoKey,
       wikiDir: this.store.repoDir(repoKey),
       conversationId,
       item
     })
-    if (!hit) return
-    if (hit.kind === 'index') {
-      this.store.recordIndexRead(repoKey)
-      this.deps.changed(repoKey)
-      return
+    for (const hit of hits) {
+      if (hit.kind === 'index') {
+        this.store.recordIndexRead(repoKey)
+        continue
+      }
+      const page = this.store.getPage(repoKey, hit.pageId)
+      if (!page || !isPopulatedWikiPage(page)) continue
+      this.store.recordPageRead(repoKey, hit.pageId, conversationId, page.status === 'stale', 'file')
+      this.notePageReadInTurn(turnKey, hit.pageId)
     }
-    const page = this.store.getPage(repoKey, hit.pageId)
-    if (!page || !isPopulatedWikiPage(page)) return
-    this.store.recordPageRead(repoKey, hit.pageId, conversationId, page.status === 'stale', 'file')
-    this.notePageReadInTurn(conversationId, hit.pageId)
-    this.deps.changed(repoKey)
+    if (hits.length) this.deps.changed(repoKey)
   }
 
   private notePageReadInTurn(conversationId: string, pageId: WikiPageId): void {
     if (pageId === WIKI_OVERVIEW_PAGE_ID || pageId.startsWith('decisions/')) return
+
     let set = this.readPagesInTurn.get(conversationId)
     if (!set) {
       set = new Set<WikiPageId>()
@@ -1202,18 +1202,25 @@ export class ProjectWikiService {
   }
 
   private async syncMapWithEntries(repoKey: string, entries: readonly WikiIndexEntry[]): Promise<void> {
-    const sig = entries
-      .filter((entry) => entry.status !== 'empty' && entry.status !== 'archived')
-      .map((entry) => `${entry.pageId}:${formatWikiFreshnessTag(entry)}`)
-      .join('|')
-    if (this.lastMapSignature.get(repoKey) === sig) return
-    this.lastMapSignature.set(repoKey, sig)
     await this.store.writeMapFile(repoKey, entries).catch((error) => {
-      this.lastMapSignature.delete(repoKey)
       console.warn('[antumi-core] failed to sync live MAP.md freshness', {
         repoKey,
         error: error instanceof Error ? error.message : String(error)
       })
+    })
+  }
+
+  // A cold worktree can still be resolving when the next edit, check or answer arrives.
+  private deferObservation(key: string, action: () => void | Promise<void>): void {
+    const previous = this.pendingObservations.get(key) ?? Promise.resolve()
+    const pending = previous.then(() => {
+      if (this.enabled && this.pendingObservations.has(key)) return action()
+    }).catch(() => {
+      console.debug('[wiki] could not record turn observation')
+    })
+    this.pendingObservations.set(key, pending)
+    void pending.finally(() => {
+      if (this.pendingObservations.get(key) === pending) this.pendingObservations.delete(key)
     })
   }
 
@@ -1232,44 +1239,49 @@ export class ProjectWikiService {
       return [...set]
     }
     const cached = this.repoKeyCache.get(primary)
-    if (!cached) {
-      const pending = this.canonicalRepo(primary).then((resolved) => {
-        if (!this.enabled) return
-        if (!this.store.getProject(resolved.repoKey)?.enabled) return
-        this.recordWikiDirReadHit(resolved.repoKey, conversation.id, item)
-        this.tracker.observeToolItem({
-          repoKey: resolved.repoKey,
-          conversationId: conversation.id,
-          roots: primaryRoots(resolved.canonicalPath),
-          item
-        })
-      }).catch(() => {})
-      let set = this.pendingObservations.get(conversation.id)
-      if (!set) {
-        set = new Set<Promise<void>>()
-        this.pendingObservations.set(conversation.id, set)
-      }
-      set.add(pending)
-      void pending.finally(() => {
-        set?.delete(pending)
-        if (set?.size === 0) this.pendingObservations.delete(conversation.id)
+    if (cached && !this.store.getProject(cached.repoKey)?.enabled) return
+    const turnKey = this.turnKey(conversation.id)
+    const observe = (resolved: { repoKey: string; canonicalPath: string }) => {
+      this.recordWikiDirReadHit(resolved.repoKey, conversation.id, turnKey, item)
+      this.tracker.observeToolItem({
+        repoKey: resolved.repoKey,
+        conversationId: conversation.id,
+        turnKey,
+        roots: primaryRoots(resolved.canonicalPath),
+        item
       })
-      return
     }
-    if (!this.store.getProject(cached.repoKey)?.enabled) return
-    this.recordWikiDirReadHit(cached.repoKey, conversation.id, item)
-    this.tracker.observeToolItem({
-      repoKey: cached.repoKey,
-      conversationId: conversation.id,
-      roots: primaryRoots(cached.canonicalPath),
-      item
+    if (cached && !this.pendingObservations.has(turnKey)) return observe(cached)
+    this.deferObservation(turnKey, async () => {
+      const resolved = cached ?? await this.canonicalRepo(primary)
+      if (!this.enabled || !this.pendingObservations.has(turnKey)) return
+      if (this.store.getProject(resolved.repoKey)?.enabled) observe(resolved)
     })
   }
 
+  observeAnswer(conversationId: string, text: string): void {
+    const key = this.turnKeys.get(conversationId)
+    if (!this.enabled || !key) return
+    if (this.pendingObservations.has(key)) {
+      this.deferObservation(key, () => this.tracker.observeAnswer(key, text))
+    } else {
+      this.tracker.observeAnswer(key, text)
+    }
+  }
+
+  discardTurn(conversationId: string): void {
+    const key = this.turnKeys.get(conversationId)
+    if (!key) return
+    this.turnKeys.delete(conversationId)
+    this.pendingObservations.delete(key)
+    this.readPagesInTurn.delete(key)
+    this.tracker.takeTurnActivity(key)
+  }
+
   dropConversation(conversationId: string): void {
+    this.discardTurn(conversationId)
     this.tracker.dropConversation(conversationId)
     this.lastProposedAt.delete(conversationId)
-    this.pendingObservations.delete(conversationId)
     const prefix = `${conversationId}\0`
     for (const key of this.stageNotes.keys()) {
       if (key.startsWith(prefix)) this.stageNotes.delete(key)
@@ -1304,6 +1316,7 @@ export class ProjectWikiService {
     baseCommit: string | null,
     sources: readonly string[]
   ): Promise<{ kind: 'ok'; files: string[] } | { kind: 'bad-revision' } | { kind: 'error' }> {
+    if (sources.length > 0 && (!baseCommit || !headCommit)) return { kind: 'error' }
     if (!headCommit || !baseCommit || headCommit === baseCommit || sources.length === 0) {
       return { kind: 'ok', files: [] }
     }
@@ -1382,6 +1395,13 @@ export class ProjectWikiService {
     pages: readonly WikiPageMeta[],
     knownHeadCommit?: string | null
   ): Promise<{ headCommit: string | null; entries: WikiIndexEntry[] }> {
+    const epoch = this.epochFor(repoKey)
+    const ensureCurrent = (page: WikiPageMeta) => {
+      if (!this.isRepoStillActive(repoKey, epoch) ||
+          this.store.getPage(repoKey, page.pageId)?.updatedAt !== page.updatedAt) {
+        throw new Rejection('wiki-page-changed', '核对期间页面已变化，请重新读取')
+      }
+    }
     const headCommit = knownHeadCommit !== undefined ? knownHeadCommit : await this.gitHead(projectPath)
     const root = path.resolve(projectPath)
     const entries: WikiIndexEntry[] = []
@@ -1391,6 +1411,7 @@ export class ProjectWikiService {
         continue
       }
       const nonTestSources = page.sources.filter((src) => !isTestSourceFile(src))
+      ensureCurrent(page)
       const recordedUnverified = this.store.unverifiedSources(repoKey, page.pageId)
       const recordedUnverifiedSet = new Set(recordedUnverified)
       const verifiedTrackedSources = nonTestSources.filter((src) => !recordedUnverifiedSet.has(src))
@@ -1411,16 +1432,13 @@ export class ProjectWikiService {
       const verifiedOwnedDirs = new Set(
         verifiedTrackedSources.map((src) => path.posix.dirname(src))
       )
-      let unverifiedSources: string[] = []
+      const unverifiedSources: string[] = []
       if (recordedUnverified.length > 0) {
         for (const rel of recordedUnverified) {
           if (isTestSourceFile(rel)) continue
           if (verifiedOwnedDirs.size > 0 && !verifiedOwnedDirs.has(path.posix.dirname(rel))) continue
           const info = await stat(path.resolve(root, rel)).catch(() => null)
           if (info?.isFile()) unverifiedSources.push(rel)
-        }
-        if (unverifiedSources.length !== recordedUnverified.length) {
-          this.store.setUnverifiedSources(repoKey, page.pageId, unverifiedSources)
         }
       }
       // On transient git errors (timeout, index.lock, custom null), preserve existing page.status unless deletions were observed.
@@ -1433,12 +1451,14 @@ export class ProjectWikiService {
           : unverifiedSources.length > 0
           ? 'incomplete'
           : preservedStatus
+        ensureCurrent(page)
         if (preservedStatus !== page.status) this.store.updatePageStatus(repoKey, page.pageId, preservedStatus)
-        entries.push({ ...page, status: preservedStatus, freshness: preservedFreshness, changedSources: [], unverifiedSources, deletedSources })
+        entries.push({ ...page, status: preservedStatus, checkIncomplete: true, freshness: preservedFreshness, changedSources: [], unverifiedSources, deletedSources })
         continue
       }
       if (diffCheck.kind === 'bad-revision') {
         // Rebase / reset / shallow clone invalidated lastVerifiedCommit: reliably mark stale instead of bleaching to fresh.
+        ensureCurrent(page)
         if (page.status !== 'stale') this.store.updatePageStatus(repoKey, page.pageId, 'stale')
         entries.push({ ...page, status: 'stale', freshness: 'stale', changedSources, unverifiedSources, deletedSources })
         continue
@@ -1463,9 +1483,11 @@ export class ProjectWikiService {
         deletedSourcesCount: deletedSources.length,
         ...(structuralChange !== undefined ? { structuralChange } : {})
       })
+      ensureCurrent(page)
       if (status !== page.status) this.store.updatePageStatus(repoKey, page.pageId, status)
       entries.push({ ...page, status, freshness, changedSources, unverifiedSources, deletedSources })
     }
+    for (const page of pages) ensureCurrent(page)
     return { headCommit, entries }
   }
 
@@ -1492,6 +1514,13 @@ export class ProjectWikiService {
     }
   }
 
+  private async workspaceWarning(workspace: string | null | undefined, page: WikiIndexEntry): Promise<string | undefined> {
+    if (!workspace || !page.sources.length || !page.lastVerifiedCommit || !isPopulatedWikiPage(page)) return
+    const changes = await this.gitDiffNumstat(workspace, page.lastVerifiedCommit, page.sources, true)
+    if (changes === null) return '工作树未核对'
+    if (changes.length) return `工作树与页面基线有 ${changes.length} 个文件不同`
+  }
+
   async readPage(params: {
     projectPath?: string
     conversationId?: string
@@ -1499,7 +1528,10 @@ export class ProjectWikiService {
     includeIllustration?: boolean
     recordRead?: boolean
   }): Promise<WikiReadResult> {
+    const turn = params.recordRead && params.conversationId && this.enabled ? this.turnKey(params.conversationId) : undefined
     const { repoKey, projectPath } = await this.resolveTargetRepo(params)
+    const epoch = this.epochFor(repoKey)
+    if (params.pageId === WIKI_OVERVIEW_PAGE_ID) await this.syncSkeleton(repoKey, projectPath)
     const page = this.store.getPage(repoKey, params.pageId)
     if (!page) throw new Rejection('wiki-page-not-found', `找不到 Wiki 页面：${params.pageId}`)
     const body = await this.store.readPageBody(repoKey, params.pageId)
@@ -1514,8 +1546,14 @@ export class ProjectWikiService {
       const root = path.resolve(projectPath)
       let anyExists = false
       for (const src of hydrated.sources) {
-        const info = await stat(path.resolve(root, src)).catch(() => null)
+        const info = await stat(path.resolve(root, src)).catch((error: unknown) => {
+          if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return null
+          throw error
+        })
         if (info?.isFile()) { anyExists = true; break }
+      }
+      if (!this.isRepoStillActive(repoKey, epoch) || this.store.getPage(repoKey, page.pageId)?.updatedAt !== page.updatedAt) {
+        throw new Rejection('wiki-page-changed', '页面已变化')
       }
       if (!anyExists) {
         if (hydrated.pageId.startsWith('decisions/')) {
@@ -1539,25 +1577,32 @@ export class ProjectWikiService {
           segments.push(`以下 ${hydrated.deletedSources.length} 个关联文件已删除（${hydrated.deletedSources.slice(0, 6).join('、')}），请忽略对应旧描述`)
         }
         if (hydrated.changedSources.length > 0) {
-          segments.push(`以下 ${hydrated.changedSources.length} 个关联文件有结构变动（${hydrated.changedSources.slice(0, 6).join('、')}），涉及时必须核对真实源码`)
+          segments.push(`以下 ${hydrated.changedSources.length} 个关联文件需核对（${hydrated.changedSources.slice(0, 6).join('、')}）`)
         }
         if (hydrated.unverifiedSources.length > 0) {
           segments.push(`另新增 ${hydrated.unverifiedSources.length} 个待收录源码文件（${hydrated.unverifiedSources.slice(0, 6).join('、')}）`)
         }
-        if (segments.length > 0) {
-          staleWarning = `注意：本页宏观边界与历史约束仍可作参考，但${segments.join('；')}。动手改代码前必须先读真实源码验证。`
-        }
+        staleWarning = segments.length > 0
+          ? `注意：${segments.join('；')}。动手改代码前必须先读真实源码验证。`
+          : '本页状态待核对，请先读相关源码。'
       } else if (hydrated.freshness === 'incomplete' && hydrated.unverifiedSources.length > 0) {
         const minorNote = hydrated.changedSources.length > 0
           ? `（另有 ${hydrated.changedSources.length} 个已有文件仅小幅微调）`
           : ''
-        staleWarning = `提示：本页已有内容与原源码一致，可直接参考；关联目录新增了 ${hydrated.unverifiedSources.length} 个待补充源码文件（${hydrated.unverifiedSources.slice(0, 6).join('、')}）${minorNote}，涉及新功能时请补读这些新文件。`
+        staleWarning = `提示：关联目录新增了 ${hydrated.unverifiedSources.length} 个待补充源码文件（${hydrated.unverifiedSources.slice(0, 6).join('、')}）${minorNote}，涉及新功能时请补读这些新文件。`
       }
     }
+    const workspace = params.conversationId ? this.deps.conversationFor?.(params.conversationId)?.workspacePath : null
+    const warning = workspace ? await this.workspaceWarning(workspace, hydrated) : undefined
+    if (warning || hydrated.checkIncomplete) staleWarning = [staleWarning, warning ?? 'Git 检查未完成，请核对源码'].filter(Boolean).join('。')
+    if (!this.isRepoStillActive(repoKey, epoch)) throw new Rejection('wiki-page-changed', '项目已变化')
     const agentMarkdown = stripWikiForAgent(body, hydrated.density, params.includeIllustration === true)
-    if (params.recordRead) {
+    if (this.store.getPage(repoKey, page.pageId)?.updatedAt !== page.updatedAt && hydrated.status !== 'archived') {
+      throw new Rejection('wiki-page-changed', '核对期间页面已变化')
+    }
+    if (params.recordRead && hydrated.status !== 'archived' && (!params.conversationId || this.turnKeys.get(params.conversationId) === turn)) {
       this.store.recordPageRead(repoKey, params.pageId, params.conversationId ?? null, hydrated.freshness === 'stale')
-      if (params.conversationId) this.notePageReadInTurn(params.conversationId, params.pageId)
+      if (turn) this.notePageReadInTurn(turn, params.pageId)
       this.deps.changed(repoKey)
     }
     return {
@@ -1618,7 +1663,6 @@ export class ProjectWikiService {
     autoMaintain: WikiAutoMaintain
     automationMode: WikiAutomationMode
     hasExplicitAutomationMode: boolean
-    dailyAutoLimit: number
     autoThresholds: WikiAutoThresholds
     maxPages: number
   } {
@@ -1653,7 +1697,6 @@ export class ProjectWikiService {
       autoMaintain,
       automationMode,
       hasExplicitAutomationMode,
-      dailyAutoLimit: global.dailyAutoLimit,
       autoThresholds: global.autoThresholds,
       maxPages: global.maxPagesPerProject
     }
@@ -1715,10 +1758,12 @@ export class ProjectWikiService {
       tainted
     })
 
-    // Fold non-test file-backed module clues into the quiet-window debounce bucket when automation is on.
     const cfg = this.effectiveConfig(project)
-    if (this.enabled && params.kind === 'module' && nonTestNoteFiles.length > 0 && cfg.automationMode !== 'manual' && !project.autoPausedReason) {
-      const dir = moduleDirOf(nonTestNoteFiles[0]!)
+    const named = params.kind !== 'module'
+    const eligible = params.kind === 'topic' ? targetPageId?.startsWith('flows/') && targetPageId !== WIKI_OVERVIEW_PAGE_ID
+      : params.kind === 'decision' ? targetPageId?.startsWith('decisions/') : !targetPageId || targetPageId.startsWith('modules/')
+    if (eligible && nonTestNoteFiles.length > 0 && cfg.automationMode !== 'manual' && !project.autoPausedReason) {
+      const dir = named && targetPageId ? targetPageId : moduleDirOf(nonTestNoteFiles[0]!)
       const ts = this.now()
       let bucket = this.quietBuckets.get(scope.repoKey)
       if (!bucket) {
@@ -1734,6 +1779,7 @@ export class ProjectWikiService {
         bucket.modules.set(dir, {
           moduleDir: dir,
           files: new Set(nonTestNoteFiles),
+          ...(named && targetPageId ? { targetPageId, noteOnly: true } : {}),
           origin: 'conversation',
           conversationId: conversation.id,
           conversationTitle: conversation.title,
@@ -1746,7 +1792,7 @@ export class ProjectWikiService {
         bucket.scheduledAt = ts + this.quietDebounceMs
         const repoKey = scope.repoKey
         bucket.timer = setTimeout(() => {
-          void this.runQuietBatch(repoKey).catch(() => {})
+          void this.runQuietBatch(repoKey).catch(() => console.warn('[wiki] note batch failed', { repoKey }))
         }, this.quietDebounceMs)
         bucket.timer.unref()
       }
@@ -1777,6 +1823,7 @@ export class ProjectWikiService {
     const bucket = this.quietBuckets.get(repoKey)
     if (bucket) {
       for (const [dir, entry] of [...bucket.modules.entries()]) {
+        if (entry.recovery?.conversationId === task.conversationId) delete entry.recovery
         if (entry.conversationId === task.conversationId) bucket.modules.delete(dir)
       }
       if (bucket.modules.size === 0) this.clearQuietBucket(repoKey)
@@ -1881,15 +1928,17 @@ export class ProjectWikiService {
   // source modules in a per-repo quiet window (default 5 min) and flushes in batches subject to
   // 30-min per-page cooldown, daily auto limit, and 5-failure auto-pause circuit breaker.
   async onTurnDone(conversation: Conversation): Promise<{ triggered: number; queued?: number }> {
-    const readWikiIds = this.readPagesInTurn.get(conversation.id)
-    this.readPagesInTurn.delete(conversation.id)
     if (!this.enabled) return { triggered: 0 }
-    const pendingObs = this.pendingObservations.get(conversation.id)
-    if (pendingObs && pendingObs.size > 0) {
-      await Promise.all([...pendingObs])
-    }
+    // Detach synchronously so a new turn never shares files with a still-resolving predecessor.
+    const key = this.turnKeys.get(conversation.id)
+    if (!key) return { triggered: 0 }
+    this.turnKeys.delete(conversation.id)
+    const pendingObs = this.pendingObservations.get(key)
+    if (pendingObs) await pendingObs
+    const readWikiIds = this.readPagesInTurn.get(key)
+    this.readPagesInTurn.delete(key)
     this.tracker.flushNow()
-    const activity = this.tracker.takeTurnActivity(conversation.id)
+    const activity = this.tracker.takeTurnActivity(key)
     if (!activity) return { triggered: 0 }
 
     const proposedAt = this.lastProposedAt.get(conversation.id)
@@ -1961,25 +2010,26 @@ export class ProjectWikiService {
     // Read-triggered lazy refresh: when a pure Q&A/investigation turn read a stale or incomplete Wiki page
     // AND verified real source files in that page's scope, queue 1 low-cost refresh into the same quiet bucket
     // (automatically deduped with wiki_note/edits; unread cold pages and minor-drift pages stay 0-token).
-    if (readWikiIds && readWikiIds.size > 0 && readCode.length > 0) {
+    if (readWikiIds && readWikiIds.size > 0 && readCode.length > 0 && editedCode.length === 0) {
+      const epoch = this.epochFor(scope.repoKey)
+      const pathKey = (file: string) => process.platform === 'win32' ? file.toLowerCase() : file
+      const readSet = new Set(readCode.map(pathKey))
       const readPages = [...readWikiIds]
         .map((id) => this.store.getPage(scope.repoKey!, id))
-        .filter((page): page is WikiPageMeta => page !== null && isPopulatedWikiPage(page) && page.pageId !== WIKI_OVERVIEW_PAGE_ID && !page.pageId.startsWith('decisions/'))
+        .filter((page): page is WikiPageMeta => page !== null && isPopulatedWikiPage(page) && page.sources.some((source) => readSet.has(pathKey(source))))
       if (readPages.length > 0) {
         const { entries: hydratedRead } = await this.hydrateEntries(scope.repoKey, scope.projectPath, readPages)
-        const readSet = new Set(readCode)
+        if (!this.isRepoStillActive(scope.repoKey, epoch)) return { triggered: 0 }
         const existingTargetDirs = new Set(targets.map((t) => t.moduleDir))
         for (const entry of hydratedRead) {
+          if (entry.checkIncomplete) continue
           if (entry.freshness !== 'stale' && entry.freshness !== 'incomplete') continue
-          const tracked = [...entry.sources, ...entry.unverifiedSources].filter((src) => isNonTestCodeSourceFile(src))
-          const ownedDirs = new Set(tracked.map((src) => moduleDirOf(src)))
-          const matchedRead = readCode.filter((rel) => readSet.has(rel) && (tracked.includes(rel) || ownedDirs.has(moduleDirOf(rel))))
-          if (matchedRead.length === 0) continue
-          const bucketDir = entry.category === 'modules' && tracked.length > 0 ? moduleDirOf(tracked[0]!) : entry.pageId
+          const tracked = entry.sources.filter(isNonTestCodeSourceFile)
+          const bucketDir = entry.pageId
           if (existingTargetDirs.has(bucketDir)) continue
           targets.push({
             moduleDir: bucketDir,
-            files: [...new Set([...tracked, ...matchedRead])],
+            files: tracked,
             origin: 'git-diff',
             targetPageId: entry.pageId
           })
@@ -1991,6 +2041,9 @@ export class ProjectWikiService {
     if (targets.length === 0) return { triggered: 0 }
 
     const tainted = this.isUnconfirmedConversation(conversation)
+    const recovery = activity.recovery && !tainted && targets.length === 1 &&
+      targets[0]?.origin === 'conversation' && targets[0].files.length === editedCode.length
+      ? { conversationId: conversation.id, text: activity.recovery } : null
     const ts = this.now()
     let bucket = this.quietBuckets.get(scope.repoKey)
     if (!bucket) {
@@ -2006,6 +2059,7 @@ export class ProjectWikiService {
         prev.conversationId = conversation.id
         prev.conversationTitle = conversation.title
         prev.tainted = prev.tainted || tainted
+        if (recovery) prev.recovery = recovery
         prev.updatedAt = ts
       } else {
         bucket.modules.set(target.moduleDir, {
@@ -2016,6 +2070,7 @@ export class ProjectWikiService {
           conversationTitle: conversation.title,
           tainted,
           updatedAt: ts,
+          ...(recovery ? { recovery } : {}),
           ...(target.targetPageId ? { targetPageId: target.targetPageId } : {})
         })
       }
@@ -2065,6 +2120,20 @@ export class ProjectWikiService {
   }
 
   private async runQuietBatch(repoKey: string): Promise<{ triggered: number }> {
+    const epoch = this.epochFor(repoKey)
+    const previous = this.quietBatches.get(repoKey)
+    const run = () => this.drainQuietBucket(repoKey, epoch)
+    const batch = previous ? previous.then(run, run) : run()
+    this.quietBatches.set(repoKey, batch)
+    try {
+      return await batch
+    } finally {
+      if (this.quietBatches.get(repoKey) === batch) this.quietBatches.delete(repoKey)
+    }
+  }
+
+  private async drainQuietBucket(repoKey: string, epoch: number): Promise<{ triggered: number }> {
+    if (!this.isRepoStillActive(repoKey, epoch)) return { triggered: 0 }
     const bucket = this.quietBuckets.get(repoKey)
     if (!bucket) return { triggered: 0 }
     if (bucket.timer) {
@@ -2072,7 +2141,8 @@ export class ProjectWikiService {
       bucket.timer = null
     }
     bucket.scheduledAt = null
-    const allSorted = [...bucket.modules.values()].sort((a, b) => b.files.size - a.files.size || b.updatedAt - a.updatedAt)
+    const allSorted = [...bucket.modules.values()].sort((a, b) =>
+      Number(Boolean(a.noteOnly)) - Number(Boolean(b.noteOnly)) || b.files.size - a.files.size || b.updatedAt - a.updatedAt)
     const entries = allSorted.slice(0, 2)
     for (const picked of entries) bucket.modules.delete(picked.moduleDir)
     const projectPath = bucket.projectPath
@@ -2100,15 +2170,17 @@ export class ProjectWikiService {
 
     this.store.pruneExpiredPendingNotes(repoKey)
     const reverse = this.store.reverseIndex(repoKey)
+    const attempted = new Set<WikiPageId>()
     const pendingPages = new Set(this.store.listDrafts(repoKey, 'pending').map((d) => d.targetPageId))
     const allNotes = this.store.listPendingNotes(repoKey)
     let triggered = 0
 
     for (const entry of entries) {
-      if (!this.enabled) break
+      if (!this.isRepoStillActive(repoKey, epoch)) break
       const freshProj = this.store.getProject(repoKey)
       if (!freshProj?.enabled || freshProj.autoPausedReason) break
-      if (cfg.dailyAutoLimit > 0 && this.store.dailyAutoRuns(repoKey) >= cfg.dailyAutoLimit) break
+      const dailyLimit = this.store.globalSettings().dailyAutoLimit
+      if (dailyLimit > 0 && this.store.dailyAutoRuns(repoKey) >= dailyLimit) break
       const files = [...entry.files]
       const resolved = entry.targetPageId
         ? { action: 'update' as const, pageId: entry.targetPageId }
@@ -2122,16 +2194,32 @@ export class ProjectWikiService {
       if (this.pageCooldownMs > 0 && lastAt !== undefined && this.now() - lastAt < this.pageCooldownMs) continue
 
       const existing = this.store.getPage(repoKey, targetPageId)
-      const isPopulated = existing !== null && existing.status !== 'empty' && existing.status !== 'archived'
-      const willDraft = entry.tainted || (cfg.hasExplicitAutomationMode
+      if (existing?.status === 'archived') continue
+      const isPopulated = existing !== null && isPopulatedWikiPage(existing)
+      const review = Boolean(entry.tainted || entry.noteOnly || entry.recovery)
+      const willDraft = review || (cfg.hasExplicitAutomationMode
         ? cfg.automationMode !== 'auto'
         : (cfg.writePolicy === 'draft' || !isPopulated))
       if (willDraft && pendingPages.has(targetPageId)) continue
 
-      const matchingNotes = allNotes.filter((n) => n.targetPageId === targetPageId || n.evidenceFiles.some((f) => entry.files.has(f)))
+      const matchingNotes = allNotes.filter((note) => note.targetPageId
+        ? note.targetPageId === targetPageId
+        : note.kind === 'module' && note.evidenceFiles.some((file) => entry.files.has(file)))
+      if (entry.noteOnly) {
+        if (!matchingNotes.length) continue
+        const present = await existingRepoPaths(projectPath, files)
+        if (!present.size || !this.isRepoStillActive(repoKey, epoch)) continue
+      }
+      if (entry.origin === 'git-diff' && matchingNotes.length === 0) {
+        if (!existing || !isPopulated) continue
+        const { entries: [current] } = await this.hydrateEntries(repoKey, projectPath, [existing])
+        if (current?.checkIncomplete) continue
+        if (current?.freshness !== 'stale' && current?.freshness !== 'incomplete') continue
+      }
       // Lazy anti-churn guard: inspect working-tree diff (baseCommit -> working tree) across full page sources + edited files.
       // Never skip when untracked new files exist or git diff fails, and skip minor non-structural edits (<80 lines in <=3 files) on unread pages.
-      if (existing && isPopulated && matchingNotes.length === 0 && existing.readCount === 0 && existing.lastVerifiedCommit) {
+      if (existing && isPopulated && !entry.recovery && matchingNotes.length === 0 && existing.lastVerifiedCommit &&
+          this.store.unverifiedSources(repoKey, targetPageId).length === 0) {
         const existingSet = new Set(existing.sources)
         const hasNewFile = files.some((f) => !existingSet.has(f))
         if (!hasNewFile) {
@@ -2139,10 +2227,10 @@ export class ProjectWikiService {
           const numstat = await this.gitDiffNumstat(projectPath, existing.lastVerifiedCommit, checkFiles, true)
           if (numstat !== null) {
             const totalLines = numstat.reduce((sum, each) => sum + each.added + each.deleted, 0)
-            if (totalLines < 80 && numstat.length <= 3) {
-              const structural = numstat.length === 0
-                ? false
-                : await this.gitHasStructuralDiff(projectPath, existing.lastVerifiedCommit, checkFiles, true)
+            if (numstat.length === 0) continue
+            const cold = !existing.lastReadAt || this.now() - existing.lastReadAt > COLD_PAGE_MS
+            if (cold && totalLines < 80 && numstat.length <= 3) {
+              const structural = await this.gitHasStructuralDiff(projectPath, existing.lastVerifiedCommit, checkFiles, true)
               if (structural === false) {
                 await this.store.appendLog(repoKey, 'skip-minor-unread', `${targetPageId}（非结构性小改 ${totalLines} 行且未读，免刷新省 Token）`).catch(() => {})
                 continue
@@ -2151,15 +2239,22 @@ export class ProjectWikiService {
           }
         }
       }
+      if (!this.isRepoStillActive(repoKey, epoch)) break
+      if (attempted.has(targetPageId)) continue
+      attempted.add(targetPageId)
       const mergedTainted = entry.tainted || matchingNotes.some((n) => n.tainted)
-      const summary = this.deps.conversationSummaryFor?.(entry.conversationId)
+      const summary = isPopulated || entry.noteOnly || entry.recovery ? null : this.deps.conversationSummaryFor?.(entry.conversationId)
       const noteText = matchingNotes.length > 0
-        ? `待融合线索：\n${matchingNotes.map((n) => `- ${n.fact}`).join('\n')}`
+        ? `待融合线索：\n${[...new Set(matchingNotes.map((n) => `- ${n.fact}`))].join('\n')}`
         : ''
       const baseContext = summary
         ? `来自会话「${summary.title}」的自动整理：\n${summary.text.slice(0, 2_400)}`
         : `来自会话「${entry.conversationTitle}」的改动自动整理。`
-      const contextNote = [baseContext, noteText].filter(Boolean).join('\n\n')
+      const retry = entry.recovery
+        ? '本轮同一项检查先失败，编辑源码后复验通过。仅为时间顺序，不证明因果。\n' + entry.recovery.text
+        : ''
+      const contextNote = [isPopulated || entry.noteOnly || retry ? '' : baseContext, noteText, retry].filter(Boolean).join('\n\n') || undefined
+      const forceReview = review || mergedTainted
 
       try {
         const out = await this.maintainer.enqueue({
@@ -2170,20 +2265,22 @@ export class ProjectWikiService {
           origin: entry.origin,
           sourceConversationId: entry.conversationId,
           tainted: mergedTainted,
-          titleHint: existing?.title ?? entry.moduleDir,
+          titleHint: existing?.title ?? (entry.noteOnly ? undefined : entry.moduleDir),
           contextNote,
           density: cfg.density,
-          writePolicy: mergedTainted ? 'draft' : cfg.writePolicy,
-          ...(cfg.hasExplicitAutomationMode ? { automationMode: mergedTainted ? 'review' : cfg.automationMode } : {}),
+          writePolicy: forceReview ? 'draft' : cfg.writePolicy,
+          ...(cfg.hasExplicitAutomationMode ? { automationMode: forceReview ? 'review' : cfg.automationMode } : {}),
           modelChoice: cfg.modelChoice,
           maxPages: cfg.maxPages,
+          automatic: true,
           skipIfPendingDraft: true
         })
-        const consumedRun = Boolean(out.draft || out.autoCommitted || out.skippedReason === 'no-change' || out.skippedReason === 'dismissed')
+        if (!this.isRepoStillActive(repoKey, epoch)) break
+        const consumedRun = Boolean(out.skippedReason === 'incomplete-evidence' || out.draft || out.autoCommitted || out.skippedReason === 'no-change' || out.skippedReason === 'dismissed')
         if (consumedRun) {
           this.lastAutoPageAt.set(cooldownKey, this.now())
           this.store.incrementDailyAutoRun(repoKey)
-          if (matchingNotes.length > 0) {
+          if (matchingNotes.length > 0 && out.skippedReason !== 'incomplete-evidence') {
             this.store.clearPendingNotes(repoKey, matchingNotes.map((n) => n.id))
           }
         }
@@ -2246,10 +2343,11 @@ export class ProjectWikiService {
         const head = await this.gitHead(projectPath)
         const maxModules = Math.max(1, cfg.maxPages - 1)
         const { modules, allFiles } = await scanRepositoryTopology(projectPath, maxModules)
-        const overview = await buildZeroTokenOverview(projectPath, modules, allFiles)
+        const overview = await buildZeroTokenOverview(projectPath, modules, allFiles, this.store.listPages(repoKey))
         await this.store.savePage({
           repoKey,
           pageId: overview.pageId,
+          generatedOverview: true,
           section: 'overview',
           parentId: null,
           scopePaths: [],
@@ -2272,7 +2370,7 @@ export class ProjectWikiService {
       const noteFiles = matchingNotes.flatMap((n) => n.evidenceFiles)
       const files = [...new Set([...(params.files ?? []), ...noteFiles, ...(existing?.sources ?? [])])]
       const contextNote = matchingNotes.length > 0
-        ? `待融合线索：\n${matchingNotes.map((n) => `- ${n.fact}`).join('\n')}`
+        ? `待融合线索：\n${[...new Set(matchingNotes.map((n) => `- ${n.fact}`))].join('\n')}`
         : undefined
       const notesTainted = matchingNotes.some((n) => n.tainted)
       const out = await this.maintainer.enqueue({
@@ -2296,6 +2394,11 @@ export class ProjectWikiService {
       })
       if ((out.draft || out.autoCommitted || out.skippedReason === 'no-change' || out.skippedReason === 'dismissed') && matchingNotes.length > 0) {
         this.store.clearPendingNotes(repoKey, matchingNotes.map((n) => n.id))
+        const bucket = this.quietBuckets.get(repoKey)
+        if (bucket?.modules.get(params.pageId)?.noteOnly && !this.store.listPendingNotes(repoKey).some(note => note.targetPageId === params.pageId)) {
+          bucket.modules.delete(params.pageId)
+          if (bucket.modules.size === 0) this.clearQuietBucket(repoKey)
+        }
       }
       if (out.draft) draftIds.push(out.draft.id)
       if (out.autoCommitted) updatedPageIds.push(out.targetPageId)
@@ -2439,6 +2542,20 @@ export class ProjectWikiService {
     return this.store.listDrafts(repoKey, params.status)
   }
 
+  // The Markdown write yields before SQLite is updated. Keep both steps and draft settlement
+  // in the same page queue so a later archive cannot be overwritten by an earlier acceptance.
+  private async changePage<T>(repoKey: string, pageId: WikiPageId, change: () => Promise<T>): Promise<T> {
+    const key = `${repoKey}\0${pageId}`
+    const previous = this.pageChanges.get(key)
+    const next = previous ? previous.then(change, change) : change()
+    this.pageChanges.set(key, next)
+    try {
+      return await next
+    } finally {
+      if (this.pageChanges.get(key) === next) this.pageChanges.delete(key)
+    }
+  }
+
   async acceptDraft(params: {
     draftId: string
     editedMarkdown?: string
@@ -2462,8 +2579,7 @@ export class ProjectWikiService {
     if (redact(`${title}\n${summary}\n${markdown}`).redacted) {
       throw new Rejection('wiki-secret-detected', '草稿标题、摘要或正文包含疑似密钥或令牌，禁止入库')
     }
-    const head = await this.gitHead(draft.projectPath)
-    const userEditedBody = params.editedMarkdown !== undefined && params.editedMarkdown.trim() !== draft.proposedMarkdown.trim()
+    const epoch = this.epochFor(draft.repoKey)
 
     // Merge newly synced sources from the existing page so accepting an older draft never drops them.
     const existing = this.store.getPage(draft.repoKey, draft.targetPageId)
@@ -2472,39 +2588,47 @@ export class ProjectWikiService {
     const extraSynced: string[] = []
     if (existing) {
       for (const src of existing.sources) {
-        if (mergedSources.includes(src) || mergedSources.length >= WIKI_MAX_SOURCES_PER_PAGE) continue
+        if (mergedSources.includes(src)) continue
         const info = await stat(path.resolve(root, src)).catch(() => null)
         if (info?.isFile()) {
+          if (mergedSources.length >= WIKI_MAX_SOURCES_PER_PAGE) {
+            throw new Rejection('wiki-validation-failed', '合并后来源超过上限，已保留草稿和当前页面')
+          }
           mergedSources.push(src)
-          if (!userEditedBody) extraSynced.push(src)
+          extraSynced.push(src)
         }
       }
     }
 
-    // Keep draft.baseCommit when accepting an unedited draft so newer commits after draft creation
-    // still surface truthfully as stale rather than being stamped fresh against a newer HEAD.
-    const verifiedCommit = userEditedBody ? (head ?? draft.baseCommit) : (draft.baseCommit ?? head)
-    await this.store.savePage({
-      repoKey: draft.repoKey,
-      pageId: draft.targetPageId,
-      title,
-      summary,
-      sources: mergedSources,
-      lastVerifiedCommit: verifiedCommit,
-      density: draft.density,
-      ...(draft.topicKind ? { topicKind: draft.topicKind } : {}),
-      status: extraSynced.length > 0 ? 'stale' : 'fresh',
-      body: markdown,
-      logAction: `accept-draft(${draft.origin})`
+    return this.changePage(draft.repoKey, draft.targetPageId, async () => {
+      if (!this.isRepoStillActive(draft.repoKey, epoch) ||
+          this.store.getPage(draft.repoKey, draft.targetPageId)?.updatedAt !== existing?.updatedAt ||
+          this.store.getDraft(draft.id)?.status !== 'pending') {
+        throw new Rejection('wiki-page-changed', '采纳期间页面或草稿已变化')
+      }
+      await this.store.savePage({
+        repoKey: draft.repoKey,
+        pageId: draft.targetPageId,
+        title,
+        summary,
+        sources: mergedSources,
+        // Editing prose is not verification of intervening commits.
+        lastVerifiedCommit: draft.baseCommit,
+        density: draft.density,
+        ...(draft.topicKind ? { topicKind: draft.topicKind } : {}),
+        status: extraSynced.length > 0 ? 'stale' : 'fresh',
+        body: markdown,
+        logAction: `accept-draft(${draft.origin})`
+      })
+      if (extraSynced.length > 0) {
+        this.store.setUnverifiedSources(draft.repoKey, draft.targetPageId, extraSynced)
+      }
+      this.store.clearPageRevisions(draft.repoKey, draft.targetPageId)
+      this.store.setDraftStatus(draft.id, 'accepted')
+      this.deps.draftsChanged(draft.repoKey)
+      this.deps.changed(draft.repoKey)
+      return this.readPage({ projectPath: draft.projectPath, pageId: draft.targetPageId, includeIllustration: true, recordRead: false })
     })
-    if (extraSynced.length > 0) {
-      this.store.setUnverifiedSources(draft.repoKey, draft.targetPageId, extraSynced)
-    }
-    this.store.clearPageRevisions(draft.repoKey, draft.targetPageId)
-    this.store.setDraftStatus(draft.id, 'accepted')
-    this.deps.draftsChanged(draft.repoKey)
-    this.deps.changed(draft.repoKey)
-    return this.readPage({ projectPath: draft.projectPath, pageId: draft.targetPageId, includeIllustration: true, recordRead: false })
   }
 
   rejectDraft(draftId: string): void {
@@ -2531,7 +2655,7 @@ export class ProjectWikiService {
       if (entry.freshness === 'stale' || entry.status === 'stale') {
         const parts: string[] = []
         if (entry.deletedSources.length > 0) parts.push(`已删除源码：${entry.deletedSources.slice(0, 5).join('、')}`)
-        if (entry.changedSources.length > 0) parts.push(`关联源码有结构变动：${entry.changedSources.slice(0, 5).join('、')}`)
+        if (entry.changedSources.length > 0) parts.push(`关联源码需核对：${entry.changedSources.slice(0, 5).join('、')}`)
         if (entry.unverifiedSources.length > 0) parts.push(`另新增文件：${entry.unverifiedSources.slice(0, 5).join('、')}`)
         issues.push({
           pageId: entry.pageId,
@@ -2542,7 +2666,7 @@ export class ProjectWikiService {
         issues.push({
           pageId: entry.pageId,
           kind: 'stale',
-          detail: `待补充：关联目录新增源码文件（${entry.unverifiedSources.slice(0, 5).join('、')}），已有内容仍准确，建议增量补充`
+          detail: `待补充：关联目录新增源码文件（${entry.unverifiedSources.slice(0, 5).join('、')}），建议增量补充`
         })
       }
       if (entry.sources.length > 0) {
@@ -2667,7 +2791,7 @@ export class ProjectWikiService {
           files: [...note.evidenceFiles],
           noteCount: 1,
           notes: [note],
-          scheduledAt: bucket?.scheduledAt ?? null,
+          scheduledAt: null,
           updatedAt: note.createdAt
         })
       }
@@ -2756,20 +2880,21 @@ export class ProjectWikiService {
     if (pageId === WIKI_OVERVIEW_PAGE_ID) {
       throw new Rejection('wiki-validation-failed', '项目概览页不可归档')
     }
-    const existing = this.store.getPage(repoKey, pageId)
-    if (!existing) throw new Rejection('wiki-page-not-found', `找不到 Wiki 页面：${pageId}`)
-    // Cancel in-flight maintenance and reject pending drafts for this page so it cannot be resurrected back to fresh.
-    this.bumpRepoEpoch(repoKey)
-    this.maintainer.abortRepo(repoKey)
-    await this.maintainer.whenStoreIdle(repoKey)
-    const dismissedDrafts = this.store.dismissPendingDraftsForPage(repoKey, pageId)
-    await this.store.archivePage(repoKey, pageId)
-    await this.store.appendLog(repoKey, 'archive-page', `${pageId}（${existing.title}）`)
-    if (project.lastError?.message.includes('上限')) {
-      this.maintainer.clearError(repoKey)
-    }
-    if (dismissedDrafts > 0) this.deps.draftsChanged(repoKey)
-    this.deps.changed(repoKey)
+    return this.changePage(repoKey, pageId, async () => {
+      const existing = this.store.getPage(repoKey, pageId)
+      if (!existing) throw new Rejection('wiki-page-not-found', `找不到 Wiki 页面：${pageId}`)
+      this.bumpRepoEpoch(repoKey)
+      this.maintainer.abortRepo(repoKey)
+      await this.maintainer.whenStoreIdle(repoKey)
+      const dismissedDrafts = this.store.dismissPendingDraftsForPage(repoKey, pageId)
+      await this.store.archivePage(repoKey, pageId)
+      await this.store.appendLog(repoKey, 'archive-page', `${pageId}（${existing.title}）`)
+      if (project.lastError?.message.includes('上限')) {
+        this.maintainer.clearError(repoKey)
+      }
+      if (dismissedDrafts > 0) this.deps.draftsChanged(repoKey)
+      this.deps.changed(repoKey)
+    })
   }
 
   async jobState(projectPath: string): Promise<WikiJobState> {
@@ -2804,7 +2929,9 @@ export class ProjectWikiService {
     this.bumpRepoEpoch(repoKey)
     this.clearQuietBucket(repoKey)
     this.maintainer.abortRepo(repoKey)
+    await Promise.allSettled([...this.pageChanges].filter(([key]) => key.startsWith(`${repoKey}\0`)).map(([, op]) => op))
     await this.maintainer.whenStoreIdle(repoKey)
+    await this.syncInFlight.get(repoKey)
     this.tracker.clearRepo(repoKey)
     for (const key of this.lastAutoPageAt.keys()) {
       if (key.startsWith(`${repoKey}\0`)) this.lastAutoPageAt.delete(key)
@@ -2815,7 +2942,6 @@ export class ProjectWikiService {
     this.numstatCache.clear()
     this.structuralDiffCache.clear()
     this.lastSkeletonSync.delete(repoKey)
-    this.lastMapSignature.delete(repoKey)
     this.deps.draftsChanged(repoKey)
     this.deps.changed(repoKey)
   }

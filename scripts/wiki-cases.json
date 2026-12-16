@@ -1,0 +1,182 @@
+[
+  [
+    "这个项目用什么技术栈？",
+    0,
+    "package.json"
+  ],
+  [
+    "本地如何运行测试和构建？",
+    0,
+    "package.json"
+  ],
+  [
+    "请介绍整个项目的目录结构和主要模块",
+    0,
+    null
+  ],
+  [
+    "项目里如何新增 Agent 适配器，有哪些坑？",
+    4,
+    "packages/core/src/agents/index.ts"
+  ],
+  [
+    "mcp-ready-file 的握手在哪里处理？",
+    4,
+    "packages/core/src/agents/mcp-ready-file.ts"
+  ],
+  [
+    "agent-memory-store 负责保存哪些信息？",
+    3,
+    "packages/core/src/agent-memory-store.ts"
+  ],
+  [
+    "请解释 packages/core/src/wiki 的职责和边界",
+    5,
+    "packages/core/src/wiki/wiki-service.ts"
+  ],
+  [
+    "Wiki 自动维护的入口在哪里？",
+    5,
+    "packages/core/src/wiki/wiki-service.ts"
+  ],
+  [
+    "Wiki 手动刷新与归档经过哪些环节？",
+    9,
+    "packages/core/src/wiki/wiki-service.ts"
+  ],
+  [
+    "Wiki 面板的前端状态在哪管理？",
+    6,
+    "packages/desktop/src/renderer/src/wiki/wiki-store.ts"
+  ],
+  [
+    "后台模型怎么选择？",
+    5,
+    "packages/core/src/wiki/wiki-model-runner.ts"
+  ],
+  [
+    "项目 Wiki 的模型路由 wiki-model-runner 在哪里？",
+    5,
+    "packages/core/src/wiki/wiki-model-runner.ts"
+  ],
+  [
+    "只改 packages/core/src/wiki/wiki-service.ts 第 88 行的拼写",
+    null,
+    null
+  ],
+  [
+    "修一下 wiki-store.ts 的拼写错误",
+    null,
+    null
+  ],
+  [
+    "帮我解释一下 scoreboard 怎么计算",
+    null,
+    null
+  ],
+  [
+    "帮我润色一下这段中文说明文字",
+    null,
+    null
+  ],
+  [
+    "这个仓库的开发命令和校验命令有哪些？",
+    0,
+    "package.json"
+  ],
+  [
+    "从哪里注册新的 CLI 适配器？",
+    4,
+    "packages/core/src/agents/index.ts"
+  ],
+  [
+    "隔离目录和只读命令判定在哪层？",
+    4,
+    "packages/core/src/agents/read-only-command.ts"
+  ],
+  [
+    "智能体档案和进程环境由谁维护？",
+    3,
+    "packages/core/src/agent-profile-service.ts"
+  ],
+  [
+    "附件上传和持久化走哪个后端服务？",
+    2,
+    "packages/core/src/attachment-uploads.ts"
+  ],
+  [
+    "项目 Wiki 的自动化契约在哪里定义？",
+    7,
+    "packages/protocol/src/project-wiki.ts"
+  ],
+  [
+    "从点击归档到状态回推的链路在哪里？",
+    9,
+    "packages/desktop/src/renderer/src/wiki/WikiPanel.tsx"
+  ],
+  [
+    "wiki-maintainer 做什么，在哪里找？",
+    5,
+    "packages/core/src/wiki/wiki-maintainer.ts"
+  ],
+  [
+    "前端的 Wiki 设置页怎样刷新？",
+    6,
+    "packages/desktop/src/renderer/src/wiki/ProjectWikiSettings.tsx"
+  ],
+  [
+    "Wiki 汇总模型的失败重试在哪里？",
+    5,
+    "packages/core/src/wiki/wiki-maintainer.ts"
+  ],
+  [
+    "帮我给文件 main.ts 增加一个空行",
+    null,
+    null
+  ],
+  [
+    "解释一下 hardcore 这个英文单词",
+    null,
+    null
+  ],
+  [
+    "翻译一下这段中文",
+    null,
+    null
+  ],
+  [
+    "把 @packages/core/src/agent-memory-store.ts 加上空行",
+    null,
+    null
+  ],
+  [
+    "buildZeroTokenOverview 定义在哪？",
+    5,
+    "packages/core/src/wiki/wiki-topology.ts"
+  ],
+  [
+    "where is ProjectWikiStore defined?",
+    5,
+    "packages/core/src/wiki/wiki-store.ts"
+  ],
+  [
+    "谁调用了 buildModuleTopology？",
+    5,
+    "packages/core/src/wiki/wiki-topology.ts"
+  ],
+  [
+    "ProjectWikiSettings.tsx 在哪里？",
+    6,
+    "packages/desktop/src/renderer/src/wiki/ProjectWikiSettings.tsx"
+  ],
+  [
+    "帮我修改 wiki-maintainer.ts 的一个注释",
+    null,
+    null
+  ],
+  [
+    "解释一下 tomorrow 的用法",
+    null,
+    null
+  ]
+]

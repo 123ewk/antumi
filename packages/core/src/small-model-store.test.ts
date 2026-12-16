@@ -65,6 +65,13 @@ describe('small-model accounting', () => {
     id: 'turn:request', stageId: 'stage', revision: 1, at: NOW, kind: 'turn', state: 'completed', error: null, durationMs: 1000, usage: { input: 50_000, output: 0 }, metering, ...fields
   })
 
+  it('retains anonymous Wiki attempt metadata when metering is missing', () => {
+    const wikiRun = { id: '00000000-0000-4000-8000-000000000000', phase: 'repair' as const, promptChars: 170 }
+    const job = store.begin({ kind: 'wiki', agent: 'claude', model: null, conversationId: null, baseline, wikiRun })
+    store.finish(job, 'failed')
+    expect(store.endedSince(0).find(row => row.id === job)).toMatchObject({ wikiRun, metering: null, totalTokens: null })
+  })
+
   it('deduplicates replay, captures prices and baselines, and survives deleted ownership and reopening', () => {
     const snapshot = structuredClone(baseline)
     store.begin({ kind: 'helper', id: 'stage/turn:request', agent: 'claude', model: 'haiku', conversationId: 'deleted-parent', baseline: snapshot })

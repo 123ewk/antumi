@@ -3,6 +3,11 @@ import { WIKI_OVERVIEW_PAGE_ID } from '@antumi/protocol'
 import { buildModuleTopology, isTestSourceFile, parentModuleIdOf, renderOverviewMarkdown, topPackageBucketOf } from './wiki-topology'
 
 describe('wiki-topology', () => {
+  it('spends the first module slots across packages before assigning second slots', () => {
+    const nodes = buildModuleTopology(['packages/a/src/one/x.ts', 'packages/a/src/two/y.ts', 'packages/z/src/end/z.ts'], 2)
+    expect(nodes.map(node => node.dir)).toEqual(['packages/a/src/one', 'packages/z/src/end'])
+  })
+
   it('computes logical parent directories cleanly for monorepo and nested folders', () => {
     expect(parentModuleIdOf('root')).toBeNull()
     expect(parentModuleIdOf('src')).toBeNull()
@@ -106,7 +111,7 @@ describe('wiki-topology', () => {
     expect(overview.body).toContain('Task-first multi-agent manager')
     expect(overview.body).toContain('| `packages/core` | `@antumi/core` · 纯 Node 核心服务 | 3 源码 / 1 测试 |')
     expect(overview.body).toContain('| `packages/desktop` | 主要子目录：`src/main` | 1 源码 |')
-    expect(overview.body).toContain('| `scripts` | 核心模块目录 | 1 源码 |')
+    expect(overview.body).not.toContain('核心模块目录')
     expect(overview.body).toContain('`pnpm dev`')
     expect(overview.body).toContain('`AGENTS.md`')
     expect(overview.body).toContain('`docs/ARCHITECTURE.md`')

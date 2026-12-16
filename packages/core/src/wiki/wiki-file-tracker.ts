@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import {
   WIKI_HEAT_SCORE_THRESHOLD,
@@ -10,6 +11,7 @@ import {
   type WikiHeatCandidate,
   type WikiPageId as WikiPageIdType
 } from '@antumi/protocol'
+import { redact } from '../channel-output'
 import type { ProjectWikiStore, StoredFileHit } from './wiki-store'
 
 const READ_TOOL_NAMES = new Set([
@@ -171,10 +173,10 @@ function classifyWikiRelTarget(relInsideWiki: string): WikiDirReadHit | null {
   const normalized = normalizeWikiRelPath(relInsideWiki)
   if (!normalized) return null
   const lower = normalized.toLowerCase()
-  if (lower === 'map.md' || lower === 'index.md') return { kind: 'index' }
+  if (/^map(?:-\d+)?\.md$/.test(lower) || lower === 'index.md') return { kind: 'index' }
   if (!lower.endsWith('.md')) return null
-  const candidateId = normalized.slice(0, -3)
-  const parsed = WikiPageId.safeParse(candidateId)
+  const candidateId = (process.platform === 'win32' ? lower : normalized).slice(0, -3)
+  const parsed = WikiPageId.safeParse(candidateId.replace(/^ai\//, ''))
   return parsed.success ? { kind: 'page', pageId: parsed.data } : null
 }
 
@@ -193,39 +195,52 @@ function relativeToDir(rawPath: string, dirPath: string): string | null {
   return rel
 }
 
+function shellCommand(item: Extract<ChatItem, { kind: 'tool' }>): string | null {
+  const input = item.input || item.title
+  if (input.length > 8192) return null
+  if (!input.trimStart().startsWith('{')) return input
+  try {
+    const data: unknown = JSON.parse(input)
+    return data && typeof data === 'object' && 'command' in data && typeof data.command === 'string' ? data.command : null
+  } catch {
+    return null
+  }
+}
+
+function verificationKey(item: Extract<ChatItem, { kind: 'tool' }>): string | null {
+  if (item.background || item.stopReason || !SHELL_TOOL_NAMES.has(item.name)) return null
+  const command = shellCommand(item)?.trim()
+  if (!command || /[;&|<>\r\n]/.test(command)) return null
+  if (!/^(?:(?:pnpm|npm|yarn|bun)(?: run| exec)? (?:test|build|typecheck|lint|vitest|jest)|(?:npx )?(?:vitest|jest)|(?:python3? -m )?pytest|go test|cargo (?:test|check)|node --test)\b/.test(command)) return null
+  return createHash('sha256').update(item.stageId + '\0' + command).digest('hex')
+}
+
 // Detects native agent reads (Read / view_file / shell cat against the unique repoHash wikiDir)
 // for 0-token dual-track read counting without forcing deferred MCP tool calls.
-export function detectWikiDirRead(
+export function detectWikiDirReads(
   wikiDir: string,
   item: Extract<ChatItem, { kind: 'tool' }>
-): WikiDirReadHit | null {
-  if (item.status !== 'done') return null
+): WikiDirReadHit[] {
+  if (item.status !== 'done') return []
+  const paths = new Set<string>()
   if (READ_TOOL_NAMES.has(item.name)) {
     const raw = extractPathFromToolInput(item.input, item.title)
-    if (!raw) return null
-    const rel = relativeToDir(raw, wikiDir)
-    return rel ? classifyWikiRelTarget(rel) : null
-  }
-  if (SHELL_TOOL_NAMES.has(item.name)) {
-    const text = `${item.input ?? ''} ${item.title ?? ''}`
-    const normalizedText = text.replace(/\\/g, '/')
-    const resolvedDir = path.resolve(wikiDir).replace(/\\/g, '/')
-    const repoHash = path.posix.basename(resolvedDir)
-    if (!repoHash) return null
-    const textCmp = process.platform === 'win32' ? normalizedText.toLowerCase() : normalizedText
-    const dirCmp = process.platform === 'win32' ? resolvedDir.toLowerCase() : resolvedDir
-    // Require either the active wikiDir path itself or `<repoHash>/<file>.md` and exclude pure listing/stat/mutation commands.
-    const matchesActiveDir = textCmp.includes(dirCmp) || textCmp.includes(`/${repoHash.toLowerCase()}/`)
-    if (!matchesActiveDir) return null
-    if (/^\s*(?:ls|dir|stat|rm|del|mv|move|cp|copy|mkdir|find|Get-ChildItem)\b/i.test((item.title ?? '').trim())) return null
-    const pageMatch = /\b((?:modules|flows|decisions)\/[a-z0-9][a-z0-9-]{0,79})\.md\b/i.exec(normalizedText)
-    if (pageMatch) {
-      const parsed = WikiPageId.safeParse(pageMatch[1]!.toLowerCase())
-      if (parsed.success) return { kind: 'page', pageId: parsed.data }
+    if (raw) paths.add(raw)
+  } else if (SHELL_TOOL_NAMES.has(item.name)) {
+    const command = shellCommand(item)
+    if (!command) return []
+    if (!/^\s*(?:cat|type|Get-Content)\s/i.test(command) || /[;&|<>\r\n]/.test(command)) return []
+    for (const match of command.matchAll(/"([^"]+)"|'([^']+)'|[^\s,]+/g)) {
+      paths.add(match[1] ?? match[2] ?? match[0])
     }
-    if (/\b(?:map|index)\.md\b/i.test(normalizedText)) return { kind: 'index' }
   }
-  return null
+  const hits = new Map<string, WikiDirReadHit>()
+  for (const raw of paths) {
+    const rel = relativeToDir(raw, wikiDir)
+    const hit = rel && classifyWikiRelTarget(rel)
+    if (hit) hits.set(hit.kind === 'index' ? 'index' : hit.pageId, hit)
+  }
+  return [...hits.values()]
 }
 
 function extractPathFromToolInput(input: string | null, title: string): string | null {
@@ -271,7 +286,16 @@ function toRepoRelative(rawPath: string, roots: readonly string[]): string | nul
 }
 
 type PendingDelta = { readDelta: number; editDelta: number }
-export type WikiTurnActivity = { repoKey: string; edited: string[]; read: string[] }
+const MAX_RECOVERY_CHARS = 600
+const MAX_ATTEMPT_CHARS = 150
+const MAX_ATTEMPTS = 2
+export type WikiTurnActivity = { repoKey: string; edited: string[]; read: string[]; recovery?: string }
+type TurnFiles = {
+  repoKey: string
+  edited: Set<string>
+  read: Set<string>
+  check?: { key: string; id: string; edited: boolean; passed: boolean; attempts: string[]; answer?: string }
+}
 
 // 0-token file heat tracker: observes normalized tool items in memory, deduplicates per conversation,
 // and flushes batched deltas asynchronously so streaming callbacks never touch SQLite synchronously.
@@ -281,7 +305,7 @@ export class WikiFileTracker {
   private readonly seenEdits = new Map<string, Set<string>>()
   private readonly seenWikiReadItems = new Map<string, Set<string>>()
   // Per-turn activity buffer drained on turn completion to drive optional auto-maintain.
-  private readonly turnActivity = new Map<string, { repoKey: string; edited: Set<string>; read: Set<string> }>()
+  private readonly turnActivity = new Map<string, TurnFiles>()
   private readonly pending = new Map<string, Map<string, PendingDelta>>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private paused = false
@@ -301,6 +325,10 @@ export class WikiFileTracker {
     }
   }
 
+  clearTurns(): void {
+    this.turnActivity.clear()
+  }
+
   clearRepo(repoKey: string): void {
     this.pending.delete(repoKey)
     for (const [convId, entry] of this.turnActivity) {
@@ -313,27 +341,39 @@ export class WikiFileTracker {
     wikiDir: string
     conversationId: string
     item: Extract<ChatItem, { kind: 'tool' }>
-  }): WikiDirReadHit | null {
-    const hit = detectWikiDirRead(params.wikiDir, params.item)
-    if (!hit) return null
+  }): WikiDirReadHit[] {
+    const hits = detectWikiDirReads(params.wikiDir, params.item)
+    if (!hits.length) return []
     const dedupKey = `${params.item.stageId}\0${params.item.id}`
-    if (!this.markOnce(this.seenWikiReadItems, params.conversationId, dedupKey)) return null
-    return hit
+    if (!this.markOnce(this.seenWikiReadItems, params.conversationId, dedupKey)) return []
+    return hits
   }
 
   observeToolItem(params: {
     repoKey: string
     conversationId: string
     roots: readonly string[]
+    turnKey: string
     item: Extract<ChatItem, { kind: 'tool' }>
   }): void {
-    if (params.item.status !== 'done') return
+    const { item, turnKey, repoKey } = params
+    const key = verificationKey(item)
+    if (key) {
+      const entry = this.filesFor(turnKey, repoKey)
+      if (item.status === 'failed' || item.execution?.status === 'failed' || item.execution?.exitCode) {
+        const attempts = entry.check?.key === key && !entry.check.passed ? entry.check.attempts : []
+        entry.check = { key, id: item.id, edited: false, passed: false, attempts }
+      } else if (item.status === 'done' && entry.check?.key === key && entry.check.edited && entry.check.id !== item.id) {
+        entry.check.passed = true
+      }
+    }
+    if (item.status !== 'done') return
     let touched = false
     if (params.item.diffs.length > 0) {
       for (const diff of params.item.diffs) {
         const rel = toRepoRelative(diff.path, params.roots)
         if (!rel || isTestSourceFile(rel)) continue
-        this.recordTurnFile(params.conversationId, params.repoKey, rel, 'edit')
+        this.recordTurnFile(params.turnKey, params.repoKey, rel, 'edit')
         if (this.markOnce(this.seenEdits, params.conversationId, `${params.repoKey}\0${rel}`)) {
           this.enqueue(params.repoKey, rel, 0, 1)
           touched = true
@@ -343,7 +383,7 @@ export class WikiFileTracker {
       const raw = extractPathFromToolInput(params.item.input, params.item.title)
       const rel = raw ? toRepoRelative(raw, params.roots) : null
       if (rel && !isTestSourceFile(rel)) {
-        this.recordTurnFile(params.conversationId, params.repoKey, rel, 'edit')
+        this.recordTurnFile(params.turnKey, params.repoKey, rel, 'edit')
         if (this.markOnce(this.seenEdits, params.conversationId, `${params.repoKey}\0${rel}`)) {
           this.enqueue(params.repoKey, rel, 0, 1)
           touched = true
@@ -354,7 +394,7 @@ export class WikiFileTracker {
       const raw = extractPathFromToolInput(params.item.input, params.item.title)
       const rel = raw ? toRepoRelative(raw, params.roots) : null
       if (rel && !isTestSourceFile(rel)) {
-        this.recordTurnFile(params.conversationId, params.repoKey, rel, 'read')
+        this.recordTurnFile(params.turnKey, params.repoKey, rel, 'read')
         if (this.markOnce(this.seenReads, params.conversationId, `${params.repoKey}\0${rel}`)) {
           this.enqueue(params.repoKey, rel, 1, 0)
           touched = true
@@ -364,15 +404,31 @@ export class WikiFileTracker {
     if (touched) this.scheduleFlush()
   }
 
+  observeAnswer(turnKey: string, text: string): void {
+    const check = this.turnActivity.get(turnKey)?.check
+    if (!check || !text.trim()) return
+    if (check.passed) delete check.answer
+    if (text.length > 8192 || /```|<[/!]?untrusted_data\b|[a-z]:[\\/]|\/(?:Users|home)\/|\\\\[^\\\s]+\\/i.test(text) || redact(text).redacted) return
+    if (!check.passed) {
+      if (check.edited) return
+      const attempt = text.trim().slice(0, MAX_ATTEMPT_CHARS)
+      if (check.attempts.at(-1) !== attempt) check.attempts = [...check.attempts, attempt].slice(-MAX_ATTEMPTS)
+      return
+    }
+    const before = check.attempts.length ? '排查时的说法（待核对）：' + check.attempts.join('\n') + '\n' : ''
+    check.answer = (before + '复验后总结：' + text.trim()).slice(0, MAX_RECOVERY_CHARS)
+  }
+
   takeTurnActivity(conversationId: string): WikiTurnActivity | null {
     const entry = this.turnActivity.get(conversationId)
     if (!entry) return null
     this.turnActivity.delete(conversationId)
     if (entry.edited.size === 0 && entry.read.size === 0) return null
-    return { repoKey: entry.repoKey, edited: [...entry.edited], read: [...entry.read] }
+    return { repoKey: entry.repoKey, edited: [...entry.edited], read: [...entry.read],
+      ...(entry.check?.passed && entry.check.answer ? { recovery: entry.check.answer } : {}) }
   }
 
-  private recordTurnFile(conversationId: string, repoKey: string, relPath: string, kind: 'read' | 'edit'): void {
+  private filesFor(conversationId: string, repoKey: string): TurnFiles {
     let entry = this.turnActivity.get(conversationId)
     if (!entry || entry.repoKey !== repoKey) {
       if (this.turnActivity.size > 400) {
@@ -381,6 +437,16 @@ export class WikiFileTracker {
       }
       entry = { repoKey, edited: new Set<string>(), read: new Set<string>() }
       this.turnActivity.set(conversationId, entry)
+    }
+    return entry
+  }
+
+  private recordTurnFile(conversationId: string, repoKey: string, relPath: string, kind: 'read' | 'edit'): void {
+    const entry = this.filesFor(conversationId, repoKey)
+    if (kind === 'edit' && entry.check && isNonTestCodeSourceFile(relPath)) {
+      entry.check.edited = true
+      entry.check.passed = false
+      delete entry.check.answer
     }
     if (kind === 'edit') entry.edited.add(relPath)
     else entry.read.add(relPath)

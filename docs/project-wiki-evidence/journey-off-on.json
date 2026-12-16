@@ -1,0 +1,266 @@
+{
+  "live": true,
+  "head": "492742b6f266",
+  "off": {
+    "summary": {
+      "definitions": 0,
+      "pairs": 0,
+      "extraSearches": 9,
+      "tokens": {
+        "startNote": 0,
+        "tools": 0,
+        "hints": 0,
+        "results": 703,
+        "total": 703,
+        "cumulative": [
+          45,
+          87,
+          160,
+          196,
+          313,
+          448,
+          520,
+          580,
+          703
+        ]
+      },
+      "ms": [
+        880,
+        862,
+        773
+      ],
+      "medianMs": 862
+    },
+    "rows": [
+      {
+        "name": "parseWikiModelReply",
+        "file": "packages/core/src/wiki/wiki-maintainer.ts",
+        "line": 512,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "diffOutputHasStructuralChange",
+        "file": "packages/core/src/wiki/wiki-service.ts",
+        "line": 210,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "WikiFileTracker",
+        "file": "packages/core/src/wiki/wiki-file-tracker.ts",
+        "line": 278,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "renderOverviewMarkdown",
+        "file": "packages/core/src/wiki/wiki-topology.ts",
+        "line": 276,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "wikiToolsOverCore",
+        "file": "packages/core/src/wiki/mcp-wiki-tools.ts",
+        "line": 96,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "availableWikiSummaryAgents",
+        "file": "packages/core/src/wiki/wiki-model-runner.ts",
+        "line": 21,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "buildModuleTopology",
+        "file": "packages/core/src/wiki/wiki-topology.ts",
+        "line": 77,
+        "callers": [
+          "packages/core/src/wiki/wiki-service.ts"
+        ],
+        "exact": false,
+        "pair": false,
+        "searched": true
+      },
+      {
+        "name": "classifyWikiFreshness",
+        "file": "packages/protocol/src/project-wiki.ts",
+        "line": 271,
+        "callers": [
+          "packages/core/src/wiki/wiki-service.ts"
+        ],
+        "exact": false,
+        "pair": false,
+        "searched": true
+      },
+      {
+        "name": "formatWikiIndexText",
+        "file": "packages/protocol/src/project-wiki.ts",
+        "line": 1115,
+        "callers": [
+          "packages/core/src/wiki/mcp-wiki-tools.ts",
+          "packages/desktop/src/renderer/src/wiki/WikiPanel.tsx"
+        ],
+        "exact": false,
+        "pair": false,
+        "searched": true
+      }
+    ]
+  },
+  "on": {
+    "summary": {
+      "definitions": 0,
+      "pairs": 0,
+      "extraSearches": 9,
+      "tokens": {
+        "startNote": 79,
+        "tools": 532,
+        "hints": 0,
+        "results": 703,
+        "total": 1314,
+        "cumulative": [
+          656,
+          698,
+          771,
+          807,
+          924,
+          1059,
+          1131,
+          1191,
+          1314
+        ]
+      },
+      "ms": [
+        1007,
+        827,
+        831
+      ],
+      "medianMs": 831
+    },
+    "rows": [
+      {
+        "name": "parseWikiModelReply",
+        "file": "packages/core/src/wiki/wiki-maintainer.ts",
+        "line": 512,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "diffOutputHasStructuralChange",
+        "file": "packages/core/src/wiki/wiki-service.ts",
+        "line": 210,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "WikiFileTracker",
+        "file": "packages/core/src/wiki/wiki-file-tracker.ts",
+        "line": 278,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "renderOverviewMarkdown",
+        "file": "packages/core/src/wiki/wiki-topology.ts",
+        "line": 276,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "wikiToolsOverCore",
+        "file": "packages/core/src/wiki/mcp-wiki-tools.ts",
+        "line": 96,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "availableWikiSummaryAgents",
+        "file": "packages/core/src/wiki/wiki-model-runner.ts",
+        "line": 21,
+        "callers": [],
+        "exact": false,
+        "searched": true
+      },
+      {
+        "name": "buildModuleTopology",
+        "file": "packages/core/src/wiki/wiki-topology.ts",
+        "line": 77,
+        "callers": [
+          "packages/core/src/wiki/wiki-service.ts"
+        ],
+        "exact": false,
+        "pair": false,
+        "searched": true
+      },
+      {
+        "name": "classifyWikiFreshness",
+        "file": "packages/protocol/src/project-wiki.ts",
+        "line": 271,
+        "callers": [
+          "packages/core/src/wiki/wiki-service.ts"
+        ],
+        "exact": false,
+        "pair": false,
+        "searched": true
+      },
+      {
+        "name": "formatWikiIndexText",
+        "file": "packages/protocol/src/project-wiki.ts",
+        "line": 1115,
+        "callers": [
+          "packages/core/src/wiki/mcp-wiki-tools.ts",
+          "packages/desktop/src/renderer/src/wiki/WikiPanel.tsx"
+        ],
+        "exact": false,
+        "pair": false,
+        "searched": true
+      }
+    ]
+  },
+  "descriptions": [
+    {
+      "question": "Wiki 的模型输出无法解析时在哪里重试？",
+      "file": "packages/core/src/wiki/wiki-maintainer.ts",
+      "direct": false
+    },
+    {
+      "question": "Wiki 按什么规则判断文件是不是测试文件？",
+      "file": "packages/core/src/wiki/wiki-file-tracker.ts",
+      "direct": false
+    },
+    {
+      "question": "Wiki 概览里的开发脚本列表是怎么生成的？",
+      "file": "packages/core/src/wiki/wiki-topology.ts",
+      "direct": false
+    },
+    {
+      "question": "Wiki 草稿被用户接受的入口在哪？",
+      "file": "packages/core/src/wiki/wiki-service.ts",
+      "direct": false
+    },
+    {
+      "question": "Wiki 的 MCP 读取工具定义在哪里？",
+      "file": "packages/core/src/wiki/mcp-wiki-tools.ts",
+      "direct": false
+    },
+    {
+      "question": "Wiki 整理时怎样选择可用的智能体？",
+      "file": "packages/core/src/wiki/wiki-model-runner.ts",
+      "direct": false
+    }
+  ]
+}

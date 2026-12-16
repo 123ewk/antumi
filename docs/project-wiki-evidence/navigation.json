@@ -1,0 +1,75 @@
+{
+  "questions": 36,
+  "previousPromptIds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    12,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    31,
+    32,
+    33,
+    34
+  ],
+  "currentPromptIds": [
+    34
+  ],
+  "paths": [
+    "packages/desktop/src/renderer/src/wiki/ProjectWikiSettings.tsx"
+  ],
+  "directoryBudgetBytes": 4096,
+  "directories": [
+    {
+      "pages": 4,
+      "listedOnce": 4,
+      "groupCount": 0,
+      "rootBytes": 724,
+      "largestFileBytes": 724
+    },
+    {
+      "pages": 30,
+      "listedOnce": 30,
+      "groupCount": 2,
+      "rootBytes": 351,
+      "largestFileBytes": 3958
+    },
+    {
+      "pages": 80,
+      "listedOnce": 80,
+      "groupCount": 4,
+      "rootBytes": 549,
+      "largestFileBytes": 3958
+    }
+  ],
+  "example": {
+    "fullBytes": 432,
+    "agentBytes": 143,
+    "retained": [
+      "panel.ts → queue.ts → save.ts",
+      "已归档时丢弃迟到结果，否则旧页可能被恢复。"
+    ]
+  },
+  "o200k_base": {
+    "start": 79,
+    "map": 696,
+    "fullPage": 142,
+    "agentPage": 44,
+    "allPrefixes": 42
+  }
+}
