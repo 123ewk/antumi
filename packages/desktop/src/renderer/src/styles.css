@@ -7491,7 +7491,9 @@ div.inspector-empty > p { margin: 0 0 8px; }
   font-size: 14px;
   line-height: 1.4;
 }
-/* Override Mermaid v11 state/flow edge-label dark fallback boxes so labels blend cleanly with --surface. */
+/* Override Mermaid state/flow edge-label dark fallback boxes so labels blend cleanly with --surface.
+   Mermaid 12 wraps label text in div.labelBkg > span.edgeLabel > p; padding on the inline span
+   expands its box around the block <p>, pushing text down and painting a tall block over edges. */
 .chat-diagram-figure .edgeLabel rect,
 .diagram-viewer-canvas .edgeLabel rect {
   fill: var(--surface) !important;
@@ -7503,8 +7505,6 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .diagram-viewer-canvas .edgeLabel span.edgeLabel {
   background-color: var(--surface) !important;
   color: var(--text) !important;
-  padding: 1px 4px;
-  border-radius: 3px;
 }
 .chat-diagram-error { margin: 0; padding: 2px 10px 4px; color: var(--text-3); font-size: 12px; }
 /* Where Mermaid lays a diagram out before it is shown: matching font metrics, never seen or scrolled to. */
