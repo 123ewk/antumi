@@ -33,10 +33,11 @@ function firstTokens(item: Record<string, unknown>, fields: readonly string[]): 
 }
 
 // The reasoning levels a model takes, as models.dev lists them beside its other capabilities.
+// One with a space inside could not survive the settings table, which splits on spaces.
 function effortsOf(item: Record<string, unknown>): string[] {
   const effort = record(record(item.capabilities)?.reasoning)?.effort
   if (!Array.isArray(effort)) return []
-  const found = effort.flatMap((entry) => typeof entry === 'string' && entry.trim() && entry.trim().length <= 40 ? [entry.trim()] : [])
+  const found = effort.flatMap((entry) => typeof entry === 'string' && /^\S{1,40}$/.test(entry.trim()) ? [entry.trim()] : [])
   return [...new Set(found)].slice(0, 10)
 }
 
@@ -145,7 +146,7 @@ function merged(lists: ProviderModel[][]): ProviderModel[] {
   for (const model of lists.flat()) {
     const known = byId.get(model.id)
     byId.set(model.id, known
-      ? { ...known, label: known.label ?? model.label, contextWindow: known.contextWindow ?? model.contextWindow, maxOutput: known.maxOutput ?? model.maxOutput, ...(known.images || model.images ? { images: true } : {}) }
+      ? { ...known, label: known.label ?? model.label, contextWindow: known.contextWindow ?? model.contextWindow, maxOutput: known.maxOutput ?? model.maxOutput, efforts: known.efforts.length ? known.efforts : model.efforts, ...(known.images || model.images ? { images: true } : {}) }
       : model)
   }
   return [...byId.values()]

@@ -52,7 +52,7 @@ describe('listedModel', () => {
   it('reads the reasoning efforts a list names', () => {
     expect(listedModel({ id: 'r', capabilities: { reasoning: { supported: true, effort: ['low', 'high', 'max'] } } }, 'openai-chat')).toMatchObject({ efforts: ['low', 'high', 'max'] })
     // Repeated, unusable or missing efforts leave none.
-    expect(listedModel({ id: 'r', capabilities: { reasoning: { effort: ['low', 'low', ' ', 7, 'x'.repeat(41)] } } }, 'openai-chat')).toMatchObject({ efforts: ['low'] })
+    expect(listedModel({ id: 'r', capabilities: { reasoning: { effort: ['low', 'low', ' ', 7, 'x'.repeat(41), 'very high'] } } }, 'openai-chat')).toMatchObject({ efforts: ['low'] })
     expect(listedModel({ id: 'r', capabilities: { reasoning: { supported: true, toggle: true } } }, 'openai-chat')).toMatchObject({ efforts: [] })
   })
 
@@ -115,11 +115,11 @@ describe('fetchProviderModels', () => {
   it('merges a model several endpoints list, keeping what any of them knows', async () => {
     const { base } = await serve(({ url }) => ({
       status: 200,
-      body: url.startsWith('/anthropic') ? { data: [{ id: 'shared', display_name: 'Shared' }, { id: 'only-a' }] } : { data: [{ id: 'shared', context_length: 1_000_000 }, { id: 'only-o' }] }
+      body: url.startsWith('/anthropic') ? { data: [{ id: 'shared', display_name: 'Shared' }, { id: 'only-a' }] } : { data: [{ id: 'shared', context_length: 1_000_000, capabilities: { reasoning: { effort: ['low', 'high'] } } }, { id: 'only-o' }] }
     }))
     const found = await fetchProviderModels({ ...anthropic(base, 'auth_token'), openai: openai(base).openai }, KEY)
     expect(found.models).toEqual([
-      { id: 'shared', label: 'Shared', contextWindow: 1_000_000, maxOutput: null, efforts: [] },
+      { id: 'shared', label: 'Shared', contextWindow: 1_000_000, maxOutput: null, efforts: ['low', 'high'] },
       { id: 'only-a', label: null, contextWindow: null, maxOutput: null, efforts: [] },
       { id: 'only-o', label: null, contextWindow: null, maxOutput: null, efforts: [] }
     ])
