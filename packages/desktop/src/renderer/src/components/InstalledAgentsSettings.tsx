@@ -223,7 +223,7 @@ function CliMaintenance({ kind, check }: { kind: AgentKind; check: EnvironmentCh
       {compatibility && (
         <>
           <p className="settings-row-description">
-            {cliCompatibilityText(compatibility, status?.latestVersion ?? null)}
+            {cliCompatibilityText(compatibility, status?.currentVersion ?? null, status?.latestVersion ?? null)}
             {!compatibility.rollbackCommand && t('agentCli.rollbackTo', { checked: compatibility.checkedVersion })}
           </p>
           {compatibility.rollbackCommand && <Fix label={t('agentCli.rollback')} command={compatibility.rollbackCommand} />}

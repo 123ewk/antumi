@@ -1931,7 +1931,7 @@ export const MESSAGES = {
   "agentCli.latestUncompared": {"zh": "已查到最新版本 {version}，尚未完成版本比较", "en": "Latest version {version} found; version comparison is incomplete"},
   "agentCli.updateTo": {"zh": "可更新至 {version}", "en": "Update available: {version}"},
   "agentCli.uncheckedLatest": {"zh": "Antumi 验证到 {checked}，还没验证过 {latest}。", "en": "Antumi was checked with {checked}, not yet with {latest}."},
-  "agentCli.uncheckedCurrent": {"zh": "这个版本比 Antumi 验证过的 {checked} 新。", "en": "This release is newer than {checked}, the last one Antumi was checked with."},
+  "agentCli.uncheckedCurrent": {"zh": "已装的 {current} 还没经过 Antumi 验证（验证到 {checked}）。", "en": "The installed {current} hasn't been checked with Antumi (checked up to {checked})."},
   "agentCli.rollback": {"zh": "用不了时可以退回：", "en": "If it stops working, go back:"},
   "agentCli.rollbackTo": {"zh": "用不了时可以退回 {checked}。", "en": "If it stops working, go back to {checked}."},
   "agentCli.backendNotice": {"zh": "当前暂时无法在这里升级 Agent，不影响已安装 Agent 的使用。", "en": "Agent upgrades are currently unavailable here. Installed agents can still be used."},

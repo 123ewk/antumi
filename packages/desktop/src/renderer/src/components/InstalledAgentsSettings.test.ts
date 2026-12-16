@@ -95,7 +95,7 @@ describe('InstalledAgentsSettings', () => {
     expect(html).toContain('npm install -g dsh@1.0.0')
     expect(html).toContain('>升级<')
     useCore.setState({ agentCli: { dsh: status({ checkedVersion: '0.9.0', newer: 'current', rollbackCommand: null }) } })
-    expect(render()).toContain('这个版本比 Antumi 验证过的 0.9.0 新。用不了时可以退回 0.9.0。')
+    expect(render()).toContain('已装的 1.0.0 还没经过 Antumi 验证（验证到 0.9.0）。用不了时可以退回 0.9.0。')
     useCore.setState({ agentCli: { dsh: status(null) } })
     expect(render()).not.toContain('验证过')
   })
