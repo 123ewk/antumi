@@ -14844,7 +14844,7 @@ export const MESSAGES = {
   "ModelProviderSettings.none": { "zh": "还没有服务商", "en": "No providers yet" },
   "ModelProviderSettings.add": { "zh": "添加服务商", "en": "Add provider" },
   "SettingsPage.modelProviders": { "zh": "服务商", "en": "Model providers" },
-  "SettingsPage.modelProvidersDescription": { "zh": "让 Agent 用第三方编程套餐的模型，新建会话时选用；不选就沿用 Agent 的本机配置（含 CC Switch 配好的）。", "en": "Let agents use a third-party coding plan's models, picked when starting a conversation. Without one, an agent keeps its local configuration, CC Switch setups included." },
+  "SettingsPage.modelProvidersDescription": { "zh": "让 Agent 改用第三方编程套餐的模型，新建会话时选用。", "en": "Let agents use models from third-party coding plans, picked when you start a conversation." },
   "ProviderPicker.provider": { "zh": "服务商", "en": "Provider" },
   "ProviderPicker.ownAccount": { "zh": "本机配置", "en": "Local configuration" },
   "ProviderPicker.ownAccountDescription": { "zh": "使用 {value1} 现有的账号或服务商配置，无需重新填写 Key", "en": "Use {value1}’s existing account or provider configuration without entering the key again" },

@@ -459,7 +459,6 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         {draft.id === null && (
           <div id={plansId} className="provider-plan-picker" hidden={!picking}>
             <PresetGrid value={choice} onPick={pick} />
-            <span className="chat-command-hint">{t('ModelProviderSettings.unverifiedHint')}</span>
           </div>
         )}
       </div>
@@ -490,10 +489,9 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         <div className="provider-form-section-head">
           <h4 id={modelsId}>{t('ModelProviderSettings.models')}</h4>
           {ids.length > 0 && <span className="provider-form-section-count">{ids.length}</span>}
-          <InfoTip text={t('ModelProviderSettings.modelsHint')} />
-          {canList && <span className="provider-form-section-actions"><button type="button" className="link-button" disabled={!canFetch} onClick={() => void fetchModels()}>{listing === 'running' ? t('ModelProviderSettings.fetchingModels') : t('ModelProviderSettings.fetchModels')}</button></span>}
+          <InfoTip text={preset && followsPreset ? `${t('ModelProviderSettings.modelsHint')} ${t('ModelProviderSettings.modelsFollowPreset')}` : t('ModelProviderSettings.modelsHint')} />
+          {canList && <span className="provider-form-section-actions"><button type="button" className="link-button" disabled={!canFetch} title={canFetch ? undefined : t('ModelProviderSettings.fetchModelsNeeds')} onClick={() => void fetchModels()}>{listing === 'running' ? t('ModelProviderSettings.fetchingModels') : t('ModelProviderSettings.fetchModels')}</button></span>}
         </div>
-        {canList && !canFetch && listing !== 'running' && <span className="chat-command-hint">{t('ModelProviderSettings.fetchModelsNeeds')}</span>}
         {listing && listing !== 'running' && <ModelListing listing={listing} current={ids} onChange={setListing} onTake={takeListed} />}
         <div className="provider-model-table" role="table" aria-labelledby={modelsId} data-images={canImages}>
           <div className="provider-model-row provider-model-row-head" role="row">
@@ -511,9 +509,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
           )}
           <button type="button" className="button" disabled={locked} onClick={addRow}><PlusIcon />{t('ModelProviderSettings.addModel')}</button>
           <button type="button" className="link-button" disabled={locked} onClick={() => setPasting(pasting === null ? '' : null)}>{t('ModelProviderSettings.pasteModels')}</button>
-          {preset && (followsPreset
-            ? <span className="chat-command-hint">{t('ModelProviderSettings.modelsFollowPreset')}</span>
-            : <button type="button" className="link-button" onClick={() => restorePreset(preset)}>{t('ModelProviderSettings.restorePresetModels')}</button>)}
+          {preset && !followsPreset && <button type="button" className="link-button" onClick={() => restorePreset(preset)}>{t('ModelProviderSettings.restorePresetModels')}</button>}
         </div>
         {pasting !== null && (
           <div className="provider-model-paste">
@@ -543,11 +539,10 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
             </select>
           </label>
           <label className="chat-command-field">
-            <span>{t('ModelProviderSettings.smallModel')}</span>
+            <span className="provider-field-label">{t('ModelProviderSettings.smallModel')}{(!canExtras || draft.smallJobs === 'provider') && <InfoTip text={t('ModelProviderSettings.smallModelHint')} />}</span>
             <select className="input mono" value={draft.smallModel} onChange={(event) => set({ smallModel: event.target.value })}>
               {ids.map((id) => <option key={id} value={id}>{id}</option>)}
             </select>
-            {(!canExtras || draft.smallJobs === 'provider') && <span className="chat-command-hint">{t('ModelProviderSettings.smallModelHint')}</span>}
           </label>
         </div>
       </section>
@@ -817,9 +812,8 @@ export function ModelProviderSettings() {
               </button>
             ))}
           </div>
-          <p className="settings-note">{t('ModelProviderSettings.unverifiedHint')}</p>
         </section>
-        <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}</h3><p>{t('SettingsPage.providerAccountHint')}</p>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>
+        <div className="provider-account-alternative"><h3>{t('SettingsPage.providerAccountAlternative')}<InfoTip text={t('SettingsPage.providerAccountHint')} /></h3>{accountsSupported && <button type="button" className="link-button" onClick={() => setSettingsOpen(true, 'accounts')}>{t('AgentAccounts.manage')}<ChevronRightIcon /></button>}</div>
       </> : (
         <div className="settings-card provider-list">
           <div className="agent-list-head">
