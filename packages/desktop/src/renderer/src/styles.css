@@ -4351,14 +4351,11 @@ div.inspector-empty > p { margin: 0 0 8px; }
   height: 14px;
 }
 
-/* Bare in the status bar, like the agents' marks beside it. */
 .usage-agent .provider-mark {
   width: 14px;
   height: 14px;
-  background: none;
   font-size: 9px;
 }
-.usage-agent .provider-logo { width: 100%; height: 100%; }
 
 [data-level='normal'] { --level-color: var(--text-muted); }
 [data-level='warning'] { --level-color: var(--warning); }
@@ -5862,11 +5859,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .provider-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .provider-preset { display: flex; flex-direction: column; min-width: 0; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); color: var(--text); text-align: left; cursor: pointer; }
 /* A vendor's mark in its own colour, the one colour a preset card carries. */
-/* A vendor's logo in its own colours on the neutral tile the chat platforms' logos use. */
-.provider-mark { flex-shrink: 0; display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text); font-size: 11px; font-weight: 600; line-height: 1; }
-.provider-logo { display: block; width: 70%; height: 70%; }
-.provider-mark[data-vendor='local'] { background: var(--surface-muted); border: 1px solid var(--border-2); }
-.provider-mark[data-vendor='custom'] { background: transparent; color: var(--text-muted); border: 1px dashed var(--border-2); font-size: 12px; font-weight: 400; }
+/* A logo stands on its own, with no tile behind it, wherever it shows. */
+.provider-mark { flex-shrink: 0; display: grid; place-items: center; width: 20px; height: 20px; color: var(--text); font-size: 11px; font-weight: 600; line-height: 1; }
+.provider-logo { display: block; width: 100%; height: 100%; }
+.provider-mark[data-vendor='custom'] { color: var(--text-muted); font-size: 14px; font-weight: 400; }
 .provider-preset:hover { border-color: var(--border-2); }
 .provider-preset[aria-checked='true'] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .provider-preset-name { display: flex; align-items: center; gap: 6px; font-weight: 500; }
@@ -10071,10 +10067,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   width: 2em;
   height: 2em;
   border-radius: var(--radius-sm);
-  background: var(--accent-bg);
-  color: var(--accent);
 }
-.chat-turn-head-icon svg, .chat-turn-head-icon .agent-avatar { width: 1.17em; height: 1.17em; }
+.chat-turn-head-icon svg, .chat-turn-head-icon .agent-avatar { width: 1.4em; height: 1.4em; }
 /* While its turn runs, a ring of light turns around the agent's icon; waiting on the user, it
    holds still in the request's colour. */
 @property --chat-halo { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
@@ -10766,11 +10760,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
   place-items: center;
   width: 32px;
   height: 32px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
 }
-.agent-row-icon svg { width: 18px; height: 18px; }
+.agent-row-icon > :is(svg, img) { width: 20px; height: 20px; }
 .agent-row-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .agent-row-pill {
   padding: 0 6px;
@@ -10795,8 +10786,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
   transition: background 0.12s;
 }
 .agent-item-main:hover { background: var(--fill); }
-.agent-item-main .agent-row-icon { width: 28px; height: 28px; border-radius: var(--radius-sm); }
-.agent-item-main .agent-row-icon svg { width: 16px; height: 16px; }
+.agent-item-main .agent-row-icon { width: 28px; height: 28px; }
 .agent-item[data-off] .agent-row-icon { opacity: 0.5; }
 .agent-item[data-off] .agent-row-head .settings-row-label { color: var(--text-muted); }
 .agent-item-text { flex: 1; min-width: 0; }
@@ -10834,8 +10824,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .agent-install-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; margin-top: 8px; padding-bottom: 6px; }
 .agent-install-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .agent-install-card-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.agent-install-card-head .agent-row-icon { width: 28px; height: 28px; border-radius: var(--radius-sm); }
-.agent-install-card-head .agent-row-icon svg { width: 16px; height: 16px; }
+.agent-install-card-head .agent-row-icon { width: 28px; height: 28px; }
 .agent-install-card-head .settings-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-install-card-head .agent-row-pill { margin-left: auto; white-space: nowrap; }
 .agent-install-card-description {
@@ -10896,8 +10885,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .overview-row[role='button'] { cursor: pointer; }
 .overview-row:hover { background: color-mix(in srgb, var(--fill) 50%, transparent); }
 .overview-row[role='button']:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.overview-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--fill); color: var(--text-muted); }
-.overview-avatar svg { width: 16px; height: 16px; }
+.overview-avatar { display: grid; place-items: center; width: 28px; height: 28px; color: var(--text-muted); }
+.overview-avatar svg { width: 20px; height: 20px; }
 .overview-avatar-stack { display: inline-flex; }
 .overview-avatar-stack > svg { width: 13px; height: 13px; border-radius: 50%; background: var(--fill); box-shadow: 0 0 0 1.5px var(--fill); }
 .overview-avatar-stack > svg + svg { margin-left: -5px; }
@@ -11944,9 +11933,8 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 /* A member's post on the left, its face beside the bubble; the user's on the right. */
 .discussion-msg { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
 .discussion-msg[data-mine] { flex-direction: row-reverse; }
-.discussion-face { position: relative; flex-shrink: 0; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--surface); }
-.discussion-face .agent-mark { width: 20px; height: 20px; }
-.discussion-face:has(> .agent-avatar) { border-color: transparent; background: none; }
+.discussion-face { position: relative; flex-shrink: 0; display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid transparent; border-radius: var(--radius); }
+.discussion-face .agent-mark { width: 24px; height: 24px; }
 .discussion-face .agent-avatar { width: 100%; height: 100%; }
 .discussion-face-letter { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px; border-radius: 8px; background: var(--text); color: var(--palette-surface); font-size: 10px; font-weight: 700; }
 .discussion-face-me { border-color: var(--accent); background: var(--accent); color: var(--accent-text); font-size: 13px; font-weight: 600; }

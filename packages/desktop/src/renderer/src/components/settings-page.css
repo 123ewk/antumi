@@ -400,8 +400,8 @@
 .provider-start-card .settings-row-description { margin-top: 0; }
 .provider-start-card .provider-badge { margin-left: auto; }
 /* A provider's mark takes the agent icon's tile size, on its own neutral tile. */
-.provider-item .provider-mark, .provider-start-card .provider-mark { width: 28px; height: 28px; border-radius: var(--radius-sm); font-size: 12px; }
-.provider-item .provider-logo, .provider-start-card .provider-logo { width: 16px; height: 16px; }
+.provider-item .provider-mark, .provider-start-card .provider-mark { width: 28px; height: 28px; font-size: 12px; }
+.provider-item .provider-logo, .provider-start-card .provider-logo { width: 20px; height: 20px; }
 .provider-account-alternative { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
 .provider-account-alternative h3 { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; font-size: 14px; font-weight: 500; }
 .provider-account-alternative p { margin: 0 0 12px; max-width: 65ch; color: var(--text-muted); font-size: 12px; line-height: 1.6; }
@@ -609,9 +609,3 @@
   .proxy-advanced-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* In settings an agent's or provider's logo stands on its own, with no tile behind it; the slot keeps
-   its size so names still line up. */
-.settings .settings-inner :is(.agent-row-icon, .provider-mark) { border: 0; border-radius: 0; background: none; }
-.settings .settings-inner .agent-row-icon > :is(svg, img) { width: 20px; height: 20px; }
-.settings .settings-inner .provider-mark .provider-logo { width: 20px; height: 20px; }
-.settings .settings-inner .provider-mark[data-vendor='custom'] { font-size: 16px; }
