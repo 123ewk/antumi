@@ -35,7 +35,8 @@ describe('prepareSvgForExport', () => {
     )
     expect(output).toContain('foreignObject{overflow:visible}')
     expect(output).toContain('.edgeLabel rect{fill:rgb(4, 5, 6) !important;opacity:.96}')
-    expect(output).toContain('.edgeLabel span.edgeLabel{background-color:rgb(4, 5, 6) !important;color:rgb(7, 8, 9) !important')
+    expect(output).toContain('.edgeLabel span.edgeLabel{background-color:rgb(4, 5, 6) !important;color:rgb(7, 8, 9) !important}')
+    expect(output).not.toContain('padding:1px 4px')
   })
 
   it('uses width and height when no viewBox is present and skips SVGs without a size', () => {
