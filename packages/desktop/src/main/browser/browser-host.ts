@@ -5,6 +5,7 @@ import { chromium } from 'playwright-core'
 import { BROWSER_HOST_PROTOCOL_VERSION, writePrivateJson, type BrowserHostResult } from '@antumi/protocol/node'
 import { BROWSER_VIEWPORT, normalizeBrowserUrl, type BrowserNavigateTo, type BrowserStatus, type BrowserViewport } from '@antumi/protocol'
 import * as actions from './actions'
+import { withinDeadline } from './action-deadline'
 import { HostError } from './host-error'
 import { HostGate } from './host-gate'
 import { startHostServer, type HostServer } from './host-server'
@@ -127,7 +128,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
   const agentActing = new Set<string>()
   const userInputs = new UserInputs()
   // The agent's clicks wait on an element being visible and still, which a resting tab never is:
-  // while any of the agent's calls is on it, it lays out, paints and runs its frames.
+  // while any of the agent's calls is on it, it lays out, paints and runs its frames. A call past
+  // its deadline lets the tab rest again even though its input may still be pending.
   const awake = new Map<string, number>()
   const keepAwake = async <T>(tabId: string, run: () => Promise<T>): Promise<T> => {
     const view = views.get(tabId)
@@ -136,7 +138,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     contents?.setBackgroundThrottling(false)
     if (view) slot.wake(view)
     try {
-      return await run()
+      return await withinDeadline(run())
     } finally {
       const left = (awake.get(tabId) ?? 1) - 1
       if (left > 0) awake.set(tabId, left)
@@ -313,7 +315,8 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     }).catch(() => {})
   }
 
-  // An action on a tab, then the page as it stands afterwards.
+  // An action on a tab, then the page as it stands afterwards. One that overran its deadline stops
+  // counting the tab's input as the agent's, so the user can take it back.
   const act = (tabId: string, run: (tab: Tab) => Promise<void>): Promise<BrowserHostResult<'click'>> => keepAwake(tabId, async () => {
     const tab = registry.get(tabId)
     registry.touch(tab)
@@ -326,7 +329,7 @@ export async function startBrowserHost(slot: WindowSlot, hostFile: string, confi
     }
     await registry.refreshTitle(tab)
     return { tab: registry.describe(tab), snapshot: await actions.snapshot(tab.page) }
-  })
+  }).finally(() => agentActing.delete(tabId))
 
   const shutdown = async () => {
     if (closing) return

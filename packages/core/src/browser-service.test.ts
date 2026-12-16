@@ -24,8 +24,8 @@ describe('BrowserService', () => {
   let now: number
 
   // The service as main.ts makes it, over the fake host's link.
-  const make = (ask: (conversationId: string, host: string, url: string) => Promise<ChatDecision | typeof ALLOW_SITE_ALWAYS>, onEvent: (event: BrowserEvent) => void = () => {}, decisionWaitMs?: number) =>
-    new BrowserService({ browserHostFile: hostFile }, new AttachmentStore(path.join(root, 'attachments')), ask, onEvent, (endpoint) => host.connect(endpoint), () => now, decisionWaitMs)
+  const make = (ask: (conversationId: string, host: string, url: string) => Promise<ChatDecision | typeof ALLOW_SITE_ALWAYS>, onEvent: (event: BrowserEvent) => void = () => {}, decisionWaitMs?: number, actionDeadlineMs?: number) =>
+    new BrowserService({ browserHostFile: hostFile }, new AttachmentStore(path.join(root, 'attachments')), ask, onEvent, (endpoint) => host.connect(endpoint), () => now, decisionWaitMs, actionDeadlineMs)
 
   beforeEach(async () => {
     root = mkdtempSync(path.join(os.tmpdir(), 'antumi-browser-'))
@@ -388,6 +388,16 @@ describe('BrowserService', () => {
     const context = await operation
     expect(context?.image).toMatchObject({ width: 16, height: 9 })
     expect(service.tabOf(opened.tab.id)?.userDriving).toBe(false)
+  })
+
+  it('gives up on a host that never answers an action and frees the tab for the next one', async () => {
+    const quick = make(() => Promise.reject(new Error('unused')), () => {}, undefined, 20)
+    const opened = await quick.open(CONV_A)
+    const original = host.link.request
+    host.link.request = async (method, params) => method === 'scroll' ? new Promise(() => {}) : original(method, params)
+    await expect(quick.scroll(CONV_A, opened.tab.id, { direction: 'down' })).rejects.toMatchObject({ reason: 'browser-action-timeout' })
+    expect(quick.tabOf(opened.tab.id)?.agentActing).toBe(false)
+    await expect(quick.snapshot(CONV_A, opened.tab.id)).resolves.toHaveProperty('snapshot')
   })
 
   it('pauses agent access for DevTools and restores it after closing', async () => {
