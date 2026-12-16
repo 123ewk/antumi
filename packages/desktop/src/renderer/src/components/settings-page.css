@@ -608,3 +608,10 @@
 @media (max-width: 760px) {
   .proxy-advanced-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* In settings an agent's or provider's logo stands on its own, with no tile behind it; the slot keeps
+   its size so names still line up. */
+.settings .settings-inner :is(.agent-row-icon, .provider-mark) { border: 0; border-radius: 0; background: none; }
+.settings .settings-inner .agent-row-icon > :is(svg, img) { width: 20px; height: 20px; }
+.settings .settings-inner .provider-mark .provider-logo { width: 20px; height: 20px; }
+.settings .settings-inner .provider-mark[data-vendor='custom'] { font-size: 16px; }
