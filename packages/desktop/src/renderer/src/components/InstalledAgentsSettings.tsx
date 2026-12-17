@@ -1,15 +1,16 @@
 import { SupportActions } from './ContactAuthor'
 import { getLocale, t, tr } from '../i18n'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { AGENT_KINDS, type ChatSettings, AUTO_BACKEND, agentDescriptor, agentReadiness, backendChoice, backendChoices, type AgentCliInstallation, type AgentKind, type AgentReadiness, type DetectedAgent, type EnvironmentCheck } from '@antumi/protocol'
 import { refreshAgentCli, upgradeAgentCli, cancelAgentCliUpgrade, selectConversation, installAgentCli, refreshEnvironment, showTerminal, setChatSettings, useCore } from '../core-store'
+import { agentsInOrder, reorderAgents } from '../installed-agents'
 import { cliStatusText, cliErrorText, cliBackendOutdated, cliChannelText, cliCompatibilityText } from '../agent-cli-text'
 import { checkStatusText } from '../environment-text'
 import { agentLabel, reasonText } from '../labels'
 import { ProblemDetail } from './ProblemDetail'
 import { setPreference, usePreferences } from '../preferences'
 import { CopyButton } from './CopyButton'
-import { AgentIcon, ChevronDownIcon, CloseIcon, GearIcon, RefreshIcon } from './icons'
+import { AgentIcon, ChevronDownIcon, CloseIcon, GearIcon, GripIcon, RefreshIcon } from './icons'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { Segmented, Toggle } from './SettingsControls'
 import { agentReadinessText } from '../agent-readiness-text'
@@ -393,7 +394,23 @@ function rowStatus({ kind, enabled, check, readiness, cli, native }: {
   }
 }
 
-function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: EnvironmentCheck; enabled: boolean; last: boolean }) {
+// How a row is dragged into another position: the installed agents reorder together, and new chats
+// list agents in the same order (installed-agents.ts).
+type AgentDragHandlers = {
+  dragging: boolean
+  // Which side of the row the dragged one lands on: it is dropped at the hovered row's index, so
+  // that is above when moving up and below when moving down.
+  dropTarget: 'before' | 'after' | null
+  movable: boolean
+  onDragStart: (kind: AgentKind, event: DragEvent<HTMLElement>) => void
+  onDragOver: (kind: AgentKind, event: DragEvent<HTMLElement>) => void
+  onDragLeave: (event: DragEvent<HTMLElement>) => void
+  onDrop: (kind: AgentKind, event: DragEvent<HTMLElement>) => void
+  onDragEnd: () => void
+  onNudge: (kind: AgentKind, delta: -1 | 1) => void
+}
+
+function AgentRow({ kind, check, enabled, last, drag }: { kind: AgentKind; check: EnvironmentCheck; enabled: boolean; last: boolean; drag: AgentDragHandlers }) {
   const labelId = useId()
   const bodyId = useId()
   const environment = useCore((s) => s.environment)
@@ -462,8 +479,35 @@ function AgentRow({ kind, check, enabled, last }: { kind: AgentKind; check: Envi
     </button>
   ) : null
   return (
-    <div className="agent-item" data-off={!enabled || undefined} data-open={open || undefined}>
+    <div
+      className="agent-item"
+      data-off={!enabled || undefined}
+      data-open={open || undefined}
+      data-dragging={drag.dragging || undefined}
+      data-drop-target={drag.dropTarget ?? undefined}
+      onDragOver={(event) => drag.onDragOver(kind, event)}
+      onDragLeave={drag.onDragLeave}
+      onDrop={(event) => drag.onDrop(kind, event)}
+    >
       <div className="agent-item-main" onClick={(event) => { if (!(event.target instanceof Element) || !event.target.closest('button, a, input, label')) toggle() }}>
+        <button
+          type="button"
+          className="agent-row-grip"
+          draggable={drag.movable}
+          disabled={!drag.movable}
+          aria-label={t('InstalledAgentsSettings.reorderAgent', { agent: agentLabel(kind) })}
+          data-tooltip={t('InstalledAgentsSettings.dragToReorder')}
+          onDragStart={(event) => drag.onDragStart(kind, event)}
+          onDragEnd={drag.onDragEnd}
+          onKeyDown={(event) => {
+            const delta = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0
+            if (delta === 0) return
+            event.preventDefault()
+            drag.onNudge(kind, delta)
+          }}
+        >
+          <GripIcon />
+        </button>
         <span className="agent-row-icon" aria-hidden="true"><AgentIcon agent={kind} /></span>
         <div className="agent-item-text">
           <div className="agent-row-head">
@@ -654,9 +698,11 @@ export function InstalledAgentsSettings() {
   const cliStatuses = useCore((s) => s.agentCli)
   useEffect(() => { if (maintenanceSupported) void refreshAgentCli() }, [maintenanceSupported])
   const disabled = usePreferences((s) => s.disabledAgents)
+  const savedOrder = usePreferences((s) => s.agentOrder)
   const [checking, setChecking] = useState(false)
+  const [drag, setDrag] = useState<{ from: AgentKind; over: AgentKind | null } | null>(null)
   const checkOf = (kind: AgentKind) => environment?.checks.find((each) => each.tool === kind)
-  const found = AGENT_KINDS.flatMap((kind) => {
+  const found = agentsInOrder(AGENT_KINDS, savedOrder).flatMap((kind) => {
     const check = checkOf(kind)
     return check && check.status !== 'missing' ? [{ kind, check }] : []
   })
@@ -664,6 +710,42 @@ export function InstalledAgentsSettings() {
   const other = environment?.detectedAgents?.filter((agent) => !AGENT_KINDS.some((kind) => kind === agent.id)) ?? []
   const enabledCount = found.filter(({ kind }) => !disabled.includes(kind)).length
   const updates = maintenanceSupported ? found.filter(({ kind }) => cliStatuses[kind]?.availability === 'available').length : 0
+  const kinds = found.map(({ kind }) => kind)
+  const move = (from: number, to: number) => {
+    if (from < 0 || to < 0 || from === to) return
+    const next = [...kinds]
+    const [moved] = next.splice(from, 1)
+    if (moved === undefined) return
+    next.splice(to, 0, moved)
+    reorderAgents(next)
+  }
+  const startDrag = (kind: AgentKind, event: DragEvent<HTMLElement>) => {
+    event.dataTransfer.effectAllowed = 'move'
+    // Firefox starts no drag unless the transfer carries something.
+    event.dataTransfer.setData('text/plain', kind)
+    const row = event.currentTarget.closest('.agent-item')
+    if (row instanceof HTMLElement) event.dataTransfer.setDragImage(row, 24, 24)
+    setDrag({ from: kind, over: null })
+  }
+  const overRow = (kind: AgentKind, event: DragEvent<HTMLElement>) => {
+    if (!drag || drag.from === kind) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    if (drag.over !== kind) setDrag({ ...drag, over: kind })
+  }
+  const leaveRow = (event: DragEvent<HTMLElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+    setDrag((current) => current && current.over !== null ? { ...current, over: null } : current)
+  }
+  const dropRow = (kind: AgentKind, event: DragEvent<HTMLElement>) => {
+    event.preventDefault()
+    if (drag) move(kinds.indexOf(drag.from), kinds.indexOf(kind))
+    setDrag(null)
+  }
+  const nudge = (kind: AgentKind, delta: -1 | 1) => {
+    const from = kinds.indexOf(kind)
+    move(from, from + delta)
+  }
   const recheck = async () => {
     setChecking(true)
     try {
@@ -693,7 +775,24 @@ export function InstalledAgentsSettings() {
       )}
       <Group title={t('InstalledAgentsSettings.installed')} count={found.length} note={updates > 0 ? t('InstalledAgentsSettings.updatesCount', { count: updates }) : null}>
         {found.map(({ kind, check }) => (
-          <AgentRow key={JSON.stringify([kind, check.path, check.version])} kind={kind} check={check} enabled={!disabled.includes(kind)} last={enabledCount <= 1} />
+          <AgentRow
+            key={JSON.stringify([kind, check.path, check.version])}
+            kind={kind}
+            check={check}
+            enabled={!disabled.includes(kind)}
+            last={enabledCount <= 1}
+            drag={{
+              dragging: drag?.from === kind,
+              dropTarget: drag && drag.over === kind ? (kinds.indexOf(kind) > kinds.indexOf(drag.from) ? 'after' : 'before') : null,
+              movable: found.length > 1,
+              onDragStart: startDrag,
+              onDragOver: overRow,
+              onDragLeave: leaveRow,
+              onDrop: dropRow,
+              onDragEnd: () => setDrag(null),
+              onNudge: nudge
+            }}
+          />
         ))}
       </Group>
       <Group title={t('InstalledAgentsSettings.availableToInstall')} count={missing.length} collapsible={found.length > 0}>

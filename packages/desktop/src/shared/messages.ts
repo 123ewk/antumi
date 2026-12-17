@@ -7650,6 +7650,14 @@ export const MESSAGES = {
     "zh": "已安装",
     "en": "Installed"
   },
+  "InstalledAgentsSettings.dragToReorder": {
+    "zh": "拖动调整顺序，新建会话上方也按这个顺序排列",
+    "en": "Drag to reorder; new chats list agents in the same order"
+  },
+  "InstalledAgentsSettings.reorderAgent": {
+    "zh": "调整「{agent}」的位置，方向键也可以",
+    "en": "Reorder {agent}; the arrow keys work too"
+  },
   "InstalledAgentsSettings.zcodeCustomInstall": {
     "zh": "ZCode 已装在其他目录？",
     "en": "Installed ZCode in a different folder?"

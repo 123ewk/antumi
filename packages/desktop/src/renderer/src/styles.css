@@ -9884,7 +9884,25 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-source-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; margin: 0; color: var(--text); font-size: calc(var(--chat-font-size) * 1.5); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-draft-source-remove { position: absolute; top: 0; right: 0; color: var(--text-3); }
 .chat-draft-start[data-investigation] > .chat-draft-title { margin-bottom: -8px; color: var(--text-muted); font-size: var(--chat-font-size); font-weight: 500; }
-.chat-draft-agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+/* One row of agent cards: when it does not fit it slides, dragged with the mouse (ConversationDraft's
+   drag scroll), and no scrollbar shows. The auto margins center it while it fits and let it start at
+   its first card once it overflows. Its scroll box would clip the card's recommended mark, which
+   pokes above it, so the padding holds room for that and the margin keeps the layout as it was. */
+.chat-draft-agents {
+  display: flex;
+  gap: 10px;
+  max-width: 100%;
+  padding: 12px 4px 2px;
+  margin: -10px -4px 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  cursor: grab;
+}
+.chat-draft-agents > :first-child { margin-left: auto; }
+.chat-draft-agents > :last-child { margin-right: auto; }
+.chat-draft-agents > .chat-draft-agent { flex-shrink: 0; }
+.chat-draft-agents[data-dragging] { cursor: grabbing; user-select: none; }
+.chat-draft-agents::-webkit-scrollbar { display: none; }
 
 .chat-draft-agent {
   position: relative;
@@ -10807,6 +10825,30 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .agent-item-text .agent-row-head { flex-wrap: nowrap; }
 .agent-item-text .agent-row-version { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-item-actions { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
+/* Dragged by the grip, or moved with the up and down keys; the row it would land on shows a line. */
+.agent-row-grip {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: grab;
+  opacity: 0.45;
+  transition: opacity 0.15s, color 0.15s;
+}
+.agent-row-grip:hover,
+.agent-row-grip:focus-visible { color: var(--text); opacity: 1; }
+.agent-row-grip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.agent-row-grip:active { cursor: grabbing; }
+.agent-row-grip:disabled { visibility: hidden; }
+.agent-row-grip svg { width: 14px; height: 14px; }
+.agent-item[data-dragging] { opacity: 0.45; }
+.agent-item[data-drop-target='before'] { box-shadow: inset 0 2px 0 var(--focus); }
+.agent-item[data-drop-target='after'] { box-shadow: inset 0 -2px 0 var(--focus); }
 .agent-item-disclosure { display: grid; place-items: center; width: 28px; height: 28px; margin-left: -4px; }
 .agent-item-disclosure svg { width: 16px; height: 16px; transition: transform 0.15s; }
 .agent-item[data-open] .agent-item-disclosure svg { transform: rotate(180deg); }

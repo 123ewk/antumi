@@ -143,6 +143,9 @@ const Preferences = z.object({
   // Agents the user turned off: found here, but not offered for new tasks and conversations.
   // Every agent found is on until turned off.
   disabledAgents: z.array(AgentKind).catch([]),
+  // The order the user dragged the agents into in settings; wherever agents are listed, they
+  // follow it, and those not listed here keep Antumi's own order after them.
+  agentOrder: z.array(AgentKind).catch([]),
   // On, the browser panel appears with the agent's first tab; off, the page's card in the chat
   // offers to open it and the browser works in the background.
   openBrowserOnTab: z.boolean().catch(false),

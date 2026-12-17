@@ -54,6 +54,62 @@ export function initialDraftPicks(initial: ConversationConfiguration | undefined
   } : profile ? { [`${profile.agent}|${providerId ?? ''}`]: { model: profile.model ?? undefined, effort: profile.effort ?? undefined } } : carry?.agent && carry.model ? { [`${carry.agent}|${providerId ?? ''}`]: { model: carry.model } } : {}
 }
 
+// Sliding a row that is too wide with the mouse: press anywhere on it and move; no scrollbar shows
+// (styles.css). The mouse only, so touch keeps its native scroll, and a press that ends without a
+// drag still picks the card it went down on.
+function useDragScroll() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const drag = useRef({ active: false, moved: false, x: 0, left: 0 })
+  const suppressClick = useRef(false)
+  const down = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.pointerType !== 'mouse' || event.button !== 0) return
+    const row = ref.current
+    if (!row || row.scrollWidth <= row.clientWidth) return
+    drag.current = { active: true, moved: false, x: event.clientX, left: row.scrollLeft }
+  }
+  const move = (event: React.PointerEvent<HTMLDivElement>) => {
+    const row = ref.current
+    if (!row || !drag.current.active) return
+    const delta = event.clientX - drag.current.x
+    if (!drag.current.moved && Math.abs(delta) > 4) {
+      drag.current.moved = true
+      setDragging(true)
+      row.setPointerCapture(event.pointerId)
+    }
+    if (drag.current.moved) row.scrollLeft = drag.current.left - delta
+  }
+  const reset = () => {
+    if (drag.current.active) setDragging(false)
+    drag.current = { active: false, moved: false, x: 0, left: 0 }
+  }
+  const up = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!drag.current.active) return
+    suppressClick.current = drag.current.moved
+    const row = ref.current
+    if (row?.hasPointerCapture(event.pointerId)) row.releasePointerCapture(event.pointerId)
+    reset()
+  }
+  const leave = () => { if (!drag.current.moved) reset() }
+  // A drag is not a pick: the click it ends over does nothing.
+  const clickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressClick.current) return
+    suppressClick.current = false
+    event.preventDefault()
+    event.stopPropagation()
+  }
+  return {
+    ref,
+    dragging,
+    onPointerDown: down,
+    onPointerMove: move,
+    onPointerUp: up,
+    onPointerCancel: up,
+    onPointerLeave: leave,
+    onClickCapture: clickCapture
+  }
+}
+
 export function resolveDraftModel(
   picks: DraftPicks,
   agent: AgentKind | null,
@@ -158,6 +214,7 @@ export function ConversationDraft() {
   const sendHint = sendKey ? t('ChatComposer.sendKeyHint', { keys: sendKey }) : ''
   const investigateLabel = [t('ConversationDraft.investigateEnter'), sendKey].filter(Boolean).join(' · ')
   const installed = useInstalledAgents()
+  const { dragging: agentsDragging, ...agentRowProps } = useDragScroll()
   const recommendation = useRecommendation(installed)
   const from = useCore((s) => s.conversationDraftFrom)
   const draftProfileId = useCore((state) => state.draftProfileId)
@@ -554,7 +611,7 @@ export function ConversationDraft() {
                   {profile.description && <p className="chat-draft-profile-description muted">{profile.description}</p>}
                 </div>
               ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : from ? t('ConversationDraft.startANewConversation') : t('ConversationDraft.chooseAnAgentToStart')}</h2>}
-              {!profile && <div className="chat-draft-agents" role="radiogroup" aria-label="agent">
+              {!profile && <div className="chat-draft-agents" role="radiogroup" aria-label="agent" {...agentRowProps} data-dragging={agentsDragging || undefined}>
                 {installed.map((kind) => (
                   <button
                     key={kind}
