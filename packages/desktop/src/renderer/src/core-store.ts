@@ -2669,7 +2669,8 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           const early: PluginBadgesChange[] = []
           rpc.on('plugins.badgesChanged', (change) => { if (listed) receiveBadgesChange(change); else early.push(change) })
           void rpc.call('plugins.badges', {}).then(({ badges }) => {
-            if (useCore.getState().rpc !== rpc) return
+            // Not the store's rpc: that is set only once the lists below arrive, after this reply.
+            if (disconnected) return
             receiveBadges(badges)
             for (const change of early) receiveBadgesChange(change)
           }).catch(() => {}).finally(() => { listed = true })

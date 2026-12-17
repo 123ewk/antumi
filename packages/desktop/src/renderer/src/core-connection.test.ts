@@ -14,6 +14,7 @@ vi.mock('@antumi/protocol', async (original) => ({
 vi.mock('./core-endpoint', () => ({ resolveCoreEndpoint: vi.fn(async () => ({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })) }))
 
 import { inboxKey } from './source-inboxes'
+import { usePluginBadges } from './plugin-badges'
 
 const terminal = { id: '00000001-0000-4000-8000-000000000000', sessionId: 'shell', cwd: '/project', title: 'shell', createdAt: 0 }
 
@@ -321,6 +322,16 @@ describe('core connection startup', () => {
     startCoreConnection()
     await vi.advanceTimersByTimeAsync(0)
     expect(useCore.getState().modelProviders).toEqual([provider])
+  })
+
+  it('shows the plugin badges core already holds when it connects', async () => {
+    const badge = { plugin: 'demo', target: { kind: 'task', id: 't1' }, text: 'P1', tone: 'warning', at: 1 }
+    const rpc = core((method, reply) => reply(method === 'plugins.badges' ? { badges: [badge] } : []), ['plugin-badges'])
+    vi.mocked(connectRpc).mockResolvedValue(rpc)
+    startCoreConnection()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(useCore.getState().connection).toBe('connected')
+    expect(usePluginBadges.getState().index['task:t1']).toEqual([badge])
   })
 
   it('keeps a provider change over a late startup snapshot', async () => {
