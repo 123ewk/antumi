@@ -397,6 +397,10 @@ Antumi 免费开源。如果它帮到了你，欢迎赞助支持。赞助会用�
   <img src="https://contrib.rocks/image?repo=flyhero/antumi" alt="Antumi 的贡献者" />
 </a>
 
+## 许可
+
+Antumi 以 [AGPL-3.0](LICENSE) 开源，插件 SDK（`packages/plugin-sdk`）为 [MIT](packages/plugin-sdk/LICENSE)，插件可以用任何协议发布。在此之前已发布的版本（含手机端）仍为 Apache-2.0。「Antumi」名称和图标不随代码授权，见[商标政策](TRADEMARK.md)。
+
 ## Star 趋势
 
 <a href="https://www.star-history.com/?repos=flyhero%2Fantumi&amp;type=date">

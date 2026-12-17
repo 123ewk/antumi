@@ -3,6 +3,7 @@
   "productName": "Antumi",
   "version": "0.23.3-beta.2",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "Antumi desktop client",
   "repository": {
     "type": "git",

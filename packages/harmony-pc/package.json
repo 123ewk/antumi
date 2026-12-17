@@ -1,6 +1,7 @@
 {
   "name": "@antumi/harmony-pc",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "The Node host behind the HarmonyOS PC shell: serves the desktop renderer over loopback and writes the handshake file.",
   "scripts": {

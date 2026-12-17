@@ -90,6 +90,7 @@ A trimmed version of Angular's [commit message format](https://github.com/angula
 - **body**: why the change is needed, and how behavior differs from before. Required except for `docs` and `chore`.
 - **footer**: `BREAKING CHANGE: <summary>` plus migration steps for anything that bumps `PROTOCOL_VERSION` or `DAEMON_PROTOCOL_VERSION`. `Fixes #<issue>` when there is one.
 - One self-contained change per commit, with its tests.
+- Sign off every commit (`git commit -s`): contributions follow the DCO, see CONTRIBUTING.md.
 
 ```
 fix(core): tell clients of a chat reopened after a restart

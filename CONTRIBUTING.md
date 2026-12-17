@@ -71,6 +71,18 @@ pnpm typecheck && pnpm test   # 改了桌面端再加 pnpm build
 
 写清楚改了什么、为什么改、怎么验证的。涉及界面的附截图，只在部分平台上测过的注明平台。
 
+## 授权与签署（DCO）
+
+每个提交都要带签署行，用 `git commit -s` 自动加上：
+
+```
+Signed-off-by: 你的名字 <你的邮箱>
+```
+
+签署表示你确认 [Developer Certificate of Origin 1.1](https://developercertificate.org/)：这些代码是你写的，或者你有权按开源协议提交它。漏了签署，可以用 `git commit --amend -s` 或 `git rebase --signoff main` 补上。
+
+你的贡献按提交时项目的协议授权：应用主体（`core`、`daemon`、`desktop`、`protocol` 等）为 [AGPL-3.0](LICENSE)，插件 SDK（`packages/plugin-sdk`）为 [MIT](packages/plugin-sdk/LICENSE)。提交即表示你同意项目今后可以把你的贡献改按其他 OSI 认可的开源协议发布，你的版权署名保留。名称和图标不随代码授权，见 [商标政策](TRADEMARK.md)。
+
 ---
 
 # Contributing
@@ -143,3 +155,16 @@ One self-contained change per commit, with its tests. The full rules are in [AGE
 ## Pull requests
 
 Say what changed, why, and how you verified it. Add screenshots for interface changes, and name the platforms you tested if not all.
+
+
+## License and sign-off (DCO)
+
+Every commit needs a sign-off line, which `git commit -s` adds:
+
+```
+Signed-off-by: Your Name <you@example.com>
+```
+
+Signing off certifies the [Developer Certificate of Origin 1.1](https://developercertificate.org/): you wrote the code, or have the right to submit it under an open source license. If you forgot, add it with `git commit --amend -s` or `git rebase --signoff main`.
+
+Your contribution is licensed under the project's license at the time you submit it: [AGPL-3.0](LICENSE) for the application (`core`, `daemon`, `desktop`, `protocol` and the rest) and [MIT](packages/plugin-sdk/LICENSE) for the plugin SDK (`packages/plugin-sdk`). By submitting it you agree that the project may later release your contribution under another OSI-approved open source license; your copyright notice is kept. The name and icons are not licensed with the code; see the [trademark policy](TRADEMARK.md).
