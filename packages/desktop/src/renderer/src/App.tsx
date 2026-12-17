@@ -24,6 +24,7 @@ import { ConversationDraft } from './components/ConversationDraft'
 import { EnvironmentNotice } from './components/EnvironmentNotice'
 import { BackendLocationNotice } from './components/BackendLocationNotice'
 import { StaleDaemonNotice } from './components/StaleDaemonNotice'
+import { BackendLocationOverlay } from './components/BackendLocationOverlay'
 import { StatusBar } from './components/StatusBar'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
 import { isPluginPanel } from './utility-panel-order'
@@ -229,6 +230,7 @@ export function App() {
       <ProjectTrustDialog />
       {error && !newTaskOpen && !taskLaunchId && !saveDiscussionPresetTarget && <ErrorToast message={error} />}
       <PluginCommandNotice />
+      <BackendLocationOverlay />
       <AppPet />
       <AppDanmaku />
     </div>

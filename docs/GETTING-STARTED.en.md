@@ -12,6 +12,17 @@ Open [**Settings → External agents**](antumi:settings/agents) to check install
 - Listed under **Available to install**: click **Install in terminal**, or run the install command yourself, then click **Scan again**.
 - To use a model provider: configure a compatible provider as described below. If it is already configured in the agent itself, follow the setup check's confirmation prompt.
 
+### Without Git
+
+Without Git you can still chat with agents and let them edit files; a task on a single project edits the folder in place. These need Git (the install command is in [Settings → Updates](antumi:settings/about)), and the project must be a Git repository:
+
+- a new worktree, a team workspace, and a separate workspace for a delegation;
+- a task on several projects;
+- the Git panel (changes, commits) and creating a PR;
+- the skills library: installing and importing skills.
+
+Without Git, Antumi keeps no copy of a file from before it was changed: to be able to go back, install Git or ask the agent to back up first. When two conversations edit the same folder at once, the later write wins.
+
 ### Projects and agents live in WSL (Windows)
 
 If you work inside WSL and your agents are installed only in the distro, run Antumi's backend there too: open **Settings → Workspace → Runtime location** (there only in the installed app on Windows), choose that distro under Switch location, and Antumi restarts. From then on, choosing a project shows the distro's folders, and Antumi uses the git and agents inside it.

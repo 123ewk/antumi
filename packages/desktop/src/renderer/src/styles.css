@@ -9933,6 +9933,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-worktree { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); cursor: pointer; }
 .chat-draft-worktree input { margin: 0; accent-color: var(--accent); }
 .chat-draft-worktree:has(input:checked) { color: var(--text); }
+.chat-draft-worktree:has(input:disabled) { cursor: default; }
+.chat-draft-worktree-note { color: var(--text-muted); }
 /* The primary project's branch, between the projects and the worktree box: a chip like theirs. */
 .chat-draft-branch {
   display: inline-flex;

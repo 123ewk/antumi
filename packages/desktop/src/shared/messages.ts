@@ -6923,6 +6923,14 @@ export const MESSAGES = {
     "zh": "正在读取 Git…",
     "en": "Loading Git…"
   },
+  "gitRequirement.gitNotFound": {
+    "zh": "没有找到 Git，请先安装 Git。",
+    "en": "Git not found. Install Git first."
+  },
+  "gitRequirement.gitNotFoundWritesInPlace": {
+    "zh": "没有找到 Git，修改会直接写入原目录。",
+    "en": "Git not found. Changes are written directly to the original directory."
+  },
   "GitInspector.thisProjectIsNotInAGitRepository": {
     "zh": "这个项目不在 Git 仓库中。",
     "en": "This project is not in a Git repository."
@@ -9768,8 +9776,8 @@ export const MESSAGES = {
     "en": "Waiting for core to start"
   },
   "SettingsPage.eachTaskRunsInItsOwnWorktreeWhich": {
-    "zh": "每个任务在自己的 worktree 里执行，没有 Git 就建不了。",
-    "en": "Each task runs in its own worktree, which requires Git."
+    "zh": "新建 worktree、多个项目的任务、Git 面板和技能库都需要 Git。",
+    "en": "New worktrees, tasks on several projects, the Git panel and the skills library need Git."
   },
   "SettingsPage.newTask": {
     "zh": "新建任务",
@@ -10327,6 +10335,10 @@ export const MESSAGES = {
   "SkillsSettingsSection.commitsBehindUpdatedSkills": {
     "zh": "落后 {value1} 次提交，{value2} → {value3}；更新后的技能：{value4}。{value5}{value6}",
     "en": "{value1} {value1, plural, one {commit} other {commits}} behind, {value2} → {value3}; updated skills: {value4}.{value5}{value6}"
+  },
+  "SkillsSettingsSection.needsGit": {
+    "zh": "添加技能需要 Git，请先安装：",
+    "en": "Adding skills needs Git. Install it first:"
   },
   "SkillsSettingsSection.installing": {
     "zh": "安装中…",
@@ -13016,8 +13028,8 @@ export const MESSAGES = {
     "en": "Project path must be absolute (~/ is supported)"
   },
   "labels.everyDirectoryMustBeAGitRepositoryWhen": {
-    "zh": "涉及多个项目时，每个目录都必须是 Git 仓库",
-    "en": "Every directory must be a Git repository when using multiple projects"
+    "zh": "涉及多个项目时，每个目录都必须是 Git 仓库。",
+    "en": "Every directory must be a Git repository when using multiple projects."
   },
   "labels.twoProjectPathsPointToTheSameGit": {
     "zh": "有两个项目路径指向同一个 Git 仓库",
@@ -15969,6 +15981,7 @@ export const MESSAGES = {
   "BackendLocation.confirmBody": {"zh": "Antumi 会立即重启。那边有自己的一份任务、会话和设置，和现在看到的互不相通；切回来时，这边的都还在。", "en": "Antumi restarts right away. That place has its own tasks, conversations and settings, separate from the ones you see now; switching back brings these back."},
   "BackendLocation.confirmAction": {"zh": "切换并重启", "en": "Switch and restart"},
   "BackendLocation.restarting": {"zh": "正在重启…", "en": "Restarting…"},
+  "BackendLocation.switchingOverlay": {"zh": "正在切换运行位置…", "en": "Switching where Antumi runs…"},
   "BackendLocation.switchFailed": {"zh": "没能保存这个选择，请再试一次。", "en": "Could not save the choice. Try again."},
   "BackendLocation.notYet": {"zh": "后端在 WSL 里时暂时没有：手机在局域网里直连，以及保持电脑唤醒。", "en": "Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake."},
   "BackendLocation.restart": {"zh": "重启 Antumi 再试", "en": "Restart Antumi and retry"},
