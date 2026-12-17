@@ -198,6 +198,16 @@ describe('plugin conversations', () => {
     expect(await hidden.call('conversations.list', {})).toEqual({ result: { conversations: [], total: 0 } })
   })
 
+  it('tells a stale page cursor apart from a conversation that is gone', async () => {
+    const { chats, call } = setup()
+    chats.chatPage.mockImplementationOnce(() => { throw new Rejection('chat-item-not-found', 'no chat item') })
+    expect(await call('conversations.items', { id: ID, before: 's1/u:1' })).toMatchObject({ error: { code: 'invalid-params', message: expect.stringContaining('最新一页') } })
+    chats.chatPage.mockImplementationOnce(() => { throw new Rejection('stage-not-found', 'no stage') })
+    expect(await call('conversations.items', { id: ID, before: 's0' })).toMatchObject({ error: { code: 'invalid-params' } })
+    chats.chatPage.mockImplementationOnce(() => { throw new Rejection('conversation-not-found') })
+    expect(await call('conversations.items', { id: ID, before: 's0' })).toMatchObject({ error: { code: 'not-found', message: `没有会话 ${ID}` } })
+  })
+
   it('holds a plugin to 30 messages an hour', async () => {
     const { call } = setup()
     for (let index = 0; index < 30; index++) await call('conversations.send', { id: ID, text: `m${index}` })

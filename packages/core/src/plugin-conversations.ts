@@ -6,10 +6,11 @@ import {
   type PluginConversation, type PluginConversationState, type PluginTurnState
 } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
-import type { PluginHostHandlers } from './plugin-host'
+import { PluginHostError, type PluginHostHandlers } from './plugin-host'
 import type { PluginOrigins } from './plugin-origins'
 import type { PluginRateLimits } from './plugin-rate-limits'
 import { clip, reading, refusal, refusing } from './plugin-refusal'
+import { Rejection } from './rejection'
 import { pluginVisible, pluginVisibleConversation } from './plugin-targets'
 import { pluginSource, requireRecent } from './plugin-tasks'
 
@@ -167,11 +168,21 @@ export function pluginConversationMethods(deps: PluginConversationDeps): PluginH
     'conversations.get': async ({ id }) => ({ conversation: pluginConversation(await visible(id)) }),
     'conversations.items': async ({ id, before, limit = 50 }) => {
       await visible(id)
-      return reading(`会话 ${id} 的这一页`, () => itemsPage(
-        (stage, item) => chats.chatPage(id, stage, undefined, item),
-        (item) => pluginChatItem(item, (ref) => deps.origins.messagePlugin(id, ref)),
-        limit, before
-      ))
+      return reading(`会话 ${id}`, () => {
+        try {
+          return itemsPage(
+            (stage, item) => chats.chatPage(id, stage, undefined, item),
+            (item) => pluginChatItem(item, (ref) => deps.origins.messagePlugin(id, ref)),
+            limit, before
+          )
+        } catch (error) {
+          // The conversation is there: what went is where the cursor pointed, cut by a rewind or an edit.
+          if (before !== undefined && error instanceof Rejection && (error.reason === 'stage-not-found' || error.reason === 'chat-item-not-found')) {
+            throw new PluginHostError('invalid-params', '这一页的位置已不在会话里（会话被回退或编辑过），请从最新一页重新读')
+          }
+          throw error
+        }
+      })
     },
     'conversations.create': async ({ projects, agent, profileId, title }, { manifest }) => {
       deps.limits.take(manifest.id, 'conversation')
