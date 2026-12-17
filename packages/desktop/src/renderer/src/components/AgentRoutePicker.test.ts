@@ -215,3 +215,35 @@ describe('AgentRoutePicker model choices', () => {
     expect(preserved.props.effort).toBe('high')
   })
 })
+
+describe('AgentRoutePicker speed', () => {
+  beforeEach(() => { setLocale('zh-CN') })
+  const tiered: ChatCatalog = { models: [
+    { id: 'gpt', label: 'GPT', description: null, efforts: [], isDefault: true, serviceTiers: [{ id: 'priority', name: 'Fast', description: '' }] }
+  ] }
+  const element = (props: Partial<ComponentProps<typeof AgentRoutePicker>>) => {
+    const picked = AgentRoutePicker({ agent: 'codex', catalog: tiered, choice: {}, onChange: () => {}, ...props })
+    if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(picked) || picked.type !== ModelRoutePicker) throw new Error('expected a model picker')
+    return picked
+  }
+
+  it('offers following the agent beside Standard and hands it back as no tier', () => {
+    const chosen = vi.fn<(tier: string | null) => void>()
+    const picker = element({ serviceTier: null, onServiceTier: chosen, tierFollowsAgent: true })
+    expect(picker.props.models[0]?.tiers?.map((tier) => tier.value)).toEqual(['', 'default', 'priority'])
+    expect(picker.props.tier).toBe('')
+    picker.props.onTier?.('')
+    picker.props.onTier?.('default')
+    expect(chosen.mock.calls).toEqual([[null], ['default']])
+  })
+
+  it('offers Standard and the tiers alone where only a picked tier is kept', () => {
+    const picker = element({ serviceTier: null, onServiceTier: () => {} })
+    expect(picker.props.models[0]?.tiers?.map((tier) => tier.value)).toEqual(['default', 'priority'])
+    expect(picker.props.tier).toBeNull()
+  })
+
+  it('shows no speed where none is kept', () => {
+    expect(element({}).props.models[0]?.tiers).toBeUndefined()
+  })
+})

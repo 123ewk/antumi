@@ -131,7 +131,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
           modelProvider={modelProvider} providerLocked={Boolean(selected.profileId)}
           onProvider={(value) => { setProviderPick(value); setModelChoice({}); setServiceTier(null); requestRef.current = crypto.randomUUID() }}
           onChange={(value) => { if (value.model !== modelChoice.model) setServiceTier(null); setModelChoice(value); requestRef.current = crypto.randomUUID() }}
-          serviceTier={serviceTier} onServiceTier={direct && serviceTiers ? (value) => { setServiceTier(value); requestRef.current = crypto.randomUUID() } : undefined} />
+          serviceTier={serviceTier} tierFollowsAgent onServiceTier={direct && serviceTiers ? (value) => { setServiceTier(value); requestRef.current = crypto.randomUUID() } : undefined} />
       </div>}
       {/* A saved agent's model is its own, so its picker above is locked: its speed is still the caller's to pick. */}
       {serviceTiers && !direct && <div className="delegation-field"><span>{t('AgentProfiles.speed')}</span>

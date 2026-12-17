@@ -15,7 +15,7 @@ import { RefreshIcon } from './icons'
 // stores and its catalog for the provider picked; this names them. `onProvider` absent, the route
 // has no provider to pick (a running member's, a role's): only models, efforts and speeds.
 // A speed shows only where `onServiceTier` is given, for a place that keeps one.
-export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onChange, modelProvider = null, onProvider, remember = true, serviceTier = null, onServiceTier, size, placement = 'below', align = 'start', disabled = false, providerLocked = false, onRefresh, refreshing = false, refreshFailed = false }: {
+export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onChange, modelProvider = null, onProvider, remember = true, serviceTier = null, onServiceTier, tierFollowsAgent = false, size, placement = 'below', align = 'start', disabled = false, providerLocked = false, onRefresh, refreshing = false, refreshFailed = false }: {
   agent: AgentKind
   catalog: ChatCatalog | null | undefined
   choice: ModelChoice
@@ -27,7 +27,10 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
   remember?: boolean
   // null follows the agent's own speed; 'default' is Standard picked on purpose, as core keeps them apart.
   serviceTier?: string | null
-  onServiceTier?: (tier: string) => void
+  onServiceTier?: (tier: string | null) => void
+  // Offers following the agent's own speed (null) beside Standard, for a place that keeps the two
+  // apart, as a delegation does.
+  tierFollowsAgent?: boolean
   size?: 'large' | 'field'
   placement?: 'above' | 'below'
   align?: 'start' | 'end'
@@ -56,7 +59,7 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
     description: each.description,
     suffix: modelMeta(each),
     efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) })),
-    ...(tiersOn && each.serviceTiers ? { tiers: [{ value: 'default', label: t('ModelRoutePicker.standard') }, ...each.serviceTiers.filter((tier) => tier.id !== 'default').map((tier) => ({ value: tier.id, label: tier.name, description: tier.description || null }))] } : {})
+    ...(tiersOn && each.serviceTiers ? { tiers: [...(tierFollowsAgent ? [{ value: '', label: t('AgentProfiles.defaultSpeed') }] : []), { value: 'default', label: t('ModelRoutePicker.standard') }, ...each.serviceTiers.filter((tier) => tier.id !== 'default').map((tier) => ({ value: tier.id, label: tier.name, description: tier.description || null }))] } : {})
   }))
   const defaultLabel = defaultSelection?.model
     ? listed.find((each) => each.value === defaultSelection.model)?.label ?? defaultSelection.model
@@ -82,7 +85,7 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
       model={choice.model ?? null}
       resolvedModel={current ?? null}
       effort={(unlisted ? selectedEffort : effort) ?? null}
-      tier={serviceTier}
+      tier={serviceTier ?? (tierFollowsAgent ? '' : null)}
       defaultChoice={{ label: t('AgentModelPicker.defaultOption'), description: defaultLabel }}
       onDefault={() => onChange({})}
       onModel={(model) => {
@@ -90,7 +93,7 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
         onChange({ model, ...(choice.effort && efforts.includes(choice.effort) ? { effort: choice.effort } : {}) })
       }}
       onEffort={(next) => onChange({ ...(choice.model ? { model: choice.model } : {}), effort: next })}
-      onTier={onServiceTier}
+      onTier={onServiceTier && ((next) => onServiceTier(tierFollowsAgent && next === '' ? null : next))}
       tone={missingProvider ? 'warning' : undefined}
       title={providerLocked ? t('ProviderPicker.inherited') : missingProvider ? t('ProviderPicker.unavailableHint') : undefined}
       size={size}

@@ -43,7 +43,7 @@ function RouteSettings({ efforts, effort, tiers, tier, onEffort, onTier }: {
         </div>
       )}
       {extra.length > 1 && (
-        <div className="model-route-setting" data-tone="fast" data-on={current !== 'default' || undefined}>
+        <div className="model-route-setting" data-tone="fast" data-on={(current !== 'default' && current !== '') || undefined}>
           <span id={`${id}-tier`} className="model-route-setting-icon" role="img" aria-label={t('AgentProfiles.speed')} title={t('AgentProfiles.speed')}><BoltIcon /></span>
           <Segmented labelId={`${id}-tier`} value={current} options={tiers} onChange={(next) => onTier?.(next)} />
         </div>
