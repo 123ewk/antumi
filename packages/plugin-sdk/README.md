@@ -144,7 +144,7 @@ pnpm verify:plugin-sdk
 
 `verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
-初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.11.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
+SDK 发布在 npm 的 `@antumi/plugin-sdk`，`@antumi` 这个 scope 属于 npm 上的 `antumi` 组织。发布前执行全仓库检查和独立包验证，再用 `pnpm --filter @antumi/plugin-sdk pack` 打包（它会把 `catalog:` 换成实际版本），用 `npm publish <tgz> --access public` 发布：npm 自己处理两步验证，在没有交互终端的环境里 `pnpm publish` 会在验证这一步失败。同一个版本号只能发布一次，改了内容就升版本。要在发布前试用改动，可以把 tgz 放进插件仓库的 `vendor/`，以 `file:vendor/<文件名>` 依赖它。
 
 SDK API 遵循语义化版本。只重构 SDK 不改变插件协议；更改协议时必须同步宿主支持和 `PLUGIN_PROTOCOL_VERSION`，不得让已经发布的 v1 插件失效。
 

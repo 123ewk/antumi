@@ -186,27 +186,19 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 
 准备 Node 24、npm，以及 Antumi 主仓库约定的 pnpm 12。下面的命令在 macOS/Linux 终端执行，Windows 可以复制相同目录和文件后运行对应的 npm 命令。
 
-SDK 尚未发布到 npm 时，可从主仓库生成一个独立的 SDK 包。它包含运行时代码和类型声明，插件仓库之后只需保留这个包，无需依赖本地 Antumi 源码：
+SDK 是 npm 上的 [`@antumi/plugin-sdk`](https://www.npmjs.com/package/@antumi/plugin-sdk)，模板的 `package.json` 已经依赖它。复制模板后直接安装：
 
 ```sh
 git clone https://github.com/flyhero/antumi.git
-cd antumi
-pnpm install --frozen-lockfile
-mkdir -p work
-pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.11.0.tgz
-cd ..
-
 cp -R antumi/templates/source-plugin antumi-plugin-acme
-mkdir -p antumi-plugin-acme/vendor
-cp antumi/work/antumi-plugin-sdk-0.11.0.tgz antumi-plugin-acme/vendor/
 cd antumi-plugin-acme
-npm install ./vendor/antumi-plugin-sdk-0.11.0.tgz
+npm install
 npm run check
 ```
 
 插件 SDK 以 MIT 授权，插件不受 Antumi 主体 AGPL-3.0-only 的约束，可以用任何协议发布，包括闭源。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
 
-SDK 已发布到 npm 后，也可以安装你验证过的 `@antumi/plugin-sdk` 版本。首次安装生成的 `package-lock.json` 一起提交，之后独立仓库和 CI 使用 `npm ci`。使用本地 SDK 包时，`vendor/*.tgz` 也需要提交；`node_modules/`、`dist/`、Token 和 `.env` 文件不提交。
+首次安装生成的 `package-lock.json` 一起提交，之后独立仓库和 CI 使用 `npm ci`。要试用主仓库里还没发布的 SDK 改动，可以用 `pnpm --dir packages/plugin-sdk pack` 打出 tgz，再 `npm install` 这个文件；这时 `vendor/*.tgz` 也要提交。`node_modules/`、`dist/`、Token 和 `.env` 文件不提交。
 
 模板无需真实平台账号，先返回一条 `EX-1` 演示事项。执行检查后，在 Antumi 的「设置 → 插件 → 从其他位置安装」选择 `dist/plugin/` 或生成的 ZIP，即可验证安装、登录、收件箱和详情拉取。
 
