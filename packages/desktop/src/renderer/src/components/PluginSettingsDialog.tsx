@@ -23,6 +23,8 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  // Fields saved while the plugin's own page stays open below them.
+  const [savedNote, setSavedNote] = useState(false)
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close() }, [])
   useEffect(() => {
     if (!parts.fields) return
@@ -41,6 +43,7 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
     setForm((current) => current && patch(current))
     setErrors(({ [key]: _gone, ...rest }) => rest)
     setFormError(null)
+    setSavedNote(false)
   }
   const setValue = (key: string, value: string | boolean) => edit((current) => ({ ...current, values: { ...current.values, [key]: value } }), key)
   const setSecret = (key: string, secret: SettingsForm['secrets'][string]) => edit((current) => ({ ...current, secrets: { ...current.secrets, [key]: secret } }), key)
@@ -58,7 +61,13 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
         if (key) setErrors({ [key]: message })
         else setFormError(message)
       })
-      if (saved) onClose()
+      if (!saved) return
+      // With the plugin's page below, saving keeps the dialog: what was just saved (a token, say) is
+      // often what the page goes on to use, as a test connection button does.
+      if (!parts.page) return onClose()
+      const fresh = await perform((rpc) => rpc.call('plugins.settings', { id: plugin.id }))
+      if (fresh) { setState(fresh); setForm(initialForm(fresh)) }
+      setSavedNote(true)
     } finally { setSaving(false) }
   }
 
@@ -101,6 +110,7 @@ export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: Plugi
       {parts.fields && !state && <p className="muted" role="status">{failed ? t('PluginSettingsForm.loadFailed') : t('PluginSettingsForm.loading')}</p>}
       {state && fields.map(control)}
       {formError && <p className="settings-status" role="alert">{formError}</p>}
+      {savedNote && <p className="settings-status" role="status" data-ok>{t('PluginSettingsForm.saved')}</p>}
       {parts.page && <div className="plugin-settings-page" data-below-fields={parts.fields || undefined}>
         <PluginPageView plugin={plugin.id} page={parts.page.id} embedded={{ onLeave: () => { if (!saving) onClose() } }} />
       </div>}

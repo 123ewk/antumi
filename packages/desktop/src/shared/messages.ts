@@ -16927,6 +16927,7 @@ export const MESSAGES = {
   "PluginSettingsForm.title": {"zh": "{name} 设置", "en": "{name} settings"},
   "PluginSettingsForm.menu": {"zh": "设置", "en": "Settings"},
   "PluginSettingsForm.save": {"zh": "保存", "en": "Save"},
+  "PluginSettingsForm.saved": {"zh": "已保存", "en": "Saved"},
   "PluginSettingsForm.loading": {"zh": "正在读取设置…", "en": "Loading settings…"},
   "PluginSettingsForm.loadFailed": {"zh": "没能读取设置", "en": "Could not load the settings"},
   "PluginSettingsForm.required": {"zh": "必填", "en": "Required"},
