@@ -180,7 +180,36 @@ describe('plugin conversations', () => {
     expect(locked.chats.send).not.toHaveBeenCalled()
     const archived = setup(conversation({ archivedAt: 1 }))
     expect(await archived.call('conversations.send', { id: ID, text: 'hi' })).toMatchObject({ result: { ok: false, reason: 'conversation-archived' } })
+    // Without conversations:read, why says nothing of what a conversation is, unless the plugin opened it.
+    expect(await archived.call('conversations.send', { id: ID, text: 'hi' }, ['conversations:send'])).toMatchObject({ result: { ok: false, reason: 'conversation-unavailable' } })
+    const own = setup(conversation({ archivedAt: 1, plugin: 'acme.board' }))
+    expect(await own.call('conversations.send', { id: ID, text: 'hi' }, ['conversations:send'])).toMatchObject({ result: { ok: false, reason: 'conversation-archived' } })
     expect(archived.chats.attend).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { name: 'a helper', patch: { helperOf: ID } },
+    { name: 'a group chat member', patch: { discussionId: ID } },
+    { name: 'a team member', patch: { squadRunId: ID } },
+    { name: 'a delegated member', patch: { parentConversationId: ID } }
+  ])('keeps $name, which the list leaves out, from every read by id', async ({ patch }) => {
+    const hidden = setup(conversation(patch))
+    for (const [method, params] of [['conversations.get', { id: ID }], ['conversations.items', { id: ID }], ['conversations.send', { id: ID, text: 'hi' }]] as const) {
+      expect(await hidden.call(method, params)).toMatchObject({ error: { code: 'not-found', message: `没有会话 ${ID}` } })
+    }
+    expect(hidden.chats.chatPage).not.toHaveBeenCalled()
+    expect(hidden.chats.send).not.toHaveBeenCalled()
+    expect(await hidden.call('conversations.list', {})).toEqual({ result: { conversations: [], total: 0 } })
+  })
+
+  it('tells a stale page cursor apart from a conversation that is gone', async () => {
+    const { chats, call } = setup()
+    chats.chatPage.mockImplementationOnce(() => { throw new Rejection('chat-item-not-found', 'no chat item') })
+    expect(await call('conversations.items', { id: ID, before: 's1/u:1' })).toMatchObject({ error: { code: 'invalid-params', message: expect.stringContaining('最新一页') } })
+    chats.chatPage.mockImplementationOnce(() => { throw new Rejection('stage-not-found', 'no stage') })
+    expect(await call('conversations.items', { id: ID, before: 's0' })).toMatchObject({ error: { code: 'invalid-params' } })
+    chats.chatPage.mockImplementationOnce(() => { throw new Rejection('conversation-not-found') })
+    expect(await call('conversations.items', { id: ID, before: 's0' })).toMatchObject({ error: { code: 'not-found', message: `没有会话 ${ID}` } })
   })
 
   it('holds a plugin to 30 messages an hour', async () => {

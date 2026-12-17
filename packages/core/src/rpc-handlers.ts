@@ -66,6 +66,7 @@ import type { EnvironmentService } from './environment-check'
 import type { ScheduleService } from './schedule-service'
 import { routineSummary, type RoutineService } from './routine-service'
 import type { SquadService } from './squad-service'
+import { taskUserActs } from './task-user-acts'
 import type { TodoStore } from './todo-store'
 import type { DiscussionService } from './discussion-service'
 import type { DiscussionPresetService } from './discussion-preset-service'
@@ -426,14 +427,9 @@ export function createRpcHandlers(
     const decorated = { ...result, items: chatItemsFor(connection, pluginOrigins?.decorate(id, items) ?? items) }
     return connection.mobile ? fitMobileChatPage(decorated) : decorated
   }
-  // The user going on with a conversation themselves: core no longer continues it after a limit.
-  const userTask = <T>(id: string, act: () => T): T => {
-    sources.automatic?.takeover(id)
-    const task = service.get(id)
-    const conversationId = task.conversationId ?? task.sourceInvestigationConversationId
-    if (conversationId) sources.automatic?.takeover(conversationId)
-    return act()
-  }
+  // The user going on with a task themselves: source automation no longer acts on it.
+  const userActs = taskUserActs({ tasks: service, automatic: () => sources.automatic, squads })
+  const userTask = userActs.takeover
   const userActed = async <T>(id: string, act: () => Promise<T>): Promise<T> => {
     conversations.attend(id)
     const since = limits.mark()
@@ -1105,15 +1101,11 @@ export function createRpcHandlers(
     },
     'tasks.update': (params) => userTask(params.id, () => service.update(params)),
     'tasks.startOptions': ({ id }) => service.startOptions(id),
-    'tasks.move': async ({ id, status }) => {
-      if (service.isLaunching(id)) throw new Rejection('run-in-progress')
-      if (service.get(id).squadId && status === 'done' && squads) return userTask(id, () => squads.complete(id))
-      return userTask(id, () => service.move(id, status))
-    },
+    'tasks.move': ({ id, status }) => userActs.move(id, status),
     'tasks.redo': ({ id, reason }) => userTask(id, () => service.redo(id, reason)),
     'tasks.cancel': ({ id, reason }) => userTask(id, () => service.cancel(id, reason)),
     'tasks.reopen': ({ id }) => userTask(id, () => service.reopen(id)),
-    'tasks.start': ({ id, allowBypass, ...options }) => userTask(id, () => service.start(id, allowBypass, undefined, options)),
+    'tasks.start': ({ id, allowBypass, ...options }) => userActs.start(id, allowBypass, options),
     // Going on by hand in a task's chat is the user acting there, as in a free conversation.
     'tasks.resumeChat': ({ id, allowBypass }, connection) => resumeTaskChat(id, allowBypass, Boolean(connection.mobile)),
     'tasks.submit': ({ id }) => userTask(id, () => service.submitChecked(id)),
@@ -1227,7 +1219,10 @@ export function createRpcHandlers(
       return userSent(id, async () => {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
-        const result = await conversations.rewind(id, stageId, itemId, text, images, references, restoreFiles)
+        // Sent again in its place, the edited message gets fresh context as a new one does.
+        const addition = await promptContext?.prepare(id, text, undefined, references)
+        const sent = addition ? withPromptAddition(text, references, addition) : { text, references }
+        const result = await conversations.rewind(id, stageId, itemId, sent.text, images, sent.references, restoreFiles)
         reviews?.userSaid(id, text)
         return result
       })
@@ -1254,8 +1249,9 @@ export function createRpcHandlers(
         if (connection.mobile) taskChatReadyForPhone(params.id)
       }
       check()
-      // The one place a person's message from a client enters: plugins may add context to it here,
-      // and nowhere a plugin, routine, channel, delegation or queue sends from.
+      // Where a person's message from a client enters (and conversations.rewind, an edited one sent
+      // again): plugins may add context to it here, and nowhere a plugin, routine, channel,
+      // delegation or queue sends from.
       const adding = promptContext?.prepare(params.id, params.text, params.ref, params.references)
       if (!adding) return sendUserMessage(params, check)
       return adding.then((addition) => sendUserMessage(params, check, addition ?? undefined))

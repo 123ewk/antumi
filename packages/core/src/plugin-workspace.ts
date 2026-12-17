@@ -1,9 +1,10 @@
 import {
-  isLocked, PLUGIN_CHANGED_FILES_LIMIT, PLUGIN_DIFF_BYTES,
+  PLUGIN_CHANGED_FILES_LIMIT, PLUGIN_DIFF_BYTES,
   type ChangedFile, type Conversation, type FileDiff, type FolderChanges, type PluginChangedFile, type PluginProjectChanges, type PluginPullRequest, type PullRequestLink, type RepoChanges, type Task
 } from '@antumi/protocol'
 import type { PluginHostHandlers } from './plugin-host'
 import { notFound, reading } from './plugin-refusal'
+import { pluginVisibleConversation } from './plugin-targets'
 
 const STATE: Record<ChangedFile['kind'], PluginChangedFile['state']> = { added: 'added', modified: 'modified', deleted: 'deleted', renamed: 'renamed', untracked: 'untracked' }
 
@@ -62,21 +63,24 @@ export function pluginWorkspaceMethods(deps: PluginWorkspaceDeps): PluginHostHan
     if (!found) throw notFound(`任务 ${id}`)
     return found
   }
-  const conversation = async (id: string) => {
-    const found = await reading(`会话 ${id}`, () => deps.conversation(id))
-    if (isLocked(found)) throw notFound(`会话 ${id}`)
-    return found
-  }
+  const conversation = (id: string) => pluginVisibleConversation(id, deps.conversation)
+  // A folder Antumi made for a conversation is no project of the user's (pluginConversation lists
+  // none): its path, inside Antumi's home, is not a plugin's to read.
   const changes = async (target: Target): Promise<PluginProjectChanges[]> => {
     if ('taskId' in target) return (await deps.taskChanges(task(target.taskId).id)).map(pluginTaskChanges)
-    return (await deps.conversationChanges((await conversation(target.conversationId)).id)).map(pluginFolderChanges)
+    const found = await conversation(target.conversationId)
+    return found.managedWorkspace ? [] : (await deps.conversationChanges(found.id)).map(pluginFolderChanges)
   }
   return {
     'workspace.changes': async (target) => ({ projects: await changes(target) }),
     'workspace.diff': async (target) => {
       const diff = 'taskId' in target
         ? () => deps.taskDiff(task(target.taskId).id, target.project, target.file)
-        : async () => deps.conversationDiff((await conversation(target.conversationId)).id, target.project, target.file)
+        : async () => {
+          const found = await conversation(target.conversationId)
+          if (found.managedWorkspace) throw notFound(`${target.project} 里的 ${target.file}`)
+          return deps.conversationDiff(found.id, target.project, target.file)
+        }
       return pluginDiff(await reading(`${target.project} 里的 ${target.file}`, diff))
     },
     'workspace.pullRequest': async ({ taskId }) => ({ pullRequests: deps.pullRequests(task(taskId).id).map(pluginPullRequest) })

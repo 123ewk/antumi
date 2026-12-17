@@ -11,6 +11,7 @@ import { PluginData } from './plugin-data'
 import { PluginHost } from './plugin-host'
 import { PluginSettingsStore } from './plugin-settings'
 import { pluginStorageMethods } from './plugin-storage'
+import { PluginRateLimits } from './plugin-rate-limits'
 
 // extra: manifest fields laid over the default (access, name, …); contributes merges into its own.
 export async function pluginFixture(directory: string, options: { id?: string; version?: string; source?: string | null; pages?: { id: string; label: string; entry: string }[]; behavior?: Record<string, unknown>; env?: string[]; extra?: Record<string, unknown> } = {}) {
@@ -101,7 +102,7 @@ export async function backendService(root: string, options: PluginServiceOptions
   const settings = new PluginSettingsStore(path.join(root, 'plugin-settings.json'), credentials)
   await settings.load()
   const host = new PluginHost()
-  host.register(pluginStorageMethods(data))
+  host.register(pluginStorageMethods(data, new PluginRateLimits()))
   const plugins = new PluginService(path.join(root, 'plugins'), '0.15.11', sources, config, [], changed, undefined, { ...options, host, data, settings })
   await plugins.load()
   return { plugins, sources, credentials, data, settings, host, async close() { sources.stop(); await plugins.close() } }

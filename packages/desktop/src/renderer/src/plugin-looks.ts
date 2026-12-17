@@ -67,13 +67,14 @@ export async function syncPluginLooks(plugins: readonly PluginInfo[], rpc: Fetch
   const current = usePluginLooks.getState()
   const { fetch, drop } = planLooksSync(current.held, plugins, supported)
   const mine = ++generation
-  const fetched = new Map<string, { key: string; themes: MarkdownThemeChoice[]; palettes: PluginPalette[]; refused: RefusedLook[] }>()
+  type Fetched = { key: string; themes: MarkdownThemeChoice[]; palettes: PluginPalette[]; refused: RefusedLook[] }
+  const fetched = new Map<string, Fetched>()
   if (rpc) {
     await Promise.all(fetch.map(async (plugin) => {
       try {
         const files = await rpc.call('plugins.styleFiles', { id: plugin.id })
         const owner = { id: plugin.id, name: pluginName(plugin) }
-        const entry = { key: plugin.version, themes: [] as MarkdownThemeChoice[], palettes: [] as PluginPalette[], refused: [] as RefusedLook[] }
+        const entry: Fetched = { key: plugin.version, themes: [], palettes: [], refused: [] }
         for (const { path, theme } of files.themes) {
           const parsed = MarkdownThemeManifest.safeParse(theme)
           if (parsed.success) entry.themes.push({ ...parsed.data, id: path, plugin: owner })

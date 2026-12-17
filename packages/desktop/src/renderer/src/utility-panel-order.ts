@@ -8,6 +8,7 @@ export type UtilityPanelKind = BuiltInPanelKind | PluginPanelKind
 export type UtilityPanelsOpen = Record<BuiltInPanelKind, boolean>
 
 export const UTILITY_PANELS: readonly BuiltInPanelKind[] = ['browser', 'terminal', 'ports', 'files', 'git']
+const BUILT_IN_PANELS: ReadonlySet<string> = new Set(UTILITY_PANELS)
 // Plugin ids and view ids hold no colon, so the last one splits them.
 export function pluginPanelKind(plugin: string, view: string): PluginPanelKind { return `plugin:${plugin}:${view}` }
 export function parsePluginPanelKind(kind: string): { plugin: string; view: string } | null {
@@ -16,7 +17,7 @@ export function parsePluginPanelKind(kind: string): { plugin: string; view: stri
 }
 export const isPluginPanel = (kind: UtilityPanelKind): kind is PluginPanelKind => kind.startsWith('plugin:')
 function isUtilityPanelKind(value: unknown): value is UtilityPanelKind {
-  return typeof value === 'string' && ((UTILITY_PANELS as readonly string[]).includes(value) || parsePluginPanelKind(value) !== null)
+  return typeof value === 'string' && (BUILT_IN_PANELS.has(value) || parsePluginPanelKind(value) !== null)
 }
 // An order from anywhere else (a layout saved by a version without plugin panels, or by one with
 // panels this one does not know): what is a panel here, once each, and at most the dock holds.

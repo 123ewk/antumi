@@ -54,7 +54,8 @@ export async function editMessage(conversationId: string, item: Extract<ChatItem
     if (await askConfirm({ message, confirm: t('MessageEdit.fork') })) await forkConversation(conversationId, item)
     return
   }
-  // What plugins added to it goes: the plugin adds afresh when the message is sent again.
+  // What plugins added to it goes: core asks them afresh when the edited message is sent in its
+  // place (conversations.rewind), as for any message the person sends.
   const own = withoutAddedContext(item.text, item.references)
   const { body, quotes } = parseQuotes(saidText(own.text))
   useEdits.setState({

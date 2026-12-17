@@ -85,6 +85,8 @@ describe('delivering events', () => {
     const data = { conversationId: 'c1', taskId: null }
     events.emit('conversation.created', () => ({ key: 'c1', data, conversation: { channel: null, helperOf: 'c0' } }))
     events.emit('conversation.created', () => ({ key: 'c2', data, conversation: { channel: { platform: 'slack', channelId: 'x', place: 'y', asker: 'z' }, helperOf: null } }))
+    // A team member, like the list, is reached from its team.
+    events.emit('conversation.created', () => ({ key: 'c4', data, conversation: { channel: null, helperOf: null, squadRunId: 'r1' } }))
     events.emit('conversation.created', () => ({ key: 'c3', data: { ...data, conversationId: 'c3' }, conversation: { channel: null, helperOf: null } }))
     await flush()
     expect(calls.flatMap((call) => call.events).map((event) => event.data)).toEqual([{ conversationId: 'c3', taskId: null }])
@@ -261,6 +263,24 @@ describe('schedules through the queue', () => {
     targets.length = 0
     events.rebuild()
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('events that waited through an update', () => {
+  it('drops a queued event whose scope the plugin no longer holds', async () => {
+    let release: () => void = () => {}
+    const targets = [target('acme.a', ['task.created', 'turn.ended'])]
+    const { events, calls } = harness(targets, async () => { if (calls.length === 1) await new Promise<void>((resolve) => { release = resolve }) })
+    events.emit('task.created', () => created('t1'))
+    await flush()
+    // These wait behind the first delivery, then an update drops tasks:read.
+    events.emit('task.created', () => created('t2'))
+    events.emit('turn.ended', () => ({ key: 'c1', data: { conversationId: 'c1', taskId: null, outcome: 'completed', failure: null, durationMs: 1, usage: null } }))
+    targets[0] = target('acme.a', ['task.created', 'turn.ended'], undefined, ['conversations:read'])
+    events.rebuild()
+    release()
+    await flush(); await flush()
+    expect(calls.map((call) => call.names)).toEqual([['task.created'], ['turn.ended']])
   })
 })
 

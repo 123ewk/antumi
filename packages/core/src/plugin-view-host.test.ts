@@ -6,7 +6,7 @@ import { PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_VIEWS_READ, PluginMa
 import { PluginBadges, pluginBadgeMethods } from './plugin-badges'
 import { chatItemsFor, pluginCardMethods } from './plugin-chat-cards'
 import { PluginHost } from './plugin-host'
-import { PluginRateLimits } from './plugin-rate-limits'
+import { PluginRateLimits, PLUGIN_RATE_LIMITS } from './plugin-rate-limits'
 import { pluginRefreshMethods } from './plugin-view-refresh'
 import { Rejection } from './rejection'
 
@@ -21,7 +21,8 @@ const conversation = (id: string, fields: Partial<Conversation> = {}): Conversat
 const conversations: Record<string, Conversation> = {
   c1: conversation('c1'),
   locked: conversation('locked', { channel: { channelId: 'ch', platform: 'slack', asker: 'U1', place: 'C1' } }),
-  task: conversation('task', { taskId: 't1' })
+  task: conversation('task', { taskId: 't1' }),
+  member: conversation('member', { squadRunId: '00000000-0000-4000-8000-000000000002' })
 }
 const lookup = (id: string): Conversation => {
   const found = conversations[id]
@@ -74,7 +75,7 @@ describe('badges', () => {
   it('keeps one badge per plugin and target, on what the plugin can read, and says only what changed', async () => {
     const badges = await open()
     const host = new PluginHost()
-    host.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges }))
+    host.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, limits: new PluginRateLimits() }))
     const reader = call(['tasks:read', 'conversations:read'])
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'CI 通过', tone: 'success' })).toEqual({ result: {} })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'CI 失败', tone: 'danger' })).toEqual({ result: {} })
@@ -85,11 +86,19 @@ describe('badges', () => {
     expect(await host.call(call(['conversations:read']), 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'access-denied' } })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 'gone' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'conversation', id: 'locked' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'not-found' } })
+    // Nor a team member, which conversations.list leaves out.
+    expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'conversation', id: 'member' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'conversation', id: 'c1' }, text: 'x'.repeat(25), tone: 'neutral' })).toMatchObject({ error: { code: 'invalid-params' } })
 
     expect(await host.call(reader, 'ui.clearBadge', { target: { kind: 'task', id: 't1' } })).toEqual({ result: { cleared: true } })
     expect(await host.call(reader, 'ui.clearBadge', { target: { kind: 'task', id: 't1' } })).toEqual({ result: { cleared: false } })
     expect(changes.at(-1)).toEqual({ set: [], cleared: [{ plugin: 'acme.ci', target: { kind: 'task', id: 't1' } }] })
+    // Each set tells every desktop and rewrites the file: held to an hourly limit, clearing free.
+    const limited = new PluginHost()
+    limited.register(pluginBadgeMethods({ task: (id) => tasks[id] ?? null, conversation: lookup, badges, limits: new PluginRateLimits(Date.now, { ...PLUGIN_RATE_LIMITS, badge: 1 }) }))
+    expect(await limited.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'a', tone: 'neutral' })).toEqual({ result: {} })
+    expect(await limited.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'b', tone: 'neutral' })).toMatchObject({ error: { code: 'rate-limited' } })
+    expect(await limited.call(reader, 'ui.clearBadge', { target: { kind: 'task', id: 't1' } })).toEqual({ result: { cleared: true } })
     expect(badges.list().map((badge) => badge.plugin)).toEqual(['acme.other'])
   })
 
@@ -153,7 +162,7 @@ describe('chat cards', () => {
     const host = new PluginHost()
     host.register(pluginCardMethods({
       chats: { get: lookup, addPluginCard: async (id, each) => { added.push({ id, card: each }); return `plugin-card:${added.length}` } },
-      limits: new PluginRateLimits(Date.now, { message: 2, promptContext: 120, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
+      limits: new PluginRateLimits(Date.now, { message: 2, promptContext: 120, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30, badge: 600, storage: 1200 })
     }))
     const view = { children: [{ type: 'actions', actions: [{ label: 'Fix', command: 'fix-ci' }] }] }
     const sender = call(['conversations:send'])
@@ -164,7 +173,8 @@ describe('chat cards', () => {
     expect(await host.call(sender, 'chat.card', { conversationId: 'gone', view, fallback: 'x' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: { children: [{ type: 'actions', actions: [{ label: 'Go', command: 'go' }] }] }, fallback: 'x' })).toMatchObject({ error: { code: 'invalid-params', message: expect.stringContaining('go') } })
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: { children: Array.from({ length: 41 }, () => ({ type: 'stat', label: 'a', value: 'b' })) }, fallback: 'x' })).toMatchObject({ error: { code: 'invalid-params' } })
-    expect(await host.call(sender, 'chat.card', { conversationId: 'task', view, fallback: 'x' })).toMatchObject({ result: { ok: false, reason: 'task-conversation' } })
+    // Refused without saying what the conversation is: the plugin may not read conversations.
+    expect(await host.call(sender, 'chat.card', { conversationId: 'task', view, fallback: 'x' })).toMatchObject({ result: { ok: false, reason: 'conversation-unavailable' } })
     // The refused one above counted too: the hour's two are spent.
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view, fallback: 'x' })).toMatchObject({ error: { code: 'rate-limited' } })
     expect(added).toHaveLength(1)
@@ -174,7 +184,7 @@ describe('chat cards', () => {
     const host = new PluginHost()
     host.register(pluginCardMethods({
       chats: { get: lookup, addPluginCard: async () => { throw new Rejection('conversation-not-started', '这个会话还没有开始，没有地方放卡片；等用户发出第一条消息、会话开始后再试') } },
-      limits: new PluginRateLimits(Date.now, { message: 10, promptContext: 120, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30 })
+      limits: new PluginRateLimits(Date.now, { message: 10, promptContext: 120, conversation: 10, task: 60, model: 60, notification: 10, routine: 10, refresh: 30, badge: 600, storage: 1200 })
     }))
     const sender = call(['conversations:send'])
     const form = { children: [{ type: 'form', fields: [{ key: 'a', type: 'text', label: 'A', required: false }], submit: { label: 'Go', command: 'fix-ci' } }] }

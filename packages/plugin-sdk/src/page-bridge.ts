@@ -50,6 +50,10 @@ function hostMessage(value: unknown): value is PluginPageHostMessage {
   }
 }
 
+function eventNamed<N extends PluginEventName>(event: unknown, name: N): event is PluginEventOf<N> {
+  return record(event) && event.name === name
+}
+
 function names(value: unknown): value is string[] {
   return Array.isArray(value) && value.length <= MAX_EVENT_NAMES && value.every((name) => typeof name === 'string')
 }
@@ -111,7 +115,7 @@ export function connect(): Promise<PageHost> {
       })
     }
     // One subscription set for the page, sent whole whenever it changes (changes in one tick go as one).
-    const handlers = new Map<string, Set<(event: never) => void>>()
+    const handlers = new Map<string, Set<(event: unknown) => void>>()
     const statusListeners = new Set<(status: PageEventStatus) => void>()
     let status: PageEventStatus = { state: 'idle', granted: [], refused: [] }
     let syncing = false
@@ -131,7 +135,7 @@ export function connect(): Promise<PageHost> {
         if (subscribed) send({ antumiPluginPage: token, kind: 'unsubscribe' })
         subscribed = false
         clearTimeout(answerTimer); answerTimer = undefined
-        status = { state: 'idle', granted: [], refused: [] }
+        if (status.state !== 'idle') setStatus({ state: 'idle', granted: [], refused: [] })
         return
       }
       subscribed = true
@@ -150,7 +154,7 @@ export function connect(): Promise<PageHost> {
           handlers.set(name, own)
           if (!syncing) { syncing = true; queueMicrotask(sync) }
         }
-        const listener = callback as (event: never) => void
+        const listener = (event: unknown) => { if (eventNamed(event, name)) callback(event) }
         own.add(listener)
         return () => {
           const current = handlers.get(name)
@@ -203,7 +207,7 @@ export function connect(): Promise<PageHost> {
         if (subscribed) setStatus(message.unsupported ? { state: 'unsupported', granted: [], refused: message.refused } : { state: 'active', granted: message.granted, refused: message.refused })
       } else if (message.kind === 'event' && current) {
         for (const callback of handlers.get(message.event.name) ?? []) {
-          try { callback(message.event as never) } catch { /* one listener's failure does not cost another its event */ }
+          try { callback(message.event) } catch { /* one listener's failure does not cost another its event */ }
         }
       } else if (message.kind === 'response' && current) {
         const call = pending.get(message.id)

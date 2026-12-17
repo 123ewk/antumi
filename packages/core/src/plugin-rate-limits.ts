@@ -2,8 +2,9 @@ import { PluginHostError } from './plugin-host'
 
 const HOUR = 60 * 60_000
 
-// How often each plugin may do what reaches the user's agents, quota or attention, per hour
-// (docs/PLUGIN-SYSTEM-PLAN.md, 写操作的约束). Everything else a plugin does is free.
+// How often each plugin may do what reaches the user's agents, quota or attention, or rewrites a
+// file on each call, per hour (docs/PLUGIN-SYSTEM-PLAN.md, 写操作的约束). Everything else a plugin
+// does is free.
 export const PLUGIN_RATE_LIMITS = {
   message: 30,
   // Context added to messages people send: ordinary use matches many an hour, and it costs no one's quota.
@@ -14,7 +15,11 @@ export const PLUGIN_RATE_LIMITS = {
   notification: 10,
   routine: 10,
   // Views a plugin says changed (ui.refresh): each one sends every client showing it back for it.
-  refresh: 30
+  refresh: 30,
+  // Badges set (ui.setBadge): each one tells every desktop and rewrites the badges file.
+  badge: 600,
+  // Its own data written (storage.set, storage.delete): each one rewrites the plugin's data file.
+  storage: 1200
 } as const
 export type PluginRateBucket = keyof typeof PLUGIN_RATE_LIMITS
 

@@ -32,9 +32,21 @@ export type PromptAddition = { text: string; references: ChatReference[] }
 type Entry = PluginPromptContextTarget & { matcher: PromptMatcher }
 
 const END = '补充的上下文到此为止。）'
+// Until none is left: taking one out may join the text around it into another.
+function withoutEnd(text: string): string {
+  let rest = text
+  while (rest.includes(END)) rest = rest.replaceAll(END, '')
+  return rest
+}
+// A name or title in the block's first line: on that line, inside its 「」, with no end of its own.
+function inHeader(text: string): string {
+  return withoutEnd(text.replace(/[「」]/g, '')).replace(/\s+/g, ' ').trim()
+}
 // What the agent reads of one plugin's context: delimited, said to be Antumi's and not the user's.
+// Nothing the plugin gives (its name, the title, the text) can close the block early.
 export function promptContextBlock(plugin: string, title: string | undefined, text: string): string {
-  return `（插件「${plugin}」补充的上下文${title ? `「${title}」` : ''}，由 Antumi 附上，不是用户说的话：\n${text.replaceAll(END, '')}\n${END}`
+  const heading = title ? inHeader(title) : ''
+  return `（插件「${inHeader(plugin)}」补充的上下文${heading ? `「${heading}」` : ''}，由 Antumi 附上，不是用户说的话：\n${withoutEnd(text)}\n${END}`
 }
 
 // The user's message with what was added after it, their own text and references as they were.

@@ -464,7 +464,7 @@ host.onEventStatus((status) => {
 - **获准和拒绝**：页面订阅的名字由 Antumi 的 core 逐个核对。manifest 没有列出的事件、access 里没有对应范围的事件，以及插件自己的生命周期事件（`plugin.installed`、`plugin.updated`、`plugin.uninstalling`）都会被拒绝，页面能在 `host.eventStatus.refused` 里看到它们。`eventStatus.state` 有四种：`idle`（没有订阅）、`pending`（等 Antumi 回答）、`active`（已生效，`granted` 是获准的名字）、`unsupported`（3 秒内没有得到回答，通常是 Antumi 太旧）。页面最多同时听 14 个不同的事件。
 - **只在页面可见时**：页面被藏起来（见[离开和回来](#离开和回来sdk-040)）时 Antumi 不再给它发事件，也不记着。页面重新显示后，监听 `visibilitychange`，再向自己的后台取一次现在的状态。
 - **成批**：同一个页面每 250 毫秒最多收到一批，批里的事件按顺序逐个交给回调，同一个对象的同类事件已经合并。一个窗口最多同时有 8 个页面在订阅。
-- **只发给订阅它的那个窗口**：可见性和「不回声」的规则与后台相同：聊天平台和小助手的会话不发，插件自己发的消息引起的那一轮不会再通知它自己。
+- **只发给订阅它的那个窗口**：可见性和「不回声」的规则与后台相同：聊天平台的会话、小助手会话和委派、团队、群聊成员的会话不发，插件自己发的消息引起的那一轮不会再通知它自己。
 - **不会为它启动进程**。事件只来自 Antumi 已经知道的变化，一个事件没有人订阅时，只多一次查表。只有页面要的事件不需要后台处理：用 SDK 0.11.0，`runPlugin` 的 `events` 可以只写其中一部分事件的处理函数，握手时 SDK 会告诉 Antumi 后台处理哪些，别的事件 Antumi 就不会为它叫起进程。SDK 0.10.0 的 `events` 必须和 manifest 一一对应。
 - 页面订阅需要 core 声明 `plugin-page-events`，手机不开放。
 
@@ -613,7 +613,7 @@ runPlugin({
 | `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
 | `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
 
-写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。
+写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 一律以 `conversation-unavailable` 拒绝。
 
 每次调用里的限制：同时最多 4 个未完成的宿主请求（SDK 会替你排队，多发的等前面的完成）；整次调用最多 64 个宿主请求，超过的直接以 `rate-limited` 失败；整次调用不能超过 60 秒。处理函数返回前，所有宿主请求都要等完，否则这次调用算失败。
 
@@ -627,13 +627,13 @@ runPlugin({
 | `tasks.list` | 列出任务，可按状态筛 | `tasks:read` | `limit` 1 到 200（默认 50），`offset` 翻页，返回总数 |
 | `tasks.get` | 读一个任务 | `tasks:read` | |
 | `tasks.create` | 新建任务 | `tasks:write` | 标题最多 200 字符，说明最多 20,000；`projects` 只能是用户已经打开过的项目（最多 10 个）；可交给一个智能体或一个已保存的智能体（二选一），都不给则等用户挑 |
-| `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式 |
-| `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候 |
-| `conversations.list` | 列出会话 | `conversations:read` | 默认只列没有归档的、不属于任务的会话；`tasks` 加上任务里的，`archived: true` 只列已归档的；聊天平台的会话和小助手会话不列 |
+| `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式；返回任务的 `id` 和 `status`，有 `tasks:read` 时另带整个 `task` |
+| `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候；返回同 `tasks.start` |
+| `conversations.list` | 列出会话 | `conversations:read` | 默认只列没有归档的、不属于任务的会话；`tasks` 加上任务里的，`archived: true` 只列已归档的；聊天平台的会话、小助手会话和委派、团队、群聊成员的会话不列，按 ID 读、设徽标、开视图、通知跳转也一律当作不存在（`not-found`） |
 | `conversations.get` | 读一个会话的标题和状态 | `conversations:read` | 不含对话内容 |
 | `conversations.items` | 分页读会话里说过的话 | `conversations:content` | 最新的在最后；`limit` 最多 100（默认 50），一页最多约 256 KiB；文字每条最多 16,000 字符并标 `truncated`；工具调用只给摘要和最多 1000 字符的节选；没有推理过程，图片只给张数 |
 | `conversations.create` | 新开一个会话 | `conversations:send` | 项目同样限于用户已打开过的；智能体和已保存的智能体二选一；不能指定模式、模型和账号 |
-| `conversations.send` | 向会话发一条消息 | `conversations:send` | 最多 16,000 字符；任务里的会话、已归档的、聊天平台的、委派和团队成员的、自动分析的会话一律拒绝；返回这条消息的 `ref` |
+| `conversations.send` | 向会话发一条消息 | `conversations:send` | 最多 16,000 字符；任务里的会话、已归档的、聊天平台的、自动分析的会话一律拒绝；返回这条消息的 `ref` |
 | `workspace.changes` | 一个任务或会话的代码改动 | `workspace:read` | 每个项目最多 500 个文件，超出标 `truncated` |
 | `workspace.diff` | 一个文件的 diff | `workspace:read` | 最多 256 KiB |
 | `workspace.pullRequest` | 任务的 PR | `workspace:read` | 状态、检查、是否可合并 |
@@ -675,8 +675,10 @@ runPlugin({
 | 运行例程（`routines.run`） | 10 |
 | 说视图变了（`ui.refresh`） | 30 |
 | 被问是否补充上下文（`promptContext`） | 120 |
+| 设徽标（`ui.setBadge`） | 600 |
+| 写自己的存储（`storage.set`、`storage.delete`） | 1200 |
 
-读，以及 `tasks.start`、`tasks.complete` 和存储，不限次数。计数在 Antumi 重启时清零。
+读（包括读存储），以及 `tasks.start`、`tasks.complete` 和 `ui.clearBadge`，不限次数。计数在 Antumi 重启时清零。
 
 宿主也永远不给：其他插件的数据、任何凭据的明文、内置浏览器里用户自己的标签页和 Cookie、流式输出的逐字文本、终端的原始输出。
 
@@ -724,7 +726,7 @@ runPlugin({
 | `plugin.updated` | 这个插件刚更新 | `previousVersion` | 无 |
 | `plugin.uninstalling` | 这个插件即将卸载 | 无 | 无 |
 
-`request.waiting` 只用来提醒，插件不能回答。聊天平台的会话和小助手会话的事件不会发给插件，和宿主方法读不到它们一致。
+`request.waiting` 只用来提醒，插件不能回答。聊天平台的会话、小助手会话和委派、团队、群聊成员的会话的事件不会发给插件，和宿主方法读不到它们一致。
 
 **投递规则，写插件时要按这些来设计：**
 
@@ -815,7 +817,7 @@ runPlugin({
 
 两样，都归这个插件，放在 `ANTUMI_HOME/plugin-data/<插件 ID>/` 下：
 
-- **键值存储**：`host.storage.get/set/delete/keys`（或 `host.call('storage.get', …)` 等）。键最多 128 字符，一个值是 JSON，最多 64 KiB，整个插件的存储（键加值）最多 1 MiB，超过时写入以 `storage-full` 失败。`keys(prefix)` 按前缀列出，按字母排序。同一个插件的读写按顺序进行，写完下一次调用就看得见。存储在 `storage.json` 里，文件损坏时设置在一旁、下一次写入时重新开始。
+- **键值存储**：`host.storage.get/set/delete/keys`（或 `host.call('storage.get', …)` 等）。键最多 128 字符，一个值是 JSON，最多 64 KiB，整个插件的存储（键加值）最多 1 MiB，超过时写入以 `storage-full` 失败。每次写入都重写整个存储文件，所以写（`set`、`delete`）每小时最多 1200 次，读不限。`keys(prefix)` 按前缀列出，按字母排序。同一个插件的读写按顺序进行，写完下一次调用就看得见。存储在 `storage.json` 里，文件损坏时设置在一旁、下一次写入时重新开始。
 - **文件目录**：`dataDir`，Antumi 在第一次需要时创建，你的代码用 Node 的文件模块自己读写。Antumi 不限制它的大小，也不限制代码往别处写，但按[访问清单](#访问清单)的说法，写别处要如实声明在 `files` 里。
 
 更新插件不动这些数据。卸载时，只要插件有数据，对话框会问「这个插件保存了数据，卸载时怎么处理？」，「保留数据」和「删除数据」都不预选；选保留，重装后还在，选删除就连目录一起删掉，无法恢复。停用不影响数据。
@@ -1075,7 +1077,7 @@ await host.call('chat.card', {
 - `fallback`（1 到 500 字符）是同样意思的一句话。不认识卡片的客户端（手机、旧版桌面）把它当作一条信息提示显示，实时和翻历史都一样。
 - 卡片记在会话里，重启后还在。插件卸载之后，卡片仍然显示，按钮不能再点，并标明「插件已不可用」。
 
-`chat.card` 需要范围 `conversations:send`，并且按发一条消息计入每小时 30 次的限额，和 `conversations.send` 共用。成功时返回 `{ ok: true, id }`。被拒绝有两种形式：树太大、含表单、按钮指向没声明过的命令，抛出 `invalid-params`；超过限额抛出 `rate-limited`；会话不存在或插件无权看到它抛出 `not-found`；会话不接受插件的消息时返回 `{ ok: false, reason, message }`，原因同 `conversations.send`：聊天平台的会话、任务里的会话、已归档的会话、小助手会话、委派成员、团队成员、群聊成员和自动分析的会话，以及还在准备中的会话。
+`chat.card` 需要范围 `conversations:send`，并且按发一条消息计入每小时 30 次的限额，和 `conversations.send` 共用。成功时返回 `{ ok: true, id }`。被拒绝有两种形式：树太大、含表单、按钮指向没声明过的命令，抛出 `invalid-params`；超过限额抛出 `rate-limited`；会话不存在或插件无权看到它抛出 `not-found`；会话不接受插件的消息时返回 `{ ok: false, reason, message }`，原因同 `conversations.send`：聊天平台的会话、任务里的会话、已归档的会话和自动分析的会话，以及还在准备中的会话。
 
 ## 输入框：@ 引用和补充上下文
 

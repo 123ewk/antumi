@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { PLUGIN_BADGES_READ, agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { PLUGIN_BADGES_READ, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -66,6 +66,7 @@ import { PluginOrigins } from './plugin-origins'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { PluginPromptContext } from './plugin-prompt-context'
 import { pluginTaskMethods } from './plugin-tasks'
+import { taskUserActs } from './task-user-acts'
 import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
 import { pluginWorkspaceMethods } from './plugin-workspace'
 import { pluginSourceMethods } from './plugin-sources'
@@ -657,7 +658,7 @@ service.setStatusListener((before, after) => {
   channelReports.taskMoved()
   pluginEvents?.emit('task.statusChanged', () => ({ key: after.id, data: { taskId: after.id, before: before.status, after: after.status } }))
 })
-// A conversation is held to what a plugin may read (pluginEventVisible); one a plugin itself
+// A conversation is held to what a plugin may read (pluginVisible); one a plugin itself
 // sent into raises no turn.ended or request.waiting for it, the others hear of it.
 conversations.setLifecycleListener({
   created: (conversation) => pluginEvents?.emit('conversation.created', () => ({ key: conversation.id, data: { conversationId: conversation.id, taskId: conversation.taskId ?? null }, conversation })),
@@ -717,7 +718,9 @@ const pluginBadges = new PluginBadges(path.join(paths.home, 'plugin-badges.json'
 await pluginBadges.load()
 // What a plugin's backend may call back into (plugin-host.ts): each group of methods registers here.
 const pluginHost = new PluginHost()
-pluginHost.register(pluginStorageMethods(pluginData))
+// Each plugin's hourly limits on what it writes (plugin-rate-limits.ts), shared by every group.
+const pluginLimits = new PluginRateLimits()
+pluginHost.register(pluginStorageMethods(pluginData, pluginLimits))
 // What a view, a badge or a view call is about, as a plugin may read it.
 const pluginTargets = { task: (id: string) => service.find(id), conversation: (id: string) => conversations.get(id) }
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
@@ -1682,19 +1685,14 @@ wechat = new WechatRemoteService(wechatStore, {
 
 // A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
 // scopes; writes are held to the user's own rules and to each plugin's hourly limits.
-const pluginLimits = new PluginRateLimits()
+// A plugin's start and accept are the user's own (rpc-handlers' tasks.start and tasks.move to done).
+const pluginTaskActs = taskUserActs({ tasks: service, automatic: () => sources.automatic, squads })
 pluginHost.register(pluginTaskMethods({
   list: () => service.list(), find: (id) => service.find(id), profileName: (id) => profiles.saved(id)?.name ?? null, recentProjects: () => projects.recent(),
+  profileAgent: (id) => profiles.saved(id)?.agent ?? null, disabledAgents: () => chatSettings.current().disabledAgents ?? [],
   create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
-  start: (id) => service.start(id, false),
-  // As the user accepting it (tasks.move to done).
-  complete: async (id) => {
-    const blocker = checkMove(service.get(id), 'done')
-    if (blocker) throw new Rejection(blocker)
-    if (service.isLaunching(id)) throw new Rejection('run-in-progress')
-    if (service.get(id).squadId) await squads.cancel(id)
-    return service.move(id, 'done')
-  },
+  start: (id) => pluginTaskActs.start(id, false),
+  complete: (id) => pluginTaskActs.move(id, 'done'),
   limits: pluginLimits
 }))
 pluginHost.register(pluginConversationMethods({ chats: conversations, origins: pluginOrigins, profiles, settings: () => chatSettings.current(), recentProjects: () => projects.recent(), limits: pluginLimits }))
@@ -1710,12 +1708,13 @@ pluginHost.register(pluginUsageMethods({ standing: () => standingUsage.list() })
 pluginHost.register(pluginRoutineMethods({ exists: (id) => routines.get(id) !== null, runNow: (id) => routines.runNow(id), limits: pluginLimits }))
 pluginHost.register(pluginModelMethods({
   quick: new QuickRequests(accountQuickDeps((agent) => conversations.chatCatalog(agent), smallModels, accounts, (facts) => analytics.quick(facts))),
-  smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent, limits: pluginLimits
+  smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent,
+  disabledAgents: () => chatSettings.current().disabledAgents ?? [], limits: pluginLimits
 }))
 pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? [], task: (id) => service.find(id), conversation: (id) => conversations.get(id), limits: pluginLimits }))
 // What plugins show of their own: views changing, badges and chat cards (plugin-views.ts).
 pluginHost.register(pluginRefreshMethods({ clients: () => server?.connections ?? [], limits: pluginLimits }))
-pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges }))
+pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges, limits: pluginLimits }))
 pluginHost.register(pluginCardMethods({ chats: conversations, limits: pluginLimits }))
 // Context plugins add to what the user sends, counted against the same hourly message limit.
 pluginPromptContext = new PluginPromptContext({

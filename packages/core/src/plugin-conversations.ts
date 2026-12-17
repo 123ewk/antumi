@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import {
-  agentDescriptor, agentSupportsReadOnly, isHelper, isLocked, pluginJsonBytes, resolveDefaultPermissionMode,
+  agentDescriptor, agentSupportsReadOnly, pluginJsonBytes, resolveDefaultPermissionMode,
   PLUGIN_ITEMS_PAGE_BYTES, PLUGIN_TEXT_LIMIT, PLUGIN_TOOL_EXCERPT,
   type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type PluginChatItem,
-  type PluginConversation, type PluginConversationState, type PluginTurnState
+  type PluginConversation, type PluginConversationState, type PluginManifest, type PluginRefusal, type PluginTurnState
 } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
-import type { PluginHostHandlers } from './plugin-host'
+import { PluginHostError, type PluginHostHandlers } from './plugin-host'
 import type { PluginOrigins } from './plugin-origins'
 import type { PluginRateLimits } from './plugin-rate-limits'
-import { clip, notFound, reading, refusal, refusing } from './plugin-refusal'
+import { clip, reading, refusal, refusing } from './plugin-refusal'
+import { Rejection } from './rejection'
+import { pluginVisible, pluginVisibleConversation } from './plugin-targets'
 import { pluginSource, requireRecent } from './plugin-tasks'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
@@ -22,12 +24,6 @@ function stateOf(conversation: Conversation): PluginConversationState {
   if (!conversation.sessionId) return 'stopped'
   const turn = conversation.chat?.turn
   return turn === 'running' ? 'running' : turn === 'awaiting' ? 'waiting' : 'idle'
-}
-
-// Whether a conversation may reach a plugin unasked, as an event: what a plugin lists or reads
-// through the host, less the small helper conversations, which are nobody's to hear of.
-export function pluginEventVisible(conversation: Pick<Conversation, 'channel' | 'helperOf'>): boolean {
-  return !isLocked(conversation) && !isHelper(conversation)
 }
 
 // The one place a Conversation becomes what a plugin reads: titles and state, never what was said.
@@ -161,27 +157,39 @@ export const SEND_BLOCKED: Record<string, string> = {
   'conversation-preparing': '问题仍在准备中'
 }
 
+// A refused send or card, by pluginSendBlocker's reason. To a plugin that may not read
+// conversations, one it did not open is not described by why it was refused: one reason for all.
+export function sendRefusal(blocker: string, conversation: Pick<Conversation, 'plugin'>, manifest: PluginManifest): PluginRefusal {
+  const described = conversation.plugin === manifest.id || Boolean(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read'))
+  return described ? refusal(blocker, SEND_BLOCKED[blocker]) : refusal('conversation-unavailable', '这个会话不接受插件消息')
+}
+
 export function pluginConversationMethods(deps: PluginConversationDeps): PluginHostHandlers {
   const { chats } = deps
-  // One locked down for a chat platform's asker is no client's, nor any plugin's, to see.
-  const visible = async (id: string) => {
-    const conversation = await reading(`会话 ${id}`, () => chats.get(id))
-    if (isLocked(conversation)) throw notFound(`会话 ${id}`)
-    return conversation
-  }
+  const visible = (id: string) => pluginVisibleConversation(id, (each) => chats.get(each))
   return {
     'conversations.list': async ({ tasks = false, archived = false, limit = 50, offset = 0 }) => {
-      const listed = chats.list(tasks).filter((conversation) => (conversation.archivedAt != null) === archived)
+      const listed = chats.list(tasks).filter((conversation) => pluginVisible(conversation) && (conversation.archivedAt != null) === archived)
       return { conversations: listed.slice(offset, offset + limit).map(pluginConversation), total: listed.length }
     },
     'conversations.get': async ({ id }) => ({ conversation: pluginConversation(await visible(id)) }),
     'conversations.items': async ({ id, before, limit = 50 }) => {
       await visible(id)
-      return reading(`会话 ${id} 的这一页`, () => itemsPage(
-        (stage, item) => chats.chatPage(id, stage, undefined, item),
-        (item) => pluginChatItem(item, (ref) => deps.origins.messagePlugin(id, ref)),
-        limit, before
-      ))
+      return reading(`会话 ${id}`, () => {
+        try {
+          return itemsPage(
+            (stage, item) => chats.chatPage(id, stage, undefined, item),
+            (item) => pluginChatItem(item, (ref) => deps.origins.messagePlugin(id, ref)),
+            limit, before
+          )
+        } catch (error) {
+          // The conversation is there: what went is where the cursor pointed, cut by a rewind or an edit.
+          if (before !== undefined && error instanceof Rejection && (error.reason === 'stage-not-found' || error.reason === 'chat-item-not-found')) {
+            throw new PluginHostError('invalid-params', '这一页的位置已不在会话里（会话被回退或编辑过），请从最新一页重新读')
+          }
+          throw error
+        }
+      })
     },
     'conversations.create': async ({ projects, agent, profileId, title }, { manifest }) => {
       deps.limits.take(manifest.id, 'conversation')
@@ -208,7 +216,7 @@ export function pluginConversationMethods(deps: PluginConversationDeps): PluginH
       const conversation = await visible(id)
       deps.limits.take(manifest.id, 'message')
       const blocker = pluginSendBlocker(conversation)
-      if (blocker) return refusal(blocker, SEND_BLOCKED[blocker])
+      if (blocker) return sendRefusal(blocker, conversation, manifest)
       const ref = randomUUID()
       return refusing(async () => {
         // Not a run nobody watches: what its agent asks from now on waits for the user.

@@ -172,6 +172,18 @@ describe('delivering to a page', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('drops what waited for a page once an update took away the scope it needed', async () => {
+    const { events, client, set } = harness()
+    const page = client()
+    events.subscribePage(page, 'acme.live', 'live', ['task.created', 'turn.ended'])
+    events.emit('task.created', () => created('t1'))
+    events.emit('turn.ended', () => ({ key: 'c1', data: { conversationId: 'c1', taskId: null, outcome: 'completed', failure: null, durationMs: 1, usage: null } }))
+    // Updated before the batch went: tasks:read is gone, the page keeps turn.ended.
+    set([manifest('acme.live', ['task.created', 'turn.ended'], ['conversations:read'])])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(batches(page)).toEqual([['turn.ended']])
+  })
+
   it('leaves no timer once closed', async () => {
     const { events, client } = harness()
     events.subscribePage(client(), 'acme.live', 'live', ['task.created'])
