@@ -8,6 +8,7 @@ import { useChatTypeface } from '../chat-typeface'
 import { findFramedSurface, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
 import { pluginPageFiles } from '../plugin-page-files'
 import { pluginPageHub } from '../plugin-page-hub'
+import { HeldCalls } from '../plugin-page-held-calls'
 import { idlePageSubscription, stepPageSubscription, type PageSubscriptionChange } from '../plugin-page-subscription'
 import { snapshotPluginPageTheme } from '../plugin-page-theme'
 import { openWebPage } from '../browser-state'
@@ -18,9 +19,6 @@ import './plugin-page.css'
 // run a shortcut on every message. Human clicks and key presses are never this close together.
 const OPEN_SPACING_MS = 300
 const KEY_SPACING_MS = 150
-// A call a hidden page makes waits until it is shown, but not past the SDK's own 60 s timeout:
-// sent after the page gave up on it, a write would land with nobody told.
-const HOLD_MS = 50_000
 
 function webAddress(url: string): boolean {
   try { return ['http:', 'https:'].includes(new URL(url).protocol) } catch { return false }
@@ -91,7 +89,8 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
       if (current) post({ kind: 'theme', theme: current })
     }
     type Call = Extract<PluginPageFrameMessage, { kind: 'call' }>
-    const held: Array<{ message: Call; at: number }> = []
+    const held = new HeldCalls<Call>()
+    const turnAway = (message: Call) => post({ kind: 'response', id: message.id, error: t('PluginPage.heldInBackground') })
     const call = (message: Call) => {
       // The page shows its own failures; the app's error toast stays out of it.
       const connection = useCore.getState().rpc
@@ -121,11 +120,9 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
       subscribe({ visible: shown.current })
       if (ready) post({ kind: 'visibility', visible: shown.current })
       if (!shown.current) return
-      const now = Date.now()
-      for (const { message, at } of held.splice(0)) {
-        if (now - at < HOLD_MS) call(message)
-        else post({ kind: 'response', id: message.id, error: t('PluginPage.heldInBackground') })
-      }
+      const { send, expired } = held.release(Date.now())
+      for (const message of send) call(message)
+      for (const message of expired) turnAway(message)
     }
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.source !== frame.current?.contentWindow) return
@@ -142,7 +139,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
         if (!shown.current) post({ kind: 'visibility', visible: false })
       } else if (message.kind === 'call') {
         if (shown.current) call(message)
-        else held.push({ message, at: Date.now() })
+        else for (const refused of held.hold(message, Date.now())) turnAway(refused)
       } else if (message.kind === 'subscribe' || message.kind === 'unsubscribe') {
         // Kept while hidden, held only once shown.
         subscribe({ wanted: message.kind === 'subscribe' ? message.events : null })
