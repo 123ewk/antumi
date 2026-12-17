@@ -8,7 +8,6 @@ import { setLocale } from '../i18n'
 import { DEFAULT_PREFERENCES, usePreferences } from '../preferences'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { DelegationDialog } from './AgentDelegation'
-import { ChatModelPicker } from './ChatPicker'
 import { DiscussionMemberCard } from './DiscussionMemberCard'
 import { MemberForm } from './DiscussionMemberForm'
 import { ScheduleButton } from './TaskActions'
@@ -755,8 +754,10 @@ describe('TaskLaunchDialog and DelegationDialog default model alignment', () => 
       updatedAt: 1
     })
     renderStateful(() => createElement(MemberForm, { discussion, onDone() {} }))
-    const memberPicker = state.elements.find((el) => isValidElement(el) && el.type === ChatModelPicker)
-    if (!isValidElement<{ onEffort: (effort: string) => void }>(memberPicker)) throw new Error('missing MemberForm ChatModelPicker')
+    const memberRoute = state.elements.find((el) => isValidElement(el) && el.type === AgentRoutePicker)
+    if (!isValidElement(memberRoute)) throw new Error('missing MemberForm AgentRoutePicker')
+    const memberPicker = AgentRoutePicker(memberRoute.props as Parameters<typeof AgentRoutePicker>[0])
+    if (!isValidElement<{ onEffort: (effort: string) => void }>(memberPicker)) throw new Error('missing MemberForm model picker')
     memberPicker.props.onEffort('max')
     renderStateful(() => createElement(MemberForm, { discussion, onDone() {} }))
     const memberForm = state.elements.find((el) => isValidElement(el) && el.type === 'form')

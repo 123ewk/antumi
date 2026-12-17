@@ -108,7 +108,7 @@ export function ModelRoutePicker({ providers = [], provider, onProvider, account
       placement={placement}
       size={size}
       menuWidth={railShown ? 560 : 340}
-      value={<>{parts.map((part, index) => <span key={index}>{index > 0 && <span className="chat-picker-suffix"> · </span>}{part}</span>)}</>}
+      value={<>{parts.map((part, index) => <Fragment key={index}>{index > 0 && <span className="chat-picker-suffix"> · </span>}{part}</Fragment>)}</>}
     >
       {(close) => (
         <div className="model-route">

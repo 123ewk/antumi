@@ -12099,8 +12099,7 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .discussion-draft-member > .discussion-draft-chair { grid-area: chair; }
 .discussion-draft-member > .icon-button { grid-area: remove; }
 .discussion-draft-config { grid-area: config; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
-.discussion-draft-config > .chat-picker, .discussion-draft-provider > .chat-picker { max-width: 100%; }
-.discussion-draft-provider { min-width: 0; }
+.discussion-draft-config > .chat-picker { max-width: 100%; }
 /* A saved agent's member: where it runs is the agent's, said as text rather than offered as pickers. */
 .discussion-draft-engine { display: inline-flex; align-items: center; gap: 6px; min-width: 0; padding: 0 6px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .discussion-draft-engine .agent-mark { width: 14px; height: 14px; flex-shrink: 0; }

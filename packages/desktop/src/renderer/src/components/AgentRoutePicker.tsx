@@ -15,7 +15,7 @@ import { RefreshIcon } from './icons'
 // stores and its catalog for the provider picked; this names them. `onProvider` absent, the route
 // has no provider to pick (a running member's, a role's): only models, efforts and speeds.
 // A speed shows only where `onServiceTier` is given, for a place that keeps one.
-export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onChange, modelProvider = null, onProvider, remember = true, serviceTier = null, onServiceTier, tierFollowsAgent = false, size, placement = 'below', align = 'start', disabled = false, providerLocked = false, onRefresh, refreshing = false, refreshFailed = false }: {
+export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onChange, modelProvider = null, onProvider, remember = true, serviceTier = null, onServiceTier, tierFollowsAgent = false, unlistedNote = null, size, placement = 'below', align = 'start', disabled = false, providerLocked = false, onRefresh, refreshing = false, refreshFailed = false }: {
   agent: AgentKind
   catalog: ChatCatalog | null | undefined
   choice: ModelChoice
@@ -31,6 +31,9 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
   // Offers following the agent's own speed (null) beside Standard, for a place that keeps the two
   // apart, as a delegation does.
   tierFollowsAgent?: boolean
+  // Why a saved model the catalog does not list cannot be picked again, where the caller knows (its
+  // provider gone, the list unreadable, the model retired): its entry says so, and with warn the field.
+  unlistedNote?: { description: string; title: string; warn?: boolean } | null
   size?: 'large' | 'field'
   placement?: 'above' | 'below'
   align?: 'start' | 'end'
@@ -66,7 +69,7 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
     : defaultModel?.label
   const canPick = listed.length > 0 || Boolean(choice.model || choice.effort)
   const models: RouteModel[] = unlisted
-    ? [{ value: unlisted, label: unlisted, description: t('AgentModelPicker.unlisted'), disabled: !choice.model, efforts: selectedEffort ? [{ value: selectedEffort, label: effortLabel(selectedEffort) }] : [] }, ...listed]
+    ? [{ value: unlisted, label: unlisted, description: unlistedNote?.description ?? t('AgentModelPicker.unlisted'), disabled: Boolean(unlistedNote) || !choice.model, efforts: selectedEffort ? [{ value: selectedEffort, label: effortLabel(selectedEffort) }] : [] }, ...listed]
     : listed
 
   const picker = (
@@ -94,8 +97,8 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
       }}
       onEffort={(next) => onChange({ ...(choice.model ? { model: choice.model } : {}), effort: next })}
       onTier={onServiceTier && ((next) => onServiceTier(tierFollowsAgent && next === '' ? null : next))}
-      tone={missingProvider ? 'warning' : undefined}
-      title={providerLocked ? t('ProviderPicker.inherited') : missingProvider ? t('ProviderPicker.unavailableHint') : undefined}
+      tone={missingProvider || (unlisted && unlistedNote?.warn) ? 'warning' : undefined}
+      title={providerLocked ? t('ProviderPicker.inherited') : missingProvider ? t('ProviderPicker.unavailableHint') : unlisted && unlistedNote ? unlistedNote.title : undefined}
       size={size}
       placement={placement}
       align={align}

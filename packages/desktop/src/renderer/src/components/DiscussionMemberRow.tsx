@@ -10,7 +10,6 @@ import { DiscussionMemberModePicker } from './MemberModePicker'
 import { DiscussionMemberModelPicker } from './DiscussionMemberModelPicker'
 import { DiscussionProfilePicker } from './DiscussionProfilePicker'
 import { AgentIcon, ArrowDownIcon, ArrowUpIcon, CloseIcon } from './icons'
-import { ProviderPicker } from './ProviderPicker'
 
 const ROLE_HINTS = localized(() => ([t('DiscussionDraft.supporter'), t('DiscussionDraft.opponent'), t('DiscussionDraft.focusOnSecurityAndRisk'), t('DiscussionDraft.focusOnPerformanceAndCost'), t('DiscussionDraft.critic')]))
 
@@ -125,24 +124,17 @@ export function DiscussionMemberFields({ member: picked, index, agents, takenPro
               if (agent && agent !== picked.agent) onChange({ ...picked, agent, modelProvider: undefined, model: undefined, effort: undefined, permissionMode: undefined })
             }}
           />
-          {providersSupported && (
-            <span className="discussion-draft-provider">
-              <ProviderPicker
-                agent={member.agent}
-                value={member.modelProvider ?? null}
-                disabled={busy}
-                onChange={(modelProvider) => onChange({ ...picked, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })}
-              />
-            </span>
-          )}
           <DiscussionMemberModelPicker
+            agent={member.agent}
             member={member}
             catalog={catalog}
             provider={provider}
             providersSupported={providersSupported}
             defaultSelection={agentDefault}
             disabled={busy}
+            placement="above"
             onChange={onChange}
+            onProvider={(modelProvider) => onChange({ ...picked, modelProvider: modelProvider ?? undefined, model: undefined, effort: undefined })}
           />
         </>}
         {modesSupported && (
