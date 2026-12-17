@@ -1,4 +1,4 @@
-import { pluginAccessScopeText, type PluginAccess, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
+import { pluginAccessScopeText, type PluginAccess, type PluginAccessAdded, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
 import { getLocale, t, type MessageKey } from './i18n'
 
 export function scopeText(scope: PluginAccessScope): string {
@@ -6,14 +6,16 @@ export function scopeText(scope: PluginAccessScope): string {
 }
 
 export type AccessLine = { id: string; text: string; why?: string }
-// antumi is enforced by core; declared is the plugin's own word, which Antumi does not hold it to.
-export type AccessView = { antumi: AccessLine[]; declared: AccessLine[] }
+// antumi is enforced by core; declared is the plugin's own word, which Antumi does not hold it to;
+// brings, of what a version adds, is code and MCP servers, which Antumi runs or hands its agents.
+export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[] }
 
 function reason(grant: PluginAccessGrant): string | undefined {
   return (getLocale() === 'en' ? grant.translations?.en.why : undefined) ?? grant.why
 }
 
-export function accessView(access: PluginAccess): AccessView {
+export function accessView(access: PluginAccess | PluginAccessAdded): AccessView {
+  const added: Partial<PluginAccessAdded> = access
   return {
     antumi: access.antumi.map((grant) => {
       const why = reason(grant)
@@ -24,6 +26,10 @@ export function accessView(access: PluginAccess): AccessView {
       ...(access.networkFromSettings ? [{ id: 'network-settings', text: t('PluginAccess.siteFromSettings') }] : []),
       ...access.files.map((file) => ({ id: `file:${file.mode}:${file.path}`, text: t(file.mode === 'write' ? 'PluginAccess.fileWrite' : 'PluginAccess.fileRead', { path: file.path }) })),
       ...access.processes.map((name) => ({ id: `process:${name}`, text: t('PluginAccess.process', { name }) }))
+    ],
+    brings: [
+      ...(added.code ? [{ id: 'code', text: t('PluginAccess.addedCode') }] : []),
+      ...(added.mcpServers ?? []).map((server) => ({ id: `mcp:${server.name}`, text: server.url ? t('PluginAccess.addedMcpRemote', { name: server.name, url: server.url }) : t('PluginAccess.addedMcpScript', { name: server.name }) }))
     ]
   }
 }

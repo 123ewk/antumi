@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { PluginAccess, PluginContribution, PluginSkipped } from '@antumi/protocol'
+import type { PluginAccess, PluginAccessAdded, PluginContribution, PluginSkipped } from '@antumi/protocol'
 import { t } from '../i18n'
 import { useBackendLocationShown } from '../backend-location-state'
 import { accessSummary, accessView, contributionRows, type AccessLine } from '../plugin-access-view'
@@ -11,8 +11,9 @@ function Lines({ lines }: { lines: AccessLine[] }) {
 }
 
 // Both parts of an access list, the enforced one first. `added` shows only what is there, for the
-// items an update brings; otherwise an empty part says so instead of vanishing.
-export function PluginAccessList({ access, added }: { access: PluginAccess | undefined; added?: boolean }) {
+// items an update brings (code and MCP servers among them); otherwise an empty part says so instead
+// of vanishing.
+export function PluginAccessList({ access, added }: { access: PluginAccess | PluginAccessAdded | undefined; added?: boolean }) {
   const remote = useBackendLocationShown()
   if (!access) return <p className="plugin-access-empty">{t('PluginAccess.missing')}</p>
   const view = accessView(access)
@@ -26,6 +27,10 @@ export function PluginAccessList({ access, added }: { access: PluginAccess | und
       <h3>{t('PluginAccess.declaredHeading')}</h3>
       {view.declared.length > 0 ? <Lines lines={view.declared} /> : <p className="plugin-access-empty">{t('PluginAccess.declaredNone')}</p>}
       {remote && files && <p className="plugin-access-empty">{t('PluginAccess.remoteNote')}</p>}
+    </section>}
+    {view.brings.length > 0 && <section>
+      <h3>{t('PluginAccess.bringsHeading')}</h3>
+      <Lines lines={view.brings} />
     </section>}
   </div>
 }

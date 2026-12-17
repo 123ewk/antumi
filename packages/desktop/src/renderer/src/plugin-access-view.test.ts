@@ -25,6 +25,14 @@ describe('scope wording', () => {
   })
 })
 
+describe('what a version adds beyond its list', () => {
+  it('lists code and MCP servers under their own heading, and nothing for a plain list', () => {
+    expect(accessView(empty).brings).toEqual([])
+    const view = accessView({ ...empty, code: true, mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }, { name: 'run' }] })
+    expect(view.brings.map((line) => line.text)).toEqual(['开始含代码：Antumi 会运行它的后台或 MCP 脚本', 'MCP 服务 docs：智能体会把工具调用发到 https://mcp.example.com/mcp', 'MCP 服务 run：智能体会运行插件里的脚本'])
+  })
+})
+
 describe('accessView', () => {
   const access: PluginAccess = {
     antumi: [{ scope: 'tasks:read', why: '写进通知', translations: { en: { why: 'for the notice' } } }, { scope: 'notify' }],
@@ -47,7 +55,7 @@ describe('accessView', () => {
   })
 
   it('has no lines for an empty list', () => {
-    expect(accessView(empty)).toEqual({ antumi: [], declared: [] })
+    expect(accessView(empty)).toEqual({ antumi: [], declared: [], brings: [] })
   })
 
   it('renders only what an update adds', () => {
