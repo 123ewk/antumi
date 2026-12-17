@@ -11,7 +11,7 @@
 .agent-profile-more { position: absolute; top: 16px; right: 12px; color: var(--text-3); }
 .agent-profile-card:hover .agent-profile-more, .agent-profile-more:focus-visible, .agent-profile-more[aria-expanded='true'] { color: var(--text); }
 /* The card is a badge: the face on top, the name and what it does centred under it, the tools on the one line below a dashed rule. */
-.squad-cards.agent-profile-list { grid-template-columns: repeat(auto-fill, minmax(200px, 232px)); }
+.squad-cards.agent-profile-list { grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); }
 .agent-profile-card.squad-card { min-height: 320px; }
 .agent-profile-card-main { align-items: center; text-align: center; gap: 8px; padding: 24px 16px 12px; }
 .agent-profile-card-main .squad-card-top { flex-direction: column; justify-content: center; gap: 8px; width: 100%; }

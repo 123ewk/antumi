@@ -11073,6 +11073,22 @@ export const MESSAGES = {
     "zh": "至少一名「可修改」成员。可修改的成员依次进行，只读的可以同时进行。",
     "en": "At least one member who can edit. Those take turns; read-only ones can run at once."
   },
+  "Squads.backToSquad": {
+    "zh": "返回「{name}」",
+    "en": "Back to “{name}”"
+  },
+  "Squads.needTwoMembers": {
+    "zh": "团队至少要有队长和一名成员",
+    "en": "A team needs a leader and at least one member"
+  },
+  "Squads.autosaved": {
+    "zh": "已自动保存",
+    "en": "Saved automatically"
+  },
+  "Squads.notSaved": {
+    "zh": "还没保存：{message}",
+    "en": "Not saved yet: {message}"
+  },
   "Squads.pickSeatToEdit": {
     "zh": "点一个成员，在这里修改它的设置",
     "en": "Pick a member to change its settings here"

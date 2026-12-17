@@ -1,5 +1,5 @@
 /* A team card draws its roster as a small chart: the leader on top, a line down to each member. */
-.squad-cards.squad-org-list { grid-template-columns: repeat(auto-fill, minmax(200px, 232px)); }
+.squad-cards.squad-org-list { grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); }
 .squad-org-list .squad-card { min-height: 320px; }
 .squad-org-list .squad-card-top { justify-content: center; }
 .squad-org-list .squad-card-name { flex: none; max-width: 100%; font-size: 16px; }
@@ -51,3 +51,12 @@ button.squad-chart-seat:hover:not(:disabled), .squad-chart-add:hover:not(:disabl
 .squad-fields-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .squad-field-name { flex: 0 1 240px; }
 .squad-field-description { flex: 1 1 280px; }
+/* An agent's logo needs no tile; only the drawn faces sit on one. */
+.squad-org-face:has(> .agent-mark), .squad-org-seat[data-lead] .squad-org-face:has(> .agent-mark) { background: none; }
+.squad-org-face > .agent-mark { width: 28px; height: 28px; }
+.squad-org-seat[data-lead] .squad-org-face > .agent-mark { width: 36px; height: 36px; }
+
+/* The bar stays in view, so saving or finishing is never below the fold. */
+.squad-editor-footer { position: sticky; bottom: 0; align-items: center; padding: 12px 0; background: var(--bg); }
+.squad-save-status { margin: 0; color: var(--text-3); font-size: 12px; text-align: right; }
+.squad-save-status[data-error] { color: var(--danger); }

@@ -1,14 +1,14 @@
 import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
-import { useId, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
 import { agentLabel, reasonText } from '../labels'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, resolveSquadRoster, saveSquad, squadModeLabel, squadReadOnlyIssueText, squadSeatIssues } from '../squads'
-import { AgentIcon, AgentsIcon, CopyIcon, PencilIcon, PlusIcon, SquadIcon } from './icons'
+import { AgentIcon, AgentsIcon, CopyIcon, PencilIcon, PlusIcon, SlidersIcon, SquadIcon } from './icons'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
@@ -32,6 +32,13 @@ const SaveIssues = z.array(z.object({ message: z.string(), params: z.object({ re
 function saveIssueText(message: string, reason?: string): string {
   if (reason === 'squad-developer-required') return t('Squads.chooseEditableMember')
   return reason ? reasonText(reason, message) : message
+}
+
+// What the first problem of a team's fields says, in words.
+function problemText(problem: { code: string; message: string; path: PropertyKey[]; params?: { reason?: unknown } } | undefined): string {
+  if (problem?.code === 'too_small' && problem.path[0] === 'members') return t('Squads.needTwoMembers')
+  const reason: unknown = problem?.code === 'custom' ? problem.params?.reason : undefined
+  return saveIssueText(problem?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined)
 }
 
 function showSaveError(message: string) {
@@ -274,9 +281,9 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
         <fieldset className="squad-seat-fields" disabled={disabled}>
           <label className="squad-field">{t('AgentProfiles.role')}
             <ChatPicker label={t('AgentProfiles.role')} value={member.profileId ?? ''} placeholder={t('AgentProfiles.customMember')} size="field" placement="below"
-              options={[{ value: '', label: t('AgentProfiles.customMember') },
-                ...(referenceIssue && member.profileId ? [{ value: member.profileId, label: referenceName, disabled: true }] : []),
-                ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section }))]}
+              options={[{ value: '', label: t('AgentProfiles.customMember'), icon: <SlidersIcon /> },
+                ...(referenceIssue && member.profileId ? [{ value: member.profileId, label: referenceName, disabled: true, icon: <ProfileAvatar profile={{ id: member.profileId, agent: effectiveAgent }} /> }] : []),
+                ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section, icon: <ProfileAvatar profile={item} /> }))]}
               onChange={(id) => {
                 const picked = profiles[id]
                 onChange(picked ? { ...member, profileId: id, name: picked.name, agent: picked.agent, model: picked.model, effort: picked.effort, modelProvider: picked.modelProvider, capability: leader ? 'readOnly' : picked.capability } : { ...member, profileId: null, profile: undefined, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort, modelProvider })
@@ -364,7 +371,8 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const [busy, setBusy] = useState(false)
   const leader = members.find((member) => member.id === leaderId) ?? null
   const others = members.filter((member) => member.id !== leaderId)
-  const seatIssues = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, useReadsByInstruction())
+  const byInstruction = useReadsByInstruction()
+  const seatIssues = squadSeatIssues({ members: resolveSquadRoster({ members, leaderId }, profiles), leaderId }, byInstruction)
   const readOnlyIssue = seatIssues[0] ?? null
   const change = (next: SquadMember) => setMembers(members.map((each) => each.id === next.id ? next : each))
   const editor = (member: SquadMember) => (
@@ -378,6 +386,47 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     setMembers([...members, member])
     setOpened(member.id)
   }
+  // A team that exists saves itself a moment after each change, so there is no button to miss; a new
+  // one is created on purpose.
+  const autosave = squad !== null
+  const [status, setStatus] = useState<{ state: 'saved' | 'saving' } | { state: 'error'; message: string }>({ state: 'saved' })
+  const latest = useRef({ name, description, instructions, members, leaderId })
+  latest.current = { name, description, instructions, members, leaderId }
+  const lastSaved = useRef(JSON.stringify(latest.current))
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const changed = () => JSON.stringify(latest.current) !== lastSaved.current
+  const persist = async (): Promise<boolean> => {
+    if (!squad || !changed()) return true
+    if (saving.current) return false
+    const next = latest.current
+    const issue = squadSeatIssues({ members: resolveSquadRoster(next, profiles), leaderId: next.leaderId }, byInstruction)[0]
+    if (issue) { setStatus({ state: 'error', message: squadReadOnlyIssueText(issue) }); return false }
+    const parsed = SquadFields.safeParse(next)
+    if (!parsed.success) {
+      setStatus({ state: 'error', message: problemText(parsed.error.issues[0]) })
+      return false
+    }
+    saving.current = true
+    setStatus({ state: 'saving' })
+    const failure: { message: string | null } = { message: null }
+    const saved = await saveSquad(parsed.data, squad.id, () => false, (message) => { failure.message = message })
+    saving.current = false
+    if (!saved) { setStatus({ state: 'error', message: failure.message ?? t('Squads.checkSquadConfiguration') }); return false }
+    lastSaved.current = JSON.stringify(next)
+    if (changed()) return persistRef.current()
+    setStatus({ state: 'saved' })
+    return true
+  }
+  const persistRef = useRef(persist)
+  persistRef.current = persist
+  useEffect(() => {
+    if (!autosave || !changed()) return
+    setStatus({ state: 'saving' })
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => void persistRef.current(), 600)
+  }, [name, description, instructions, members, leaderId])
+  // Leaving the page keeps what was typed last.
+  useEffect(() => () => { clearTimeout(timer.current); void persistRef.current() }, [])
   const save = async () => {
     if (saving.current) return
     if (readOnlyIssue) {
@@ -387,9 +436,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     }
     const parsed = SquadFields.safeParse({ name, description, instructions, members, leaderId })
     if (!parsed.success) {
-      const issue = parsed.error.issues[0]
-      const reason: unknown = issue?.code === 'custom' ? issue.params?.reason : undefined
-      showSaveError(saveIssueText(issue?.message ?? t('Squads.checkSquadConfiguration'), typeof reason === 'string' ? reason : undefined))
+      showSaveError(problemText(parsed.error.issues[0]))
       return
     }
     saving.current = true
@@ -403,7 +450,12 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
     if (saved) onDone(true)
   }
   return (
-    <form ref={form} className="squad-page-body squad-editor-form" onSubmit={(event) => { event.preventDefault(); void save() }}>
+    <form ref={form} className="squad-page-body squad-editor-form" onSubmit={(event) => { event.preventDefault(); void (autosave ? persistRef.current() : save()) }}>
+      {autosave && (
+        <p className="squad-save-status" role="status" data-error={status.state === 'error' || undefined}>
+          {status.state === 'error' ? t('Squads.notSaved', { message: status.message }) : status.state === 'saving' ? t('SourceSettingsSection.saving') : t('Squads.autosaved')}
+        </p>
+      )}
       <fieldset className="squad-fields" disabled={busy}>
         {!baseline && <p className="squad-block-hint muted">{t('Squads.createWithAgentHint')}<button type="button" className="link-button" onClick={() => openConversationDraft()}>{t('AgentsPageHeader.openNewConversation')}</button></p>}
         <div className="squad-fields-row">
@@ -438,10 +490,12 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
         </label>
       </section>
       {readOnlyIssue && <p className="modal-error" role="alert">{squadReadOnlyIssueText(readOnlyIssue)}</p>}
-      <footer className="squad-editor-footer">
-        <button type="button" className="button ghost" disabled={busy} onClick={() => onDone(false)}>{t('ChatCommandSettings.cancel')}</button>
-        <button className="button primary" type="submit" disabled={busy || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : squad ? t('FileEditor.save') : t('Squads.createSquad')}</button>
-      </footer>
+      {!autosave && (
+        <footer className="squad-editor-footer">
+          <button type="button" className="button ghost" disabled={busy} onClick={() => onDone(false)}>{t('ChatCommandSettings.cancel')}</button>
+          <button className="button primary" type="submit" disabled={busy || Boolean(readOnlyIssue)}>{busy ? t('SourceSettingsSection.saving') : t('Squads.createSquad')}</button>
+        </footer>
+      )}
     </form>
   )
 }
@@ -450,15 +504,15 @@ function SquadPage({ squad, onCopy }: { squad: Squad; onCopy: () => void }) {
   const [editing, setEditing] = useState(false)
   return (
     <>
-      <PageHeader title={editing ? t('Squads.edit_1926', { value1: squad.name }) : squad.name} description={editing ? null : squad.description || null} back
+      <PageHeader title={editing ? t('Squads.edit_1926', { value1: squad.name }) : squad.name} description={editing ? null : squad.description || null} back={editing ? { label: t('Squads.backToSquad', { name: squad.name }), onClick: () => setEditing(false) } : true}
         actions={editing ? null : <OverviewActions squad={squad} onCopy={onCopy} onEdit={() => setEditing(true)} />} />
       {editing ? <SquadEditor squad={squad} onDone={() => setEditing(false)} /> : <SquadOverview squad={squad} />}
     </>
   )
 }
 
-function PageHeader({ title, description, back, actions = null }: { title: string; description: string | null; back: boolean; actions?: ReactNode }) {
-  return <AgentsPageHeader title={title} description={description} back={back ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) } : undefined} actions={actions} />
+function PageHeader({ title, description, back, actions = null }: { title: string; description: string | null; back: boolean | { label: string; onClick(): void }; actions?: ReactNode }) {
+  return <AgentsPageHeader title={title} description={description} back={!back ? undefined : back === true ? { label: t('Squads.backToSquadList'), onClick: () => selectSquad(null) } : back} actions={actions} />
 }
 
 export function SquadsView() {
