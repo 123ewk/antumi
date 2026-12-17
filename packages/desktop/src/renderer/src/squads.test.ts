@@ -6,6 +6,7 @@ import { actionableItems, attentionCount, noticesBetween } from './attention'
 import { openAttentionItem, openConversationTarget, selectSquad, useCore } from './core-store'
 import { defaultAddedMember, defaultSquadMembers, readOnlySeat, rememberSquadMode, resolveSquadMembers, saveSquad, squadMemberModes, squadReadOnlyIssueText, squadSeatIssues } from './squads'
 import { getLocale, setLocale } from './i18n'
+import { reasonText } from './labels'
 import { SquadLaunchDialog, launchSquadTask } from './components/SquadLaunchDialog'
 import { usePreferences } from './preferences'
 import { SquadsEntry, SquadsView } from './components/Squads'
@@ -78,6 +79,11 @@ describe('squad member settings', () => {
 })
 
 describe('squad read-only warnings', () => {
+  it('tells why an older backend refuses a developing leader or a team without a developer', () => {
+    expect(reasonText('squad-leader-read-only', '队长必须是只读成员')).toContain('后端版本较旧')
+    expect(reasonText('squad-developer-required', '至少需要一名开发成员')).toContain('后端版本较旧')
+  })
+
   const pending = Task.parse({ ...task, status: 'pending', conversationId: null, repos: [{ path: '/project', branch: null, worktreePath: null }] })
   const renderLaunch = () => renderToStaticMarkup(createElement(SquadLaunchDialog, { task: pending, onSingle: () => {} }))
   const renderOverview = () => renderToStaticMarkup(createElement(SquadsView))

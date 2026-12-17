@@ -1978,8 +1978,8 @@ export const MESSAGES = {
   "sidebar.conversations": { "zh": "会话", "en": "Chats" },
   "sidebar.conversationsUnread": { "zh": "会话 · {count} 个会话有未读回复", "en": "Chats · {count} unread {count, plural, one {chat} other {chats}}" },
   "squad.readOnlyUnsupported": { "zh": "团队中的队长或只读成员需要使用支持只读模式的外部智能体。请在团队设置中修改。", "en": "The team lead and read-only members need agents that support read-only mode. Update the team settings." },
-  "squad.leaderReadOnly": { "zh": "队长必须是只读成员", "en": "The team lead must be a read-only member" },
-  "squad.developerRequired": { "zh": "至少需要一名可修改的成员", "en": "At least one member who can edit is required" },
+  "squad.leaderReadOnly": { "zh": "连接的 Antumi 后端版本较旧，还要求队长只读。请升级后端，或改选一名只读成员当队长。", "en": "The connected Antumi backend is older and still requires a read-only team lead. Update the backend, or make a read-only member the lead." },
+  "squad.developerRequired": { "zh": "连接的 Antumi 后端版本较旧，还要求团队至少有一名可修改的成员。请升级后端，或把一名成员设为「可修改」。", "en": "The connected Antumi backend is older and still requires a member who can edit. Update the backend, or let one member edit." },
   "squad.memberDuplicate": { "zh": "成员标识和名称不能重复", "en": "Member IDs and names must be unique" },
   "SettingsPage.theme": { "zh": "主题", "en": "Theme" },
   "common.off": { "zh": "关闭", "en": "Off" },
@@ -11036,8 +11036,8 @@ export const MESSAGES = {
     "en": "Check team configuration"
   },
   "Squads.chooseEditableMember": {
-    "zh": "团队至少需要一名可修改的成员。请展开一名团队成员，将其能力设为「可修改」，再保存。",
-    "en": "The team needs at least one member who can edit. Expand a team member, set their capability to allow edits, and save again."
+    "zh": "连接的 Antumi 后端版本较旧，还要求团队至少有一名可修改的成员。请升级后端，或展开一名成员，将其能力设为「可修改」再保存。",
+    "en": "The connected Antumi backend is older and still requires a member who can edit. Update the backend, or expand a member, let them edit, and save again."
   },
   "Squads.saveFailed": {
     "zh": "团队保存失败",
