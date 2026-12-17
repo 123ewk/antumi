@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { type PluginManifest, type PluginRefusal, type PluginSourceRef, type PluginTask, type PluginTaskStatus, type RpcParsedParams, type Task, type TaskSource, type TaskStatus } from '@antumi/protocol'
+import { type AgentKind, type PluginManifest, type PluginRefusal, type PluginSourceRef, type PluginTask, type PluginTaskStatus, type RpcParsedParams, type Task, type TaskSource, type TaskStatus } from '@antumi/protocol'
 import type { PluginHostHandlers } from './plugin-host'
 import type { PluginRateLimits } from './plugin-rate-limits'
 import { notFound, refusal, refusing } from './plugin-refusal'
@@ -46,6 +46,10 @@ export type PluginTaskDeps = {
   // By its full id; null once deleted.
   find(id: string): Task | null
   profileName(id: string): string | null
+  // The agent a saved agent profile runs, null for none saved.
+  profileAgent(id: string): AgentKind | null
+  // The agents the user turned off: a plugin gives no task to one.
+  disabledAgents(): readonly AgentKind[]
   // The folders the user already works in: a plugin gives a task no other.
   recentProjects(): readonly string[]
   create(fields: RpcParsedParams<'tasks.create'>, plugin: string): Task | Promise<Task>
@@ -89,6 +93,8 @@ export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
     'tasks.create': async ({ title, details, projects = [], agent, profileId, dependsOn }, { manifest }) => {
       deps.limits.take(manifest.id, 'task')
       if (agent && profileId) return refusal('invalid-params', '任务交给一个智能体或一个已保存的智能体，不能两者都给')
+      const kind = agent ?? (profileId ? deps.profileAgent(profileId) : null)
+      if (kind && deps.disabledAgents().includes(kind)) return refusal('agent-disabled', '这个智能体已被停用')
       return refusing(async () => {
         requireRecent(projects, deps.recentProjects())
         return { ok: true as const, task: view(await deps.create({ title, details: details ?? '', repos: projects, dependsOn, agent, profileId }, manifest.id)) }

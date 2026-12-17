@@ -1688,6 +1688,7 @@ const pluginLimits = new PluginRateLimits()
 const pluginTaskActs = taskUserActs({ tasks: service, automatic: () => sources.automatic, squads })
 pluginHost.register(pluginTaskMethods({
   list: () => service.list(), find: (id) => service.find(id), profileName: (id) => profiles.saved(id)?.name ?? null, recentProjects: () => projects.recent(),
+  profileAgent: (id) => profiles.saved(id)?.agent ?? null, disabledAgents: () => chatSettings.current().disabledAgents ?? [],
   create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
   start: (id) => pluginTaskActs.start(id, false),
   complete: (id) => pluginTaskActs.move(id, 'done'),
@@ -1706,7 +1707,8 @@ pluginHost.register(pluginUsageMethods({ standing: () => standingUsage.list() })
 pluginHost.register(pluginRoutineMethods({ exists: (id) => routines.get(id) !== null, runNow: (id) => routines.runNow(id), limits: pluginLimits }))
 pluginHost.register(pluginModelMethods({
   quick: new QuickRequests(accountQuickDeps((agent) => conversations.chatCatalog(agent), smallModels, accounts, (facts) => analytics.quick(facts))),
-  smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent, limits: pluginLimits
+  smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent,
+  disabledAgents: () => chatSettings.current().disabledAgents ?? [], limits: pluginLimits
 }))
 pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? [], task: (id) => service.find(id), conversation: (id) => conversations.get(id), limits: pluginLimits }))
 // What plugins show of their own: views changing, badges and chat cards (plugin-views.ts).

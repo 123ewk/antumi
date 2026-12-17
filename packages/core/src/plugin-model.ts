@@ -20,17 +20,21 @@ export type PluginModelDeps = {
   smallJobModel(agent: AgentKind): string | undefined
   // The agent a plugin that names none asks: the one the user last started.
   defaultAgent(): AgentKind | null
+  // The agents the user turned off, which spend nothing for a plugin.
+  disabledAgents(): readonly AgentKind[]
   limits: Pick<PluginRateLimits, 'take'>
 }
 
 export function pluginModelMethods(deps: PluginModelDeps): PluginHostHandlers {
   return {
-    'model.ask': async ({ prompt, agent }, { manifest }) => {
+    'model.ask': async ({ prompt, agent }, { manifest, signal }) => {
       deps.limits.take(manifest.id, 'model')
       const asking = agent ?? deps.defaultAgent()
       if (!asking) throw new Rejection('quick-unsupported', '还没有可用的智能体')
+      if (deps.disabledAgents().includes(asking)) throw new Rejection('agent-disabled', '这个智能体已被停用')
       const tracking: QuickTracking = { kind: PLUGIN_ASK_KIND, conversationId: null, baseline: () => EMPTY_BASELINE, plugin: manifest.id }
-      const options: QuickAskOptions = { maxTokens: PLUGIN_ASK_TOKENS, timeoutMs: PLUGIN_ASK_TIMEOUT_MS }
+      // The plugin's call ending (done, cancelled, timed out) ends the ask: nothing spends on for no one.
+      const options: QuickAskOptions = { maxTokens: PLUGIN_ASK_TOKENS, timeoutMs: PLUGIN_ASK_TIMEOUT_MS, signal }
       const answer = await deps.quick.ask(asking, prompt, deps.smallJobModel(asking), tracking, undefined, options)
       const { text, truncated } = clip(answer.text, PLUGIN_ANSWER_LIMIT)
       return { text, truncated, model: answer.model }

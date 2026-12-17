@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { PluginManifest, PluginTask, type Task } from '@antumi/protocol'
+import { PluginManifest, PluginTask, type AgentKind, type Task } from '@antumi/protocol'
 import { AttachmentStore } from './attachment-store'
 import { ConversationService } from './conversation-service'
 import { ConversationStore } from './conversation-store'
@@ -28,6 +28,7 @@ describe('plugin tasks', () => {
   let host: PluginHost
   let projects: ProjectRegistry
   let conversationsStore: ConversationStore
+  let disabled: AgentKind[] = []
   const call = (method: string, params: unknown, scopes = ['tasks:read', 'tasks:write']) => host.call({ manifest: manifest(scopes), signal: AbortSignal.timeout(5000) }, method, params)
 
   beforeEach(() => {
@@ -44,6 +45,7 @@ describe('plugin tasks', () => {
     // As main.ts wires it.
     host.register(pluginTaskMethods({
       list: () => service.list(), find: (id) => service.find(id), profileName: () => null, recentProjects: () => projects.recent(),
+      profileAgent: () => null, disabledAgents: () => disabled,
       create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
       start: (id) => acts.start(id, false),
       complete: (id) => acts.move(id, 'done'),
@@ -132,6 +134,15 @@ describe('plugin tasks', () => {
     // With tasks:read, the task comes whole.
     const read = service.create({ title: 'Read', repos: ['/code/app'], agent: 'claude' })
     expect(await call('tasks.complete', { id: read.id })).toMatchObject({ result: { ok: true, id: read.id, status: 'done', task: { title: 'Read', status: 'done' } } })
+  })
+
+  it('gives no task to an agent the user turned off', async () => {
+    disabled = ['codex']
+    try {
+      expect(await call('tasks.create', { title: 'Off', agent: 'codex' })).toEqual({ result: { ok: false, reason: 'agent-disabled', message: expect.any(String) } })
+      expect(service.list().some((task) => task.title === 'Off')).toBe(false)
+      expect(await call('tasks.create', { title: 'On', agent: 'claude' })).toMatchObject({ result: { ok: true } })
+    } finally { disabled = [] }
   })
 
   it('holds a plugin to 60 new tasks an hour', async () => {
