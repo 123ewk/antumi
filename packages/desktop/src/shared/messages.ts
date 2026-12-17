@@ -9787,8 +9787,8 @@ export const MESSAGES = {
     "en": "Waiting for core to start"
   },
   "SettingsPage.eachTaskRunsInItsOwnWorktreeWhich": {
-    "zh": "每个任务在自己的 worktree 里执行，没有 Git 就建不了。",
-    "en": "Each task runs in its own worktree, which requires Git."
+    "zh": "新建 worktree、多个项目的任务、Git 面板和技能库都需要 Git。",
+    "en": "New worktrees, tasks on several projects, the Git panel and the skills library need Git."
   },
   "SettingsPage.newTask": {
     "zh": "新建任务",
@@ -13035,8 +13035,8 @@ export const MESSAGES = {
     "en": "Project path must be absolute (~/ is supported)"
   },
   "labels.everyDirectoryMustBeAGitRepositoryWhen": {
-    "zh": "涉及多个项目时，每个目录都必须是 Git 仓库",
-    "en": "Every directory must be a Git repository when using multiple projects"
+    "zh": "涉及多个项目时，每个目录都必须是 Git 仓库。",
+    "en": "Every directory must be a Git repository when using multiple projects."
   },
   "labels.twoProjectPathsPointToTheSameGit": {
     "zh": "有两个项目路径指向同一个 Git 仓库",
