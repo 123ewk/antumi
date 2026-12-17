@@ -12340,9 +12340,9 @@ button.squad-member-main { cursor: pointer; }
 .plugin-card-scan { font-size: 12px; color: var(--text-muted); }
 .plugin-card-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .plugin-card-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
-/* A plugin's own stroke icon, or the puzzle piece, on a tile as tall as the two lines beside it,
-   as the providers' logos are; the stroke kept at 2px however large it is drawn. */
-.plugin-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: var(--radius-lg); background: var(--fill-2); color: var(--text); }
+/* A plugin's own stroke icon, or the puzzle piece, bare, in a box as tall as the two lines beside
+   it; the stroke kept at 2px however large it is drawn. */
+.plugin-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; color: var(--text); }
 .plugin-mark svg { width: 24px; height: 24px; }
 .plugin-mark path { vector-effect: non-scaling-stroke; stroke-width: 2px; }
 .plugin-market-status { margin: 0 0 12px; }
@@ -12354,6 +12354,18 @@ button.squad-member-main { cursor: pointer; }
 .plugin-market-detail-action { flex-shrink: 0; }
 .plugin-market-detail-description { margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .plugin-market-detail-access h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
+/* The access list as icon rows under a small heading per kind, set apart by space and hairlines
+   rather than a box: what it is, then why. */
+.plugin-market-detail-access h4 { margin: 4px 0 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.plugin-notice-group h5 { margin: 20px 0 4px; font-size: 12px; font-weight: 500; color: var(--text-muted); }
+.plugin-notice-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.plugin-notice { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; }
+.plugin-notice + .plugin-notice { border-top: 1px solid var(--border); }
+.plugin-notice-icon { flex: none; display: inline-flex; margin-top: 2px; color: var(--text-muted); }
+.plugin-notice-icon svg { width: 18px; height: 18px; }
+.plugin-notice-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.plugin-notice-title { font-size: 14px; font-weight: 500; color: var(--text); line-height: 1.5; }
+.plugin-notice-why { font-size: 13px; line-height: 1.5; color: var(--text-muted); }
 .plugin-market-detail .plugin-access { max-height: none; }
 .plugin-recommended-list .settings-row + .settings-row { border-top: 1px solid var(--border); }
 .modal.plugin-install-dialog { width: min(560px, calc(100vw - 32px)); }

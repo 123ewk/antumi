@@ -16901,6 +16901,7 @@ export const MESSAGES = {
   "PluginMarket.back": {"zh": "返回", "en": "Back"},
   "PluginMarket.repository": {"zh": "仓库", "en": "Repository"},
   "PluginMarket.scannedOn": {"zh": "扫描于 {date}", "en": "Scanned on {date}"},
+  "PluginMarket.updatedOn": {"zh": "更新于 {date}", "en": "Updated {date}"},
   "PluginMarket.contributes": {"zh": "提供：{kinds}", "en": "Provides: {kinds}"},
   "PluginMarket.accessHeading": {"zh": "访问清单", "en": "Access list"},
   "PluginMarket.noAccessList": {"zh": "这个插件没有经过扫描，下载前没有访问清单可看；装好后会列在已安装的插件里。", "en": "This plugin has not been scanned, so there is no access list to show before the download; it is listed under the installed plugin afterwards."},
