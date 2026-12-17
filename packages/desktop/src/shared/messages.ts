@@ -10347,6 +10347,10 @@ export const MESSAGES = {
     "zh": "落后 {value1} 次提交，{value2} → {value3}；更新后的技能：{value4}。{value5}{value6}",
     "en": "{value1} {value1, plural, one {commit} other {commits}} behind, {value2} → {value3}; updated skills: {value4}.{value5}{value6}"
   },
+  "SkillsSettingsSection.needsGit": {
+    "zh": "添加技能需要 Git，请先安装：",
+    "en": "Adding skills needs Git. Install it first:"
+  },
   "SkillsSettingsSection.installing": {
     "zh": "安装中…",
     "en": "Installing…"
