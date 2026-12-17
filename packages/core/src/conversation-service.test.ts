@@ -37,12 +37,15 @@ import { SourceService } from './source-service'
 import { WorktreeService } from './worktree-service'
 import { createRpcHandlers } from './rpc-handlers'
 import type { Connection } from './rpc-server'
+import { PluginPromptContext } from './plugin-prompt-context'
+import { PluginRateLimits } from './plugin-rate-limits'
+import { pluginConversationMethods } from './plugin-conversations'
 import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
 import type { Conversation, ModelProvider, ModelProviderInput } from '@antumi/protocol'
-import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
+import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, PLUGIN_CHAT_CARDS_READ, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
 import { codex } from './agents/codex/codex-adapter'
@@ -82,7 +85,7 @@ describe('ConversationService', () => {
     notify() {}, onClose: () => () => {}
   }
 
-  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService, mobile?: MobileService) {
+  function chatRpc(limits: UsageLimitResumes, profiles?: AgentProfileService, terminals?: TerminalService, mobile?: MobileService, promptContext?: Pick<PluginPromptContext, 'prepare'>) {
     const worktreesRoot = path.join(root, 'worktrees')
     const attachments = attachmentsAt(root)
     const taskService = new TaskService(tasks, projects, worktreesRoot, () => {}, attachments, service)
@@ -95,7 +98,9 @@ describe('ConversationService', () => {
       undefined!, undefined!, undefined!, undefined!,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, profiles,
-      undefined, undefined, undefined, undefined, undefined, mobile)
+      undefined, undefined, undefined, undefined, undefined, mobile,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { promptContext })
   }
 
   async function withLimits(check: (limits: UsageLimitResumes, schedules: ScheduleService) => Promise<void>) {
@@ -1126,6 +1131,53 @@ describe('ConversationService', () => {
       const desktop = await rpc['conversations.watchChat'](params, connection)
       expect(desktop.before).toBeNull()
       expect(ids(desktop.items)).toEqual(['old-oversized', 'old-tail', 'recent-a', 'recent-b', 'recent-tail'])
+    })
+  })
+
+  it('asks plugins afresh for context when an edited message is sent again in its place', async () => {
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [], false, { deferStart: true })
+      const rewind = vi.spyOn(service, 'rewind').mockResolvedValue({ files: null })
+      const addition = { text: '\n\nADDED', references: [{ start: 2, end: 7, target: { kind: 'file' as const, path: '/p/1.txt', relative: null } }] }
+      const prepare = vi.fn(async () => addition)
+      const rpc = chatRpc(limits, undefined, undefined, undefined, { prepare })
+      await rpc['conversations.rewind']({ id: chat.id, stageId: 's1', itemId: 'u1', text: 'fix TK-1', images: [], restoreFiles: false }, connection)
+      expect(prepare).toHaveBeenCalledWith(chat.id, 'fix TK-1', undefined, undefined)
+      expect(rewind).toHaveBeenCalledWith(chat.id, 's1', 'u1', 'fix TK-1\n\nADDED', [], [{ ...addition.references[0], start: 10, end: 15 }], false)
+      rewind.mockRestore()
+    })
+  })
+
+  it('keeps a plugin card once in the stage, for the user alone, as a card to a client reading cards and as its fallback to any other', async () => {
+    const events: ConversationEvent[] = []
+    service = serve((event) => events.push(event))
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [], false, { deferStart: true })
+      await expect(service.addPluginCard(chat.id, { plugin: 'acme.ci', view: { children: [] }, fallback: 'CI passed' })).rejects.toMatchObject({ reason: 'conversation-not-started' })
+      service.importStage(chat.id, 'claude', null, { entries: [{ at: 1, item: { id: 'reply', kind: 'assistant', text: 'Done', streaming: false } }], messages: [] })
+      const stage = service.stages(chat.id).at(-1)!
+      const before = service.messages(chat.id)
+      const view = { title: 'CI', children: [{ type: 'stat' as const, label: 'Last', value: 'passed', tone: 'success' as const }] }
+      const id = await service.addPluginCard(chat.id, { plugin: 'acme.ci', view, fallback: 'CI passed' })
+      const card = { id, stageId: stage.id, kind: 'pluginCard', plugin: 'acme.ci', view, fallback: 'CI passed' }
+      expect(events.flatMap((event) => event.type === 'chatItems' ? event.items : [])).toEqual([expect.objectContaining(card)])
+      expect(ChatLog.of(path.join(root, 'sessions'), chat.id, stage.id).read().records.filter((record) => record.dir === 'item' && record.item.kind === 'pluginCard')).toHaveLength(1)
+      // Nothing of it is what the next agent or a handoff reads, and no agent was started for it.
+      expect(service.messages(chat.id)).toEqual(before)
+      expect(daemon.spawns).toHaveLength(0)
+
+      const rpc = chatRpc(limits)
+      const reading: Connection = { ...connection, watching: new Set(), reads: new Set([PLUGIN_CHAT_CARDS_READ]) }
+      const older: Connection = { ...connection, watching: new Set() }
+      const phone: Connection = { ...reading, mobile: { deviceId: 'phone', access: 'view' } }
+      const last = (items: ChatItem[]) => items.at(-1)
+      expect(last((await rpc['conversations.watchChat']({ id: chat.id }, reading)).items)).toMatchObject(card)
+      expect(last((await rpc['conversations.chatItems']({ id: chat.id }, reading)).items)).toMatchObject(card)
+      for (const client of [older, phone]) {
+        for (const page of [await rpc['conversations.watchChat']({ id: chat.id }, client), await rpc['conversations.chatItems']({ id: chat.id }, client)]) {
+          expect(last(page.items)).toEqual({ id, stageId: stage.id, revision: 1, at: expect.any(Number), kind: 'notice', level: 'info', text: 'CI passed' })
+        }
+      }
     })
   })
 
@@ -5208,6 +5260,89 @@ describe('ConversationService', () => {
     expect(daemon.written(created.sessionId!).at(-1)).toMatchObject({ message: { content: [{ type: 'image' }, { type: 'text', text: 'see' }] } })
     expect(service.chatPage(created.id).items.find((item) => item.kind === 'user')).toMatchObject({ images: [{ id: stored.id, width: 4, height: 3 }] })
     expect(service.messages(created.id)[0]?.text).toBe('see\n\n（附了 1 张图片）')
+  })
+
+  describe('with a plugin adding context to what the user sends', () => {
+    const block = '（插件「Acme」补充的上下文「ABC-1」，由 Antumi 附上，不是用户说的话：\nLogin fails on Safari.\n补充的上下文到此为止。）'
+    function contextPlugin() {
+      const ask = vi.fn(async () => ({ title: 'ABC-1', text: 'Login fails on Safari.' }))
+      const context = new PluginPromptContext({
+        targets: () => [{ id: 'acme.tracker', name: 'Acme', declaration: { label: 'Keys', match: { pattern: '\\bABC-\\d+' } } }],
+        ask, conversation: (id) => service.get(id), limits: new PluginRateLimits(),
+        putText: (id, text) => attachmentsAt(root).putText(id, text), changed() {}, log() {}
+      })
+      context.rebuild()
+      return { context, ask }
+    }
+    const sentText = (sessionId: string) => JSON.stringify(daemon.written(sessionId))
+
+    it('sends the agent the user\'s words, then the plugin\'s context, kept as pasted text marked with the plugin', async () => {
+      const created = await service.create('claude', [])
+      const { context, ask } = contextPlugin()
+      await withLimits(async (limits) => {
+        await chatRpc(limits, undefined, undefined, undefined, context)['conversations.send']({ id: created.id, text: 'fix ABC-1 please', ref: randomUUID() }, connection)
+      })
+      await settle()
+      expect(ask).toHaveBeenCalledTimes(1)
+      expect(ask).toHaveBeenCalledWith('acme.tracker', created.id, 'fix ABC-1 please', expect.any(AbortSignal))
+      const text = `fix ABC-1 please\n\n${block}`
+      expect(sentText(created.sessionId!)).toContain(JSON.stringify(text).slice(1, -1))
+      const item = service.chatPage(created.id).items.find((each) => each.kind === 'user')
+      expect(item).toMatchObject({ kind: 'user', text })
+      const reference = item?.kind === 'user' ? item.references?.[0] : undefined
+      expect(reference).toMatchObject({ start: 'fix ABC-1 please\n\n'.length, end: text.length, target: { kind: 'file', relative: null, pasted: { lines: 1, origin: { plugin: 'acme.tracker', title: 'ABC-1', context: true } } } })
+      expect(reference?.target.kind === 'file' ? readFileSync(reference.target.path, 'utf8') : null).toBe('Login fails on Safari.')
+      expect(text.slice(0, 'fix ABC-1 please'.length)).toBe('fix ABC-1 please')
+    })
+
+    it('asks once for a message that waits behind a running turn, not again when it goes', async () => {
+      const created = await service.create('claude', [])
+      await service.settled(created.id)
+      daemon.reply = () => {}
+      await service.send(created.id, 'long work')
+      const { context, ask } = contextPlugin()
+      await withLimits(async (limits) => {
+        await chatRpc(limits, undefined, undefined, undefined, context)['conversations.send']({ id: created.id, text: 'then ABC-1', queue: true, ref: randomUUID() }, connection)
+        expect(service.chatPage(created.id).items.findLast((item) => item.kind === 'state')).toMatchObject({ queue: [{ text: `then ABC-1\n\n${block}` }] })
+        daemon.emit(created.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'completed' })
+        for (let n = 0; n < 50 && !sentText(created.sessionId!).includes('then ABC-1'); n++) await settle()
+      })
+      expect(sentText(created.sessionId!)).toContain(JSON.stringify(`then ABC-1\n\n${block}`).slice(1, -1))
+      expect(ask).toHaveBeenCalledTimes(1)
+    })
+
+    it('never asks for what a plugin, a routine or delegation (service.send) or a queue release sends', async () => {
+      const created = await service.create('claude', [])
+      await service.settled(created.id)
+      const { context, ask } = contextPlugin()
+      const prepare = vi.spyOn(context, 'prepare')
+      // What the plugin host, routines, schedules and delegations send goes straight to the service.
+      await service.send(created.id, 'routine says ABC-1')
+      const host = pluginConversationMethods({
+        chats: service, origins: { recordMessage() {}, forgetMessage() {}, messagePlugin: () => null }, profiles: { saved: () => null, heldMode: async () => null },
+        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits()
+      })
+      const manifest = { id: 'other.plugin', version: '1.0.0', engines: { antumi: '*' }, contributes: { sources: [], pages: [] }, env: [] }
+      await host['conversations.send']!({ id: created.id, text: 'plugin says ABC-1' }, { manifest, signal: AbortSignal.timeout(5000) })
+      await withLimits(async (limits) => {
+        await Promise.resolve(chatRpc(limits, undefined, undefined, undefined, context)['conversations.sendQueued']({ id: created.id }, connection)).catch(() => {})
+      })
+      expect(prepare).not.toHaveBeenCalled()
+      expect(ask).not.toHaveBeenCalled()
+    })
+
+    it('costs a length check when no plugin declares prompt context', async () => {
+      const created = await service.create('claude', [])
+      const conversation = vi.fn((id: string) => service.get(id))
+      const context = new PluginPromptContext({ targets: () => [], ask: vi.fn(), conversation, limits: new PluginRateLimits(), putText: vi.fn(), changed() {} })
+      context.rebuild()
+      expect(context.prepare(created.id, 'fix ABC-1')).toBeNull()
+      await withLimits(async (limits) => {
+        await chatRpc(limits, undefined, undefined, undefined, context)['conversations.send']({ id: created.id, text: 'fix ABC-1' }, connection)
+      })
+      expect(conversation).not.toHaveBeenCalled()
+      expect(service.chatPage(created.id).items.find((each) => each.kind === 'user')).toMatchObject({ text: 'fix ABC-1' })
+    })
   })
 
   describe('on a model provider', () => {

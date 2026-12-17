@@ -4,6 +4,7 @@ import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
 import { WallpaperAsset } from '../../shared/wallpaper'
 import { PALETTES } from './palettes'
+import { PLUGIN_PALETTE_SELECTION } from './plugin-palettes'
 import { MarkdownThemeLibrary, MarkdownThemeSelection } from './markdown-theme-packs'
 import { PetLevelPreference, PetSizePreference, PetStylePreference, PetModePreference, PetOpacityPreference, PetSavedPositionPreference, PetMiniEdgePreference } from './pet-preferences'
 import { DanmakuPreferences } from './danmaku-preferences'
@@ -40,6 +41,9 @@ const Preferences = z.object({
   theme: z.enum(['system', 'light', 'dark']).catch('system'),
   // The set of colours the interface is drawn in; each has a light and a dark side.
   palette: z.enum(PALETTES).catch('terracotta'),
+  // A palette a plugin ships (plugin:<plugin id>:<palette id>), worn instead of `palette` while its
+  // plugin is on. Null, and in storage from before plugins shipped any, the palette above shows.
+  pluginPalette: z.string().regex(PLUGIN_PALETTE_SELECTION).nullable().catch(null),
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
   // The letters each project was given when it first showed up, by projectColorKey.
   projectMarks: z.record(z.string(), ProjectMark).catch({}),

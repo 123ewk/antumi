@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { githubRepository, PluginCall, PluginInfo, PluginInstallSource, PluginManifest, pluginSchemas, RecommendedPlugin } from './plugin'
+import { rpcNotifications, rpcSchemas } from './rpc'
+import { githubRepository, PluginCall, pluginContributions, PluginInfo, PluginInspection, PluginInstallSource, PluginManifest, pluginSchemas, PluginUpdate, RecommendedPlugin } from './plugin'
 
 const detail = { key: 'DEMO-1', title: 'Example', url: 'https://example.com/1', status: 'Open', statusCategory: 'todo', type: 'Issue', priority: null, updatedAt: null, markdown: '# Example' }
 
@@ -63,4 +64,135 @@ it('preserves optional sidebar icon paths and rejects markup or external resourc
   for (const path of ['', 'M'.repeat(1025), '<svg onload="alert(1)">', 'https://example.com/logo.svg']) {
     expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, icon: { path } }] } }).success).toBe(false)
   }
+})
+
+const pack = { id: 'demo.pack', version: '1.0.0', engines: { antumi: '>=0.1.0' } }
+const command = { name: 'review', description: 'Review the change', prompt: 'Review $ARGUMENTS' }
+
+it('reads an older manifest exactly as before, with no new keys filled in', () => {
+  const parsed = PluginManifest.parse({ ...manifest, contributes: { sources: [source] } })
+  expect(Object.keys(parsed.contributes).sort()).toEqual(['pages', 'sources'])
+  expect(parsed).not.toHaveProperty('access')
+  expect(parsed).not.toHaveProperty('name')
+  expect(pluginContributions(parsed)).toEqual([])
+})
+
+it('accepts a package of data alone, without an entry, and lists what it brings', () => {
+  const parsed = PluginManifest.parse({
+    ...pack, name: '评审包', description: '评审用的技能和命令', translations: { en: { name: 'Review pack', description: 'Skills and commands for review' } },
+    contributes: { skills: [{ path: 'skills/review' }], chatCommands: [command], mcpServers: [{ name: 'docs', main: 'mcp/docs.mjs' }, { name: 'remote', url: 'https://mcp.example.com/sse' }], pets: [{ path: 'pets/cat' }] },
+    access: { network: ['https://mcp.example.com'] }
+  })
+  expect(parsed.entry).toBeUndefined()
+  expect(parsed.access).toEqual({ antumi: [], network: ['https://mcp.example.com'], files: [], processes: [] })
+  expect(pluginContributions(parsed)).toEqual([
+    { kind: 'skill', name: 'skills/review' }, { kind: 'chatCommand', name: 'review' },
+    { kind: 'mcpServer', name: 'docs' }, { kind: 'mcpServer', name: 'remote' }, { kind: 'pet', name: 'pets/cat' }
+  ])
+})
+
+it('refuses sources or pages without an entry, and a manifest contributing nothing', () => {
+  expect(PluginManifest.safeParse({ ...pack, contributes: { sources: [source] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...pack, contributes: { pages: [page] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...pack, contributes: {} }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...pack, contributes: { skills: [], chatCommands: [] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { chatCommands: [command] } }).success).toBe(true)
+})
+
+it('bounds names and contributions', () => {
+  const valid = (value: object) => PluginManifest.safeParse({ ...pack, contributes: { chatCommands: [command] }, ...value }).success
+  const contributes = (value: object) => PluginManifest.safeParse({ ...pack, contributes: value }).success
+  expect(valid({ name: '' })).toBe(false)
+  expect(valid({ name: 'x'.repeat(65) })).toBe(false)
+  expect(valid({ description: 'x'.repeat(501) })).toBe(false)
+  expect(valid({ translations: { en: { name: 'x'.repeat(65) } } })).toBe(false)
+  expect(contributes({ chatCommands: [command, command] })).toBe(false)
+  expect(contributes({ chatCommands: [{ ...command, name: 'two words' }] })).toBe(false)
+  expect(contributes({ chatCommands: [{ ...command, projectPath: '/somewhere' }] })).toBe(true)
+  expect(contributes({ skills: [{ path: 'a' }, { path: 'a' }] })).toBe(false)
+  expect(contributes({ skills: Array.from({ length: 17 }, (_, index) => ({ path: `skills/${index}` })) })).toBe(false)
+  expect(contributes({ pets: [{ path: 'p' }, { path: 'p' }] })).toBe(false)
+  // Themes and palettes: JSON files, up to 8 each, distinct, and no entry needed.
+  expect(contributes({ markdownThemes: [{ path: 'themes/a.json' }], palettes: [{ path: 'palettes/a.json' }] })).toBe(true)
+  expect(contributes({ palettes: [{ path: 'palettes/a.css' }] })).toBe(false)
+  expect(contributes({ markdownThemes: [{ path: 'a.json' }, { path: 'a.json' }] })).toBe(false)
+  expect(contributes({ palettes: Array.from({ length: 9 }, (_, index) => ({ path: `p/${index}.json` })) })).toBe(false)
+  expect(contributes({ palettes: Array.from({ length: 8 }, (_, index) => ({ path: `p/${index}.json` })) })).toBe(true)
+  expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs' }, { name: 'docs', url: 'https://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', main: 'a.mjs', url: 'https://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'docs', url: 'http://example.com' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'antumi', main: 'a.mjs' }] })).toBe(false)
+  expect(contributes({ mcpServers: [{ name: 'Docs', main: 'a.mjs' }] })).toBe(false)
+})
+
+it('reads plugin records and update checks from before access lists', () => {
+  const record = PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
+  expect(record.code).toBeUndefined()
+  expect(record.access).toBeUndefined()
+  expect(PluginUpdate.parse({ availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null }).accessAdded).toBeUndefined()
+  const added = { antumi: [{ scope: 'notify' }], network: [], files: [], processes: [] }
+  expect(PluginInfo.parse({ ...record, code: false, contributions: [{ kind: 'skill', name: 'skills/review' }], skipped: [{ kind: 'chatCommand', name: 'review', reason: 'taken' }], update: { availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: added } }))
+    .toMatchObject({ code: false, skipped: [{ kind: 'chatCommand', name: 'review' }], update: { accessAdded: added } })
+  const typed = { antumi: [], network: [], files: [], processes: [], networkFromSettings: true }
+  expect(PluginInfo.parse({ ...record, access: typed, update: { availability: 'available', latestVersion: '1.1.0', checkedAt: 1, error: null, accessAdded: typed } })).toMatchObject({ access: typed, update: { accessAdded: typed } })
+  expect(PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [], contributions: [], access: typed }).access).toEqual(typed)
+})
+
+it('takes `@` sources and prompt context on a plugin with an entry, prompt context only with both conversation scopes', () => {
+  const scopes = { antumi: [{ scope: 'conversations:content' }, { scope: 'conversations:send' }] }
+  const promptContext = { label: '事项', match: { keywords: ['ABC-'], pattern: '\\bABC-\\d+' } }
+  const mentions = [{ id: 'issues', label: '事项', translations: { en: { label: 'Issues' } } }]
+  const parsed = PluginManifest.parse({ ...manifest, contributes: { mentions, promptContext }, access: scopes })
+  expect(parsed.contributes).toMatchObject({ mentions, promptContext })
+  const problems = (fields: Record<string, unknown>) => {
+    const result = PluginManifest.safeParse({ ...manifest, access: scopes, ...fields })
+    return result.success ? [] : result.error.issues.map((issue) => issue.message)
+  }
+  expect(problems({ contributes: { promptContext }, access: { antumi: [{ scope: 'conversations:content' }] } })).toEqual(['promptContext needs conversations:send in access.antumi'])
+  expect(problems({ contributes: { promptContext }, access: undefined })).toHaveLength(2)
+  expect(problems({ contributes: { mentions }, entry: undefined })).toEqual([expect.stringContaining('need an entry')])
+  expect(problems({ contributes: { mentions: Array.from({ length: 5 }, (_, n) => ({ id: `s${n}`, label: 'S' })) } })).not.toEqual([])
+  expect(problems({ contributes: { mentions: [mentions[0], mentions[0]] } })).not.toEqual([])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: {} } } })).toEqual(['A match needs keywords or a pattern'])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: { pattern: '(a+)+$' } } } })).toEqual([expect.stringContaining('The pattern is refused')])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: { keywords: ['a'] } } } })).not.toEqual([])
+  expect(problems({ contributes: { promptContext: { label: 'x', match: { keywords: Array.from({ length: 17 }, (_, n) => `k${n}`) } } } })).not.toEqual([])
+  // A manifest from before them reads back as it was.
+  const old = { ...manifest, contributes: { sources: [source], pages: [] }, env: [] }
+  expect(PluginManifest.parse(old)).toEqual(old)
+})
+
+it('lists a plugin\'s `@` sources and prompt context, leaving out what a client cannot read rather than the plugin', () => {
+  const base = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
+  const info = PluginInfo.parse({ ...base, mentions: [{ id: 'issues', label: 'Issues' }, { id: 'Bad Id', label: 'x' }], promptContext: { label: 'Keys', match: { pattern: '(?<=newer)syntax' } }, promptContextPaused: { error: 'broke', at: 1 } })
+  expect(info.mentions).toEqual([{ id: 'issues', label: 'Issues' }])
+  expect(info.promptContext).toEqual({ label: 'Keys', match: { pattern: '(?<=newer)syntax' } })
+  expect(PluginInfo.parse({ ...base, promptContext: { what: 1 } }).promptContext).toBeUndefined()
+})
+
+it('checks `@` and context answers by their limits, and a handshake\'s events', () => {
+  expect(pluginSchemas.mention.result.safeParse({ items: Array.from({ length: 21 }, (_, n) => ({ id: `${n}`, title: 't' })) }).success).toBe(false)
+  expect(pluginSchemas.mention.result.safeParse({ title: 'x', text: 'y', url: 'javascript:alert(1)' }).success).toBe(false)
+  expect(pluginSchemas.mention.result.safeParse({ title: 'x', text: 'y'.repeat(8001) }).success).toBe(false)
+  expect(pluginSchemas.mention.params.parse({ source: 'issues', action: 'search', query: 'q', extra: 1, context: { settings: {}, secrets: {}, locale: 'en', dataDir: '/d' } })).toEqual({ source: 'issues', action: 'search', query: 'q', context: { settings: {}, secrets: {}, locale: 'en', dataDir: '/d' } })
+  expect(pluginSchemas.context.result.safeParse(null).success).toBe(true)
+  expect(pluginSchemas.context.result.safeParse({ text: 'x'.repeat(4001) }).success).toBe(false)
+  expect(pluginSchemas.handshake.result.parse({ protocolVersion: 1, id: 'demo.plugin', version: '1.0.0', sources: [], events: ['task.created'] }).events).toEqual(['task.created'])
+})
+
+it('lists a plugin\'s themes and palettes as contributions, and leaves out a kind it does not know', () => {
+  const manifest = PluginManifest.parse({ ...pack, contributes: { markdownThemes: [{ path: 'themes/a.json' }], palettes: [{ path: 'palettes/a.json' }] } })
+  expect(pluginContributions(manifest)).toEqual([{ kind: 'markdownTheme', name: 'themes/a.json' }, { kind: 'palette', name: 'palettes/a.json' }])
+  expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', code: false, sources: [], pages: [], contributions: [{ kind: 'palette', name: 'a' }, { kind: 'someday', name: 'b' }] }).contributions).toEqual([{ kind: 'palette', name: 'a' }])
+})
+
+it('lists a plugin whose contributions include a kind this version does not know, without it', () => {
+  // A newer core adds kinds (phase 3 added two); the listing, the change notice and the skipped list all read them loosely.
+  const record = { id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
+  const contributions = [{ kind: 'skill', name: 'skills/a' }, { kind: 'dashboard', name: 'future' }, { kind: 'palette', name: 'p.json' }]
+  const skipped = [{ kind: 'dashboard', name: 'future', reason: 'later' }, { kind: 'chatCommand', name: 'review', reason: 'taken' }]
+  const listed = rpcSchemas['plugins.list'].result.parse([{ ...record, contributions, skipped }])
+  expect(listed[0]?.contributions).toEqual([{ kind: 'skill', name: 'skills/a' }, { kind: 'palette', name: 'p.json' }])
+  expect(listed[0]?.skipped).toEqual([{ kind: 'chatCommand', name: 'review', reason: 'taken' }])
+  expect(rpcNotifications['plugins.changed'].parse({ plugins: [{ ...record, contributions }] }).plugins[0]?.contributions).toHaveLength(2)
 })

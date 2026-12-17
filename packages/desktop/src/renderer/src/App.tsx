@@ -27,6 +27,7 @@ import { StaleDaemonNotice } from './components/StaleDaemonNotice'
 import { BackendLocationOverlay } from './components/BackendLocationOverlay'
 import { StatusBar } from './components/StatusBar'
 import { UtilityPanelDock } from './components/UtilityPanelDock'
+import { isPluginPanel } from './utility-panel-order'
 import { SearchPalette } from './components/SearchPalette'
 import { WorktreeManager } from './components/WorktreeManager'
 import { RoutinesView } from './components/RoutinesView'
@@ -44,6 +45,7 @@ import { SetupGuide } from './components/SetupGuide'
 import { useFirstRunSetup } from './setup-controller'
 import { WindowBrand } from './components/WindowBrand'
 import { ErrorToast } from './components/ErrorToast'
+import { PluginCommandNotice } from './components/PluginCommandNotice'
 import { TaskLaunchDialog } from './components/TaskLaunchDialog'
 import { usePreferences } from './preferences'
 import { usePortPolling } from './port-state'
@@ -205,7 +207,7 @@ export function App() {
           </>
         )}
         <PluginPageStack open={!settingsOpen && !overviewOpen && !inboxOpen && !worktreesOpen && !routinesOpen && section === 'plugin' ? pluginPage : null} />
-        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen) && (
+        {(portsPanelOpen || browserPanelOpen || terminalPanelOpen || filesPanelOpen || gitPanelOpen || utilityPanelOrder.some(isPluginPanel)) && (
           <UtilityPanelDock
             open={{ browser: browserPanelOpen, terminal: terminalPanelOpen, ports: portsPanelOpen, files: filesPanelOpen, git: gitPanelOpen }}
             maximized={maximizedUtility}
@@ -227,6 +229,7 @@ export function App() {
       {loginOpen && <SourceLoginDialog />}
       <ProjectTrustDialog />
       {error && !newTaskOpen && !taskLaunchId && !saveDiscussionPresetTarget && <ErrorToast message={error} />}
+      <PluginCommandNotice />
       <BackendLocationOverlay />
       <AppPet />
       <AppDanmaku />

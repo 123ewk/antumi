@@ -4057,6 +4057,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 :is(.statusbar, .title-bar)[data-compact] .utility-panel-button > .count { position: absolute; top: -1px; right: -2px; }
 .statusbar .utility-panel-button { height: 24px; }
 .statusbar .utility-panel-button svg { width: 15px; height: 15px; }
+/* A plugin panel's switch: the title's first letter in a small frame, in place of an image the plugin could not give. */
+.statusbar-plugin-mark { display: inline-grid; place-items: center; flex-shrink: 0; width: 15px; height: 15px; border: 1.4px solid currentColor; border-radius: var(--radius-xs); font-size: 10px; font-weight: 600; line-height: 1; }
 .statusbar :is(.statusbar-files, .statusbar-git, .statusbar-ports)[aria-pressed='true'] { background: var(--fill); color: var(--text); }
 .statusbar > :not(.utility-panel-button, .statusbar-worktrees, .statusbar-schedules) + .utility-panel-button { margin-left: auto; }
 
@@ -5516,6 +5518,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 /* The palettes, each as a card in its own colours, light side and dark side. */
+.palette-picker-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.palette-refused { margin: 0; max-width: 64ch; text-align: left; font-size: 12px; color: var(--warning-text); overflow-wrap: anywhere; }
 .palette-picker { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .palette-option {
   display: flex;
@@ -5532,6 +5536,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   cursor: pointer;
 }
 .palette-option:hover { color: var(--text); }
+/* Whose a plugin's palette is, under its name. */
+.palette-origin { max-width: 72px; overflow: hidden; color: var(--text-3); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .palette-option[aria-checked='true'] { color: var(--text); font-weight: 500; }
 .palette-option:focus-visible { outline: 2px solid var(--focus); }
 .palette-swatch {
@@ -9802,6 +9808,10 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-queue .link-button { margin-left: 0; }
 /* Beside the send button while the agent works: the message goes in now rather than waiting. */
 .chat-steer-button { height: 24px; padding: 0 8px; font-size: 12px; }
+/* Which plugin sent a message, above its text like the label below. */
+.chat-user-origin { display: block; margin-bottom: 4px; }
+.chat-user-origin .settings-state-pill { font-size: 11px; padding: 0 8px; border-radius: 999px; }
+
 /* A label on a message: put into a running turn rather than starting it, or sent by a routine. */
 .chat-user-steer {
   display: block;
@@ -11129,6 +11139,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .dashboard-models thead th { font-weight: 500; color: var(--text-muted); }
 .dashboard-models tbody tr { border-top: 1px solid var(--border); }
 .dashboard-models tbody th { font-weight: 500; }
+.dashboard-model-plugin { font-weight: 400; color: var(--text-muted); }
 .dashboard-model-name { display: inline-flex; align-items: center; gap: 8px; }
 .dashboard-model-name svg { width: 14px; height: 14px; }
 .dashboard-model-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
@@ -12270,21 +12281,101 @@ button.squad-member-main { cursor: pointer; }
 .tool-button:has(.tool-button-badge) { position: relative; }
 .tool-button-badge { position: absolute; top: 0; right: 0; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 10px; font-weight: 600; line-height: 14px; text-align: center; pointer-events: none; }
 
-.plugin-install { display: flex; flex-direction: column; align-items: stretch; gap: 16px; padding: 14px 0; }
-.plugin-install > .button { align-self: flex-start; }
 .plugin-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plugin-actions > .input { width: auto; }
-.plugin-update { display: inline-flex; align-items: center; gap: 8px; }
-.plugin-update .chat-spinner { width: 14px; height: 14px; border-color: color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; }
 .plugin-update-status { margin: 8px 0 0; }
+.plugin-updating { display: flex; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12px; color: var(--text-muted); }
+.plugin-updating .chat-spinner { width: 14px; height: 14px; border-color: color-mix(in srgb, currentColor 35%, transparent); border-top-color: currentColor; }
 .plugin-trust { display: flex; align-items: center; gap: 8px; color: var(--text-muted); }
-.plugin-row { padding: 16px 0; border-top: 1px solid var(--border); }
+.plugin-installed-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; }
+.plugin-installed-head .settings-subsection-title { margin: 0; }
+.plugin-installed-head .input { width: min(240px, 60%); }
+.plugin-row { padding: 14px 0; border-top: 1px solid var(--border); }
 .plugin-row:first-child { border-top: 0; }
-.plugin-row .settings-row { border: 0; padding: 0 0 12px; }
-.plugin-row .settings-row-description { overflow-wrap: anywhere; }
+.plugin-row-main { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.plugin-row-text { min-width: 0; flex: 1; }
+.plugin-row-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.plugin-row-byline { min-width: 0; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.plugin-row-description { overflow-wrap: anywhere; }
+.plugin-row-controls { display: flex; flex-shrink: 0; align-items: center; gap: 10px; }
+.plugin-row-confirm { margin-top: 8px; }
+.plugin-row .plugin-details { margin: 6px 0 0; }
+/* A plugin's access list: collapsed to one line in its row, in full in the confirm dialogs. */
+.plugin-details { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; margin: 0 0 8px; font-size: 12px; color: var(--text-muted); }
+.plugin-details > details { min-width: 0; flex: 1 1 auto; }
+.plugin-details > details[open] { flex-basis: 100%; }
+.plugin-details summary { cursor: pointer; overflow-wrap: anywhere; }
+.plugin-details summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+.plugin-tag { flex-shrink: 0; padding: 0 6px; border-radius: var(--radius-xs); background: var(--fill-2); color: var(--text-muted); font-size: 11px; line-height: 18px; white-space: nowrap; }
+.plugin-tag[data-scanned] { color: var(--status-done); }
+.plugin-tag[data-warn] { color: var(--warning-text, var(--warning)); }
+.plugin-tag[data-update] { color: var(--accent); }
+.plugin-access { display: flex; flex-direction: column; gap: 10px; max-height: 45vh; overflow-y: auto; margin-top: 6px; font-size: 13px; line-height: 1.6; color: var(--text); }
+.plugin-access h3 { margin: 0 0 2px; font-size: 12px; font-weight: 600; color: var(--text-muted); }
+.plugin-access-lines { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0 0 0 16px; overflow-wrap: anywhere; }
+.plugin-access-why, .plugin-access-empty { color: var(--text-muted); }
+.plugin-access-skipped { color: var(--warning); }
+.plugin-access p.plugin-access-empty, p.plugin-access-empty { margin: 0; }
+.confirm-dialog:has(.plugin-access) { width: min(520px, calc(100vw - 32px)); }
 .plugin-repository { color: var(--accent); text-decoration: none; }
 .plugin-repository:hover { text-decoration: underline; }
 .plugin-repository:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+
+/* The market: a large view inside the window; a header that stays, a body that scrolls. */
+.modal.plugin-market-dialog { display: flex; flex-direction: column; width: min(920px, calc(100vw - 48px)); height: min(760px, calc(100vh - 48px)); overflow: hidden; }
+.modal.plugin-market-dialog[open] { display: flex; }
+.plugin-market-header { display: flex; flex-direction: column; gap: 12px; padding: 20px 24px 14px; border-bottom: 1px solid var(--border); }
+.plugin-market-title-row { display: flex; align-items: center; gap: 8px; }
+.plugin-market-title-row h2 { min-width: 0; margin: 0; font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plugin-market-close { margin-left: auto; }
+.plugin-market-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.plugin-market-tools .input { flex: 1 1 220px; min-width: 0; }
+.plugin-market-tools .settings-list-count { margin: 0; }
+.plugin-market-only { display: inline-flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; white-space: nowrap; }
+.plugin-market-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 24px; }
+.plugin-market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 12px; }
+.plugin-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg) 55%, var(--surface)); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.plugin-card:hover { border-color: var(--border-2); background: var(--surface-muted); }
+.plugin-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.plugin-card-head { display: flex; align-items: baseline; gap: 8px; max-width: 100%; }
+.plugin-card-name { font-weight: 600; overflow-wrap: anywhere; }
+.plugin-card-author, .plugin-card-scan { font-size: 12px; color: var(--text-muted); }
+.plugin-card-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.plugin-card-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.plugin-market-detail { display: flex; flex-direction: column; gap: 12px; }
+.plugin-market-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.plugin-market-detail-name { margin: 0; font-size: 16px; font-weight: 600; }
+.plugin-market-detail-meta { margin: 2px 0 0; font-size: 12px; color: var(--text-muted); }
+.plugin-market-detail-action { flex-shrink: 0; }
+.plugin-market-detail-description { margin: 0; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.plugin-market-detail-access h4 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--text-muted); }
+.plugin-market-detail .plugin-access { max-height: none; }
+.plugin-recommended-list .settings-row + .settings-row { border-top: 1px solid var(--border); }
+.modal.plugin-install-dialog { width: min(560px, calc(100vw - 32px)); }
+.modal.plugin-settings-dialog { width: min(520px, calc(100vw - 32px)); }
+.plugin-settings-dialog .modal-body { max-height: min(720px, calc(100vh - 64px)); overflow-y: auto; }
+.plugin-setting-required { color: var(--danger); }
+.plugin-setting-error { color: var(--danger); }
+.plugin-setting-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+.plugin-setting-toggle-text { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.plugin-secret { display: flex; align-items: center; gap: 8px; }
+.plugin-secret-input { flex: 1; min-width: 0; }
+.plugin-secret-state { flex: 1; min-width: 0; color: var(--text-muted); }
+.plugin-secret-state[data-cleared] { color: var(--warning); }
+.plugin-tag-button { border: 0; font-family: inherit; cursor: pointer; }
+.plugin-tag-button:hover { background: color-mix(in srgb, var(--fill-2), currentColor 10%); }
+.plugin-tag-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.plugin-paused { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 0; font-size: 12px; }
+.plugin-paused .update-error { flex: 1 1 24ch; min-width: 0; overflow-wrap: anywhere; }
+.plugin-data-choice { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 0; border: 0; font-size: 13px; }
+.plugin-data-choice legend { padding: 0; margin-bottom: 6px; font-weight: 500; }
+.plugin-data-choice label { display: flex; align-items: center; gap: 8px; }
+.plugin-data-choice input { margin: 0; }
+.plugin-data-hint { font-size: 12px; color: var(--text-muted); }
+.plugin-command-toast { pointer-events: auto; }
+.plugin-command-toast .toast-icon { color: var(--status-done); }
+.plugin-command-toast .toast-message { min-width: 0; overflow-wrap: anywhere; }
+.menu-label.plugin-menu-label { padding-top: 6px; }
 
 /* The helper gives the inspector's height to the chat's own list and dock. */
 .inspector-body:has(> .helper-panel) { display: flex; overflow: hidden; padding: 0; }

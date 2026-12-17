@@ -12,7 +12,7 @@ import { findMarkdownAnchor, rehypeHeadingAnchors } from '../markdown-anchors'
 import { extractFrontmatter, type FrontmatterEntry } from '../markdown-frontmatter'
 import { showChatFile } from '../file-actions'
 import type { FileScope } from '../file-tabs'
-import type { MarkdownThemePack } from '../markdown-theme-packs'
+import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { ChatBoxDiagram } from './ChatBoxDiagram'
 import { ChatDiagram } from './ChatDiagram'
 import { CopyButton } from './CopyButton'
@@ -242,7 +242,7 @@ const components: Components = {
   }
 }
 
-export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemePack[]; reading?: ReadingPreferences }) {
+export function FileMarkdown({ text, file, scope, theme = 'default', packs = [], reading }: { text: string; file: ResolvedFile; scope: FileScope; theme?: string; packs?: readonly MarkdownThemeChoice[]; reading?: ReadingPreferences }) {
   useLocale((state) => state.locale)
   const surface = useRef<HTMLDivElement>(null)
   const { entries: frontmatter, body } = useMemo(() => extractFrontmatter(text), [text])

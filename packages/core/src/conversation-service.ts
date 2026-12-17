@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -249,6 +249,14 @@ export class ConversationService {
     this.writable(id)
     if (!this.delegationDelivery) throw new Rejection('delegation-delivery-unavailable')
     await this.delegationDelivery.resolve(id, batchId, action)
+  }
+  // Told when a conversation is made and when one is put away by the user, as plugin events are:
+  // it must not throw or block. A helper's is not told.
+  private lifecycleListener: { created(conversation: Conversation): void; archived(conversation: Conversation): void } | undefined
+  setLifecycleListener(listener: NonNullable<ConversationService['lifecycleListener']>): void { this.lifecycleListener = listener }
+  private announce(event: 'created' | 'archived', conversation: Conversation): Conversation {
+    try { this.lifecycleListener?.[event](conversation) } catch (error) { console.error(`[antumi-core] a conversation ${event} listener failed:`, error instanceof Error ? error.message : error) }
+    return conversation
   }
   refreshDelegation(id: string): void { const conversation = this.store.get(id); if (conversation) this.changed(conversation) }
   private delegationAvailable: ((id: string) => boolean) | null = null
@@ -1028,7 +1036,7 @@ export class ConversationService {
     agent: AgentKind,
     projectPaths: readonly string[],
     allowBypass?: boolean,
-    start: { permissionMode?: string; model?: string; effort?: string; serviceTier?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; helperContext?: boolean; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[] } = {},
+    start: { permissionMode?: string; model?: string; effort?: string; serviceTier?: string; worktree?: boolean; branch?: string; deferStart?: boolean; deferWorkspace?: boolean; helperOf?: string; helperContext?: boolean; modelProvider?: string; profile?: AgentProfile; parentId?: string; callId?: string; readOnly?: boolean; readOnlyByInstruction?: boolean; referencePaths?: readonly string[]; unlisted?: boolean; investigation?: { source: TaskSource; title: string; automaticId?: string } ; channel?: ConversationChannel; title?: string; account?: string; projectGroupPath?: string; codingRulesDisabled?: boolean; codingRuleIds?: readonly string[]; plugin?: string } = {},
     routine: { id: string; title: string } | null = null,
     id: string = randomUUID(),
     discussion: { id: string; title: string } | null = null,
@@ -1122,6 +1130,7 @@ export class ConversationService {
     if (start.channel) this.store.setChannel(id, start.channel)
     if (start.codingRulesDisabled) this.store.setCodingRulesDisabled(id, true)
     if (start.codingRuleIds) this.store.setCodingRuleIds(id, start.codingRuleIds)
+    if (start.plugin) this.store.setPlugin(id, start.plugin)
     // Named once, by who opened it: no agent is asked to title it.
     if (start.title) this.store.update(id, { title: start.title, titleLocked: true })
     if (start.referencePaths?.length) this.store.setReferencePaths(id, start.referencePaths)
@@ -1138,7 +1147,8 @@ export class ConversationService {
       this.changed(created)
       await this.worktreeSetup.setUp(id, made, setups)
     }
-    if (start.deferStart) return this.changed(this.get(id))
+    if (start.deferStart) return this.changed(this.announce('created', this.get(id)))
+    this.announce('created', this.store.get(id) ?? created)
     this.changed(created)
     return this.start(id, agent, '', false, { account })
   }
@@ -1316,6 +1326,7 @@ export class ConversationService {
     if (provider) this.requireProvider(provider, task.agent)
     const conversation = existing ?? this.store.create(task.agent, cwd, projectPaths, randomUUID(), {}, { id: task.id, title: task.title }, null, null, null, null, group)
     if (!existing && provider) this.store.setModelProvider(conversation.id, provider)
+    if (!existing) this.announce('created', conversation)
     const { id } = conversation
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     // Another cwd is another place for the agent; only the directories it was given changed, the
@@ -1486,7 +1497,7 @@ export class ConversationService {
         const helper = this.store.helper(id)
         if (helper) await this.remove(helper.id)
         await this.archiveDelegates(id)
-        return this.changed(this.store.setArchived(id, archived))
+        return this.changed(this.announce('archived', this.store.setArchived(id, archived)))
       } finally { this.retiring.delete(id) }
     }
     await this.restoreWorktrees(id)
@@ -1864,6 +1875,7 @@ export class ConversationService {
       this.store.endStage(copyId, null)
     }
     this.emit({ type: 'forked', id, sourceId })
+    this.announce('created', this.store.get(id) ?? created)
     this.changed(created)
     await this.start(id, agent, '', false, { fork: { ...fork, newConversation: true } })
     return this.withChat(this.store.get(id)!)
@@ -4212,6 +4224,20 @@ export class ConversationService {
   async stopBackground(id: string, itemId: string): Promise<void> {
     this.get(id)
     await this.chats.stopBackground(id, itemId)
+  }
+
+  // A plugin's card (chat.card) after what the conversation shows now, in its newest stage: for the
+  // user alone, so nothing starts, wakes or is sent to the agent. A conversation with no stage yet,
+  // or whose newest was taken back by an edit, has nowhere to show it.
+  async addPluginCard(id: string, card: { plugin: string; view: PluginView; fallback: string }): Promise<string> {
+    return this.serially(id, async () => {
+      const conversation = this.get(id)
+      const stage = this.store.stages(id).at(-1)
+      if (!stage || stage.rewoundAt != null) throw new Rejection('conversation-not-started', '这个会话还没有开始，没有地方放卡片；等用户发出第一条消息、会话开始后再试')
+      const itemId = `plugin-card:${randomUUID()}`
+      this.chats.addItem(this.chatStage(conversation, stage), { id: itemId, stageId: stage.id, revision: 1, at: Date.now(), kind: 'pluginCard', plugin: card.plugin, view: card.view, fallback: card.fallback })
+      return itemId
+    })
   }
 
   async retryTurn(id: string, stageId: string, itemId: string, task?: { resume: () => Promise<unknown>; checkSend: () => void }, syncOnly = false): Promise<void> {

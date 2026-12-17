@@ -9,6 +9,7 @@ import { KnowledgeBase } from './knowledge'
 import { ProjectColors } from './project-color'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
+import { PluginViewShown } from './plugin-views'
 
 // idle: the agent waits for a message · running: a turn is under way · awaiting: the turn waits
 // on the user to approve or answer something
@@ -141,7 +142,9 @@ export const ChatSettings = z.object({
   projectColors: ProjectColors.optional(),
   // Whether Antumi injects user-defined unified coding rules into eligible conversations and tasks.
   // Off by default so turning nothing on incurs zero UI or prompt overhead. Older cores omit it.
-  codingRulesEnabled: z.boolean().optional()
+  codingRulesEnabled: z.boolean().optional(),
+  // Plugin authors: load a plugin from a directory in place (plugins.installDev). Off by default.
+  pluginDeveloperMode: z.boolean().optional()
 })
 export type ChatSettings = z.infer<typeof ChatSettings>
 
@@ -367,7 +370,8 @@ export type ChatModelRequest = z.infer<typeof ChatModelRequest>
 
 export const ChatItem = z.discriminatedUnion('kind', [
   // steer: sent into a running turn rather than starting one; the agent took it mid-way.
-  Base.extend({ kind: z.literal('user'), text: z.string(), images: z.array(ChatImage).default([]), steer: z.boolean().optional(), references: z.array(ChatReference).optional(), delivery: z.enum(['submitted', 'undelivered']).optional() }),
+  // plugin: the plugin that sent it (a plugin's id), added as core hands it out; absent for the user's own.
+  Base.extend({ kind: z.literal('user'), text: z.string(), images: z.array(ChatImage).default([]), steer: z.boolean().optional(), references: z.array(ChatReference).optional(), delivery: z.enum(['submitted', 'undelivered']).optional(), plugin: z.string().max(120).optional() }),
   Base.extend({ kind: z.literal('assistant'), text: z.string(), streaming: z.boolean() }),
   Base.extend({ kind: z.literal('reasoning'), text: z.string(), streaming: z.boolean() }),
   Base.extend({
@@ -511,6 +515,10 @@ export const ChatItem = z.discriminatedUnion('kind', [
   }),
   // A turn's checklist as it last stood, where the turn first touched it.
   Base.extend({ kind: z.literal('todos'), todos: z.array(ChatTodo) }),
+  // A card a plugin put in the conversation (chat.card, feature plugin-chat-cards): shown to the
+  // user, never part of what the agent is sent. Core sends it as it is only to a client reading
+  // PLUGIN_CHAT_CARDS_READ; any other gets, under the same id, an info notice of fallback.
+  Base.extend({ kind: z.literal('pluginCard'), plugin: z.string().max(120), view: PluginViewShown, fallback: z.string() }),
   // The stage as it stands now, one per stage and not part of the conversation's flow: the
   // composer reads it for the options it offers and the progress it shows.
   Base.extend({

@@ -23,6 +23,7 @@ import { ExternalIcon } from './icons'
 import { codexVisualizations, conversationReferenceId } from '@antumi/protocol'
 import { ConversationReferenceLink } from './ConversationReferenceLink'
 import { usePreferences } from '../preferences'
+import { useMarkdownThemePacks } from '../markdown-theme-choices'
 import { MarkdownSurface } from './MarkdownSurface'
 import { ChatVisualization, type VisualizationScope } from './ChatVisualization'
 
@@ -263,7 +264,7 @@ function sameChatMarkdownProps(prev: ChatMarkdownProps, next: ChatMarkdownProps)
 export const ChatMarkdown = memo(function ChatMarkdown({ text, highlight = true, runnable = false, visualization }: ChatMarkdownProps) {
   useLocale((state) => state.locale)
   const theme = usePreferences((state) => state.markdownTheme)
-  const packs = usePreferences((state) => state.markdownThemePacks)
+  const packs = useMarkdownThemePacks()
   const windowsPaths = useCore((state) => state.rpc?.home?.windows) ?? (globalThis.window?.antumi?.platform === 'win32')
   const transform = windowsPaths ? transformWindowsUrl : transformPosixUrl
   return (

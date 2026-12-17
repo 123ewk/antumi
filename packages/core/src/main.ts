@@ -56,7 +56,11 @@ import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
-import { PluginService } from './plugin-service'
+import { startPlugins, type PluginSystem } from './plugin-system'
+import { PluginOrigins } from './plugin-origins'
+import { chatItemsFor } from './plugin-chat-cards'
+import { PluginChatCommands } from './plugin-chat-commands'
+import { PluginMcpServers } from './plugin-mcp-servers'
 import { ProjectStar } from './project-star'
 import { PullRequestStore } from './pull-request-store'
 import type { PullRequestService } from './pull-request-service'
@@ -114,6 +118,8 @@ import { WorktreeAutoClean } from './worktree-auto-clean'
 import { ConversationAutoArchive } from './conversation-auto-archive'
 import { ResetAnnouncements } from './reset-announcements'
 import { SkillsLibrary } from './skills-library'
+import { PluginPets } from './plugin-pets'
+import { PluginSkills } from './plugin-skills'
 import { McpServerStore } from './mcp-servers'
 import { ModelProviderStore } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
@@ -174,6 +180,11 @@ const turns = new ChatTurnStore(paths.database, {
 })
 const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
+// Which plugin sent which message: shown on it, and known by the turn it starts.
+const pluginOrigins = new PluginOrigins(paths.database)
+// The plugin system (plugin-system.ts), started once the stores it reads exist: nothing before
+// that reaches a plugin.
+let pluginSystem: PluginSystem | undefined
 const attachments = new AttachmentStore(paths.attachments)
 const mobileStore = new MobileStore(paths.database)
 const channelStore = new ChannelStore(paths.database)
@@ -220,7 +231,8 @@ const notifyChatItems = (conversationId: string, items: ChatItem[], replaceStage
   let mobileUpdates: ChatItem[][] | undefined
   for (const connection of server?.connections ?? []) {
     if (!connection.watching.has(conversationId)) continue
-    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(items, replaceStage)]) : [items]
+    // A phone reads no plugin cards (chatItemsFor), so every phone is sent the same batches.
+    const batches = connection.mobile ? (mobileUpdates ??= [...mobileChatUpdates(chatItemsFor(connection, items), replaceStage)]) : [chatItemsFor(connection, items)]
     for (const batch of batches) {
       connection.notify('conversations.chatItems', { conversationId, items: batch, ...(replaceStage ? { replaceStage } : {}) })
     }
@@ -287,6 +299,8 @@ const conversations = new ConversationService(
       server?.broadcast('conversations.deleted', { id: event.id })
       mobile.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
+      pluginOrigins.forgetConversation(event.id)
+      pluginSystem?.conversationDeleted(event.id)
       schedules.conversationDeleted(event.id)
       routines.conversationDeleted(event.id)
       sources.tasksChanged()
@@ -328,11 +342,12 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
+      pluginSystem?.chatItems(event.conversationId, event.items)
       if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
       if (ended || event.items.some((item) => item.kind === 'user' && item.delivery === 'submitted' && (agentResultCallIds(item).length > 0 || agentQuestionCallIds(item).length > 0))) delegationDelivery?.tick()
-      notifyChatItems(event.conversationId, limits.decorate(smallModels.decorate(event.items)))
+      notifyChatItems(event.conversationId, pluginOrigins.decorate(event.conversationId, limits.decorate(smallModels.decorate(event.items))))
     } else if (event.type === 'importedItems') {
       // Historical turns update open views without counting as new work or triggering automation.
       notifyChatItems(event.conversationId, event.items, event.replaceStage)
@@ -421,6 +436,7 @@ const service = new TaskService(
     } else {
       sourceFixes?.taskDeleted(event.id)
       server?.broadcast('tasks.deleted', { id: event.id })
+      pluginSystem?.taskDeleted(event.id)
       squadCalls?.tick()
       taskCalls?.tick()
       pullRequests.current?.taskDeleted(event.id)
@@ -578,9 +594,10 @@ const channelReports = new ChannelTaskReports(channelStore, {
   changed: (taskId, reports) => server?.broadcast('channels.taskReportsChanged', { taskId, reports })
 })
 service.setStatusJournal((before, status) => joinLinks(writeback.journal(before, status), channelReports.journal(before, status)))
-service.setStatusListener(() => {
+service.setStatusListener((before, after) => {
   writeback.taskMoved()
   channelReports.taskMoved()
+  pluginSystem?.taskMoved(before, after)
 })
 service.setSourcePrompt(async (task, conversationId, original, ref) => {
   const snapshot = task.sourceSnapshot
@@ -626,14 +643,20 @@ ${comments}` }, [], Infinity)
 
 
 
-const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
-  (plugins) => server?.broadcast('plugins.changed', { plugins }), browser)
-await plugins.load()
+// Sets the source arrival, conversation lifecycle and task creation listeners once its events exist.
+pluginSystem = await startPlugins({
+  home: paths.home, version: packageJson.version, credentials, sources, sourceConfig, sourceUpdates, browser,
+  tasks: service, conversations, storedConversation: (id) => conversationsStore.get(id), origins: pluginOrigins,
+  clients: () => server?.connections ?? [], listChanged: (plugins) => server?.broadcast('plugins.changed', { plugins })
+})
+// Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
+const plugins = pluginSystem.service
 const pets = new PetLibrary(path.join(paths.home, 'pets'), {
   developmentDirectory: process.env.ANTUMI_PET_DIRECTORY,
   changed: (state) => server?.broadcast('pets.changed', state)
 })
 await pets.load()
+plugins.addContributor(new PluginPets(pets))
 const danmakuCorpus = new DanmakuCorpusStore(path.join(paths.home, 'danmaku'))
 
 const usageSources: Partial<Record<AgentKind, UsageSource>> = {}
@@ -663,6 +686,7 @@ const quotaAlerts = new QuotaAlerts((alert) => {
     if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
   })
   mobile.pushQuota(alert)
+  pluginSystem?.quotaAlert(alert)
 })
 const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
@@ -976,6 +1000,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
   conversations.setKnowledgeBase(settings.knowledgeBase ?? null)
   conversations.setAgentDefaultModels(settings.agentDefaultModels ?? {})
   codingRules?.setEnabled(settings.codingRulesEnabled ?? false)
+  plugins.setDeveloperMode(settings.pluginDeveloperMode ?? false)
   conversations.setCapacity(settings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
   wire.setEnabled(settings.wireLog ?? false)
   void autoArchive.sweep()
@@ -1068,6 +1093,7 @@ delegationDelivery = delivery
 const terminalCommands = new TerminalCommandStore(paths.database, (commands) => server?.broadcast('terminalCommands.changed', { commands }))
 const bookmarks = new BookmarkStore(paths.database, (list) => server?.broadcast('bookmarks.changed', { bookmarks: list }))
 const chatCommands = new ChatCommandStore(paths.database, (commands) => server?.broadcast('chatCommands.changed', { commands }))
+plugins.addContributor(new PluginChatCommands(chatCommands))
 const codingRuleStore = new CodingRuleStore(paths.database)
 const codingRules = new CodingRuleService(codingRuleStore, {
   changed: (rules) => server?.broadcast('codingRules.changed', { rules }),
@@ -1114,8 +1140,10 @@ const worktreeAutoClean = new WorktreeAutoClean(
 // Before the daemon connects: a chat stage it still runs is taken back with these settings.
 const skills = new SkillsLibrary(paths.skills, (repos) => server?.broadcast('skills.changed', { repos: [...repos] }), { legacySkills: () => knowledgeBaseSkills(chatSettings.current().knowledgeBase ?? null) })
 await skills.load()
+plugins.addContributor(new PluginSkills(skills))
 const mcpServers = new McpServerStore(paths.mcpServers, credentials, (servers) => server?.broadcast('mcpServers.changed', { servers: [...servers] }))
 await mcpServers.load()
+plugins.addContributor(new PluginMcpServers(mcpServers))
 // Built before the store it reads, which tells it of every change: a provider saved with a new key
 // is read at once.
 const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))
@@ -1147,6 +1175,7 @@ conversations.setIsolatedHistory(initialChatSettings.isolatedHistoryByAgent)
 conversations.setKnowledgeBase(initialChatSettings.knowledgeBase)
 conversations.setAgentDefaultModels(initialChatSettings.agentDefaultModels)
 codingRules.setEnabled(initialChatSettings.codingRulesEnabled)
+plugins.setDeveloperMode(initialChatSettings.pluginDeveloperMode)
 conversations.setCapacity(initialChatSettings, () => { void schedules.tick(); squads.tick(); profiles.tick(); squadCalls?.tick(); taskCalls?.tick(); delegationDelivery?.tick(); channels?.tick(); sourceInvestigations?.changed(); void sourceFixes?.tick() })
 wire.setEnabled(initialChatSettings.wireLog)
 
@@ -1549,6 +1578,13 @@ wechat = new WechatRemoteService(wechatStore, {
   })
 })
 
+// The host methods that call services made since the plugins loaded, and prompt context.
+const pluginRpc = pluginSystem.attachHost({
+  tasks: service, automatic: () => sources.automatic, squads, profiles, projects, chatSettings, conversations, sources,
+  pullRequests: pullRequestStore, environment, modelProviders, standingUsage, routines, smallModels, accounts, analytics,
+  defaultAgent: taskAgent, attachments
+})
+
 const token = randomBytes(32).toString('hex')
 server = await startRpcServer({
   port: Number(process.env.ANTUMI_PORT ?? 0),
@@ -1559,7 +1595,10 @@ server = await startRpcServer({
     sweeper: attachmentSweeper
   }, terminals, worktrees, browser, awake, terminalCommands, limits, runs, turns, chatSettings, environment, schedules, chatCommands, routines, discussions, wire, () => { server?.broadcast('git.changed', {}); profiles.tick() }, squads, todos, plugins, skills, mcpServers, smallModels, projectConfigs, modelProviders, sessionImports, accounts, cliMaintenance, analytics, automation, pets, new ProjectStar(sources), profiles, bookmarks, browserHistory, sourceUpdates,
     // Each client gets the links on hosts it reads (pull-request-readers).
-    { store: pullRequestStore, changed: (taskId, links) => server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) })), ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer)
+    { store: pullRequestStore, changed: (taskId, links) => {
+      server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
+      pluginSystem?.pullRequestsChanged(taskId, links)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1645,7 +1684,7 @@ async function shutdown(): Promise<void> {
   pullRequests.current?.stop()
   sourceInvestigations?.suspend()
   sources.stop()
-  await plugins.close()
+  await pluginSystem?.close()
   await pets.close()
   await sources.pause(sources.list().map((source) => source.provider))
   awake?.stop()
@@ -1669,6 +1708,7 @@ async function shutdown(): Promise<void> {
   runs.close()
   turns.close()
   smallModels.close()
+  pluginOrigins.close()
   projects.close()
   gitFavorites.close()
   pullRequestStore.close()

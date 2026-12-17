@@ -1,12 +1,15 @@
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { MAX_PLUGIN_PAGE_PARAMS, PLUGIN_PAGE_SCHEME, PluginPageFrameMessage, pluginPageState, type PluginPageHostMessage } from '@antumi/protocol'
+import { MAX_PLUGIN_PAGE_PARAMS, PLUGIN_PAGE_SCHEME, PluginPageFrameMessage, pluginPageState, type PluginPageHostMessage, type PluginViewTarget } from '@antumi/protocol'
 import { leavePluginPage, useCore } from '../core-store'
 import { getLocale, t, useLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
-import { findPluginPage, pluginPageLabel, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
+import { findFramedSurface, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
 import { pluginPageFiles } from '../plugin-page-files'
+import { pluginPageHub } from '../plugin-page-hub'
+import { HeldCalls } from '../plugin-page-held-calls'
+import { idlePageSubscription, stepPageSubscription, type PageSubscriptionChange } from '../plugin-page-subscription'
 import { snapshotPluginPageTheme } from '../plugin-page-theme'
 import { openWebPage } from '../browser-state'
 import { runShortcutChord } from '../panel-shortcuts'
@@ -16,9 +19,6 @@ import './plugin-page.css'
 // run a shortcut on every message. Human clicks and key presses are never this close together.
 const OPEN_SPACING_MS = 300
 const KEY_SPACING_MS = 150
-// A call a hidden page makes waits until it is shown, but not past the SDK's own 60 s timeout:
-// sent after the page gave up on it, a write would land with nobody told.
-const HOLD_MS = 50_000
 
 function webAddress(url: string): boolean {
   try { return ['http:', 'https:'].includes(new URL(url).protocol) } catch { return false }
@@ -35,12 +35,16 @@ const MAX_FRAME_MESSAGE = MAX_PLUGIN_PAGE_PARAMS + 1024
 
 // A hidden page (one left, kept loaded) is told so, and may neither open a link, run a shortcut,
 // leave nor reach its backend until it is shown again.
-export function PluginPageView({ plugin, page, visible = true }: PluginPageRef & { visible?: boolean }) {
+// target: for a view's frame, the task or conversation it follows, given to the frame in its
+// address as ?targetKind=task|conversation&targetId=<id> (read from location.search), the bridge
+// having no message for it. A new target is a new frame, as a reload is; what the page keeps
+// with setState stays.
+export function PluginPageView({ plugin, page, visible = true, target = null }: PluginPageRef & { visible?: boolean; target?: PluginViewTarget | null }) {
   const rpc = useCore((s) => s.rpc)
-  const version = useCore((s) => findPluginPage(s.plugins, { plugin, page })?.version ?? null)
-  const info = useCore((s) => findPluginPage(s.plugins, { plugin, page })?.info ?? null)
   const locale = useLocale((s) => s.locale)
-  const label = info ? pluginPageLabel(info, locale) : page
+  const version = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.version ?? null)
+  const label = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.label ?? page)
+  const targetQuery = target ? `?${new URLSearchParams({ targetKind: target.kind, targetId: target.id })}` : ''
   const typeface = useChatTypeface()
   const width = usePreferences((s) => s.chatWidth)
   const reading = usePreferences((s) => `${s.chatFont}\0${s.chatFontFamily}\0${s.chatCjkFontFamily}\0${s.chatFontSize}`)
@@ -55,7 +59,7 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
   const [src, setSrc] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Fresh for every frame: what the frame says is believed only with it.
-  const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation])
+  const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation, targetQuery])
   const supported = Boolean(window.antumi?.pluginPageCreate)
 
   useEffect(() => {
@@ -67,6 +71,7 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
     let pageUrl: string | null = null
     let opened = 0
     let keyed = 0
+    let unsubscribeEvents = () => {}
     setSrc(null); setError(null)
     void pluginPageFiles(rpc, ref, version).then(async (files) => {
       if (canceled) return
@@ -84,24 +89,40 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
       if (current) post({ kind: 'theme', theme: current })
     }
     type Call = Extract<PluginPageFrameMessage, { kind: 'call' }>
-    const held: Array<{ message: Call; at: number }> = []
+    const held = new HeldCalls<Call>()
+    const turnAway = (message: Call) => post({ kind: 'response', id: message.id, error: t('PluginPage.heldInBackground') })
     const call = (message: Call) => {
       // The page shows its own failures; the app's error toast stays out of it.
       const connection = useCore.getState().rpc
       if (!connection) { post({ kind: 'response', id: message.id, error: t('coreStore.notConnectedToAntumiCore') }); return }
-      connection.call('plugins.pageCall', { id: plugin, page, method: message.method, params: message.params }).then(
+      connection.call('plugins.pageCall', { id: plugin, page, method: message.method, params: message.params, locale: getLocale() }).then(
         (answer) => { if (!canceled) post({ kind: 'response', id: message.id, result: answer.result }) },
         (failure: unknown) => { if (!canceled) post({ kind: 'response', id: message.id, error: reason(failure) }) }
       )
     }
+    // Core delivers a frame's events only while it is on screen: hold on show, let go on hide.
+    let subscription = idlePageSubscription(shown.current)
+    let hold: ReturnType<typeof pluginPageHub.hold> | null = null
+    const subscribe = (change: PageSubscriptionChange) => {
+      const next = stepPageSubscription(subscription, change)
+      subscription = next.state
+      if (next.action?.kind === 'release') { hold?.release(); hold = null }
+      else if (next.action?.kind === 'hold') {
+        if (hold) hold.update(next.action.events)
+        else hold = pluginPageHub.hold(ref, next.action.events, {
+          event: (event) => { if (ready && shown.current) post({ kind: 'event', event }) },
+          subscribed: (granted, refused, unsupported) => { if (ready) post({ kind: 'subscribed', granted, refused, ...(unsupported ? { unsupported } : {}) }) }
+        })
+      }
+    }
+    unsubscribeEvents = () => subscribe({ end: true })
     sendVisibility.current = () => {
+      subscribe({ visible: shown.current })
       if (ready) post({ kind: 'visibility', visible: shown.current })
       if (!shown.current) return
-      const now = Date.now()
-      for (const { message, at } of held.splice(0)) {
-        if (now - at < HOLD_MS) call(message)
-        else post({ kind: 'response', id: message.id, error: t('PluginPage.heldInBackground') })
-      }
+      const { send, expired } = held.release(Date.now())
+      for (const message of send) call(message)
+      for (const message of expired) turnAway(message)
     }
     const onMessage = (event: MessageEvent<unknown>) => {
       if (event.source !== frame.current?.contentWindow) return
@@ -118,7 +139,10 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
         if (!shown.current) post({ kind: 'visibility', visible: false })
       } else if (message.kind === 'call') {
         if (shown.current) call(message)
-        else held.push({ message, at: Date.now() })
+        else for (const refused of held.hold(message, Date.now())) turnAway(refused)
+      } else if (message.kind === 'subscribe' || message.kind === 'unsubscribe') {
+        // Kept while hidden, held only once shown.
+        subscribe({ wanted: message.kind === 'subscribe' ? message.events : null })
       } else if (!shown.current) {
         // Hidden, it is not the page the user is looking at: what it asks of the app waits for nothing.
       } else if (message.kind === 'open') {
@@ -147,6 +171,7 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
     appearance.addEventListener('change', onAppearance)
     return () => {
       canceled = true
+      unsubscribeEvents()
       sendTheme.current = null
       sendVisibility.current = null
       window.removeEventListener('message', onMessage)
@@ -169,6 +194,6 @@ export function PluginPageView({ plugin, page, visible = true }: PluginPageRef &
       </div></div>
       : !src ? <div className="detail-empty" role="status"><div className="detail-empty-body">{t('PluginPage.loading')}</div></div>
       // A reload is a new frame (key), never a new src: main stops a plugin frame from navigating.
-      : <iframe key={token} ref={frame} className="plugin-page-frame" title={label} src={`${src}#${token}`} sandbox="allow-scripts" referrerPolicy="no-referrer" />}
+      : <iframe key={token} ref={frame} className="plugin-page-frame" title={label} src={`${src}${targetQuery}#${token}`} sandbox="allow-scripts" referrerPolicy="no-referrer" />}
   </section>
 }

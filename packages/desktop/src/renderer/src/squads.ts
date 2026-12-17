@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { agentDescriptor, agentSupportsReadOnly, squadMemberMode, squadMemberOwnMode, squadReadOnlyIssues, startModes, type AgentKind, type ChatPermissionMode, type AgentProfile, type Squad, type SquadFields, type SquadMember, type SquadReadOnlyIssue, type SquadRun } from '@antumi/protocol'
 import { perform, selectSquad, useCore } from './core-store'
+import { isPluginPanel } from './utility-panel-order'
 import { setPreference, usePreferences } from './preferences'
 import { replaySummaryChanges } from './attention-summaries'
 import { t } from './i18n'
@@ -75,7 +76,7 @@ export function rememberSquadMode(squadId: string, mode: ChatPermissionMode): vo
 export function showSquadRun(taskId: string): void {
   const state = useCore.getState()
   if (state.section !== 'tasks' || state.selectedId !== taskId || state.view !== 'chat') return
-  const toolOpen = state.browserPanelOpen || state.terminalPanelOpen || state.portsPanelOpen || state.filesPanelOpen || state.gitPanelOpen
+  const toolOpen = state.browserPanelOpen || state.terminalPanelOpen || state.portsPanelOpen || state.filesPanelOpen || state.gitPanelOpen || state.utilityPanelOrder.some(isPluginPanel)
   useCore.setState({ taskInspectorTab: 'squad', ...(toolOpen ? {} : { inspectorOpen: true }) })
 }
 

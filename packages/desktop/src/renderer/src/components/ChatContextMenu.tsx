@@ -13,13 +13,14 @@ import { copyRegionText } from './ChatCopyRegion'
 import { ContextMenu, MenuItem, menuPoint, type MenuPoint } from './ContextMenu'
 import { FileMenuItems } from './FileMenu'
 import { CodeIcon, CopyIcon, DocumentIcon, FolderIcon, LinkIcon, RefreshIcon, SparkIcon, TranslateIcon } from './icons'
+import { PluginCommandMenuItems } from './PluginCommandMenuItems'
 import { Spinner } from './Spinner'
 
 export const ChatFilesContext = createContext<ChatFileScope | null>(null)
 export function useChatFiles(): ChatFileScope | null { return useContext(ChatFilesContext) }
 
 // `translating`: the selection, once the user asked for it in their language; the menu then shows that.
-type Menu = { at: MenuPoint; selection: string; text: string; code: string | null; href: string | null; reference: FileReference | null; file: ResolvedFile | null; resolving: boolean; error: string | null; translating?: string }
+type Menu = { at: MenuPoint; messageId: string | null; selection: string; text: string; code: string | null; href: string | null; reference: FileReference | null; file: ResolvedFile | null; resolving: boolean; error: string | null; translating?: string }
 
 export function selectedChatText(root: HTMLElement): string {
   const selection = document.getSelection()
@@ -41,7 +42,7 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
     const href = target.closest<HTMLAnchorElement>('a[href]')?.getAttribute('href') ?? null
     const code = target.closest('.chat-code pre')
     const state: Menu = {
-      at, selection: selectedChatText(list.current), text: copyRegionText(target, list.current) ?? '',
+      at, messageId: target.closest<HTMLElement>('[data-message-id]')?.dataset.messageId ?? null, selection: target.closest('.chat-plugin-card') ? '' : selectedChatText(list.current), text: copyRegionText(target, list.current) ?? '',
       code: code?.textContent?.replace(/\n$/, '') ?? null,
       href: href && ['web', 'app'].includes(linkTarget(href)?.kind ?? '') ? href : null,
       reference, file: null, resolving: reference !== null && filePreviewSupported(), error: null
@@ -85,6 +86,7 @@ export function useChatContextMenu(list: RefObject<HTMLDivElement | null>, scope
     {menu.resolving && <div className="menu-label" role="status">{t('ChatContextMenu.findingFile')}</div>}
     {menu.error && <div className="menu-label" role="status">{menu.error}</div>}
     {!menu.selection && !menu.text && menu.code === null && !menu.reference && !menu.href && <MenuItem label={t('ChatContextMenu.nothingToCopy')} disabled onSelect={close} />}
+    {menu.messageId && <PluginCommandMenuItems place="message" target={{ kind: 'message', id: menu.messageId, conversationId: scope.conversationId }} onClose={close} />}
   </ContextMenu>)
   return { onContextMenu, onKeyDown, onPointerDown, menu: content, open: menu !== null }
 }

@@ -87,6 +87,37 @@ describe('quick requests', () => {
     expect(await waiting).toEqual({ text: 'slot', model: 'small' })
   })
 
+  it('ends a request whose signal aborts: one waiting never starts, a running one is dropped', async () => {
+    const pending: Array<() => void> = []
+    const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
+      if (String(init?.body).includes('dropped')) { init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)); return }
+      pending.push(() => resolve(chatReply('slot')))
+    }))
+    const quick = new QuickRequests({ catalog: async () => null, fetch })
+    const held = [quick.ask('claude', 'first', undefined, undefined, provider), quick.ask('claude', 'second', undefined, undefined, provider)]
+    const controller = new AbortController()
+    const waiting = quick.ask('claude', 'third', undefined, undefined, provider, { signal: controller.signal })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    controller.abort()
+    pending.splice(0).forEach((resolve) => resolve())
+    await Promise.all(held)
+    await expect(waiting).rejects.toMatchObject({ reason: 'quick-cancelled' })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const running = new AbortController()
+    const dropped = quick.ask('claude', 'dropped', undefined, undefined, provider, { signal: running.signal })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    running.abort()
+    await expect(dropped).rejects.toMatchObject({ reason: 'quick-failed', message: expect.stringContaining('取消') })
+    // An agent's own command is handed the signal to stop on.
+    const run = vi.fn(async (_command: unknown, _cwd: string, signal?: AbortSignal) => { expect(signal).toBe(running.signal); return '' })
+    await new QuickRequests({ catalog: async () => null, run }).ask('claude', 'x', undefined, undefined, undefined, { signal: running.signal }).catch(() => {})
+    expect(run).not.toHaveBeenCalled()
+    const live = new AbortController()
+    const command = vi.fn(async (_command: unknown, _cwd: string, signal?: AbortSignal) => { expect(signal).toBe(live.signal); return JSON.stringify({ result: 'ok' }) })
+    await new QuickRequests({ catalog: async () => null, run: command }).ask('claude', 'x', undefined, undefined, undefined, { signal: live.signal })
+    expect(command).toHaveBeenCalledTimes(1)
+  })
+
   it('gives up on a provider after the timeout asked for, and caps its answer only when asked', async () => {
     const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((resolve, reject) => {
       if (String(init?.body).includes('quick')) { resolve(chatReply('ok')); return }

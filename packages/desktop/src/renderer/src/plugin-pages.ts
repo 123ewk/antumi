@@ -1,4 +1,5 @@
 import { translatedText, type PluginInfo, type PluginPage, type UiLocale } from '@antumi/protocol'
+import { viewTitle } from './plugin-view-surfaces'
 
 // A page a plugin ships, by its plugin's id and its own.
 export type PluginPageRef = { plugin: string; page: string }
@@ -10,6 +11,16 @@ export function availablePluginPages(plugins: readonly PluginInfo[] | null): Arr
 
 export function findPluginPage(plugins: readonly PluginInfo[] | null, ref: PluginPageRef): (PluginPageRef & { version: string; info: PluginPage }) | null {
   return availablePluginPages(plugins).find((entry) => entry.plugin === ref.plugin && entry.page === ref.page) ?? null
+}
+
+// What a frame is made of: a page's files, or those of a view that draws itself (the two share a
+// namespace of ids), by the version that is installed and the name to give the frame.
+export function findFramedSurface(plugins: readonly PluginInfo[] | null, ref: PluginPageRef, locale: UiLocale): { version: string; label: string } | null {
+  const page = findPluginPage(plugins, ref)
+  if (page) return { version: page.version, label: pluginPageLabel(page.info, locale) }
+  const plugin = (plugins ?? []).find((each) => each.enabled && each.id === ref.plugin)
+  const view = plugin?.views?.find((each) => each.id === ref.page && each.render === 'frame')
+  return plugin && view ? { version: plugin.version, label: viewTitle(view, locale) } : null
 }
 
 export function pluginPageLabel(page: PluginPage, locale: UiLocale): string {

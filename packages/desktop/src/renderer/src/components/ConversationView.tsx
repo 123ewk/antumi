@@ -1,3 +1,4 @@
+import { PluginOriginPill } from './PluginOriginPill'
 import { useSourceUpdateSummary } from '../source-updates'
 import { useAgentCalls, useAgentCallsSupported } from '../agent-calls'
 import { t, tr } from '../i18n'
@@ -27,6 +28,7 @@ import { useOpenTodoCount, useTodosShown } from '../conversation-todos'
 import { CONVERSATION_DRAG_TYPE, draggedConversation } from '../conversation-drag'
 import type { ConversationPane } from './conversation-pane'
 import { canReuseConversation, type AgentKind, type Conversation } from '@antumi/protocol'
+import { PluginBadges } from './PluginBadges'
 
 // Where a fork came from: a way back while the source is still here.
 function ForkOrigin({ id }: { id: string }) {
@@ -152,6 +154,8 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         <ChatRulesChip conversation={conversation} onOpen={showConversationRules} />
         <span className={state.failed ? 'conversation-exit-failed' : 'muted'} title={state.detail ?? undefined}>{state.label}</span>
         {archived && <span className="archived-tag">{t('ConversationList.archived')}</span>}
+        {conversation.plugin && <PluginOriginPill pluginId={conversation.plugin} />}
+        <PluginBadges kind="conversation" id={id} />
         {conversation.profile && <span className="muted">{conversation.profile.name}</span>}
         {conversation.channel && <span className="muted conversation-origin"><ChannelOrigin conversation={conversation} full /></span>}
         {conversation.forkedFromId && <ForkOrigin id={conversation.forkedFromId} />}
