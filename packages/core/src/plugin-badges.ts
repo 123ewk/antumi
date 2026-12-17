@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { MAX_PLUGIN_BADGES, PluginBadge, type PluginBadgesChange, type PluginManifest, type PluginViewTarget, type PluginViewTone } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { PluginHostError, type PluginHostHandlers } from './plugin-host'
+import type { PluginRateLimits } from './plugin-rate-limits'
 import { pluginTargetRefusal, type PluginTargetDeps } from './plugin-targets'
 
 const Stored = z.object({ version: z.literal(1), badges: z.array(z.unknown()) })
@@ -103,7 +104,7 @@ export class PluginBadges {
   }
 }
 
-export type PluginBadgeDeps = PluginTargetDeps & { badges: Pick<PluginBadges, 'set' | 'clear'> }
+export type PluginBadgeDeps = PluginTargetDeps & { badges: Pick<PluginBadges, 'set' | 'clear'>; limits: Pick<PluginRateLimits, 'take'> }
 
 export function pluginBadgeMethods(deps: PluginBadgeDeps): PluginHostHandlers {
   const check = (manifest: PluginManifest, target: PluginViewTarget) => {
@@ -114,6 +115,7 @@ export function pluginBadgeMethods(deps: PluginBadgeDeps): PluginHostHandlers {
   return {
     'ui.setBadge': async ({ target, text, tone }, { manifest }) => {
       check(manifest, target)
+      deps.limits.take(manifest.id, 'badge')
       deps.badges.set(manifest.id, target, text, tone)
       return {}
     },

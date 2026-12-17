@@ -718,7 +718,9 @@ const pluginBadges = new PluginBadges(path.join(paths.home, 'plugin-badges.json'
 await pluginBadges.load()
 // What a plugin's backend may call back into (plugin-host.ts): each group of methods registers here.
 const pluginHost = new PluginHost()
-pluginHost.register(pluginStorageMethods(pluginData))
+// Each plugin's hourly limits on what it writes (plugin-rate-limits.ts), shared by every group.
+const pluginLimits = new PluginRateLimits()
+pluginHost.register(pluginStorageMethods(pluginData, pluginLimits))
 // What a view, a badge or a view call is about, as a plugin may read it.
 const pluginTargets = { task: (id: string) => service.find(id), conversation: (id: string) => conversations.get(id) }
 const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
@@ -1683,7 +1685,6 @@ wechat = new WechatRemoteService(wechatStore, {
 
 // A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
 // scopes; writes are held to the user's own rules and to each plugin's hourly limits.
-const pluginLimits = new PluginRateLimits()
 // A plugin's start and accept are the user's own (rpc-handlers' tasks.start and tasks.move to done).
 const pluginTaskActs = taskUserActs({ tasks: service, automatic: () => sources.automatic, squads })
 pluginHost.register(pluginTaskMethods({
@@ -1713,7 +1714,7 @@ pluginHost.register(pluginModelMethods({
 pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? [], task: (id) => service.find(id), conversation: (id) => conversations.get(id), limits: pluginLimits }))
 // What plugins show of their own: views changing, badges and chat cards (plugin-views.ts).
 pluginHost.register(pluginRefreshMethods({ clients: () => server?.connections ?? [], limits: pluginLimits }))
-pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges }))
+pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges, limits: pluginLimits }))
 pluginHost.register(pluginCardMethods({ chats: conversations, limits: pluginLimits }))
 // Context plugins add to what the user sends, counted against the same hourly message limit.
 pluginPromptContext = new PluginPromptContext({

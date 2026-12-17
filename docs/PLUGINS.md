@@ -662,8 +662,10 @@ runPlugin({
 | 运行例程（`routines.run`） | 10 |
 | 说视图变了（`ui.refresh`） | 30 |
 | 被问是否补充上下文（`promptContext`） | 120 |
+| 设徽标（`ui.setBadge`） | 600 |
+| 写自己的存储（`storage.set`、`storage.delete`） | 1200 |
 
-读，以及 `tasks.start`、`tasks.complete` 和存储，不限次数。计数在 Antumi 重启时清零。
+读（包括读存储），以及 `tasks.start`、`tasks.complete` 和 `ui.clearBadge`，不限次数。计数在 Antumi 重启时清零。
 
 宿主也永远不给：其他插件的数据、任何凭据的明文、内置浏览器里用户自己的标签页和 Cookie、流式输出的逐字文本、终端的原始输出。
 
@@ -802,7 +804,7 @@ runPlugin({
 
 两样，都归这个插件，放在 `ANTUMI_HOME/plugin-data/<插件 ID>/` 下：
 
-- **键值存储**：`host.storage.get/set/delete/keys`（或 `host.call('storage.get', …)` 等）。键最多 128 字符，一个值是 JSON，最多 64 KiB，整个插件的存储（键加值）最多 1 MiB，超过时写入以 `storage-full` 失败。`keys(prefix)` 按前缀列出，按字母排序。同一个插件的读写按顺序进行，写完下一次调用就看得见。存储在 `storage.json` 里，文件损坏时设置在一旁、下一次写入时重新开始。
+- **键值存储**：`host.storage.get/set/delete/keys`（或 `host.call('storage.get', …)` 等）。键最多 128 字符，一个值是 JSON，最多 64 KiB，整个插件的存储（键加值）最多 1 MiB，超过时写入以 `storage-full` 失败。每次写入都重写整个存储文件，所以写（`set`、`delete`）每小时最多 1200 次，读不限。`keys(prefix)` 按前缀列出，按字母排序。同一个插件的读写按顺序进行，写完下一次调用就看得见。存储在 `storage.json` 里，文件损坏时设置在一旁、下一次写入时重新开始。
 - **文件目录**：`dataDir`，Antumi 在第一次需要时创建，你的代码用 Node 的文件模块自己读写。Antumi 不限制它的大小，也不限制代码往别处写，但按[访问清单](#访问清单)的说法，写别处要如实声明在 `files` 里。
 
 更新插件不动这些数据。卸载时，只要插件有数据，对话框会问「这个插件保存了数据，卸载时怎么处理？」，「保留数据」和「删除数据」都不预选；选保留，重装后还在，选删除就连目录一起删掉，无法恢复。停用不影响数据。

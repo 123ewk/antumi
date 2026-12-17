@@ -9,7 +9,7 @@ import { PluginHost, PluginHostError } from './plugin-host'
 import { PluginData } from './plugin-data'
 import { pluginStorageMethods } from './plugin-storage'
 import { pluginTaskMethods } from './plugin-tasks'
-import { PluginRateLimits } from './plugin-rate-limits'
+import { PluginRateLimits, PLUGIN_RATE_LIMITS } from './plugin-rate-limits'
 
 const sdk = new URL('../../plugin-sdk/dist/index.js', import.meta.url).href
 const context = (dataDir: string) => ({ settings: { loud: true }, secrets: { token: 's3cret' }, locale: 'en' as const, dataDir })
@@ -23,7 +23,7 @@ describe('plugin host channel', () => {
     directory = await mkdtemp(path.join(os.tmpdir(), 'antumi-plugin-host-'))
     data = new PluginData(path.join(directory, 'plugin-data'))
     host = new PluginHost()
-    host.register(pluginStorageMethods(data))
+    host.register(pluginStorageMethods(data, new PluginRateLimits()))
   })
   afterEach(async () => { vi.restoreAllMocks(); await rm(directory, { recursive: true, force: true }) })
 
@@ -85,6 +85,18 @@ runPlugin({ manifest: ${JSON.stringify(manifest)},
     await expect(host.call({ manifest: { ...manifest, access: undefined }, signal: AbortSignal.timeout(1000) }, 'storage.get', { key: 'a' })).resolves.toMatchObject({ error: { code: 'access-denied' } })
     // In the table, but nothing registered it.
     await expect(new PluginHost().call({ manifest, signal: AbortSignal.timeout(1000) }, 'storage.get', { key: 'a' })).resolves.toMatchObject({ error: { code: 'unknown-method' } })
+  })
+
+  it('counts writes to a plugin\'s own data toward its hourly limit, reads free', async () => {
+    const manifest = await pluginFixture(path.join(directory, 'plugin'), { source: null, extra: declared })
+    const limited = new PluginHost()
+    limited.register(pluginStorageMethods(data, new PluginRateLimits(Date.now, { ...PLUGIN_RATE_LIMITS, storage: 2 })))
+    const call = (method: string, params: unknown) => limited.call({ manifest, signal: AbortSignal.timeout(1000) }, method, params)
+    expect(await call('storage.set', { key: 'a', value: 1 })).toEqual({ result: {} })
+    expect(await call('storage.delete', { key: 'a' })).toEqual({ result: { deleted: true } })
+    expect(await call('storage.set', { key: 'b', value: 2 })).toMatchObject({ error: { code: 'rate-limited' } })
+    expect(await call('storage.get', { key: 'b' })).toEqual({ result: {} })
+    expect(await call('storage.keys', {})).toEqual({ result: { keys: [] } })
   })
 
   it('reads a handler\'s refusal by its code and anything else as failed', async () => {
