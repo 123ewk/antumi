@@ -57,6 +57,7 @@ describe('plugin workspace', () => {
         if (id === 'c1') return conversationOf('c1', null)
         if (id === 'c2') return locked
         if (id === 'c3') return { ...conversationOf('c3', null), helperOf: 'c1' }
+        if (id === 'c4') return { ...conversationOf('c4', null), managedWorkspace: true, projectPaths: ['/antumi/workspaces/c4'] }
         throw new Rejection('conversation-not-found')
       },
       taskChanges: vi.fn(async () => [{ path: '/code/app', branch: 'b', base: 'abc', commits: [], files: [file(1)] }]),
@@ -74,6 +75,11 @@ describe('plugin workspace', () => {
     expect(await call('workspace.changes', { conversationId: 'gone' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await call('workspace.changes', { conversationId: 'c3' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await call('workspace.diff', { conversationId: 'c3', project: '/code/app', file: 'a' })).toMatchObject({ error: { code: 'not-found' } })
+    // A folder Antumi made for the conversation is not shown, as the conversation lists no project.
+    expect(await call('workspace.changes', { conversationId: 'c4' })).toEqual({ result: { projects: [] } })
+    expect(await call('workspace.diff', { conversationId: 'c4', project: '/antumi/workspaces/c4', file: 'a' })).toMatchObject({ error: { code: 'not-found' } })
+    expect(deps.conversationChanges).not.toHaveBeenCalledWith('c4')
+    expect(deps.conversationDiff).not.toHaveBeenCalledWith('c4', expect.anything(), expect.anything())
     expect(await call('workspace.diff', { taskId: 't1', project: '/code/other', file: 'a' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await call('workspace.diff', { conversationId: 'c1', project: '/code/app', file: 'a' })).toEqual({ result: { diff: '+x', truncated: false } })
     expect(await call('workspace.pullRequest', { taskId: 't1' })).toMatchObject({ result: { pullRequests: [{ number: 7 }] } })
