@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, PluginId, type PluginAccessAdded, type PluginApproval, pluginAccessAdded, type PluginWidenedRefusal, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, SERVED_CONTRIBUTION_KINDS, type PluginStyleFiles, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, PluginId, type PluginAccessAdded, type PluginApproval, pluginAccessAdded, type PluginWidenedRefusal, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, type PluginStyleFiles, type RecommendedPlugin } from '@antumi/protocol'
 import { renameWhenFree } from './patient-rename'
 import { readStyleFiles } from './plugin-style-files'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
@@ -19,6 +19,7 @@ import snapshot from './plugins-market-snapshot.json' with { type: 'json' }
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import type { PluginContributor } from './plugin-contributor'
+import { PluginContributions } from './plugin-contributions'
 import type { PluginHost } from './plugin-host'
 import type { PluginHostCall } from './plugin-process'
 import type { PluginEventTarget } from './plugin-events'
@@ -76,8 +77,7 @@ export class PluginService {
   // View calls in flight per plugin, by what they fetch: an identical request joins the one running.
   private readonly viewCalls = new Map<string, Map<string, Promise<{ view: PluginView }>>>()
   private readonly mentionCalls = new Map<string, PluginCallSlots>()
-  private readonly contributors: PluginContributor[] = []
-  private readonly skipped = new Map<string, PluginSkipped[]>()
+  private readonly contributions: PluginContributions
   private loadedOnce = false
   private checking: Promise<PluginInfo[]> | null = null
   private readonly index: PluginMarketIndex
@@ -119,14 +119,15 @@ export class PluginService {
     this.registry = new PluginRegistry(root, antumiVersion, {
       sources, config, builtins, settings: options.settings, lifecycle: options.events, promptContext: options.promptContext,
       hooks: {
-        apply: (record) => this.applyContributions(record),
-        withdraw: (id, forget) => this.withdrawContributions(id, forget),
+        apply: (record) => this.contributions.apply(record),
+        withdraw: (id, forget) => this.contributions.withdraw(id, forget),
         published: () => {
           this.syncWatchers()
           this.changed(this.list())
         }
       }
     })
+    this.contributions = new PluginContributions(this.registry, () => this.changed(this.list()))
     this.data?.watch(() => { if (!this.registry.closing) this.changed(this.list()) })
     // A new index can flag or clear an installed version.
     this.index = new PluginMarketIndex(root, snapshot, () => { if (this.registry.plugins.length > 0) this.changed(this.list()) })
@@ -137,7 +138,7 @@ export class PluginService {
     this.loadedOnce = true
     void this.data?.refresh(this.registry.plugins.map((record) => record.manifest.id)).catch(() => {})
     // Off the startup path: contributors catch up with plugins removed, or added before they existed.
-    void this.registry.serialize(() => this.reconcileContributions(this.contributors)).catch(() => {})
+    void this.registry.serialize(() => this.contributions.reconcile()).catch(() => {})
     this.sweepTimer = setTimeout(() => {
       void this.registry.serialize(() => this.sweep()).catch((error: unknown) => console.error(`[plugins] leftovers could not be swept: ${this.message(error)}`))
     }, this.sweepAfterMs)
@@ -184,46 +185,8 @@ export class PluginService {
 
   // One per kind of contribution. One added after load() catches up on its own.
   addContributor(contributor: PluginContributor): void {
-    if (this.contributors.some((entry) => entry.kind === contributor.kind)) throw new Error(`已有处理 ${contributor.kind} 的贡献者`)
-    this.contributors.push(contributor)
-    if (this.loadedOnce) void this.registry.serialize(() => this.reconcileContributions([contributor])).catch(() => {})
-  }
-
-  private async reconcileContributions(contributors: readonly PluginContributor[]): Promise<void> {
-    const installed = new Set(this.registry.plugins.map((record) => record.manifest.id))
-    // One refused at load is held off like one turned off, until it loads again.
-    const active = new Set(this.registry.plugins.filter((record) => record.enabled && this.registry.isLoaded(record.manifest.id)).map((record) => record.manifest.id))
-    for (const contributor of contributors) {
-      await contributor.retain(installed, active).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${this.message(error)}`))
-    }
-    const declaring = this.registry.plugins.filter((record) => record.enabled && this.registry.isLoaded(record.manifest.id) && pluginContributions(record.manifest).length > 0)
-    for (const record of declaring) await this.applyContributions(record)
-    if (declaring.length > 0) this.changed(this.list())
-  }
-
-  // Never throws: what a contributor could not take, or failed on, is listed on the plugin instead.
-  private async applyContributions(record: Installed): Promise<void> {
-    const { id, version } = record.manifest
-    // The libraries copy once per version, which a dev plugin's files do not follow.
-    const plugin = { id, version: record.dev ? `${version}-dev.${Date.now()}` : version, directory: this.registry.directoryOf(record), manifest: record.manifest }
-    const declared = pluginContributions(record.manifest)
-    const skipped: PluginSkipped[] = []
-    for (const contributor of this.contributors) {
-      try { skipped.push(...await contributor.apply(plugin)) }
-      catch (error) { skipped.push(...declared.filter((item) => item.kind === contributor.kind).map((item) => ({ ...item, reason: this.message(error) }))) }
-    }
-    skipped.push(...declared.filter((item) => !SERVED_CONTRIBUTION_KINDS.includes(item.kind) && !this.contributors.some((contributor) => contributor.kind === item.kind)).map((item) => ({ ...item, reason: '当前版本的 Antumi 还不支持这类贡献' })))
-    if (skipped.length > 0) this.skipped.set(id, skipped)
-    else this.skipped.delete(id)
-  }
-
-  // forget: the plugin is uninstalled, so what the user chose on its contributions goes too;
-  // otherwise it is only turned off and they wait for it to come back.
-  private async withdrawContributions(id: string, forget: boolean): Promise<void> {
-    this.skipped.delete(id)
-    for (const contributor of this.contributors) {
-      await (forget ? contributor.remove(id) : contributor.suspend(id)).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions of ${id} could not be removed: ${this.message(error)}`))
-    }
+    this.contributions.add(contributor)
+    if (this.loadedOnce) void this.registry.serialize(() => this.contributions.reconcile([contributor])).catch(() => {})
   }
 
   market(refresh = false): Promise<PluginMarket> {
@@ -381,7 +344,7 @@ export class PluginService {
   list(): PluginInfo[] {
     const { flagged } = this.index.current()
     return this.registry.plugins.map((record) => {
-      const skipped = record.enabled ? this.skipped.get(record.manifest.id) : undefined
+      const skipped = record.enabled ? this.contributions.skippedOf(record.manifest.id) : undefined
       const verified = record.verified?.find((entry) => entry.version === record.manifest.version)
       const flag = flagFor(record.manifest.id, record.manifest.version, flagged)
       const eventsPaused = this.lifecycle?.paused(record.manifest.id)
