@@ -109,9 +109,14 @@ export function DiscussionMemberModelPicker<T extends MemberModelTarget>({
   disabled = false,
   placement,
   onChange,
-  onProvider
+  onProvider,
+  agents,
+  onAgent
 }: {
   agent: AgentKind
+  // The agents a member may be, picked here too when given.
+  agents?: readonly AgentKind[]
+  onAgent?: (agent: AgentKind) => void
   member: T
   catalog: ChatCatalog | null | undefined
   provider: ModelProvider | null
@@ -135,6 +140,8 @@ export function DiscussionMemberModelPicker<T extends MemberModelTarget>({
   return (
     <AgentRoutePicker
       agent={agent}
+      agents={agents}
+      onAgent={onAgent}
       catalog={catalog}
       choice={{ model: state.savedModel ?? undefined, effort: member.effort }}
       defaultSelection={defaultSelection}

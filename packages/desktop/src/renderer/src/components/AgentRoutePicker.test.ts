@@ -1,4 +1,4 @@
-import { isValidElement, type ComponentProps } from 'react'
+import { Children, isValidElement, type ComponentProps, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,10 +32,15 @@ const catalog: ChatCatalog = { models: [
   { id: 'none', label: 'Antigravity None', description: null, efforts: [], isDefault: false }
 ] }
 
+// The picker inside the field's wrapper, beside which a refresh button may sit.
+function routeOf(element: ReactNode) {
+  const inner = isValidElement<{ children?: ReactNode }>(element) ? Children.toArray(element.props.children)[0] : undefined
+  if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(inner) || inner.type !== ModelRoutePicker) throw new Error('expected a model picker')
+  return inner
+}
+
 function picker(choice: ModelChoice, onChange: (next: ModelChoice) => void, options?: Pick<ComponentProps<typeof AgentModelPicker>, 'catalog' | 'defaultSelection'>) {
-  const element = AgentModelPicker({ catalog, choice, onChange, ...options })
-  if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(element) || element.type !== ModelRoutePicker) throw new Error('expected a model picker')
-  return element
+  return routeOf(AgentModelPicker({ catalog, choice, onChange, ...options }))
 }
 
 describe('AgentRoutePicker model choices', () => {
@@ -87,7 +92,10 @@ describe('AgentRoutePicker model choices', () => {
   it('renders a restrained manual refresh button only when enabled', () => {
     const onRefresh = vi.fn()
     const plain = AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {} })
-    if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(plain) || plain.type !== ModelRoutePicker) throw new Error('expected a bare ModelRoutePicker without refresh')
+    routeOf(plain)
+    // Without a refresh the wrapper takes no room, and stays the same element for when one comes.
+    expect(renderToStaticMarkup(plain)).toContain('agent-model-picker-plain')
+    expect(renderToStaticMarkup(plain)).not.toContain('agent-model-picker-row')
 
     const withRefresh = AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {}, size: 'field', onRefresh })
     const html = renderToStaticMarkup(withRefresh)
@@ -223,8 +231,7 @@ describe('AgentRoutePicker speed', () => {
   ] }
   const element = (props: Partial<ComponentProps<typeof AgentRoutePicker>>) => {
     const picked = AgentRoutePicker({ agent: 'codex', catalog: tiered, choice: {}, onChange: () => {}, ...props })
-    if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(picked) || picked.type !== ModelRoutePicker) throw new Error('expected a model picker')
-    return picked
+    return routeOf(picked)
   }
 
   it('offers following the agent beside Standard and hands it back as no tier', () => {
@@ -245,5 +252,31 @@ describe('AgentRoutePicker speed', () => {
 
   it('shows no speed where none is kept', () => {
     expect(element({}).props.models[0]?.tiers).toBeUndefined()
+  })
+})
+
+describe('AgentRoutePicker agents', () => {
+  beforeEach(() => { setLocale('zh-CN') })
+  const element = (props: Partial<ComponentProps<typeof AgentRoutePicker>>) => {
+    const picked = AgentRoutePicker({ agent: 'claude', catalog, choice: {}, onChange: () => {}, ...props })
+    return routeOf(picked)
+  }
+
+  it('offers the installed agents, keeps the current one shown when not installed, and says why one cannot be picked', () => {
+    const switched = vi.fn<(agent: string) => void>()
+    const picker = element({ agent: 'kiro', agents: ['claude', 'codex'], onAgent: switched, agentBlocker: (agent) => agent === 'codex' ? '不能担任队长' : null })
+    expect(picker.props.agents?.map(({ value, disabled, description }) => ({ value, disabled, description }))).toEqual([
+      { value: 'kiro', disabled: false, description: '未安装' },
+      { value: 'claude', disabled: undefined, description: undefined },
+      { value: 'codex', disabled: true, description: '不能担任队长' }
+    ])
+    picker.props.onAgent?.('claude')
+    picker.props.onAgent?.('not-an-agent')
+    expect(switched.mock.calls).toEqual([['claude']])
+  })
+
+  it('shows no agent row where the agent is not picked here', () => {
+    expect(element({ agents: ['claude', 'codex'] }).props.agents).toEqual([])
+    expect(element({}).props.agents).toEqual([])
   })
 })

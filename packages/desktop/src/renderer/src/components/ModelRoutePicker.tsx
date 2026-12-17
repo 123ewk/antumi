@@ -52,7 +52,12 @@ function RouteSettings({ efforts, effort, tiers, tier, onEffort, onTier }: {
   )
 }
 
-export function ModelRoutePicker({ providers = [], provider, onProvider, accounts = [], account, onAccount, onManage, providersLocked = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'start', placement = 'below', size }: {
+export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, accounts = [], account, onAccount, onManage, providersLocked = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'start', placement = 'below', size }: {
+  // The agents the route may run on, each with its mark as icon, as a row above the rest; picking one
+  // is the caller's to follow with its providers and models. A disabled one says why in description.
+  agents?: readonly PickerOption[]
+  agent?: string
+  onAgent?: (agent: string) => void
   providers?: readonly PickerOption[]
   provider?: string
   onProvider?: (provider: string) => void
@@ -96,11 +101,13 @@ export function ModelRoutePicker({ providers = [], provider, onProvider, account
   const tierName = tier ? tiers.find((each) => each.value === tier)?.label : undefined
   const fast = Boolean(tier && tier !== 'default' && tier !== 'inherit' && tierName)
   const modelName = running?.label ?? placeholder ?? t('ChatPicker.defaultModel')
+  const current = agents.find((each) => each.value === agent)
   const parts = [providerName, modelName, effortName, fast ? tierName : undefined].filter((each): each is string => Boolean(each))
   return (
     <PickerShell
       label={t('ModelRoutePicker.label')}
-      spoken={`${t('ModelRoutePicker.label')}：${parts.join(' · ')}`}
+      spoken={`${t('ModelRoutePicker.label')}：${[current?.label, ...parts].filter(Boolean).join(' · ')}`}
+      lead={current?.icon}
       tone={tone ?? (fast ? 'fast' : undefined)}
       disabled={disabled}
       title={title}
@@ -112,6 +119,27 @@ export function ModelRoutePicker({ providers = [], provider, onProvider, account
     >
       {(close) => (
         <div className="model-route">
+          {agents.length > 0 && (
+            <div className="model-route-agents" role="presentation">
+              {agents.map((each) => (
+                <button
+                  key={each.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={each.value === agent}
+                  aria-label={each.label}
+                  title={each.description ? `${each.label}：${each.description}` : each.label}
+                  className="model-route-agent"
+                  disabled={each.disabled}
+                  onClick={() => { if (each.value !== agent) onAgent?.(each.value) }}
+                >
+                  {each.icon}
+                </button>
+              ))}
+              {current && <span className="model-route-agent-name">{current.label}</span>}
+            </div>
+          )}
+          <div className="model-route-body">
           {railShown && (
             <div className="model-route-providers" role="presentation">
               <div className="model-route-rail">
@@ -143,7 +171,7 @@ export function ModelRoutePicker({ providers = [], provider, onProvider, account
             </div>
           )}
           <div className="model-route-models" role="presentation">
-            <ChatModelMenu
+            {models.length === 0 && placeholder ? <p className="menu-note model-route-empty">{placeholder}</p> : <ChatModelMenu
               models={models}
               model={model}
               effort={effort}
@@ -158,7 +186,8 @@ export function ModelRoutePicker({ providers = [], provider, onProvider, account
                 if (option.value !== model) onModel(option.value)
               }}
               onEffort={onEffort}
-            />
+            />}
+          </div>
           </div>
         </div>
       )}

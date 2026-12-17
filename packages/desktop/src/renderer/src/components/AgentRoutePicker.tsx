@@ -8,15 +8,23 @@ import { effortLabel } from './ChatOptionsBar'
 import { modelMeta } from './ChatPicker'
 import { ModelRoutePicker, type RouteModel } from './ModelRoutePicker'
 import { providerOptions } from './ProviderPicker'
-import { RefreshIcon } from './icons'
+import { agentLabel } from '../labels'
+import { AgentIcon, RefreshIcon } from './icons'
 
 // Settings' one field for where an agent runs: provider, model, reasoning effort and speed, for the
 // forms and dialogs that save them (the composer keeps its own pickers). The caller keeps what it
 // stores and its catalog for the provider picked; this names them. `onProvider` absent, the route
 // has no provider to pick (a running member's, a role's): only models, efforts and speeds.
-// A speed shows only where `onServiceTier` is given, for a place that keeps one.
-export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onChange, modelProvider = null, onProvider, remember = true, serviceTier = null, onServiceTier, tierFollowsAgent = false, unlistedNote = null, size, placement = 'below', align = 'start', disabled = false, providerLocked = false, onRefresh, refreshing = false, refreshFailed = false }: {
+// A speed shows only where `onServiceTier` is given, for a place that keeps one. With `agents` and
+// `onAgent` the agent is picked here too, by its mark above the rest; the caller follows a switch
+// with its own resets and the new agent's catalog.
+export function AgentRoutePicker({ agent, agents, onAgent, agentBlocker, catalog, choice, defaultSelection, onChange, modelProvider = null, onProvider, remember = true, serviceTier = null, onServiceTier, tierFollowsAgent = false, unlistedNote = null, size, placement = 'below', align = 'start', disabled = false, providerLocked = false, onRefresh, refreshing = false, refreshFailed = false }: {
   agent: AgentKind
+  // The agents offered (installed ones, usually); the current one shows even when not among them.
+  agents?: readonly AgentKind[]
+  onAgent?: (agent: AgentKind) => void
+  // Why an agent cannot be picked here, or null when it can.
+  agentBlocker?: (agent: AgentKind) => string | null
   catalog: ChatCatalog | null | undefined
   choice: ModelChoice
   defaultSelection?: ModelChoice
@@ -72,8 +80,16 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
     ? [{ value: unlisted, label: unlisted, description: unlistedNote?.description ?? t('AgentModelPicker.unlisted'), disabled: Boolean(unlistedNote) || !choice.model, efforts: selectedEffort ? [{ value: selectedEffort, label: effortLabel(selectedEffort) }] : [] }, ...listed]
     : listed
 
+  const offered = agents && onAgent ? (agents.includes(agent) ? agents : [agent, ...agents]) : []
+  const agentOptions = offered.map((each) => {
+    const reason = agentBlocker?.(each) ?? (agents?.includes(each) ? null : t('AgentPicker.notInstalled'))
+    return { value: each, label: agentLabel(each), icon: <AgentIcon agent={each} />, ...(reason ? { description: reason, disabled: each !== agent } : {}) }
+  })
   const picker = (
     <ModelRoutePicker
+      agents={agentOptions}
+      agent={agent}
+      onAgent={(next) => { const picked = offered.find((each) => each === next); if (picked) onAgent?.(picked) }}
       providers={takesProviders ? providerOptions(agent, providers, modelProvider) : []}
       provider={modelProvider ?? ''}
       onProvider={(next) => {
@@ -102,15 +118,17 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
       size={size}
       placement={placement}
       align={align}
-      disabled={disabled || (!canPick && !current && !takesProviders)}
+      disabled={disabled || (!canPick && !current && !takesProviders && offered.length === 0)}
     />
   )
-  if (!onRefresh || disabled) return picker
+  const refreshable = Boolean(onRefresh) && !disabled
   const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
+  // The same element whether or not a refresh shows (it goes with the provider and the agent), so
+  // switching either in the open menu keeps the picker, and its menu, rather than mounting a new one.
   return (
-    <div className="agent-model-picker-row">
+    <div className={refreshable ? 'agent-model-picker-row' : 'agent-model-picker-plain'}>
       {picker}
-      <button
+      {refreshable && <button
         type="button"
         className="tool-button"
         disabled={refreshing}
@@ -121,7 +139,7 @@ export function AgentRoutePicker({ agent, catalog, choice, defaultSelection, onC
         onClick={onRefresh}
       >
         <RefreshIcon />
-      </button>
+      </button>}
     </div>
   )
 }

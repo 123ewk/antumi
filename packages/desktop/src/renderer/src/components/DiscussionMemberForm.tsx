@@ -8,7 +8,6 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { providerFor } from '../model-provider-choice'
 import { useCore, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionProfilesSupported } from '../core-store'
-import { ChatPicker } from './ChatPicker'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { DiscussionMemberModePicker } from './MemberModePicker'
 import { DiscussionProfilePicker } from './DiscussionProfilePicker'
@@ -76,26 +75,17 @@ export function MemberForm({ discussion, onDone }: { discussion: Discussion; onD
           onChange={(next) => { setProfile(next); setPermissionMode(undefined) }}
         />}
         {profile ? <span className="discussion-draft-engine muted"><AgentIcon agent={agent} />{[agentLabel(agent), resolved.model?.label ?? model].filter(Boolean).join(' · ')}</span> : <>
-          <ChatPicker
-            label="Agent"
-            value={agent}
-            placeholder="Agent"
-            placement="below"
-            disabled={busy}
-            options={installed.map((each) => ({ value: each, label: agentLabel(each), icon: <AgentIcon agent={each} /> }))}
-            onChange={(value) => {
-              const next = installed.find((each) => each === value)
-              if (next && next !== agent) {
-                setAgent(next)
-                setModelProvider(undefined)
-                setModel(undefined)
-                setEffort(undefined)
-                setPermissionMode(undefined)
-              }
-            }}
-          />
           <AgentRoutePicker
             agent={agent}
+            agents={installed}
+            onAgent={(next) => {
+              if (next === agent) return
+              setAgent(next)
+              setModelProvider(undefined)
+              setModel(undefined)
+              setEffort(undefined)
+              setPermissionMode(undefined)
+            }}
             catalog={catalog}
             choice={{ model, effort }}
             defaultSelection={agentDefault}

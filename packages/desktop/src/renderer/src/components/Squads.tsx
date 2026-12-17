@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentDescriptor, agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
+import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -253,7 +253,6 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
     : !takesWork(profile) ? 'Squads.coordinatorMemberProfile'
     : readOnlyUnsupported || (member.capability === 'develop' && profile.capability !== 'develop') ? 'Squads.conflictingMemberProfile' : null
   const referenceName = profile?.name ?? member.profileId ?? ''
-  const offered = agents.includes(effectiveAgent) ? agents : [...agents, effectiveAgent]
   const profileOptions = Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && takesWork(item)
     && (item.id === member.profileId ? !referenceIssue : item.capability === 'readOnly' ? readOnlySeat(item.agent, byInstruction) : !leader))
   return (
@@ -290,20 +289,11 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
           </label>
           <div className="squad-member-options">
             <label className="squad-field">{tr('Squads.name', { value1: <input className="input" value={member.name} maxLength={60} required onChange={(event) => onChange({ ...member, name: event.target.value })} /> })}</label>
-            <div className="squad-field">{t('AgentProfiles.engine')}
-              <ChatPicker label={t('AgentProfiles.engine')} disabled={Boolean(profile)} value={effectiveAgent} placeholder={agentLabel(effectiveAgent)} size="field" placement="below"
-                options={offered.map((agent) => {
-                  const unavailable = leader && !readOnlySeat(agent, byInstruction)
-                  return { value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} />, disabled: unavailable,
-                    description: unavailable ? t('Squads.leaderReadOnlyUnsupportedOption') : agents.includes(agent) ? null : t('AgentPicker.notInstalled') }
-                })}
-                onChange={(value) => {
-                  const parsed = AgentKind.safeParse(value)
-                  if (parsed.success && parsed.data !== member.agent) onChange({ ...member, agent: parsed.data, model: null, effort: null, modelProvider: null })
-                }} />
-            </div>
-            <div className="squad-field squad-field-route">{t(providersSupported && agentDescriptor(effectiveAgent).capabilities.modelProviders.length > 0 ? 'ProfileEditor.route' : 'AgentModelPicker.model')}
-              <AgentRoutePicker agent={effectiveAgent} catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
+            <div className="squad-field squad-field-route">{t('AgentProfiles.engineRoute')}
+              <AgentRoutePicker agent={effectiveAgent} agents={agents}
+                onAgent={(agent) => { if (agent !== member.agent) onChange({ ...member, agent, model: null, effort: null, modelProvider: null }) }}
+                agentBlocker={(agent) => leader && !readOnlySeat(agent, byInstruction) ? t('Squads.leaderReadOnlyUnsupportedOption') : null}
+                catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
                 modelProvider={modelProvider} providerLocked={Boolean(profile)}
                 onProvider={providersSupported ? (value) => onChange({ ...member, modelProvider: value, model: null, effort: null }) : undefined}
                 onRefresh={profile || disabled ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
