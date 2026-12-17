@@ -4,7 +4,8 @@ import { useCore } from '../core-store'
 import { t } from '../i18n'
 import { inboxKey } from '../source-inboxes'
 import { sourceOfSettingsSection } from '../source-settings-route'
-import { ChevronDownIcon, SourceIcon } from './icons'
+import { ChevronDownIcon } from './icons'
+import { SourceMark } from './SourceMark'
 import { StatusDot, type RowStatus } from './RowStatus'
 import { SettingsGroup } from './SettingsControls'
 import { SourceSettingsSection } from './SourceSettingsSection'
@@ -35,7 +36,7 @@ function SourceRow({ source, open, mounted, target, onToggle }: { source: Source
   return (
     <div ref={row} className="agent-item source-item" data-open={open || undefined}>
       <div className="agent-item-main" onClick={(event) => { if (!(event.target instanceof Element) || !event.target.closest('button, a, input, label')) onToggle() }}>
-        <span className="agent-row-icon" aria-hidden="true"><SourceIcon provider={source.provider} /></span>
+        <span className="agent-row-icon" aria-hidden="true"><SourceMark provider={source.provider} /></span>
         <div className="agent-item-text">
           <div className="agent-row-head">
             <span className="settings-row-label">{source.name}</span>
