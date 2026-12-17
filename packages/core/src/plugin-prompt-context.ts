@@ -3,7 +3,7 @@ import {
   type ChatReference, type PluginPromptContextAnswer, type PromptMatcher
 } from '@antumi/protocol'
 import { EventBreaker } from './plugin-event-queue'
-import { pluginSendBlocker, type PluginSendTarget } from './plugin-conversations'
+import { pluginContextBlocker, type PluginSendTarget } from './plugin-conversations'
 import type { PluginRateLimits } from './plugin-rate-limits'
 import type { PluginPromptContextTarget } from './plugin-service'
 
@@ -108,8 +108,9 @@ export class PluginPromptContext {
     if (matched.length === 0) return null
     let conversation: PluginSendTarget
     try { conversation = this.deps.conversation(conversationId) } catch { return null }
-    // As the host's conversations.send refuses it: no chat platform's, task's or managed member's.
-    if (isLocked(conversation) || pluginSendBlocker(conversation)) return null
+    // As the host's conversations.send refuses it (no chat platform's or managed member's), but a
+    // task's conversation is the user's own to write in.
+    if (isLocked(conversation) || pluginContextBlocker(conversation)) return null
     const asked = matched.slice(0, MAX_PROMPT_CONTEXT_PLUGINS)
     if (matched.length > asked.length) this.log(`prompt context: ${matched.length} plugins matched a message, ${matched.slice(asked.length).map((entry) => entry.id).join(', ')} not asked`)
     const pending = this.fetch(conversationId, text.length > PROMPT_CONTEXT_MESSAGE_LIMIT ? text.slice(0, PROMPT_CONTEXT_MESSAGE_LIMIT) : text, asked)

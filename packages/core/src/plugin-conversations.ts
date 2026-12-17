@@ -115,6 +115,14 @@ export type PluginSendTarget = Pick<Conversation, 'channel' | 'taskId' | 'archiv
 export function pluginSendBlocker(conversation: PluginSendTarget): string | null {
   if (conversation.channel) return 'channel-managed'
   if (conversation.taskId) return 'task-conversation'
+  return pluginContextBlocker(conversation)
+}
+
+// Why a plugin may not add context to what the user sends there (plugin-prompt-context.ts): as for
+// its own messages, except in a task's conversation, where the user still writes and a task taken
+// from an issue is the likeliest to name one.
+export function pluginContextBlocker(conversation: PluginSendTarget): string | null {
+  if (conversation.channel) return 'channel-managed'
   if (conversation.archivedAt != null) return 'conversation-archived'
   if (conversation.helperOf) return 'helper-conversation'
   if (conversation.parentConversationId || conversation.agentCallId) return 'agent-call-managed'

@@ -72,8 +72,8 @@ describe('prompt context through real plugin processes', () => {
   it.each([
     ['a chat platform\'s', { channel: { channelId: '0b5c3a1e-7f2d-4c8e-9a61-2d4f8e7c1b30', platform: 'slack' as const, asker: 'u', place: 'p' } }],
     ['an open chat platform\'s', { channel: { channelId: '0b5c3a1e-7f2d-4c8e-9a61-2d4f8e7c1b30', platform: 'slack' as const, asker: 'u', place: 'p', open: true } }],
-    ['a task\'s', { taskId: 't1' }],
     ['an archived', { archivedAt: 1 }],
+    ['an archived task\'s', { taskId: 't1', archivedAt: 1 }],
     ['a helper', { helperOf: 'c0' }],
     ['a delegated member\'s', { parentConversationId: 'c0' }],
     ['a squad member\'s', { squadRunId: 'r1' }],
@@ -84,6 +84,13 @@ describe('prompt context through real plugin processes', () => {
     expect(context.prepare('c1', 'fix ABC-1')).toBeNull()
     expect(context.prepare('missing', 'fix ABC-1')).toBeNull()
     expect(await calls(info.id)).toEqual([])
+  })
+
+  it('adds context in a task\'s conversation, where the user still writes', async () => {
+    const info = await install('acme.tracker')
+    conversation = { ...CONVERSATION, taskId: 't1' }
+    expect(await context.prepare('c1', 'fix ABC-1')).not.toBeNull()
+    expect(await calls(info.id)).toHaveLength(1)
   })
 
   it('adds nothing to an agent\'s slash command, and asks once for a send retried with its ref', async () => {
