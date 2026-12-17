@@ -941,6 +941,24 @@ describe('plugin installation and activation', () => {
     expect((await plugins.rollback('antumi.github', '1.0.0')).scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
   })
 
+  it('holds off the contributions of an enabled plugin refused at load until it loads again', async () => {
+    const servers = new McpServerStore(path.join(root, 'mcp.json'), credentials)
+    await servers.load()
+    await restart([new PluginMcpServers(servers)])
+    await installPack('1.0.0', { contributes: { mcpServers: [{ name: 'docs', url: 'https://mcp.example.com/mcp' }] } })
+    expect(servers.list()).toMatchObject([{ name: 'docs', pluginId: 'demo.pack' }])
+    const manifest = path.join(root, 'plugins/demo.pack/1.0.0/manifest.json')
+    const original = await readFile(manifest, 'utf8')
+    await writeFile(manifest, original.replace('"1.0.0"', '"1.0.0","description":"changed on disk"'))
+    await restart([new PluginMcpServers(servers)])
+    expect(plugins.list()[0]).toMatchObject({ enabled: true, problem: expect.stringContaining('manifest') })
+    await vi.waitFor(() => expect(servers.list()).toEqual([]))
+    await expect(plugins.styleFiles('demo.pack')).rejects.toThrow('manifest')
+    await writeFile(manifest, original)
+    await plugins.setEnabled('demo.pack', true)
+    expect(servers.list()).toMatchObject([{ name: 'docs', pluginId: 'demo.pack' }])
+  })
+
   it('moves a plugin from the recommended list to the market path once the index pins it, rewriting nothing until it updates', async () => {
     await release('antumi.github', 'github')
     expect((await plugins.installRecommended('antumi.github')).scanned).toBeUndefined()

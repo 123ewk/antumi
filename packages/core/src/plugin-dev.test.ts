@@ -66,6 +66,28 @@ describe('plugins loaded in place from a directory', () => {
     expect(plugins.list()).toEqual([])
   })
 
+  it('holds off a dev plugin\'s contributions while its reload fails, and brings them back once it loads', async () => {
+    const calls: string[] = []
+    plugins.addContributor({
+      kind: 'skill',
+      apply: async (plugin) => { calls.push(`apply ${plugin.id}`); return [] },
+      suspend: async (id) => { calls.push(`suspend ${id}`) },
+      remove: async (id) => { calls.push(`remove ${id}`) },
+      retain: async () => {}
+    })
+    const directory = await realpath(await mkdtemp(path.join(root, 'pack-')))
+    await packFixture(directory)
+    await plugins.installDev(directory)
+    const manifest = await readFile(path.join(directory, 'manifest.json'), 'utf8')
+    await writeFile(path.join(directory, 'manifest.json'), '{ not json')
+    await plugins.reloadDev('demo.pack')
+    expect(info('demo.pack')?.problem).toBeTruthy()
+    expect(calls.at(-1)).toBe('suspend demo.pack')
+    await writeFile(path.join(directory, 'manifest.json'), manifest)
+    await plugins.reloadDev('demo.pack')
+    expect(calls.at(-1)).toBe('apply demo.pack')
+  })
+
   it('registers the directory itself, copies nothing and runs from it', async () => {
     const directory = await dev('place')
     const inspected = await plugins.inspectDev(directory)

@@ -49,6 +49,8 @@ core 启动时不再为每个插件起一个进程：不读环境变量、且已
 
 登录和筛选条件仍在「集成」的对应来源页面设置。停用会移除来源入口、停止同步，并撤下它带来的技能、斜杠命令、MCP 服务和宠物；卸载删除插件程序和这些内容，但保留来源设置、凭据和导入任务。来源 ID 的归属也保留，防止其他插件接管凭据。
 
+启用着、但启动时没能加载的插件（文件被改过、目录不见了、不再满足 Antumi 版本），和重新加载失败的开发中插件一样，撤下它带来的内容（技能、斜杠命令、MCP 服务、宠物、主题和配色），直到它再次加载成功；你对这些内容的选择保留。
+
 ## 独立维护的来源插件
 
 八个插件统一在 `flyhero/antumi-plugins` 仓库维护，目录为 `plugins/github`、`plugins/jira`、`plugins/linear`、`plugins/zentao`、`plugins/meegle`、`plugins/tapd`、`plugins/gitlab`、`plugins/cnb`。插件 ID 为 `antumi.<来源>`，来源 ID 为 `github`、`jira`、`linear`、`zentao`、`meegle`、`tapd`、`gitlab`、`cnb`。Antumi 主仓库在 `packages/core/src/plugins-market-snapshot.json` 里放一份市场快照：离线时市场显示它，上面还没有钉住版本的八个插件也列在这里（名称、说明、仓库地址、标签前缀、旧仓库列表）。主仓库不保存或打包这些插件的 ZIP、源码与依赖。

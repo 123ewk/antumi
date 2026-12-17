@@ -214,9 +214,10 @@ export class PluginService {
 
   private async reconcileContributions(contributors: readonly PluginContributor[]): Promise<void> {
     const installed = new Set(this.registry.plugins.map((record) => record.manifest.id))
-    const enabled = new Set(this.registry.plugins.filter((record) => record.enabled).map((record) => record.manifest.id))
+    // One refused at load is held off like one turned off, until it loads again.
+    const active = new Set(this.registry.plugins.filter((record) => record.enabled && this.loaded.has(record.manifest.id)).map((record) => record.manifest.id))
     for (const contributor of contributors) {
-      await contributor.retain(installed, enabled).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${this.message(error)}`))
+      await contributor.retain(installed, active).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${this.message(error)}`))
     }
     const declaring = this.registry.plugins.filter((record) => record.enabled && this.loaded.has(record.manifest.id) && pluginContributions(record.manifest).length > 0)
     for (const record of declaring) await this.applyContributions(record)
@@ -325,8 +326,14 @@ export class PluginService {
 
   // The themes and palettes the plugin declares, for a client to take in (feature plugin-styles).
   async styleFiles(id: string): Promise<PluginStyleFiles> {
-    const record = this.record(id)
-    return readStyleFiles(this.directoryOf(record), record.manifest.contributes)
+    try {
+      const record = this.record(id)
+      // Held off while it is off or refused, as its other contributions are.
+      if (!record.enabled) throw new Error('插件已停用')
+      const problem = this.problems.get(id)
+      if (problem) throw new Error(problem)
+      return await readStyleFiles(this.directoryOf(record), record.manifest.contributes)
+    } catch (error) { throw sourceRejection(error) }
   }
 
   async pageFiles(id: string, page: string): Promise<PluginPageFiles> {
@@ -778,6 +785,8 @@ export class PluginService {
         this.loaded.get(id)?.process?.stop()
         this.loaded.delete(id)
         this.problems.set(id, this.message(error))
+        // Nor do its skills, servers or commands from the last good load: they come back when it loads.
+        await this.withdrawContributions(id, false)
       } finally { this.publish(ids) }
     }
     return this.info(id)
