@@ -2,7 +2,7 @@ import { z } from 'zod'
 import './squad-org.css'
 import { t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
+import { agentDescriptor, agentMode, forChannels, takesWork, AgentKind, SquadFields, SquadMember, squadMemberMode, squadTeamModes, type Squad, MAX_SQUAD_MEMBERS } from '@antumi/protocol'
 import { openConversationDraft, perform, selectSquad, useCore, useDiscussionPresetsSupported, useReadsByInstruction, useSquadMemberModesSupported, useSquadsSupported } from '../core-store'
 import { squadCopySeed } from '../configuration-copy'
 import { useInstalledAgents } from '../installed-agents'
@@ -12,10 +12,9 @@ import { AgentIcon, AgentsIcon, CopyIcon, PencilIcon, PlusIcon, SlidersIcon, Squ
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { usePreferences } from '../preferences'
-import { ProviderPicker } from './ProviderPicker'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalogState } from '../agent-models'
 import { providerFor } from '../model-provider-choice'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { effortLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { MemberModePicker } from './MemberModePicker'
@@ -303,10 +302,12 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
                   if (parsed.success && parsed.data !== member.agent) onChange({ ...member, agent: parsed.data, model: null, effort: null, modelProvider: null })
                 }} />
             </div>
-            {providersSupported && <div className="squad-field">{t('ProviderPicker.provider')}<ProviderPicker agent={effectiveAgent} value={modelProvider} disabled={Boolean(profile)} size="field" placement="below" onChange={(value) => onChange({ ...member, modelProvider: value, model: null, effort: null })} /></div>}
-            <div className="squad-field">{tr('Squads.model', { value1: <AgentModelPicker catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
+            <div className="squad-field squad-field-route">{t(providersSupported && agentDescriptor(effectiveAgent).capabilities.modelProviders.length > 0 ? 'ProfileEditor.route' : 'AgentModelPicker.model')}
+              <AgentRoutePicker agent={effectiveAgent} catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
+                modelProvider={modelProvider} providerLocked={Boolean(profile)}
+                onProvider={providersSupported ? (value) => onChange({ ...member, modelProvider: value, model: null, effort: null }) : undefined}
                 onRefresh={profile || disabled ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
-                onChange={(next) => onChange({ ...member, model: next.model ?? null, effort: next.effort ?? null })} /> })}</div>
+                onChange={(next) => onChange({ ...member, model: next.model ?? null, effort: next.effort ?? null })} /></div>
             {!leader && <div className="squad-field">{tr('Squads.capability', { value1: <ChatPicker label={t('Squads.capability_1905')} disabled={Boolean(profile && profile.capability !== 'develop')} value={member.capability} placeholder={t('Squads.readOnlyAnalysisReview')} size="field" placement="below"
                 options={[
                   { value: 'readOnly', label: t('Squads.readOnlyAnalysisReview'), disabled: !supportsReadOnly && member.capability === 'develop',

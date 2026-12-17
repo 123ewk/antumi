@@ -10,7 +10,7 @@ import { durationText } from '../stat-format'
 import { useNow } from '../usage-format'
 import { ChatMarkdown } from './ChatMarkdown'
 import { effortLabel, modeLabel, modeTone } from './ChatOptionsBar'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { ChatPicker } from './ChatPicker'
 import { ProfileAvatar } from './AgentAvatar'
 import { AgentIcon } from './icons'
@@ -70,7 +70,7 @@ function MemberModel({ runId, progress }: { runId: string; progress: MemberProgr
           onClick={() => setOpen(!open)}>{t(open ? 'ChatPlan.collapse' : 'SquadWorkPanel.changeModel')}</button>
       </div>
       {open && <>
-        {!busy && <AgentModelPicker size="field" catalog={catalog} choice={{ model: member.model ?? undefined, effort: member.effort ?? undefined }}
+        {!busy && <AgentRoutePicker size="field" agent={member.agent} catalog={catalog} choice={{ model: member.model ?? undefined, effort: member.effort ?? undefined }}
           defaultSelection={agentDefault}
           onRefresh={refresh} refreshing={refreshing} refreshFailed={refreshFailed} disabled={saving} onChange={(choice) => void change(choice)} />}
         <p className="squad-run-note muted">{t(busy ? 'SquadWorkPanel.modelBusy' : leader ? 'SquadWorkPanel.leaderModelHint' : 'SquadWorkPanel.memberModelHint')}</p>

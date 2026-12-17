@@ -13,8 +13,8 @@ import { useChatTypeface } from '../chat-typeface'
 import { confirmQuota } from './AgentQuota'
 import { ConversationChat } from './ConversationChat'
 import { conversationSurface } from './chat-surface'
-import { ProviderPicker } from './ProviderPicker'
-import { HelperModePicker, HelperModelPicker, helperMode, helperModes, useHelperCatalog } from './HelperModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
+import { HelperModePicker, helperMode, helperModes, useHelperCatalog } from './HelperModelPicker'
 import { sendsMessage } from './ChatComposer'
 import { EnterIcon } from './icons'
 import { composerDraft, saveComposerDraft, EMPTY_DRAFT } from '../composer-drafts'
@@ -45,7 +45,8 @@ function HelperDraft({ parent }: { parent: Conversation }) {
   const catalog = useHelperCatalog(parent.agent, helperProvider(parent))
   // The small model picked for the agent's own jobs means nothing on a provider.
   const preference = usePreferences((state) => state.quickModels[parent.agent])
-  const model = choice?.model ?? ((helperProvider(parent) ? null : preference) || helperModel(parent, catalog ?? null))
+  const fallbackModel = (helperProvider(parent) ? null : preference) || helperModel(parent, catalog ?? null)
+  const model = choice?.model ?? fallbackModel
   const effort = choice?.effort ?? null
   const offered = helperModes(parent.agent, catalog, model)
   const permissionMode = helperMode(offered, picked)
@@ -79,8 +80,10 @@ function HelperDraft({ parent }: { parent: Conversation }) {
           {t('HelperPanel.withContext')}
         </label>}
         <span className="chat-dock-spacer" />
-        <ProviderPicker agent={parent.agent} value={helperProvider(parent) ?? null} disabled onChange={() => {}} />
-        <HelperModelPicker catalog={catalog} model={model} effort={effort} disabled={busy} onModel={(model) => setChoice({ model, effort: null })} onEffort={(effort) => setChoice({ model, effort })} />
+        {/* The helper runs where its parent does: the provider shows, locked, and an unpicked model is the helper's own. */}
+        <AgentRoutePicker agent={parent.agent} catalog={catalog} choice={{ model: choice?.model ?? undefined, effort: effort ?? undefined }} defaultSelection={fallbackModel ? { model: fallbackModel } : undefined}
+          modelProvider={helperProvider(parent) ?? null} onProvider={() => {}} providerLocked remember={false} align="end" placement="above" disabled={busy}
+          onChange={(next) => setChoice({ model: next.model ?? null, effort: next.effort ?? null })} />
         <VoiceInputButton voice={voice} />
         <button type="button" className="chat-input-button" data-tooltip-side="top-end" aria-label={sendLabel} data-tooltip={busy ? t('HelperPanel.startingHelper') : sendLabel} disabled={busy || voice.active || empty || catalog === undefined} onClick={() => void send()}>
           <EnterIcon />

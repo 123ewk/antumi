@@ -17,8 +17,7 @@ import { useProviderProbes } from '../provider-probes'
 import { IntegrationHelp } from './IntegrationHelp'
 import { ClaudeRuntimeFields, claudeRuntimeShown } from './ClaudeRuntimeSettings'
 import { useAgentCatalog } from '../agent-models'
-import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
-import { effortLabel } from './ChatOptionsBar'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { StatusDot, type RowStatus } from './RowStatus'
 
 // Settings only some agents have, shown in their runtime dialog under the default model.
@@ -149,23 +148,6 @@ function DefaultModelControl({ kind, fetchCatalog }: { kind: AgentKind; fetchCat
   const saved = settings.agentDefaultModels[kind] ?? null
   const nativeDefault = catalog?.models.find((each) => each.isDefault)
   const resolved = saved?.model ?? nativeDefault?.id ?? null
-  const models = catalog?.models ?? []
-  const unlisted = saved?.model && !models.some((each) => each.id === saved.model) ? saved.model : null
-  const listed = models.map((each) => ({
-    value: each.id,
-    label: each.label,
-    description: each.description,
-    suffix: modelMeta(each),
-    efforts: each.efforts.map((one) => ({ value: one, label: effortLabel(one) }))
-  }))
-  const options = unlisted
-    ? [{
-        value: unlisted,
-        label: unlisted,
-        description: catalog === undefined ? null : t('AgentModelPicker.unlisted'),
-        efforts: saved?.effort ? [{ value: saved.effort, label: effortLabel(saved.effort) }] : []
-      }, ...listed]
-    : listed
   // Following the agent's own default, the picker already names its model: say only that it follows.
   const description = saved
     ? t('InstalledAgentsSettings.defaultModelOverrideHint')
@@ -176,44 +158,14 @@ function DefaultModelControl({ kind, fetchCatalog }: { kind: AgentKind; fetchCat
     <div>
       <div className="agent-install-actions">
         <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModel')}</span>
-        {options.length > 0 ? (
-          <ChatModelPicker
-            models={options}
-            model={saved?.model ?? null}
-            resolvedModel={resolved}
-            effort={saved?.effort ?? null}
-            defaultChoice={{
-              label: t('InstalledAgentsSettings.defaultModelFollow'),
-              description: nativeDefault?.label ?? null
-            }}
-            align="start"
-            placement="below"
-            onDefault={() => {
-              clearDraftModelChoice(kind)
-              void setChatSettings({ agentDefaultModels: { [kind]: null } })
-            }}
-            onModel={(model) => {
-              const efforts = models.find((each) => each.id === model)?.efforts ?? []
-              const effort = saved?.effort && efforts.includes(saved.effort) ? saved.effort : undefined
-              clearDraftModelChoice(kind)
-              void setChatSettings({ agentDefaultModels: { [kind]: { model, ...(effort ? { effort } : {}) } } })
-            }}
-            onEffort={(effort) => {
-              if (!resolved) return
-              clearDraftModelChoice(kind)
-              void setChatSettings({ agentDefaultModels: { [kind]: { model: resolved, effort } } })
-            }}
-          />
-        ) : (
-          <ChatPicker
-            label={t('InstalledAgentsSettings.defaultModel')}
-            value=""
-            placeholder={fetchCatalog && catalog === undefined ? t('AgentModelPicker.loadingModels') : t('AgentModelPicker.agentDefaultModel')}
-            options={[]}
-            disabled
-            onChange={() => {}}
-          />
-        )}
+        {/* Not fetched, the list is not on its way: the picker names the agent's default rather than loading. */}
+        <AgentRoutePicker agent={kind} catalog={fetchCatalog ? catalog : catalog ?? null} choice={{ model: saved?.model, effort: saved?.effort }}
+          onChange={(next) => {
+            const model = next.model ?? resolved
+            clearDraftModelChoice(kind)
+            if (!next.model && !next.effort) void setChatSettings({ agentDefaultModels: { [kind]: null } })
+            else if (model) void setChatSettings({ agentDefaultModels: { [kind]: { model, ...(next.effort ? { effort: next.effort } : {}) } } })
+          }} />
         {!saved && nativeDefault && <span className="settings-row-description">{t('InstalledAgentsSettings.defaultModelFollow')}</span>}
       </div>
       {description && <p className="settings-row-description">{description}</p>}

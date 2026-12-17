@@ -6029,7 +6029,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .task-launch-dialog .modal-footer { justify-content: flex-end; }
 .task-launch-name { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
 .task-launch-fields { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.task-launch-field { display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 12px; }
+.task-launch-field { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: center; gap: 12px; }
 .task-launch-field > span { color: var(--text-muted); }
 .task-launch-field .input { width: 100%; min-width: 0; }
 .squad-launch-modes { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
@@ -9600,6 +9600,27 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker-chip:focus-visible { background: var(--surface-muted); outline: none; }
 .chat-picker-chip[aria-checked='true'] { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
 .chat-picker-chip:disabled { cursor: default; opacity: 0.5; }
+.menu:has(> .model-route) { display: flex; padding: 0; overflow: hidden; max-height: 420px; max-width: 640px; }
+/* As wide whatever the models' names, so switching provider does not resize it under the pointer. */
+.menu:has(> .model-route) { min-width: 340px; }
+.menu:has(> .model-route > .model-route-providers) { min-width: 560px; }
+.model-route { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.model-route-providers { display: flex; flex: 0 0 176px; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); background: var(--surface-muted); }
+.model-route-rail { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px; }
+.model-route-sub { margin-left: 14px; padding-left: 4px; border-left: 1px solid var(--border-2); }
+.model-route-providers > .menu-separator { flex-shrink: 0; margin: 0; }
+.model-route-providers > .menu-item { flex: none; width: calc(100% - 8px); margin: 4px; }
+.model-route-models { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.model-route-models > .chat-picker-scroll { min-height: 160px; }
+.model-route-settings { display: flex; flex-shrink: 0; flex-direction: column; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--border); }
+.model-route-setting { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.model-route-setting-icon { display: grid; flex-shrink: 0; place-items: center; width: 20px; color: var(--text-muted); }
+.model-route-setting-icon svg { width: 16px; height: 16px; }
+.model-route-setting-label { flex: 1; min-width: 0; font-size: 13px; }
+.model-route-setting .segmented { flex: 1; flex-wrap: wrap; min-width: 0; }
+.model-route-setting .segmented button { flex: 1 1 auto; height: 24px; padding: 0 8px; font-size: 12px; }
+.model-route-setting[data-on] .model-route-setting-icon, .model-route-setting[data-on] .model-route-setting-label { color: var(--warning); }
+.model-route-setting[data-tone='fast'] .switch input:checked + .switch-track { background: var(--warning); }
 .chat-picker-item { align-items: flex-start; }
 .chat-picker-item-text { display: flex; flex: 1; flex-direction: column; gap: 1px; min-width: 0; }
 .chat-picker-item-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -12161,6 +12182,8 @@ button.squad-member-main { cursor: pointer; }
 .squad-member-actions { display: flex; gap: 12px; flex-shrink: 0; font-size: 12px; }
 .squad-member-options { display: flex; flex-wrap: wrap; gap: 10px; }
 .squad-member-options .squad-field { flex: 1 1 140px; }
+/* It holds what were two fields, the provider and the model, so it takes their room. */
+.squad-member-options .squad-field-route { flex: 2 1 240px; }
 .squad-fields { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .squad-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-muted); }
 .squad-field .input { color: var(--text); font-size: 13px; }

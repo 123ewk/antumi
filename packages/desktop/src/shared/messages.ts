@@ -1,5 +1,8 @@
 // Application-owned text. Values and external content are passed separately.
 export const MESSAGES = {
+  "ModelRoutePicker.label": { "zh": "服务商、模型、推理强度和速度", "en": "Provider, model, reasoning effort and speed" },
+  "ModelRoutePicker.standard": { "zh": "标准", "en": "Standard" },
+  "ModelRoutePicker.accountsAndProviders": { "zh": "账号与服务商", "en": "Account and provider" },
   "ProviderPicker.switch": { "zh": "更换服务商", "en": "Switch provider" },
   "ProviderPicker.unavailable": { "zh": "服务商不可用", "en": "Provider unavailable" },
   "ProviderPicker.unavailableHint": { "zh": "这个服务商已删除或不再服务该 Agent，请重新选择或检查设置", "en": "This provider was removed or no longer serves this agent. Choose another or check settings." },
@@ -1132,7 +1135,8 @@ export const MESSAGES = {
   "ProfileEditor.groupRules": {"zh":"规则和能力","en":"Rules and abilities"},
   "ProfileEditor.engine": {"zh":"用哪个 AI 工具","en":"Which AI tool"},
   "ProfileEditor.engineHint": {"zh":"背后实际干活的程序","en":"The program that does the work"},
-  "ProfileEditor.providerHint": {"zh":"用哪家的账号或接口","en":"Whose account or API it runs on"},
+  "ProfileEditor.route": {"zh":"服务商与模型","en":"Provider and model"},
+  "ProfileEditor.routeHint": {"zh":"用哪家的账号或接口；默认用所选工具当前的模型","en":"Whose account or API it runs on; by default, the tool’s current model"},
   "ProfileEditor.modelHint": {"zh":"默认用所选工具当前的模型","en":"By default, the tool’s current model"},
   "ProfileEditor.ask": {"zh":"执行时要不要问我","en":"Ask me before acting?"},
   "ProfileEditor.askHint": {"zh":"运行命令、改文件前先不先问你","en":"Whether it checks with you before running commands or changing files"},
@@ -9463,10 +9467,6 @@ export const MESSAGES = {
     "zh": "{picked}（已下线，改用自动：{cheapestLabel}）",
     "en": "{picked} (unavailable; using automatic: {cheapestLabel})"
   },
-  "SettingsPage.modelForQuickTasks": {
-    "zh": "{value1} 做轻量任务用的模型",
-    "en": "Model for {value1} quick tasks"
-  },
   "SettingsPage.automatic_1569": {
     "zh": "自动",
     "en": "Automatic"
@@ -10986,10 +10986,6 @@ export const MESSAGES = {
   "Squads.name": {
     "zh": "名称{value1}",
     "en": "Name{value1}"
-  },
-  "Squads.model": {
-    "zh": "模型{value1}",
-    "en": "Model{value1}"
   },
   "Squads.capability": {
     "zh": "能力{value1}",

@@ -2,7 +2,9 @@ import { UsageSettings } from './UsageSettings'
 import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
-import { ProviderPicker } from './ProviderPicker'
+import { providerOptions } from './ProviderPicker'
+import { ModelRoutePicker } from './ModelRoutePicker'
+import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
 import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
@@ -16,7 +18,6 @@ import { UNATTENDED_LABEL } from '../schedules'
 import { askConfirm } from '../confirm-dialog'
 import { modeLabel } from './ChatOptionsBar'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
-import { ChatPicker } from './ChatPicker'
 import { PluginSettings } from './PluginSettings'
 import { InstalledAgentsSettings } from './InstalledAgentsSettings'
 import { TitleNamingSettings } from './TitleNamingSettings'
@@ -184,47 +185,59 @@ function GeneralSettings() {
 // one the user picked from its catalog.
 function QuickModelPicker({ agent }: { agent: AgentKind }) {
   const [providerId, setProviderId] = useState<string | null>(null)
+  const providers = servingProviders(useCore((state) => state.modelProviders), agent)
   const provider = useCore((state) => state.modelProviders.find((item) => item.id === providerId))
   const catalog = useProviderCatalog(agent, providerId)
   const ownModel = usePreferences((s) => s.quickModels[agent])
   const picked = provider?.smallModel ?? ownModel ?? ''
   const cheapest = quickModel(agentDescriptor(agent).quickModels, catalog)
   const cheapestLabel = catalog?.models.find((model) => model.id === cheapest)?.label ?? (catalog === undefined ? '…' : t('ChatPicker.defaultModel'))
-  const options = [
-    { value: '', label: t('SettingsPage.automatic', { cheapestLabel: cheapestLabel }), description: t('SettingsPage.cheapestSmallModel') },
-    ...(catalog?.models ?? []).map((model) => ({ value: model.id, label: model.label, description: model.description || undefined })),
+  const automatic = t('SettingsPage.automatic', { cheapestLabel: cheapestLabel })
+  // Small jobs take no effort or speed, so models list bare and the menu has no rows below them.
+  const listed = (catalog?.models ?? []).map((model) => ({ value: model.id, label: model.label, description: model.description || undefined, efforts: [] }))
+  const models = [
+    ...listed,
     // A pick the catalog no longer lists stays shown, saying what translates in its place, so it can
     // be changed; core falls back on the cheapest the same way.
     ...(picked && !catalog?.models.some((model) => model.id === picked)
-      ? [{ value: picked, label: catalog ? t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }) : picked }]
+      ? [{ value: picked, label: catalog ? t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }) : picked, efforts: [] }]
       : [])
   ]
-  const pickerOptions = provider ? options.filter((option) => option.value !== '') : options
+  const hasProviders = agentDescriptor(agent).capabilities.modelProviders.length > 0
+  const pick = (value: string) => {
+    if (provider) {
+      void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
+      return
+    }
+    const { [agent]: _gone, ...rest } = usePreferences.getState().quickModels
+    setPreference('quickModels', value ? { ...rest, [agent]: value } : rest)
+    if (useCore.getState().chatSettings?.titleModels !== undefined) {
+      void setChatSettings({ titleModels: usePreferences.getState().quickModels })
+    }
+  }
+  // The provider only picks whose small model shows here, so it is not remembered as a chat's is;
+  // Automatic is the agent's own, as a provider always names its small model.
   return (
     <span className="quick-model">
       <AgentIcon agent={agent} />
       <span className="quick-model-agent">{agentLabel(agent)}</span>
-      <ProviderPicker agent={agent} value={providerId} remember={false} onChange={setProviderId} placement="below" />
-      <ChatPicker
-        label={t('SettingsPage.modelForQuickTasks', { value1: agentLabel(agent) })}
-        value={picked}
-        placeholder={t('SettingsPage.automatic_1569')}
-        placement="below"
+      <ModelRoutePicker
+        providers={hasProviders ? providerOptions(agent, providers, providerId) : []}
+        provider={providerId ?? ''}
+        onProvider={(next) => setProviderId(next || null)}
+        onManage={hasProviders ? () => setSettingsOpen(true, 'model-providers') : undefined}
+        placeholder={provider ? t('SettingsPage.automatic_1569') : automatic}
+        models={providerId && !provider ? [] : models}
+        model={picked || null}
+        effort={null}
+        defaultChoice={provider ? null : { label: automatic, description: t('SettingsPage.cheapestSmallModel') }}
+        onDefault={provider ? undefined : () => pick('')}
+        onModel={pick}
+        onEffort={() => {}}
+        tone={providerId && !provider ? 'warning' : undefined}
+        title={providerId && !provider ? t('ProviderPicker.unavailableHint') : undefined}
         align="end"
-        options={pickerOptions}
-        search={pickerOptions.length > 1 ? { label: t('ChatPicker.searchModels'), empty: t('ChatPicker.noMatchingModels') } : undefined}
-        disabled={Boolean(providerId && !provider)}
-        onChange={(value) => {
-          if (provider) {
-            void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
-            return
-          }
-          const { [agent]: _gone, ...rest } = usePreferences.getState().quickModels
-          setPreference('quickModels', value ? { ...rest, [agent]: value } : rest)
-          if (useCore.getState().chatSettings?.titleModels !== undefined) {
-            void setChatSettings({ titleModels: usePreferences.getState().quickModels })
-          }
-        }}
+        placement="below"
       />
     </span>
   )

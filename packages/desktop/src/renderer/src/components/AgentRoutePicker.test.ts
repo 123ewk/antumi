@@ -1,16 +1,30 @@
 import { isValidElement, type ComponentProps } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import type { StateCreator } from 'zustand'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChatCatalog } from '@antumi/protocol'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, type ModelChoice } from '../agent-models'
 import { setLocale } from '../i18n'
-import { AgentModelPicker } from './AgentModelPicker'
-import { ChatModelPicker } from './ChatPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
+import { ModelRoutePicker } from './ModelRoutePicker'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
   vi.stubGlobal('navigator', { userAgent: 'Mac', platform: 'MacIntel' })
 })
+
+// The picker is called as a function to read the props it hands on, so stores read without React.
+vi.mock('zustand', async (load) => {
+  const zustand = await load<typeof import('zustand')>()
+  return { ...zustand, create: <T>() => (initializer: StateCreator<T>) => {
+    const store = zustand.create(initializer)
+    return Object.assign((selector: (s: T) => unknown) => selector(store.getState()), store)
+  } }
+})
+
+function AgentModelPicker(props: Omit<ComponentProps<typeof AgentRoutePicker>, 'agent'>) {
+  return AgentRoutePicker({ agent: 'antigravity', ...props })
+}
 
 const catalog: ChatCatalog = { models: [
   { id: 'flash', label: 'Antigravity Flash', description: null, efforts: ['low', 'medium', 'high'], isDefault: true },
@@ -20,11 +34,11 @@ const catalog: ChatCatalog = { models: [
 
 function picker(choice: ModelChoice, onChange: (next: ModelChoice) => void, options?: Pick<ComponentProps<typeof AgentModelPicker>, 'catalog' | 'defaultSelection'>) {
   const element = AgentModelPicker({ catalog, choice, onChange, ...options })
-  if (!isValidElement<ComponentProps<typeof ChatModelPicker>>(element) || element.type !== ChatModelPicker) throw new Error('expected a model picker')
+  if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(element) || element.type !== ModelRoutePicker) throw new Error('expected a model picker')
   return element
 }
 
-describe('Antigravity model choices', () => {
+describe('AgentRoutePicker model choices', () => {
   beforeEach(() => { setLocale('zh-CN') })
   it('resolves efforts against the selected model while retaining the server default', () => {
     expect(resolveModel(catalog, { effort: 'high' })).toMatchObject({ model: catalog.models[0], effort: 'high' })
@@ -73,7 +87,7 @@ describe('Antigravity model choices', () => {
   it('renders a restrained manual refresh button only when enabled', () => {
     const onRefresh = vi.fn()
     const plain = AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {} })
-    if (!isValidElement<ComponentProps<typeof ChatModelPicker>>(plain) || plain.type !== ChatModelPicker) throw new Error('expected bare ChatModelPicker without refresh')
+    if (!isValidElement<ComponentProps<typeof ModelRoutePicker>>(plain) || plain.type !== ModelRoutePicker) throw new Error('expected a bare ModelRoutePicker without refresh')
 
     const withRefresh = AgentModelPicker({ catalog, choice: { model: 'flash' }, onChange: () => {}, size: 'field', onRefresh })
     const html = renderToStaticMarkup(withRefresh)
@@ -160,7 +174,8 @@ describe('Antigravity model choices', () => {
 
   it('names an inherited model even when no catalog is available', () => {
     const inherited = picker({}, () => {}, { catalog: null, defaultSelection: { model: 'neon', effort: 'xhigh' } })
-    expect(inherited.props).toMatchObject({ disabled: true, model: null, resolvedModel: 'neon', effort: 'xhigh' })
+    // It still opens, on the default and the inherited model it names.
+    expect(inherited.props).toMatchObject({ disabled: false, model: null, resolvedModel: 'neon', effort: 'xhigh' })
     expect(renderToStaticMarkup(inherited)).toContain('neon')
   })
 
