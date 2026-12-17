@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, type PinnedPluginEntry, PinnedPluginEntry as PinnedSchema, type PluginAccess, PluginFlag, PluginIndexEntry, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginUpdate, UnpinnedPluginEntry } from '@antumi/protocol'
+import { accessAdded, isPinnedPluginEntry, pluginHasCode, type PinnedPluginEntry, PinnedPluginEntry as PinnedSchema, type PluginAccess, PluginFlag, PluginIndexEntry, type PluginInstallSource, type PluginManifest, type PluginMarket, type PluginMarketEntry, type PluginUpdate, UnpinnedPluginEntry } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { fetchMarketIndex } from './plugin-package'
 
@@ -49,10 +49,13 @@ export function flagFor(id: string, version: string, flagged: readonly PluginFla
   return flagged.find((flag) => flag.id === id && flag.versions.includes(version)) ?? null
 }
 
-// From the index alone: only the version it lists is ever offered, never a flagged one.
-export function marketUpdate(installed: Pick<PluginManifest, 'id' | 'version' | 'access'>, entry: PinnedPluginEntry, flagged: readonly PluginFlag[], now: number): PluginUpdate {
+// From the index alone: only the version it lists is ever offered, never a flagged one. The entry
+// names no MCP servers, so what it adds is its access list and code; installing finds any servers it adds.
+export function marketUpdate(installed: Pick<PluginManifest, 'id' | 'version' | 'access' | 'entry' | 'contributes'>, entry: PinnedPluginEntry, flagged: readonly PluginFlag[], now: number): PluginUpdate {
   const available = rcompare(entry.version, installed.version) < 0 && !flagFor(entry.id, entry.version, flagged)
-  const added = available ? accessAdded(installed.access, entry.access) : null
+  const access = available ? accessAdded(installed.access, entry.access) : null
+  const code = available && entry.code && !pluginHasCode(installed)
+  const added = access || code ? { ...(access ?? { antumi: [], network: [], files: [], processes: [] }), ...(code ? { code: true as const } : {}) } : null
   return { availability: available ? 'available' : 'current', latestVersion: available ? entry.version : installed.version, checkedAt: now, error: null, ...(added ? { accessAdded: added } : {}) }
 }
 
@@ -68,6 +71,11 @@ export function sameMarketAccess(manifest: PluginAccess | undefined, entry: Plug
     networkFromSettings: access.networkFromSettings === true
   })
   return canonical(manifest) === canonical(entry)
+}
+
+// Two lists compared the same way, either absent (no list) only when both are.
+export function sameAccess(a: PluginAccess | undefined, b: PluginAccess | undefined): boolean {
+  return a === undefined || b === undefined ? a === b : sameMarketAccess(a, b)
 }
 
 const FRESH = 60 * 60_000

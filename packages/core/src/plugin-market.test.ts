@@ -78,19 +78,27 @@ describe('plugin market index', () => {
     expect(marketEntryFor('antumi.github', origin, [unpinned('antumi.github', ['flyhero/antumi-plugin-github'])])).toBeNull()
   })
 
+  const coded = { entry: { runtime: 'node' as const, main: 'main.mjs' }, contributes: { sources: [], pages: [] } }
   it.each([
     ['a newer version', '1.0.0', '1.1.0', [], { availability: 'available', latestVersion: '1.1.0' }],
     ['the same version', '1.1.0', '1.1.0', [], { availability: 'current', latestVersion: '1.1.0' }],
     ['an older version', '1.2.0', '1.1.0', [], { availability: 'current', latestVersion: '1.2.0' }],
     ['a flagged newer version', '1.0.0', '1.1.0', [flag('antumi.github', ['1.1.0'])], { availability: 'current', latestVersion: '1.0.0' }]
   ])('decides an update from the index alone: %s', (_, installed, listed, flagged, expected) => {
-    const update = marketUpdate({ id: 'antumi.github', version: installed, access: access({ network: ['https://api.github.com'] }) }, indexEntry({ version: listed }), flagged, 5)
+    const update = marketUpdate({ id: 'antumi.github', version: installed, access: access({ network: ['https://api.github.com'] }), ...coded }, indexEntry({ version: listed }), flagged, 5)
     expect(update).toEqual({ ...expected, checkedAt: 5, error: null })
   })
 
   it('says what a listed update adds to the access list', () => {
-    const update = marketUpdate({ id: 'antumi.github', version: '1.0.0', access: access({ network: ['https://api.github.com'] }) }, indexEntry({ version: '1.1.0', access: access({ antumi: [{ scope: 'tasks:read' }], network: ['https://api.github.com'] }) }), [], 5)
+    const update = marketUpdate({ id: 'antumi.github', version: '1.0.0', access: access({ network: ['https://api.github.com'] }), ...coded }, indexEntry({ version: '1.1.0', access: access({ antumi: [{ scope: 'tasks:read' }], network: ['https://api.github.com'] }) }), [], 5)
     expect(update.accessAdded).toEqual({ antumi: [{ scope: 'tasks:read' }], network: [], files: [], processes: [] })
+  })
+
+  it('counts code where the installed pack had none, whatever its access list says', () => {
+    const pack = { id: 'antumi.github', version: '1.0.0', contributes: { sources: [], pages: [] } }
+    const update = marketUpdate(pack, indexEntry({ version: '1.1.0', code: true, access: access() }), [], 5)
+    expect(update.accessAdded).toEqual({ antumi: [], network: [], files: [], processes: [], code: true })
+    expect(marketUpdate(pack, indexEntry({ version: '1.1.0', code: false, access: access() }), [], 5).accessAdded).toBeUndefined()
   })
 
   it('matches a flag by ID and version only', () => {

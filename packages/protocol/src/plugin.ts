@@ -6,7 +6,7 @@ import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourcePr
 import { TextTranslations } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
-import { PluginAccess } from './plugin-access'
+import { PluginAccess, PluginAccessAdded } from './plugin-access'
 import { ChatCommandFields } from './chat-commands'
 import { McpServerName } from './mcp'
 import { PluginSettingField } from './plugin-settings'
@@ -130,12 +130,6 @@ export const PluginManifest = z.object({
 
 export type PluginManifest = z.infer<typeof PluginManifest>
 
-// Whether a package has code in it: a backend (entry) or a script an agent runs (an MCP server's
-// main). A package of data and remote addresses alone has none, which is what 不含代码 promises.
-export function pluginHasCode(manifest: { entry?: unknown; contributes: { mcpServers?: ReadonlyArray<{ main?: string } | { url: string }> } }): boolean {
-  return manifest.entry !== undefined || (manifest.contributes.mcpServers ?? []).some((server) => 'main' in server)
-}
-
 // The contributions a manifest declares that run no code, by the name a list shows them under.
 export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
 export type PluginContribution = z.infer<typeof PluginContribution>
@@ -191,8 +185,9 @@ export const PluginUpdate = z.object({
   latestVersion: PluginVersion.nullable(),
   checkedAt: z.number(),
   error: z.string().nullable(),
-  // What the available version asks for beyond the installed one; updating to it needs acceptAccess.
-  accessAdded: PluginAccess.optional()
+  // What the available version asks for beyond the installed one (code and MCP servers included);
+  // updating to it needs the user's approval of it.
+  accessAdded: PluginAccessAdded.optional()
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
@@ -260,9 +255,28 @@ export const PluginInspection = z.object({
   id: PluginId, version: PluginVersion,
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   access: PluginAccess.optional(), code: z.boolean(),
-  sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: readableContributions
+  sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: readableContributions,
+  // The package's hash, from a ZIP (a folder has none), for the install to name in its approval.
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  // What it adds over the version of the same plugin installed now, when one is.
+  added: PluginAccessAdded.optional()
 })
 export type PluginInspection = z.infer<typeof PluginInspection>
+// What a client showed before the user agreed to install or switch to a package: core installs that
+// package only, else refuses with 'plugin-package-changed' and installs nothing. sha256 is the one
+// plugins.inspect or the market gave. access and code are the whole list shown for a plugin not
+// installed yet (access null: it declares none). added is what it was shown to add to the installed
+// version: anything more is refused with 'plugin-access-widened', its payload a PluginWidenedRefusal.
+export const PluginApproval = z.object({
+  id: PluginId, version: PluginVersion,
+  sha256: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  access: PluginAccess.nullable().optional(), code: z.boolean().optional(),
+  added: PluginAccessAdded.optional()
+})
+export type PluginApproval = z.infer<typeof PluginApproval>
+// What core found a version to add beyond what the user approved, for the client to list and ask again.
+export const PluginWidenedRefusal = z.object({ version: PluginVersion, added: PluginAccessAdded })
+export type PluginWidenedRefusal = z.infer<typeof PluginWidenedRefusal>
 export const RecommendedPlugin = z.object({
   id: PluginId, name: z.string().min(1).max(64),
   repository: PluginInstallSource.options[1].shape.repository,

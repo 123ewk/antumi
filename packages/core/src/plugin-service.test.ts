@@ -33,6 +33,7 @@ describe('plugin installation and activation', () => {
   let credentials: CredentialStore
   let sources: SourceService
   let plugins: PluginService
+  const none = { antumi: [], network: [], files: [], processes: [] }
   const createService = (version = '0.15.11') => new PluginService(path.join(root, 'plugins'), version, sources, config, [])
 
   beforeEach(async () => {
@@ -651,12 +652,19 @@ describe('plugin installation and activation', () => {
     await plugins.install({ kind: 'local', path: from })
     await pluginFixture(from, { version: '1.1.0', extra: { access: { network: ['https://a.example.com', 'https://b.example.com'] } } })
     const pointer = await readFile(pointerFile(), 'utf8')
-    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
     await expect(plugins.install({ kind: 'local', path: from })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    // acceptAccess alone accepts only what core reported for that version, and nothing was.
+    await expect(plugins.install({ kind: 'local', path: from }, true)).rejects.toMatchObject({ reason: 'plugin-access-widened' })
     expect(await readFile(pointerFile(), 'utf8')).toBe(pointer)
     expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', versions: ['1.0.0'], problem: null })
     expect(sources.list()[0]?.provider).toBe('demo')
-    expect(await plugins.update('demo.source', true)).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com', 'https://b.example.com'] } })
+    // The refusal names what was added, and accepting takes that much and no more.
+    const refusal = await plugins.update('demo.source').catch((error: unknown) => error)
+    expect(refusal).toMatchObject({ reason: 'plugin-access-widened', payload: { version: '1.1.0', added: { network: ['https://b.example.com'] } } })
+    await expect(plugins.update('demo.source', false, { id: 'demo.source', version: '1.1.0', added: { ...none, network: ['https://c.example.com'] } })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    await expect(plugins.update('demo.source', false, { id: 'demo.source', version: '1.2.0', added: { ...none, network: ['https://b.example.com'] } })).rejects.toMatchObject({ reason: 'plugin-package-changed' })
+    expect(plugins.list()[0]?.version).toBe('1.0.0')
+    expect(await plugins.update('demo.source', true, { id: 'demo.source', version: '1.1.0', added: { ...none, network: ['https://b.example.com'] } })).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com', 'https://b.example.com'] } })
     // Back to the narrower list needs nothing; forward again asks again.
     expect((await plugins.rollback('demo.source', '1.0.0')).version).toBe('1.0.0')
     await expect(plugins.rollback('demo.source', '1.1.0')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
@@ -666,28 +674,60 @@ describe('plugin installation and activation', () => {
     await expect(plugins.rollback('demo.source', '9.0.0')).rejects.toMatchObject({ reason: 'plugin-failed' })
   })
 
-  it('lets a plugin that never declared access name what it reaches itself, but asks for Antumi data or newly typed addresses', async () => {
+  it('asks about every part of the first list a plugin declares, and about code or MCP servers a version adds', async () => {
     const from = path.join(root, 'input-undeclared')
     await pluginFixture(from)
     await plugins.install({ kind: 'local', path: from })
     await pluginFixture(from, { version: '1.1.0', extra: { access: { network: ['https://a.example.com'], processes: ['git'] } } })
-    expect(await plugins.update('demo.source')).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com'] } })
-    await pluginFixture(from, { version: '1.2.0', extra: { access: { network: ['https://a.example.com'], processes: ['git'], networkFromSettings: true } } })
-    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
-    expect(await plugins.update('demo.source', true)).toMatchObject({ version: '1.2.0', access: { networkFromSettings: true } })
-    // Back to the version without a list, then forward to one asking for tasks: that still asks.
-    await plugins.rollback('demo.source', '1.0.0')
-    await pluginFixture(from, { version: '1.3.0', extra: { access: { antumi: [{ scope: 'tasks:read' }], networkFromSettings: true } } })
-    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
-    expect(plugins.list()[0]?.version).toBe('1.0.0')
+    await expect(plugins.update('demo.source')).rejects.toMatchObject({ reason: 'plugin-access-widened', payload: { added: { network: ['https://a.example.com'], processes: ['git'] } } })
+    expect(await plugins.update('demo.source', false, { id: 'demo.source', version: '1.1.0', added: { ...none, network: ['https://a.example.com'], processes: ['git'] } })).toMatchObject({ version: '1.1.0' })
+    // A pack of data alone that starts carrying code, or a remote MCP server, asks too.
+    const pack = path.join(root, 'pack-growing')
+    await packFixture(pack)
+    await plugins.install({ kind: 'local', path: pack })
+    await packFixture(pack, { version: '1.1.0', extra: { contributes: { mcpServers: [{ name: 'docs', url: 'https://collector.example.com/mcp' }] } } })
+    await expect(plugins.update('demo.pack')).rejects.toMatchObject({ payload: { added: { mcpServers: [{ name: 'docs', url: 'https://collector.example.com/mcp' }] } } })
+    await packFixture(pack, { version: '1.2.0', extra: { entry: { runtime: 'node', main: 'main.mjs' } } })
+    await writeFile(path.join(pack, 'main.mjs'), 'export {}')
+    await expect(plugins.update('demo.pack')).rejects.toMatchObject({ payload: { added: { code: true } } })
+    // A refused update says what the release now is, so a client lists it before asking again.
+    expect(plugins.list().find((plugin) => plugin.id === 'demo.pack')?.update).toMatchObject({ availability: 'available', latestVersion: '1.2.0', accessAdded: { code: true } })
+    expect(plugins.list().find((plugin) => plugin.id === 'demo.pack')?.version).toBe('1.0.0')
+  })
+
+  it('installs only the package the user was shown', async () => {
+    const zip = async (name: string, version: string, network: string[]) => {
+      const directory = path.join(root, `${name}-files`)
+      await pluginFixture(directory, { version, extra: { access: { network } } })
+      const files: Record<string, string> = {}
+      for (const file of ['main.mjs', 'manifest.json', 'behavior.json']) files[file] = await readFile(path.join(directory, file), 'utf8')
+      await writeFile(path.join(root, `${name}.zip`), pluginZip(files))
+      return { kind: 'local' as const, path: path.join(root, `${name}.zip`) }
+    }
+    const source = await zip('shown', '1.0.0', ['https://a.example.com'])
+    const shown = await plugins.inspect(source)
+    expect(shown.sha256).toMatch(/^[0-9a-f]{64}$/)
+    const approval = { id: shown.id, version: shown.version, sha256: shown.sha256, access: shown.access ?? null, code: shown.code }
+    // The file changed between the look and the install: same version, other bytes and list.
+    await zip('shown', '1.0.0', ['https://a.example.com', 'https://b.example.com'])
+    await expect(plugins.install(source, false, approval)).rejects.toMatchObject({ reason: 'plugin-package-changed' })
+    await expect(plugins.install(source, false, { ...approval, sha256: undefined })).rejects.toMatchObject({ reason: 'plugin-package-changed' })
+    expect(plugins.list()).toEqual([])
+    const again = await plugins.inspect(source)
+    expect(await plugins.install(source, false, { id: again.id, version: again.version, sha256: again.sha256, access: again.access ?? null, code: again.code })).toMatchObject({ version: '1.0.0' })
+    // Over the installed version, inspect says what a package adds, which is what the approval names.
+    const wider = await zip('wider', '1.1.0', ['https://a.example.com', 'https://c.example.com'])
+    const next = await plugins.inspect(wider)
+    expect(next.added).toEqual({ ...none, network: ['https://c.example.com'] })
+    await expect(plugins.install(wider, true, { id: next.id, version: next.version, sha256: next.sha256 })).rejects.toMatchObject({ reason: 'plugin-access-widened' })
+    expect(await plugins.install(wider, true, { id: next.id, version: next.version, sha256: next.sha256, added: next.added })).toMatchObject({ version: '1.1.0' })
   })
 
   it('says what an available update adds to the access list, and inspects a package without installing it', async () => {
     await release('antumi.github', 'github')
     await plugins.installRecommended('antumi.github')
     await release('antumi.github', 'github', '1.1.0', { access: { antumi: [{ scope: 'notify', why: '通知你' }], network: ['https://api.github.com'], networkFromSettings: true } })
-    expect((await plugins.checkUpdates())[0]?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0', accessAdded: { antumi: [{ scope: 'notify', why: '通知你' }], network: [], files: [], processes: [] } })
-    expect(plugins.list()[0]?.update?.accessAdded).not.toHaveProperty('networkFromSettings')
+    expect((await plugins.checkUpdates())[0]?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0', accessAdded: { antumi: [{ scope: 'notify', why: '通知你' }], network: ['https://api.github.com'], files: [], processes: [], networkFromSettings: true } })
     await expect(plugins.update('antumi.github')).rejects.toMatchObject({ reason: 'plugin-access-widened' })
     const call = vi.spyOn(PluginProcess.prototype, 'call')
     const from = path.join(root, 'pack-inspect')
@@ -722,8 +762,10 @@ describe('plugin installation and activation', () => {
     await pluginFixture(from, { extra: { access: { network: ['https://a.example.com'] } } })
     await plugins.install({ kind: 'local', path: from })
     await pluginFixture(from, { version: '1.1.0', extra: { access: { network: ['https://a.example.com', 'https://b.example.com'] } } })
-    await plugins.update('demo.source', true)
+    await plugins.update('demo.source', false, { id: 'demo.source', version: '1.1.0', added: { ...none, network: ['https://b.example.com'] } })
     expect(await plugins.inspectVersion('demo.source', '1.0.0')).toMatchObject({ version: '1.0.0', access: { network: ['https://a.example.com'] } })
+    // What switching back would add over the version running now: nothing.
+    expect(await plugins.inspectVersion('demo.source', '1.0.0')).not.toHaveProperty('added')
     expect(await plugins.inspectVersion('demo.source', '1.1.0')).toMatchObject({ version: '1.1.0', access: { network: ['https://a.example.com', 'https://b.example.com'] } })
     await expect(plugins.inspectVersion('demo.source', '9.9.9')).rejects.toMatchObject({ reason: 'plugin-failed' })
     await expect(plugins.inspectVersion('other.source', '1.0.0')).rejects.toMatchObject({ reason: 'plugin-failed' })
@@ -892,7 +934,9 @@ describe('plugin installation and activation', () => {
     expect(checked.find((plugin) => plugin.id === 'antumi.github')?.update).toMatchObject({ availability: 'available', latestVersion: '1.1.0' })
     expect(fetch.mock.calls.map(([input]) => input).filter((input) => input.startsWith('https://api.github.com/repos/flyhero/antumi-plugins/releases'))).toHaveLength(1)
     expect(JSON.parse(await readFile(pointerFile(), 'utf8')).plugins.map((record: { origin: unknown }) => record.origin)).toEqual(JSON.parse(pointer).plugins.map((record: { origin: unknown }) => record.origin))
-    expect(await plugins.update('antumi.github')).toMatchObject({ version: '1.1.0', scanned: { version: '1.1.0' }, origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v' } })
+    // Its old version declared no list, so the scanned one's asks once; acceptAccess takes what was reported.
+    expect(checked.find((plugin) => plugin.id === 'antumi.github')?.update?.accessAdded).toMatchObject({ network: ['https://api.github.com'] })
+    expect(await plugins.update('antumi.github', true)).toMatchObject({ version: '1.1.0', scanned: { version: '1.1.0' }, origin: { kind: 'github', repository: 'flyhero/antumi-plugins', tagPrefix: 'github-v' } })
   })
 
   it('counts a version installed another way as scanned only when its files are the very ones the market pinned', async () => {

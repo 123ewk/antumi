@@ -4,12 +4,12 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessAdded, isPinnedPluginEntry, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, SERVED_CONTRIBUTION_KINDS, type PluginStyleFiles, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, pluginAccessAdded, type PluginWidenedRefusal, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, SERVED_CONTRIBUTION_KINDS, type PluginStyleFiles, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { readStyleFiles } from './plugin-style-files'
 import { githubPluginPackages, packagePath, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
-import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameMarketAccess } from './plugin-market'
+import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
 import { PluginProcess } from './plugin-process'
 import { sourceRejection } from './source-error'
 import { Rejection } from './rejection'
@@ -85,6 +85,12 @@ type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
 type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: SourceProvider[]; handshaken: boolean }
 const ACCESS_WIDENED = 'plugin-access-widened'
+const PACKAGE_CHANGED = 'plugin-package-changed'
+// Refusals a client acts on by their reason, passed through serialize as they are.
+const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED])
+// What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
+// client before approvals, which accepts what core last reported (or, kept: what a version on disk adds).
+type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean }
 
 export class PluginService {
   private registry: Registry = { version: 1, plugins: [], owners: { jira: 'builtin', github: 'antumi.github' } }
@@ -269,7 +275,7 @@ export class PluginService {
 
   // An installed plugin moves to the listed release as any update would, unless it came from
   // elsewhere (a fork), which the market's entry is not.
-  installMarket(id: string, acceptAccess = false): Promise<PluginInfo> {
+  installMarket(id: string, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
     return this.serialize(async () => {
       await this.index.ready()
       const entry = this.marketEntry(id, '这个插件不在插件市场中')
@@ -277,7 +283,7 @@ export class PluginService {
       const record = this.registry.plugins.find((plugin) => plugin.manifest.id === id)
       if (!isPinnedPluginEntry(entry)) return record ? this.info(id) : this.installInner(this.recommendedSource(entry), id)
       if (record && !marketEntryFor(id, record.origin, [entry])) return this.info(id)
-      return this.installPinned(entry, acceptAccess)
+      return this.installPinned(entry, { acceptAccess, approval })
     })
   }
 
@@ -298,9 +304,9 @@ export class PluginService {
 
   // The origin stays a GitHub source like any other, so it reads the same to an older client or
   // core; that the files are the scanned ones is kept in verified.
-  private installPinned(entry: PinnedPluginEntry, acceptAccess = false): Promise<PluginInfo> {
+  private installPinned(entry: PinnedPluginEntry, consent: Consent = {}): Promise<PluginInfo> {
     if (flagFor(entry.id, entry.version, this.index.current().flagged)) throw new Error(`${entry.name} ${entry.version} 被插件市场标记为有问题，不能安装`)
-    return this.installInner(this.recommendedSource(entry), entry.id, acceptAccess, entry)
+    return this.installInner(this.recommendedSource(entry), entry.id, consent, entry)
   }
 
   private page(id: string, page: string) {
@@ -677,8 +683,8 @@ export class PluginService {
     }
   }
 
-  install(source: PluginInstallSource, acceptAccess = false): Promise<PluginInfo> {
-    return this.serialize(() => this.installInner(source, undefined, acceptAccess))
+  install(source: PluginInstallSource, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
+    return this.serialize(() => this.installInner(source, undefined, { acceptAccess, approval }))
   }
 
   // Reads a package's manifest the way install would, without keeping it or running any of it.
@@ -686,9 +692,9 @@ export class PluginService {
     if (this.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
     const staging = await mkdtemp(path.join(this.root, '.inspect-'))
     try {
-      await stagePlugin(source, staging)
+      const { sha256 } = await stagePlugin(source, staging)
       const manifest = await readManifest(staging, this.antumiVersion)
-      return this.inspection(manifest)
+      return { ...this.inspection(manifest), ...(sha256 ? { sha256 } : {}) }
     } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
     finally { await rm(staging, { recursive: true, force: true }) }
   }
@@ -702,8 +708,11 @@ export class PluginService {
     } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
   }
 
+  // added: over the version of it installed now, which installing or switching would replace.
   private inspection(manifest: PluginManifest): PluginInspection {
-    return { id: manifest.id, version: manifest.version, ...this.described(manifest), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest) }
+    const current = this.registry.plugins.find((record) => record.manifest.id === manifest.id)
+    const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
+    return { id: manifest.id, version: manifest.version, ...this.described(manifest), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}) }
   }
 
   // The developer switch is core's setting, not a client's: the directory is on core's machine, and a
@@ -819,13 +828,13 @@ export class PluginService {
     return this.serialize(() => githubPluginPackages(repository))
   }
 
-  update(id: string, acceptAccess = false): Promise<PluginInfo> {
+  update(id: string, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
     return this.serialize(async () => {
       await this.index.ready()
       const record = this.record(id)
       if (record.dev) throw new Error('开发中的插件没有更新，改动会自动重新加载')
       const pinned = marketEntryFor(id, record.origin, this.index.current().entries)
-      return pinned ? this.installPinned(pinned, acceptAccess) : this.installInner(this.updateSource(record), id, acceptAccess)
+      return pinned ? this.installPinned(pinned, { acceptAccess, approval }) : this.installInner(this.updateSource(record), id, { acceptAccess, approval })
     })
   }
 
@@ -869,7 +878,7 @@ export class PluginService {
           const manifest = await readManifest(staging, this.antumiVersion)
           if (manifest.id !== record.manifest.id) throw new Error('更新包的插件 ID 不匹配')
           const available = rcompare(manifest.version, record.manifest.version) < 0
-          const added = available ? accessAdded(record.manifest.access, manifest.access) : null
+          const added = available ? pluginAccessAdded(record.manifest, manifest) : null
           update = { availability: available ? 'available' : 'current', latestVersion: manifest.version, checkedAt: Date.now(), error: null, ...(added ? { accessAdded: added } : {}) }
         } catch (error) {
           update = { availability: 'error', latestVersion: null, checkedAt: Date.now(), error: this.message(error) }
@@ -918,13 +927,15 @@ export class PluginService {
     })
   }
 
-  rollback(id: string, version: string, acceptAccess = false): Promise<PluginInfo> {
+  rollback(id: string, version: string, acceptAccess = false, approval?: PluginApproval): Promise<PluginInfo> {
     return this.serialize(async () => {
       const record = this.record(id)
       if (record.dev) throw new Error('开发中的插件没有可切换的版本')
       if (!record.versions.includes(version)) throw new Error('没有保留这个版本')
       // Before preparing, which would start the version being switched to.
-      this.checkAccess(record.manifest, await readManifest(path.join(this.root, id, version), this.antumiVersion), acceptAccess)
+      const kept = await readManifest(path.join(this.root, id, version), this.antumiVersion)
+      this.checkApproved(kept, null, approval)
+      this.checkWidening(record, kept, { acceptAccess, approval, kept: true })
       const candidate = await this.prepare(path.join(this.root, id, version))
       if (candidate.manifest.id !== id || candidate.manifest.version !== version) throw new Error('版本目录与 manifest 不匹配')
       await this.activate({ ...record, manifest: candidate.manifest }, record.enabled ? candidate : undefined, candidate)
@@ -972,20 +983,24 @@ export class PluginService {
     const next = this.pending.then(() => {
       if (this.closing) throw new Error('插件服务正在关闭')
       return run()
-    }).catch((error: unknown) => { throw error instanceof Rejection && error.reason === ACCESS_WIDENED ? error : new Rejection('plugin-failed', this.message(error)) })
+    }).catch((error: unknown) => { throw error instanceof Rejection && OWN_REASONS.has(error.reason) ? error : new Rejection('plugin-failed', this.message(error)) })
     this.pending = next.catch(() => {})
     return next
   }
 
   // pinned: the market's entry the package must be, byte for byte and in what its manifest says.
-  private async installInner(source: PluginInstallSource, expectedId?: string, acceptAccess = false, pinned?: PinnedPluginEntry): Promise<PluginInfo> {
+  // expectedId: an update of that plugin, from where it updates. consent: what the user agreed to.
+  private async installInner(source: PluginInstallSource, expectedId?: string, consent: Consent = {}, pinned?: PinnedPluginEntry): Promise<PluginInfo> {
     const origin: Installed['origin'] = source
     const staging = await mkdtemp(path.join(this.root, '.install-'))
     let installedPath: string | undefined
     let installedVersion: { id: string; version: string } | undefined
     try {
-      if (pinned) await stagePinnedPlugin(pinned, staging)
-      else await stagePlugin(source, staging)
+      let sha256: string | null = null
+      if (pinned) {
+        await stagePinnedPlugin(pinned, staging)
+        sha256 = pinned.sha256
+      } else sha256 = (await stagePlugin(source, staging)).sha256
       const manifest = await readManifest(staging, this.antumiVersion)
       this.refuseDevClash(manifest.id)
       if (pinned) this.checkPinned(manifest, pinned)
@@ -993,6 +1008,12 @@ export class PluginService {
       this.checkOwners(manifest)
       const current = this.registry.plugins.find((entry) => entry.manifest.id === manifest.id)
       if (expectedId && current && rcompare(manifest.version, current.manifest.version) > 0) throw new Error('发布版本早于当前版本，请使用版本切换回退')
+      // A refused update says what the release now is, for the next look at it.
+      const refused = async (error: unknown): Promise<unknown> => {
+        if (expectedId && current) await this.noteUpdate(current, manifest)
+        return error
+      }
+      try { this.checkApproved(manifest, sha256, consent.approval) } catch (error) { throw await refused(error) }
       if (current?.versions.includes(manifest.version)) {
         if (expectedId && current.manifest.version === manifest.version) {
           // Files installed some other way count as scanned only when they are the very same.
@@ -1007,7 +1028,7 @@ export class PluginService {
         }
         throw new Error('这个版本已经安装，请选择切换版本')
       }
-      this.checkAccess(current?.manifest, manifest, acceptAccess)
+      try { this.checkWidening(current, manifest, consent) } catch (error) { throw await refused(error) }
       const preview = await this.prepare(staging)
       await this.validateSettings(preview)
       const directory = path.join(this.root, manifest.id)
@@ -1053,11 +1074,43 @@ export class PluginService {
     if (pluginHasCode(manifest) !== entry.code) throw new Error('插件包是否含代码与插件市场显示的不一致，已拒绝安装')
   }
 
-  // A version that asks for more than the running one waits for the user to accept the difference.
-  // A first install has nothing to compare with: the client shows the whole list (plugins.inspect).
-  private checkAccess(current: PluginManifest | undefined, next: PluginManifest, accepted: boolean): void {
-    if (!current || accepted || !accessAdded(current.access, next.access)) return
-    throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 需要更多访问权限，请确认后再切换`)
+  // The package is the one the user was shown, else nothing is installed. Without an approval (a
+  // client from before them) there is nothing to hold it to.
+  private checkApproved(manifest: PluginManifest, sha256: string | null, approval: PluginApproval | undefined): void {
+    if (!approval) return
+    const changed = approval.id !== manifest.id || approval.version !== manifest.version
+      || (approval.sha256 !== undefined && approval.sha256 !== sha256)
+      || (approval.access !== undefined && !sameAccess(approval.access ?? undefined, manifest.access))
+      || (approval.code !== undefined && approval.code !== pluginHasCode(manifest))
+    if (changed) throw new Rejection(PACKAGE_CHANGED, `插件包已不是你确认时的 ${approval.id} ${approval.version}（现在是 ${manifest.id} ${manifest.version}），没有安装。请重新查看后再试`)
+  }
+
+  // A version that adds to what the running one reaches (its access list, code, MCP servers) waits
+  // for the user to accept exactly that difference. A first install has nothing to compare with: the
+  // client shows the whole list (plugins.inspect), which checkApproved holds the package to.
+  private checkWidening(current: Installed | undefined, next: PluginManifest, consent: Consent): void {
+    const added = current ? pluginAccessAdded(current.manifest, next) : null
+    if (!current || !added) return
+    const seen = consent.approval ? consent.approval.added
+      : !consent.acceptAccess ? undefined
+      : consent.kept ? added
+      : current.update?.latestVersion === next.version ? current.update.accessAdded : undefined
+    if (seen && accessCovered(added, seen)) return
+    const payload: PluginWidenedRefusal = { version: next.version, added }
+    throw new Rejection(ACCESS_WIDENED, `${next.name ?? next.id} ${next.version} 需要更多访问权限，请确认后再切换`, undefined, payload)
+  }
+
+  // Records a newer release found by an update that was refused, so clients list what it now is.
+  private async noteUpdate(current: Installed, manifest: PluginManifest): Promise<void> {
+    if (rcompare(manifest.version, current.manifest.version) >= 0) return
+    const added: PluginAccessAdded | null = pluginAccessAdded(current.manifest, manifest)
+    const update = { availability: 'available' as const, latestVersion: manifest.version, checkedAt: Date.now(), error: null, ...(added ? { accessAdded: added } : {}) }
+    const next = { ...this.registry, plugins: this.registry.plugins.map((record) => record === current ? { ...record, update } : record) }
+    try {
+      await this.save(next)
+      this.registry = next
+      this.changed(this.list())
+    } catch (error) { console.error(`[plugins] could not record the release of ${current.manifest.id}: ${this.message(error)}`) }
   }
 
   private checkOwners(manifest: PluginManifest): void {

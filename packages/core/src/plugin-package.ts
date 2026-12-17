@@ -325,13 +325,16 @@ export async function githubPluginPackages(repository: string): Promise<{ tag: s
   return { tag: release.tag_name, packages }
 }
 
-export async function stagePlugin(source: PluginInstallSource, target: string): Promise<void> {
+// The ZIP's sha256, null for a folder, so an install can be held to the package that was inspected.
+export async function stagePlugin(source: PluginInstallSource, target: string): Promise<{ sha256: string | null }> {
   if (source.kind === 'local') {
     const info = await lstat(source.path)
-    if (info.isDirectory()) await copyPlugin(source.path, target)
-    else if (info.isFile() && info.size <= MAX_BYTES && /\.zip$/i.test(source.path)) await extractPlugin(await readFile(source.path), target)
-    else throw new Error('请选择插件目录或 ZIP 文件')
-    return
+    if (info.isDirectory()) {
+      await copyPlugin(source.path, target)
+      return { sha256: null }
+    }
+    if (!info.isFile() || info.size > MAX_BYTES || !/\.zip$/i.test(source.path)) throw new Error('请选择插件目录或 ZIP 文件')
+    return extractHashed(await readFile(source.path), target)
   }
   const release = await releaseOf(source)
   const stem = source.asset ? assetStem(source.asset) : null
@@ -342,7 +345,12 @@ export async function stagePlugin(source: PluginInstallSource, target: string): 
   const asset = assets[0]
   const url = new URL(asset.browser_download_url)
   if (url.protocol !== 'https:' || url.host !== 'github.com' || !url.pathname.toLowerCase().startsWith(`/${source.repository}/releases/download/`.toLowerCase())) throw new Error('Release 下载地址不属于指定仓库')
-  await extractPlugin(await read(url.href, await request(url.href)), target)
+  return extractHashed(await read(url.href, await request(url.href)), target)
+}
+
+async function extractHashed(data: Buffer, target: string): Promise<{ sha256: string }> {
+  await extractPlugin(data, target)
+  return { sha256: createHash('sha256').update(data).digest('hex') }
 }
 
 // The exact ZIP the market's index pins, refused before anything is extracted unless its bytes are
