@@ -213,7 +213,8 @@ export class PluginEvents {
 
   private flush(sub: PageSubscription): void {
     sub.timer = null
-    const events = sub.queue.take().flatMap((item) => item.kind === 'event' ? [item.event] : [])
+    // Held to what the page may hear now (rebuild prunes its names), not when the event was queued.
+    const events = sub.queue.take().flatMap((item) => item.kind === 'event' && sub.names.has(item.event.name) ? [item.event] : [])
     if (events.length > 0) {
       sub.sentAt = this.now()
       try { sub.client.notify('plugins.pageEvents', { plugin: sub.plugin, page: sub.page, events }) }
@@ -310,7 +311,14 @@ export class PluginEvents {
     const first = batch[0]
     try {
       if (first?.kind === 'schedule') await this.host.deliverSchedule(id, first.id)
-      else await this.host.deliverEvents(id, batch.flatMap((item) => item.kind === 'event' ? [item.event] : []))
+      else {
+        // Held to the access list the plugin has now: an update or a rollback may have dropped the
+        // scope an event waiting in the queue needed.
+        const manifest = this.host.manifestOf(id)
+        const events = batch.flatMap((item) => item.kind === 'event' && manifest && permitted(manifest, item.event.name) ? [item.event] : [])
+        if (events.length === 0) return
+        await this.host.deliverEvents(id, events)
+      }
       state.breaker.success()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)

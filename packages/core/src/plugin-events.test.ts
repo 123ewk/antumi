@@ -266,6 +266,24 @@ describe('schedules through the queue', () => {
   })
 })
 
+describe('events that waited through an update', () => {
+  it('drops a queued event whose scope the plugin no longer holds', async () => {
+    let release: () => void = () => {}
+    const targets = [target('acme.a', ['task.created', 'turn.ended'])]
+    const { events, calls } = harness(targets, async () => { if (calls.length === 1) await new Promise<void>((resolve) => { release = resolve }) })
+    events.emit('task.created', () => created('t1'))
+    await flush()
+    // These wait behind the first delivery, then an update drops tasks:read.
+    events.emit('task.created', () => created('t2'))
+    events.emit('turn.ended', () => ({ key: 'c1', data: { conversationId: 'c1', taskId: null, outcome: 'completed', failure: null, durationMs: 1, usage: null } }))
+    targets[0] = target('acme.a', ['task.created', 'turn.ended'], undefined, ['conversations:read'])
+    events.rebuild()
+    release()
+    await flush(); await flush()
+    expect(calls.map((call) => call.names)).toEqual([['task.created'], ['turn.ended']])
+  })
+})
+
 describe('lifecycle events', () => {
   afterEach(() => vi.useRealTimers())
 
