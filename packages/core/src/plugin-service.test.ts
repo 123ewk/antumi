@@ -723,6 +723,29 @@ describe('plugin installation and activation', () => {
     expect(await plugins.install(wider, true, { id: next.id, version: next.version, sha256: next.sha256, added: next.added })).toMatchObject({ version: '1.1.0' })
   })
 
+  it('refuses a package naming an installed plugin\'s id from somewhere else, keeping its settings and data from it', async () => {
+    await install('1.0.0')
+    const saved = JSON.parse(await readFile(pointerFile(), 'utf8'))
+    saved.plugins[0].origin = { kind: 'github', repository: 'acme/demo-source' }
+    await writeFile(pointerFile(), JSON.stringify(saved))
+    await restart()
+    const from = path.join(root, 'input-impostor')
+    await pluginFixture(from, { version: '1.1.0' })
+    await expect(plugins.install({ kind: 'local', path: from })).rejects.toThrow('acme/demo-source')
+    const files: Record<string, string> = {}
+    for (const name of ['main.mjs', 'manifest.json', 'behavior.json']) files[name] = await readFile(path.join(from, name), 'utf8')
+    const archive = pluginZip(files)
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      const repository = /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/releases/.exec(input)?.[1]
+      if (repository) return new Response(JSON.stringify({ tag_name: 'v1.1.0', assets: [{ name: 'plugin.zip', browser_download_url: `https://github.com/${repository}/releases/download/v1.1.0/plugin.zip` }] }))
+      return new Response(new Uint8Array(archive))
+    }))
+    await expect(plugins.install({ kind: 'github', repository: 'other/demo-source' })).rejects.toThrow('请先卸载')
+    expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', origin: { kind: 'github', repository: 'acme/demo-source' } })
+    // The same repository, whatever its case, is the same plugin and updates.
+    expect(await plugins.install({ kind: 'github', repository: 'ACME/demo-source' })).toMatchObject({ version: '1.1.0' })
+  })
+
   it('says what an available update adds to the access list, and inspects a package without installing it', async () => {
     await release('antumi.github', 'github')
     await plugins.installRecommended('antumi.github')

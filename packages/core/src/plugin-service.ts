@@ -1007,6 +1007,11 @@ export class PluginService {
       if (expectedId && manifest.id !== expectedId) throw new Error('更新包的插件 ID 不匹配')
       this.checkOwners(manifest)
       const current = this.registry.plugins.find((entry) => entry.manifest.id === manifest.id)
+      // The market's own entry and updates come from where the plugin does; a package naming its id
+      // from anywhere else is another one, and would be handed its settings, secrets and data.
+      if (current && !expectedId && !pinned && !this.sameOrigin(manifest.id, current.origin, origin)) {
+        throw new Error(`已安装的插件 ${manifest.id} 来自${originText(current.origin)}，这个包来自别处，不能接替它；要换用这个包，请先卸载已安装的插件`)
+      }
       if (expectedId && current && rcompare(manifest.version, current.manifest.version) > 0) throw new Error('发布版本早于当前版本，请使用版本切换回退')
       // A refused update says what the release now is, for the next look at it.
       const refused = async (error: unknown): Promise<unknown> => {
@@ -1113,6 +1118,17 @@ export class PluginService {
     } catch (error) { console.error(`[plugins] could not record the release of ${current.manifest.id}: ${this.message(error)}`) }
   }
 
+  // Whether a package from `to` may take over a plugin installed from `from`: the same repository,
+  // or two the market's entry names as its own (it moved); or the user's own files both times, which
+  // carry no origin to tell apart.
+  private sameOrigin(id: string, from: Installed['origin'], to: PluginInstallSource): boolean {
+    if (to.kind === 'local' || from.kind === 'local') return to.kind === from.kind
+    const entry = this.index.current().entries.find((candidate) => candidate.id === id)
+    const listed = (repository: string) => Boolean(entry && [entry.repository, ...(entry.previousRepositories ?? [])].some((known) => known.toLowerCase() === repository.toLowerCase()))
+    if (from.kind === 'bundled') return listed(to.repository)
+    return from.repository.toLowerCase() === to.repository.toLowerCase() || (listed(from.repository) && listed(to.repository))
+  }
+
   private checkOwners(manifest: PluginManifest): void {
     for (const source of manifest.contributes.sources) {
       const owner = this.registry.owners[source.id]
@@ -1196,6 +1212,10 @@ export class PluginService {
   }
 
   private message(error: unknown): string { return error instanceof Error ? error.message : String(error) }
+}
+
+function originText(origin: Installed['origin']): string {
+  return origin.kind === 'local' ? '本地文件' : origin.kind === 'bundled' ? '旧版 Antumi 内置' : ` ${origin.repository} `
 }
 
 function withOwners(owners: Registry['owners'], record: Installed): Registry['owners'] {
