@@ -16861,6 +16861,7 @@ export const MESSAGES = {
   "PluginDev.confirmBody": {"zh": "版本 {version} · {code}\n插件直接从 {path} 运行，不会复制；目录里的改动会自动重新加载。不经扫描，由你自行负责", "en": "Version {version} · {code}\nThe plugin runs straight from {path} and is not copied; changes there reload it. Not scanned: you are responsible for it"},
   "PluginDev.confirm": {"zh": "加载", "en": "Load"},
   "PluginMarket.by": {"zh": "作者 {author}", "en": "By {author}"},
+  "PluginMarket.install": {"zh": "安装", "en": "Install"},
   "PluginMarket.search": {"zh": "搜索名称、描述或作者", "en": "Search names, descriptions or authors"},
   "PluginMarket.empty": {"zh": "市场里暂时没有插件", "en": "No plugins in the market yet"},
   "PluginMarket.loading": {"zh": "正在读取插件市场…", "en": "Loading the plugin market…"},

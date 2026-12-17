@@ -28,6 +28,8 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
   const [query, setQuery] = useState('')
   const [installedOnly, setInstalledOnly] = useState(false)
   const [openId, setOpenId] = useState<string | null>(null)
+  // The card whose install was pressed last, which shows it is working while the install runs.
+  const [installingId, setInstallingId] = useState<string | null>(null)
   const load = useRef(onLoad)
   load.current = onLoad
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close() }, [])
@@ -56,7 +58,11 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
         : market === null ? <p className="muted">{t('PluginMarket.loading')}</p>
         : market.entries.length === 0 ? <p className="muted">{t('PluginMarket.empty')}</p>
         : rows.length === 0 ? <div className="settings-filter-empty"><p>{t('PluginSettings.noMatchingPlugins')}</p>{filtering && <button type="button" className="button ghost" onClick={() => { setQuery(''); setInstalledOnly(false) }}>{t('SidebarSearch.clear')}</button>}</div>
-        : <div className="plugin-market-grid">{rows.map((row) => <PluginMarketCard key={row.id} row={row} onOpen={() => setOpenId(row.id)} />)}</div>}
+        : <>
+          {status && <p className="settings-status plugin-market-status" role="status" data-ok>{status}</p>}
+          <div className="plugin-market-grid">{rows.map((row) => <PluginMarketCard key={row.id} row={row} busy={busy || !ready} installing={installing && installingId === row.id}
+            onOpen={() => setOpenId(row.id)} onInstall={() => { setInstallingId(row.id); onInstall(row.entry) }} />)}</div>
+        </>}
     </div>
   </dialog>
 }
