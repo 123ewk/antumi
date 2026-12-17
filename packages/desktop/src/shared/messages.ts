@@ -11070,8 +11070,12 @@ export const MESSAGES = {
     "en": "What this team does; shown in the team list"
   },
   "Squads.atLeastOneDevelopmentTestingMemberDevelopersRun": {
-    "zh": "至少一名「可修改」成员。可修改的成员依次进行，只读的可以同时进行；点一行展开设置。",
-    "en": "At least one member who can edit. Those take turns; read-only ones can run at once. Click a row to configure."
+    "zh": "至少一名「可修改」成员。可修改的成员依次进行，只读的可以同时进行。",
+    "en": "At least one member who can edit. Those take turns; read-only ones can run at once."
+  },
+  "Squads.pickSeatToEdit": {
+    "zh": "点一个成员，在这里修改它的设置",
+    "en": "Pick a member to change its settings here"
   },
   "Squads.upToMembersIncludingTheLeader": {
     "zh": "最多 {MAX_MEMBERS} 人（含队长）",

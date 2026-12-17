@@ -12145,9 +12145,6 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .squad-instructions { margin: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .squad-footnote { margin: 0; font-size: 12px; }
 
-.squad-member-lines { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
-.squad-member-lines > li + li { border-top: 1px solid var(--border); }
-.squad-member-line { display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-width: 0; }
 .squad-member-icon { display: grid; place-items: center; width: 20px; height: 20px; flex-shrink: 0; }
 .squad-member-icon svg, .squad-member-icon .agent-avatar { width: 18px; height: 18px; }
 .squad-member-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; }
@@ -12161,18 +12158,13 @@ button.squad-member-main { cursor: pointer; }
 .squad-tag[data-kind='leader'] { background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--text); }
 .squad-tag[data-kind='develop'] { background: var(--accent-bg); color: var(--accent); }
 .squad-tag[data-kind='error'] { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
-.squad-member-toggle { display: grid; place-items: center; width: 18px; height: 18px; margin-right: -4px; padding: 0; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--text-3); cursor: pointer; flex-shrink: 0; }
-.squad-member-toggle svg { width: 12px; height: 12px; transition: transform 0.12s ease; }
-.squad-member-edit[data-open] .squad-member-toggle svg { transform: rotate(90deg); }
 .squad-member-actions { display: flex; gap: 12px; flex-shrink: 0; font-size: 12px; }
-.squad-member-fields { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 4px 12px 14px 60px; border: 0; min-width: 0; }
 .squad-member-options { display: flex; flex-wrap: wrap; gap: 10px; }
 .squad-member-options .squad-field { flex: 1 1 140px; }
 .squad-fields { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .squad-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; color: var(--text-muted); }
 .squad-field .input { color: var(--text); font-size: 13px; }
 .squad-field b { color: var(--text); font-weight: 600; font-size: 13px; }
-.squad-add { align-self: flex-start; margin-top: 2px; font-size: 12px; }
 .squad-editor-footer { display: flex; justify-content: flex-end; gap: 8px; }
 .task-launch-dialog .modal-error > .link-button { margin-inline-start: 6px; }
 .squad-launch-ways { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
