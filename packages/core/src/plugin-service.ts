@@ -1,4 +1,3 @@
-import { watch, type FSWatcher } from 'node:fs'
 import { mkdir, mkdtemp, rm, lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -20,6 +19,7 @@ import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import type { PluginContributor } from './plugin-contributor'
 import { PluginContributions } from './plugin-contributions'
+import { PluginDevMode, type DevWatch } from './plugin-dev-mode'
 import type { PluginHost } from './plugin-host'
 import type { PluginHostCall } from './plugin-process'
 import type { PluginEventTarget } from './plugin-events'
@@ -31,20 +31,15 @@ import { PluginRegistry, ACCESS_WIDENED, PACKAGE_CHANGED, type PluginLifecycle }
 
 export type { PluginLifecycle } from './plugin-registry'
 
-const MAX_DEV_PLUGINS = 8
 const MAX_PLUGIN_COMMANDS = 2
 const MAX_PLUGIN_VIEW_CALLS = 2
 const VIEW_CALL_MS = 20_000
 // An `@` search answers as the user types: a call, waiting included, ends within this.
 const MENTION_CALL_MS = 5000
 const MAX_PLUGIN_MENTION_CALLS = 2
-// Several files change in a burst when a bundler writes.
-const DEV_DEBOUNCE_MS = 250
 // Well after startup, which has enough to do.
 const SWEEP_AFTER_MS = 30_000
-export type DevWatcher = { close(): void }
-// onChange fires for any change under the directory; onError when the watcher itself fails.
-export type DevWatch = (directory: string, onChange: () => void, onError: (error: Error) => void) => DevWatcher
+export type { DevWatch, DevWatcher } from './plugin-dev-mode'
 // host, data and settings: the host channel, each plugin's data and its settings (features
 // plugin-host and plugin-settings). Without them calls carry no context and offer no host.
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
@@ -55,14 +50,6 @@ export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; swee
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
-const watchDirectory: DevWatch = (directory, onChange, onError) => {
-  // Recursive on macOS, Windows and Linux (Node 20+); a miss here is what plugins.reloadDev is for.
-  const watcher: FSWatcher = watch(directory, { recursive: true, persistent: false }, (_event, name) => {
-    if (!name || !/(?:^|[\\/])(?:node_modules|\.git)(?:[\\/]|$)/.test(name.toString())) onChange()
-  })
-  watcher.on('error', onError)
-  return watcher
-}
 // What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
 // client before approvals, which accepts what core last reported (or, kept: what a version on disk adds).
 type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean }
@@ -81,11 +68,7 @@ export class PluginService {
   private loadedOnce = false
   private checking: Promise<PluginInfo[]> | null = null
   private readonly index: PluginMarketIndex
-  private developerMode = false
-  private readonly devWatchers = new Map<string, DevWatcher>()
-  private readonly devTimers = new Map<string, NodeJS.Timeout>()
-  private readonly watchDev: DevWatch
-  private readonly debounceMs: number
+  private readonly dev: PluginDevMode
   private readonly host?: PluginHost
   private readonly data?: PluginData
   private readonly settingsStore?: PluginSettingsStore
@@ -107,8 +90,6 @@ export class PluginService {
     private readonly browser?: Pick<BrowserService, 'pluginSession'>,
     options: PluginServiceOptions = {}
   ) {
-    this.watchDev = options.watch ?? watchDirectory
-    this.debounceMs = options.debounceMs ?? DEV_DEBOUNCE_MS
     this.sweepAfterMs = options.sweepAfterMs ?? SWEEP_AFTER_MS
     this.host = options.host
     this.data = options.data
@@ -122,11 +103,12 @@ export class PluginService {
         apply: (record) => this.contributions.apply(record),
         withdraw: (id, forget) => this.contributions.withdraw(id, forget),
         published: () => {
-          this.syncWatchers()
+          this.dev.syncWatchers()
           this.changed(this.list())
         }
       }
     })
+    this.dev = new PluginDevMode(this.registry, { antumiVersion, info: (id) => this.info(id), watch: options.watch, debounceMs: options.debounceMs })
     this.contributions = new PluginContributions(this.registry, () => this.changed(this.list()))
     this.data?.watch(() => { if (!this.registry.closing) this.changed(this.list()) })
     // A new index can flag or clear an installed version.
@@ -640,101 +622,19 @@ export class PluginService {
   // The developer switch is core's setting, not a client's: the directory is on core's machine, and a
   // remote core must refuse whatever client asks.
   setDeveloperMode(on: boolean): void {
-    if (this.developerMode === on) return
-    this.developerMode = on
-    this.syncWatchers()
+    this.dev.setOn(on)
   }
 
-  private requireDeveloperMode(): void {
-    if (!this.developerMode) throw new Rejection('plugin-dev-disabled', '开发者模式未开启')
+  inspectDev(directory: string): Promise<PluginInspection> {
+    return this.dev.inspect(directory)
   }
 
-  // Reads a directory's manifest in place, as installDev would, without registering or running it.
-  async inspectDev(directory: string): Promise<PluginInspection> {
-    this.requireDeveloperMode()
-    if (this.registry.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
-    try {
-      const manifest = await readManifest(await this.devDirectory(directory), this.antumiVersion)
-      return inspection(manifest, this.registry.find(manifest.id))
-    }
-    catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
+  installDev(directory: string): Promise<PluginInfo> {
+    return this.dev.install(directory)
   }
 
-  // Registers a directory to run from where it is. A bundler's output changes in place, so the
-  // version need not: the plugin reloads on change (watchDirectory) or on reloadDev.
-  async installDev(directory: string): Promise<PluginInfo> {
-    this.requireDeveloperMode()
-    return this.registry.serialize(async () => {
-      const where = await this.devDirectory(directory)
-      const manifest = await readManifest(where, this.antumiVersion)
-      const current = this.registry.plugins.find((entry) => entry.manifest.id === manifest.id)
-      if (current && !current.dev) throw new Error(`已安装了插件 ${manifest.id}，请先卸载它再加载开发中的版本`)
-      if (current && current.origin.kind === 'local' && current.origin.path !== where) throw new Error(`插件 ${manifest.id} 已从 ${current.origin.path} 加载，请先移除它`)
-      if (!current && this.registry.plugins.filter((entry) => entry.dev).length >= MAX_DEV_PLUGINS) throw new Error(`最多同时加载 ${MAX_DEV_PLUGINS} 个开发中的插件`)
-      const candidate = await this.registry.prepare(where)
-      const record: Installed = { manifest: candidate.manifest, enabled: true, versions: [], origin: { kind: 'local', path: where }, dev: true }
-      await this.registry.activate(record, candidate)
-      return this.info(manifest.id)
-    })
-  }
-
-  // For what the watcher can miss: a file system that sends no events (a network share, a container
-  // mount), or a core that was told of none while the switch was off.
-  async reloadDev(id: string): Promise<PluginInfo> {
-    this.requireDeveloperMode()
-    return this.registry.serialize(() => this.reloadDevInner(id))
-  }
-
-  // A failed reload keeps the record and says why: the plugin stops serving until a change fixes it.
-  private async reloadDevInner(id: string): Promise<PluginInfo> {
-    const record = this.registry.record(id)
-    if (!record.dev) throw new Error('只有开发中的插件可以重新加载')
-    if (!record.enabled) return this.info(id)
-    try {
-      const directory = this.registry.directoryOf(record)
-      const manifest = await readManifest(directory, this.antumiVersion)
-      if (manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${manifest.id}，与已注册的 ${id} 不一致；请移除后重新加载`)
-      const candidate = await this.registry.prepare(directory)
-      await this.registry.activate({ ...record, manifest: candidate.manifest }, candidate)
-    } catch (error) { await this.registry.fail(record, error) }
-    return this.info(id)
-  }
-
-  private async devDirectory(directory: string): Promise<string> {
-    if (!path.isAbsolute(directory)) throw new Error('请给出插件目录的完整路径')
-    const real = await realpath(directory)
-    if (!(await lstat(real)).isDirectory()) throw new Error('插件目录无效')
-    return real
-  }
-
-  // A watcher exists for an enabled dev plugin while the switch is on, and for nothing else.
-  private syncWatchers(): void {
-    const wanted = new Map(this.registry.plugins.filter((record) => record.dev && record.enabled && this.developerMode && !this.registry.closing).map((record) => [record.manifest.id, this.registry.directoryOf(record)]))
-    for (const [id, watcher] of this.devWatchers) {
-      if (wanted.has(id)) continue
-      watcher.close()
-      this.devWatchers.delete(id)
-      clearTimeout(this.devTimers.get(id))
-      this.devTimers.delete(id)
-    }
-    for (const [id, directory] of wanted) {
-      if (this.devWatchers.has(id)) continue
-      try {
-        this.devWatchers.set(id, this.watchDev(directory, () => this.devChanged(id), (error) => {
-          console.error(`[plugins] watching ${directory} failed: ${error.message}`)
-          this.devWatchers.get(id)?.close()
-          this.devWatchers.delete(id)
-        }))
-      } catch (error) { console.error(`[plugins] cannot watch ${directory}, reload it by hand: ${this.message(error)}`) }
-    }
-  }
-
-  private devChanged(id: string): void {
-    clearTimeout(this.devTimers.get(id))
-    this.devTimers.set(id, setTimeout(() => {
-      this.devTimers.delete(id)
-      void this.registry.serialize(() => this.reloadDevInner(id)).catch(() => {})
-    }, this.debounceMs))
+  reloadDev(id: string): Promise<PluginInfo> {
+    return this.dev.reload(id)
   }
 
   githubPackages(repository: string): Promise<{ tag: string, packages: string[] }> {
@@ -828,7 +728,7 @@ export class PluginService {
     return this.registry.serialize(async () => {
       const record = this.registry.record(id)
       // Turning one off is always allowed; running the author's files again needs the switch.
-      if (record.dev && enabled) this.requireDeveloperMode()
+      if (record.dev && enabled) this.dev.requireOn()
       const candidate = enabled ? await this.registry.prepare(this.registry.directoryOf(record)) : undefined
       if (record.dev) {
         if (candidate && candidate.manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${id} 不一致`)
@@ -883,7 +783,7 @@ export class PluginService {
   async close(): Promise<void> {
     this.registry.markClosing()
     clearTimeout(this.sweepTimer)
-    this.syncWatchers()
+    this.dev.syncWatchers()
     this.registry.stopProcesses()
     await this.checking?.catch(() => {})
     await this.registry.drain()
