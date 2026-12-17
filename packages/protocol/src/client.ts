@@ -19,7 +19,9 @@ export class RpcError extends Error {
   constructor(
     message: string,
     readonly code: number,
-    readonly reason: string | null
+    readonly reason: string | null,
+    // What the refusal says beyond its reason (error.data.payload), unread until a caller parses it.
+    readonly payload?: unknown
   ) {
     super(message)
     this.name = 'RpcError'
@@ -83,7 +85,7 @@ export function createRpcClient(send: (frame: string) => void): RpcClient {
           return
         }
         const { message, code, data } = msg.error
-        pending.get(msg.id)?.reject(new RpcError(message, code, data?.reason ?? null))
+        pending.get(msg.id)?.reject(new RpcError(message, code, data?.reason ?? null, data?.payload))
         pending.delete(msg.id)
       } else if (!('id' in msg) && isRpcNotificationName(msg.method)) {
         // Unknown notifications are dropped so an older client survives a newer core.

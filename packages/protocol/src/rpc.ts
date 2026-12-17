@@ -1839,7 +1839,8 @@ export const RpcFrame = z.union([
     error: z.object({
       code: z.number(),
       message: z.string(),
-      data: z.object({ reason: z.string() }).optional()
+      // payload: what a refusal says beyond its reason, in a shape the method documents.
+      data: z.object({ reason: z.string(), payload: z.unknown().optional() }).optional()
     })
   }),
   z.object({ jsonrpc: z.literal('2.0'), id: z.number(), result: z.unknown() }),
