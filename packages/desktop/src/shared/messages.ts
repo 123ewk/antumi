@@ -16877,6 +16877,8 @@ export const MESSAGES = {
   "PluginDev.confirm": {"zh": "加载", "en": "Load"},
   "PluginMarket.by": {"zh": "作者 {author}", "en": "By {author}"},
   "PluginMarket.install": {"zh": "安装", "en": "Install"},
+  "PluginMarket.authorPrompt": {"zh": "做了插件？", "en": "Made a plugin?"},
+  "PluginMarket.submit": {"zh": "提交到插件市场", "en": "Submit it to the market"},
   "PluginMarket.search": {"zh": "搜索名称、描述或作者", "en": "Search names, descriptions or authors"},
   "PluginMarket.empty": {"zh": "市场里暂时没有插件", "en": "No plugins in the market yet"},
   "PluginMarket.loading": {"zh": "正在读取插件市场…", "en": "Loading the plugin market…"},

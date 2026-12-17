@@ -1,11 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { PluginMarket, PluginMarketEntry } from '@antumi/protocol'
+import { PLUGIN_MARKET_OFFICIAL_REPOSITORY, PROJECT_GITHUB_URL, type PluginMarket, type PluginMarketEntry } from '@antumi/protocol'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { t } from '../i18n'
 import { marketRows } from '../plugin-market-view'
 import { ArrowLeftIcon, CloseIcon, RefreshIcon } from './icons'
 import { PluginMarketCard } from './PluginMarketCard'
 import { PluginMarketDetail } from './PluginMarketDetail'
+
+// Where an author lists a plugin (the index repository's issue form) and learns to write one.
+const SUBMIT_URL = `https://github.com/${PLUGIN_MARKET_OFFICIAL_REPOSITORY}/issues/new?template=submit-plugin.yml`
+const GUIDE_URL = `${PROJECT_GITHUB_URL}/blob/main/docs/PLUGINS.md`
 
 // The market as a large view inside the window. It asks for the index when it opens and when the
 // user refreshes it, never on a timer; a card opens the entry in full, within the same view.
@@ -64,5 +68,10 @@ export function PluginMarketDialog({ market, loading, installedIds, ready, busy,
             onOpen={() => setOpenId(row.id)} onInstall={() => { setInstallingId(row.id); onInstall(row.entry) }} />)}</div>
         </>}
     </div>
+    <footer className="plugin-market-footer">
+      <span>{t('PluginMarket.authorPrompt')}</span>
+      <a className="link-button" href={SUBMIT_URL} target="_blank" rel="noopener noreferrer">{t('PluginMarket.submit')}</a>
+      <a className="link-button" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">{t('IntegrationHelp.developmentGuide')}</a>
+    </footer>
   </dialog>
 }

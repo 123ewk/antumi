@@ -12358,6 +12358,9 @@ button.squad-member-main { cursor: pointer; }
 .plugin-market-tools .settings-list-count { margin: 0; }
 .plugin-market-only { display: inline-flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 13px; white-space: nowrap; }
 .plugin-market-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 24px; }
+/* For authors: list a plugin, learn to write one. Always there, under browsing and details alike. */
+.plugin-market-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 12px 24px; border-top: 1px solid var(--border); font-size: 13px; color: var(--text-muted); }
+.plugin-market-footer > .link-button { margin: 0; }
 .plugin-market-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 12px; }
 .plugin-card { position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: color-mix(in srgb, var(--bg) 55%, var(--surface)); color: var(--text); }
 .plugin-card:hover { border-color: var(--border-2); background: var(--surface-muted); }

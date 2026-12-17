@@ -1305,8 +1305,8 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 任何人都可以把插件提交到市场，插件的代码和 Release 仍在自己的仓库，市场只收一条指向某个已发布版本的记录。完整的提交步骤、条目字段、扫描规则和维护者怎么审，写在插件仓库的 [`market/README.md`](https://github.com/flyhero/antumi-plugins/blob/main/market/README.md)，这里只说大意：
 
 1. 在自己的仓库发布正式 Release，附上插件 ZIP；`manifest.json` 里用 `access` 如实写明访问清单，并带 `name`、`description`，可选带 `icon`。
-2. 本地用 `node market/scan.mjs 你的插件.zip` 扫一遍（在 `antumi-plugins` 仓库里），退出码 0 为干净。
-3. 向 `antumi-plugins` 提 PR，在 `market/plugins.json` 里加一条：插件 ID、仓库、标签、ZIP 名、ZIP 的 SHA-256，以及 manifest 里的访问清单和贡献类型。PR 上的工作流下载这个 ZIP，核对哈希并扫描，把报告写进任务摘要。
+2. 打开插件市场底部的「提交到插件市场」，也就是 `antumi-plugins` 的 [提交表单](https://github.com/flyhero/antumi-plugins/issues/new?template=submit-plugin.yml)，填仓库和 Release 标签（Release 里有多个 ZIP 时再填文件名）。工作流下载这个 ZIP、核对并扫描，从 manifest 生成市场索引里的那条记录，开一个 PR，并把扫描报告回帖到你的 Issue。
+3. 不想用表单也可以：在 `antumi-plugins` 里运行 `node market/entry.mjs 你的账号/仓库 标签` 生成记录，自己提 PR 加进 `market/plugins.json`；PR 上的工作流同样会下载、核对和扫描。
 4. 首次上架由维护者看过合并：看扫描报告有没有拦截项，访问清单的每一项是不是功能确实需要，插件 ID 和名称有没有冒用别人的；以 `antumi.` 开头的 ID 只属于 Antumi 自己的仓库。之后你发布的新版本由定时工作流发现并扫描：没有拦截项、没有新增的待审发现、访问清单没有增加就自动写进索引，否则开 PR 交给维护者。
 
 扫描检查什么：包结构（路径不越界、没有符号链接、原生二进制和可执行文件，声明的入口和贡献的文件都在包里，不带 `entry` 的包里没有 JS）；代码能否读懂（不接受压缩或混淆过的入口文件）；动态代码（`eval`、`new Function`、`vm`、WebAssembly 等）；网络（代码里出现的站点要写进 `access.network`）；子进程和文件模块（要写进 `access.processes`、`access.files`）；环境变量（要写进 `env`）；代码里调用的宿主方法和订阅的事件，所需的范围要写进 `access.antumi`，声明了事件、定时、命令、视图或引用来源却完全没有 `access` 的包会被拦下；声明了补充上下文却缺少它需要的两个范围的包、主题或配色文件不合格的包也会被拦下；自绘视图的入口和页面一样被扫描；以及和上一个版本对比，新增的访问、宿主方法和事件单独列出。检查对入口文件做语法分析后按规则匹配，不运行插件，也不用任何 AI 模型。
