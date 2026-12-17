@@ -332,7 +332,7 @@ pnpm exec tsx scripts/verify-source-plugin.ts ../antumi-plugin-acme/dist/antumi-
 
 ## 插件页面
 
-插件可以自带页面：安装并启用后，侧栏多一个入口，点开后页面占满主区域。页面的界面由插件自己画，Antumi 只负责显示它、把它的调用转给插件的后台。一个插件可以只有页面、没有任务来源。需要 core 声明 `plugin-pages`；连到不支持的旧 core 时侧栏不显示入口。
+插件可以自带页面：安装并启用后，侧栏多一个入口，点开后页面占满主区域（标成[设置页](#设置页sdk-0130)的除外，它在插件的设置里）。页面的界面由插件自己画，Antumi 只负责显示它、把它的调用转给插件的后台。一个插件可以只有页面、没有任务来源。需要 core 声明 `plugin-pages`；连到不支持的旧 core 时侧栏不显示入口。
 
 ```
 页面（隔离 iframe，插件自己的 HTML/JS/CSS）
@@ -392,7 +392,7 @@ const topics = await host.call('list', { channel: 'hot' })
 | `locale` | 界面语言，`zh-CN` 或 `en` |
 | `state`、`setState` | 页面想留到下次的少量数据（JSON） |
 | `open(url)` | 在内置浏览器打开 http/https 链接 |
-| `leave()` | 回到会话 |
+| `leave()` | 回到会话；设置页里是关闭设置对话框 |
 
 页面在隔离的 iframe 里（`sandbox="allow-scripts"`，没有自己的源），受这条 CSP 约束：
 
@@ -409,6 +409,19 @@ connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'
 - 没有 `localStorage`、cookie 和 IndexedDB，要留的数据用 `setState`。
 - 页面不能跳转，链接用 `open()`。
 - 焦点在页面里时，带 ⌘/Ctrl/Alt 的组合键和 F1–F12 由 SDK 转给应用，应用快捷键照常可用。
+
+### 设置页（SDK 0.13.0）
+
+页面加 `"placement": "settings"`，就是这个插件的设置页：它不进侧栏，而在「设置 → 插件」里这个插件那一行的菜单 →「设置」打开的对话框里，画在[声明的设置项](#插件设置)下面（没有设置项时只有它），对话框随之放大成一块设置面板。可编辑的列表、「测试连接」按钮、OAuth 授权这类六种字段画不了的设置，就做成设置页。
+
+```json
+{ "id": "setup", "label": "设置", "entry": "setup/index.html", "placement": "settings" }
+```
+
+- 一个插件最多一个设置页，声明两个时 manifest 不通过；不写 `placement` 或写 `"sidebar"` 是普通的侧栏页面。
+- 它和别的页面一样在隔离的 iframe 里、用同一套 `connect()`，数据经自己的后台方法保存（比如存进插件存储），对话框的「保存」只管上面的设置项。`leave()` 在这里是关闭对话框。
+- 对话框关上，页面就卸载，不像侧栏页面那样藏着保留；下次打开从 `state` 恢复。插件停用时设置页不显示。
+- 旧版 Antumi 不认识 `placement`，会把设置页当普通页面放进侧栏；旧版 SDK 打包时会丢掉这个字段。依赖它的插件应使用 SDK 0.13.0，并把 `engines.antumi` 设为认识它的版本。
 
 ### 离开和回来（SDK 0.4.0）
 
@@ -500,7 +513,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 
 ### 插件设置
 
-插件的设置写在 `contributes.settings`，由 Antumi 画成表单，用户在「设置 → 插件」里这个插件那一行的菜单里选「设置」打开。每个字段：
+插件的设置写在 `contributes.settings`，由 Antumi 画成表单，用户在「设置 → 插件」里这个插件那一行的菜单里选「设置」打开。下面这六种字段不够用时（可编辑的列表、「测试连接」、OAuth 授权），把一个页面标成[设置页](#设置页sdk-0130)，它画在同一个对话框里、这些字段下面。每个字段：
 
 | 字段 | 说明 |
 |---|---|
