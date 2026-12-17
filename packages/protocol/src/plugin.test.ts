@@ -49,6 +49,17 @@ it('keeps source-only manifests as they were and accepts pages beside or instead
   expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: Array.from({ length: 5 }, (_, index) => ({ ...page, id: `p${index}` })) } }).success).toBe(false)
 })
 
+it('takes one page as the settings page, carried to the info and inspection, and refuses a second', () => {
+  const settings = { ...page, id: 'setup', placement: 'settings' }
+  const parsed = PluginManifest.parse({ ...manifest, contributes: { pages: [page, settings] } })
+  expect(parsed.contributes.pages.map((each) => each.placement)).toEqual([undefined, 'settings'])
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, placement: 'sidebar' }, settings] } }).success).toBe(true)
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [settings, { ...settings, id: 'more' }] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, placement: 'panel' }] } }).success).toBe(false)
+  expect(PluginInfo.parse({ ...manifest, enabled: true, sources: [], pages: [settings], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }).pages[0]?.placement).toBe('settings')
+  expect(PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [settings], contributions: [] }).pages[0]?.placement).toBe('settings')
+})
+
 it('reads a handshake and a plugin record from before pages', () => {
   expect(pluginSchemas.handshake.result.parse({ protocolVersion: 1, id: 'demo.plugin', version: '1.0.0', sources: ['demo'] }).pages).toEqual([])
   expect(PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }).pages).toEqual([])

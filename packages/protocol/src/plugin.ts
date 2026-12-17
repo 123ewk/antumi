@@ -43,7 +43,10 @@ export type PluginIcon = z.infer<typeof PluginIcon>
 export const PluginPage = z.object({
   id: PluginPageId, label: z.string().min(1).max(64), translations: TextTranslations.optional(), entry: z.string().min(1).max(240),
   // Its sidebar entry's.
-  icon: PluginIcon.optional()
+  icon: PluginIcon.optional(),
+  // settings: drawn in the plugin's settings dialog, under its fields, instead of the sidebar.
+  // Absent is the sidebar; an older client ignores it and shows the page there.
+  placement: z.enum(['sidebar', 'settings']).optional()
 })
 export type PluginPage = z.infer<typeof PluginPage>
 const distinct = (values: string[]) => new Set(values).size === values.length
@@ -122,6 +125,7 @@ export const PluginManifest = z.object({
   for (const scope of promptContext ? PROMPT_CONTEXT_SCOPES : []) {
     if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'promptContext'], message: `promptContext needs ${scope} in access.antumi` })
   }
+  if (pages.filter((page) => page.placement === 'settings').length > 1) context.addIssue({ code: 'custom', path: ['contributes', 'pages'], message: 'At most one page may be the settings page' })
   for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
   for (const event of events) {
     const scope = PLUGIN_EVENT_SCOPES[event]
