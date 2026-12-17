@@ -21,7 +21,8 @@ const conversation = (id: string, fields: Partial<Conversation> = {}): Conversat
 const conversations: Record<string, Conversation> = {
   c1: conversation('c1'),
   locked: conversation('locked', { channel: { channelId: 'ch', platform: 'slack', asker: 'U1', place: 'C1' } }),
-  task: conversation('task', { taskId: 't1' })
+  task: conversation('task', { taskId: 't1' }),
+  member: conversation('member', { squadRunId: '00000000-0000-4000-8000-000000000002' })
 }
 const lookup = (id: string): Conversation => {
   const found = conversations[id]
@@ -85,6 +86,8 @@ describe('badges', () => {
     expect(await host.call(call(['conversations:read']), 'ui.setBadge', { target: { kind: 'task', id: 't1' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'access-denied' } })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'task', id: 'gone' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'conversation', id: 'locked' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'not-found' } })
+    // Nor a team member, which conversations.list leaves out.
+    expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'conversation', id: 'member' }, text: 'x', tone: 'neutral' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await host.call(reader, 'ui.setBadge', { target: { kind: 'conversation', id: 'c1' }, text: 'x'.repeat(25), tone: 'neutral' })).toMatchObject({ error: { code: 'invalid-params' } })
 
     expect(await host.call(reader, 'ui.clearBadge', { target: { kind: 'task', id: 't1' } })).toEqual({ result: { cleared: true } })

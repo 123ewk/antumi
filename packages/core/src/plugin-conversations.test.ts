@@ -183,6 +183,21 @@ describe('plugin conversations', () => {
     expect(archived.chats.attend).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { name: 'a helper', patch: { helperOf: ID } },
+    { name: 'a group chat member', patch: { discussionId: ID } },
+    { name: 'a team member', patch: { squadRunId: ID } },
+    { name: 'a delegated member', patch: { parentConversationId: ID } }
+  ])('keeps $name, which the list leaves out, from every read by id', async ({ patch }) => {
+    const hidden = setup(conversation(patch))
+    for (const [method, params] of [['conversations.get', { id: ID }], ['conversations.items', { id: ID }], ['conversations.send', { id: ID, text: 'hi' }]] as const) {
+      expect(await hidden.call(method, params)).toMatchObject({ error: { code: 'not-found', message: `没有会话 ${ID}` } })
+    }
+    expect(hidden.chats.chatPage).not.toHaveBeenCalled()
+    expect(hidden.chats.send).not.toHaveBeenCalled()
+    expect(await hidden.call('conversations.list', {})).toEqual({ result: { conversations: [], total: 0 } })
+  })
+
   it('holds a plugin to 30 messages an hour', async () => {
     const { call } = setup()
     for (let index = 0; index < 30; index++) await call('conversations.send', { id: ID, text: `m${index}` })

@@ -85,6 +85,8 @@ describe('delivering events', () => {
     const data = { conversationId: 'c1', taskId: null }
     events.emit('conversation.created', () => ({ key: 'c1', data, conversation: { channel: null, helperOf: 'c0' } }))
     events.emit('conversation.created', () => ({ key: 'c2', data, conversation: { channel: { platform: 'slack', channelId: 'x', place: 'y', asker: 'z' }, helperOf: null } }))
+    // A team member, like the list, is reached from its team.
+    events.emit('conversation.created', () => ({ key: 'c4', data, conversation: { channel: null, helperOf: null, squadRunId: 'r1' } }))
     events.emit('conversation.created', () => ({ key: 'c3', data: { ...data, conversationId: 'c3' }, conversation: { channel: null, helperOf: null } }))
     await flush()
     expect(calls.flatMap((call) => call.events).map((event) => event.data)).toEqual([{ conversationId: 'c3', taskId: null }])

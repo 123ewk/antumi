@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import {
-  agentDescriptor, agentSupportsReadOnly, isHelper, isLocked, pluginJsonBytes, resolveDefaultPermissionMode,
+  agentDescriptor, agentSupportsReadOnly, pluginJsonBytes, resolveDefaultPermissionMode,
   PLUGIN_ITEMS_PAGE_BYTES, PLUGIN_TEXT_LIMIT, PLUGIN_TOOL_EXCERPT,
   type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type PluginChatItem,
   type PluginConversation, type PluginConversationState, type PluginTurnState
@@ -9,7 +9,8 @@ import type { ConversationService } from './conversation-service'
 import type { PluginHostHandlers } from './plugin-host'
 import type { PluginOrigins } from './plugin-origins'
 import type { PluginRateLimits } from './plugin-rate-limits'
-import { clip, notFound, reading, refusal, refusing } from './plugin-refusal'
+import { clip, reading, refusal, refusing } from './plugin-refusal'
+import { pluginVisible, pluginVisibleConversation } from './plugin-targets'
 import { pluginSource, requireRecent } from './plugin-tasks'
 
 type TurnItem = Extract<ChatItem, { kind: 'turn' }>
@@ -22,12 +23,6 @@ function stateOf(conversation: Conversation): PluginConversationState {
   if (!conversation.sessionId) return 'stopped'
   const turn = conversation.chat?.turn
   return turn === 'running' ? 'running' : turn === 'awaiting' ? 'waiting' : 'idle'
-}
-
-// Whether a conversation may reach a plugin unasked, as an event: what a plugin lists or reads
-// through the host, less the small helper conversations, which are nobody's to hear of.
-export function pluginEventVisible(conversation: Pick<Conversation, 'channel' | 'helperOf'>): boolean {
-  return !isLocked(conversation) && !isHelper(conversation)
 }
 
 // The one place a Conversation becomes what a plugin reads: titles and state, never what was said.
@@ -163,15 +158,10 @@ export const SEND_BLOCKED: Record<string, string> = {
 
 export function pluginConversationMethods(deps: PluginConversationDeps): PluginHostHandlers {
   const { chats } = deps
-  // One locked down for a chat platform's asker is no client's, nor any plugin's, to see.
-  const visible = async (id: string) => {
-    const conversation = await reading(`会话 ${id}`, () => chats.get(id))
-    if (isLocked(conversation)) throw notFound(`会话 ${id}`)
-    return conversation
-  }
+  const visible = (id: string) => pluginVisibleConversation(id, (each) => chats.get(each))
   return {
     'conversations.list': async ({ tasks = false, archived = false, limit = 50, offset = 0 }) => {
-      const listed = chats.list(tasks).filter((conversation) => (conversation.archivedAt != null) === archived)
+      const listed = chats.list(tasks).filter((conversation) => pluginVisible(conversation) && (conversation.archivedAt != null) === archived)
       return { conversations: listed.slice(offset, offset + limit).map(pluginConversation), total: listed.length }
     },
     'conversations.get': async ({ id }) => ({ conversation: pluginConversation(await visible(id)) }),

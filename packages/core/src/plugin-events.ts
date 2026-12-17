@@ -1,9 +1,9 @@
 import {
   MAX_PLUGIN_PAGE_SUBSCRIPTIONS, PLUGIN_EVENT_SCOPES, PLUGIN_PAGE_EVENTS_BATCH_MS, PluginEvent, PluginEventName,
-  type Conversation, type PluginEventData, type PluginManifest, type PluginPageEvents, type PluginPageSubscribed
+  type PluginEventData, type PluginManifest, type PluginPageEvents, type PluginPageSubscribed
 } from '@antumi/protocol'
 import { EventBreaker, PluginEventQueue, type QueueItem } from './plugin-event-queue'
-import { pluginEventVisible } from './plugin-conversations'
+import { pluginVisible, type PluginVisibleFields } from './plugin-targets'
 import { PluginSchedules } from './plugin-schedules'
 import { Rejection } from './rejection'
 
@@ -42,7 +42,7 @@ export function subscriptions(targets: readonly PluginEventTarget[]): Map<Plugin
 // what a plugin could read. skip: the plugin whose own action caused it, which is not told.
 // same: what the object looks like now; the event is left out when it is what the last one said
 // (a refresh that changed nothing worth telling).
-export type PluginEventSpec<N extends PluginEventName> = { key: string; data: PluginEventData<N>; conversation?: Pick<Conversation, 'channel' | 'helperOf'> | null; skip?: string | null; same?: string }
+export type PluginEventSpec<N extends PluginEventName> = { key: string; data: PluginEventData<N>; conversation?: PluginVisibleFields | null; skip?: string | null; same?: string }
 const MAX_SIGNATURES = 1000
 
 // What events need of the plugin service: who runs, and a call into a plugin's backend (with its
@@ -227,7 +227,7 @@ export class PluginEvents {
     if (!listeners) return
     try {
       const spec = make()
-      if (!spec || (spec.conversation && !pluginEventVisible(spec.conversation))) return
+      if (!spec || (spec.conversation && !pluginVisible(spec.conversation))) return
       const event = PluginEvent.parse({ name, at: this.now(), data: spec.data })
       const key = `${name}|${spec.key}`
       if (spec.same !== undefined) {

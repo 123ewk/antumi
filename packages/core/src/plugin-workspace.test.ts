@@ -49,13 +49,14 @@ describe('plugin workspace', () => {
     expect(pluginPullRequest({ ...link, status: null })).toMatchObject({ state: null, checks: null, title: null })
   })
 
-  it('reads a task\'s or a conversation\'s changes, never a locked conversation\'s', async () => {
+  it('reads a task\'s or a conversation\'s changes, never a locked conversation\'s or a member\'s', async () => {
     const locked = conversationOf('c2', { channelId: '00000000-0000-4000-8000-000000000001', platform: 'slack', asker: 'U', place: 'C' })
     const deps = {
       task: (id: string) => (id === 't1' ? taskOf(id) : null),
       conversation: (id: string) => {
         if (id === 'c1') return conversationOf('c1', null)
         if (id === 'c2') return locked
+        if (id === 'c3') return { ...conversationOf('c3', null), helperOf: 'c1' }
         throw new Rejection('conversation-not-found')
       },
       taskChanges: vi.fn(async () => [{ path: '/code/app', branch: 'b', base: 'abc', commits: [], files: [file(1)] }]),
@@ -71,6 +72,8 @@ describe('plugin workspace', () => {
     expect(await call('workspace.changes', { conversationId: 'c1' })).toEqual({ result: { projects: [] } })
     expect(await call('workspace.changes', { conversationId: 'c2' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await call('workspace.changes', { conversationId: 'gone' })).toMatchObject({ error: { code: 'not-found' } })
+    expect(await call('workspace.changes', { conversationId: 'c3' })).toMatchObject({ error: { code: 'not-found' } })
+    expect(await call('workspace.diff', { conversationId: 'c3', project: '/code/app', file: 'a' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await call('workspace.diff', { taskId: 't1', project: '/code/other', file: 'a' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await call('workspace.diff', { conversationId: 'c1', project: '/code/app', file: 'a' })).toEqual({ result: { diff: '+x', truncated: false } })
     expect(await call('workspace.pullRequest', { taskId: 't1' })).toMatchObject({ result: { pullRequests: [{ number: 7 }] } })

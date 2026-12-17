@@ -657,7 +657,7 @@ service.setStatusListener((before, after) => {
   channelReports.taskMoved()
   pluginEvents?.emit('task.statusChanged', () => ({ key: after.id, data: { taskId: after.id, before: before.status, after: after.status } }))
 })
-// A conversation is held to what a plugin may read (pluginEventVisible); one a plugin itself
+// A conversation is held to what a plugin may read (pluginVisible); one a plugin itself
 // sent into raises no turn.ended or request.waiting for it, the others hear of it.
 conversations.setLifecycleListener({
   created: (conversation) => pluginEvents?.emit('conversation.created', () => ({ key: conversation.id, data: { conversationId: conversation.id, taskId: conversation.taskId ?? null }, conversation })),

@@ -1,4 +1,21 @@
-import { isLocked, type Conversation, type PluginManifest, type PluginViewTarget, type Task } from '@antumi/protocol'
+import { isHelper, isLocked, type Conversation, type PluginManifest, type PluginViewTarget, type Task } from '@antumi/protocol'
+import { notFound, reading } from './plugin-refusal'
+
+// The conversations a plugin may know of: those conversations.list can show it. Never one locked
+// down for a chat platform's asker, a helper, nor a member a group chat, a team or a delegating
+// conversation runs, which are reached from their parent. Reads by id, views, badges, mentions,
+// notifications and events all hold to this one rule.
+export type PluginVisibleFields = Pick<Conversation, 'channel' | 'helperOf' | 'discussionId' | 'squadRunId' | 'parentConversationId'>
+export function pluginVisible(conversation: PluginVisibleFields): boolean {
+  return !isLocked(conversation) && !isHelper(conversation) && !conversation.discussionId && !conversation.squadRunId && !conversation.parentConversationId
+}
+
+// A conversation by id as a plugin reads it: not-found for one gone, never there, or not its to see.
+export async function pluginVisibleConversation(id: string, get: (id: string) => Conversation): Promise<Conversation> {
+  const conversation = await reading(`会话 ${id}`, () => get(id))
+  if (!pluginVisible(conversation)) throw notFound(`会话 ${id}`)
+  return conversation
+}
 
 export type PluginTargetDeps = {
   // By its full id; null once deleted.
@@ -14,5 +31,5 @@ export function pluginTargetRefusal(deps: PluginTargetDeps, manifest: PluginMani
   const scope = target.kind === 'task' ? 'tasks:read' : 'conversations:read'
   if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) return 'access-denied'
   if (target.kind === 'task') return deps.task(target.id) ? null : 'not-found'
-  try { return isLocked(deps.conversation(target.id)) ? 'not-found' : null } catch { return 'not-found' }
+  try { return pluginVisible(deps.conversation(target.id)) ? null : 'not-found' } catch { return 'not-found' }
 }
