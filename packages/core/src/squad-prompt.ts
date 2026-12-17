@@ -1,7 +1,7 @@
 import { SQUAD_TOOL_NAMES, type Squad, type SquadMember, type SquadWork, type Task } from '@antumi/protocol'
 import type { PlanBrief } from './agent-prompt'
 
-const rosterLines = (squad: Squad) => squad.members.map((member) => `${member.id} · ${member.name} · ${member.agent} · ${member.id === squad.leaderId ? '队长，只读协调' : member.capability} · ${member.role}`)
+const rosterLines = (squad: Squad) => squad.members.map((member) => `${member.id} · ${member.name} · ${member.agent} · ${member.id === squad.leaderId ? '队长' : member.capability} · ${member.role}`)
 
 export function squadRoster(squad: Squad): string {
   return ['团队成员：', ...rosterLines(squad), squad.instructions ? `团队指令：\n${squad.instructions}` : ''].filter(Boolean).join('\n')
@@ -21,7 +21,7 @@ export function squadPlanBrief(squad: Squad): PlanBrief {
 
 export function squadLeaderPrompt(squad: Squad): string {
   return [
-    `你是团队「${squad.name}」的队长，只负责协调。不要修改代码，也不要运行会修改工作区的命令，即使当前权限允许：成员共用这个工作区，你动手会和正在开发的成员冲突。要改的都派给成员。`,
+    `你是团队「${squad.name}」的队长，负责拆分工作、派活和汇总结果，也可以按团队指令自己动手。成员和你共用这个工作区：有开发成员在工作时，不要同时修改文件。`,
     '用户已授权团队开发，现有规划是执行依据，无须再次提交规划。',
     `通过 ${SQUAD_TOOL_NAMES.roster} 查看运行，通过 ${SQUAD_TOOL_NAMES.dispatch} 给指定成员派活。成员不必全部启动，按实际需要分工。`,
     '开发工作串行，只读分析可以并行；需要修改文件或运行测试的工作使用 develop。只读工作不能运行会写入文件的测试。',

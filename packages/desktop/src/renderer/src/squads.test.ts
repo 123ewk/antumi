@@ -65,16 +65,14 @@ describe('squad member settings', () => {
     expect(resolved[2]).toMatchObject({ name: 'Review', agent: linkedRole.agent, model: 'flash', effort: 'high', capability: 'readOnly' })
   })
 
-  it('formats leader and member guidance in Chinese and English', () => {
+  it('formats member guidance in Chinese and English', () => {
     const previous = getLocale()
     try {
-      const issue = { memberId: id(1), memberName: 'Lead', agent: 'gemini', leader: true } as const
+      const issue = { memberId: id(3), memberName: 'Review', agent: 'gemini' } as const
       setLocale('zh-CN')
-      expect(squadReadOnlyIssueText(issue)).toContain('队长「Lead」使用的 Gemini CLI')
-      expect(squadReadOnlyIssueText({ ...issue, leader: false, memberName: 'Review' })).toContain('只读成员「Review」使用的 Gemini CLI')
+      expect(squadReadOnlyIssueText(issue)).toContain('只读成员「Review」使用的 Gemini CLI')
       setLocale('en')
-      expect(squadReadOnlyIssueText(issue)).toContain('Lead, the team lead, uses Gemini CLI')
-      expect(squadReadOnlyIssueText({ ...issue, leader: false, memberName: 'Review' })).toContain('Read-only member Review uses Gemini CLI')
+      expect(squadReadOnlyIssueText(issue)).toContain('Read-only member Review uses Gemini CLI')
     } finally { setLocale(previous) }
   })
 })
@@ -101,7 +99,13 @@ describe('squad read-only warnings', () => {
     expect(submit(launch)).not.toContain('disabled')
   })
 
-  it.each([[id(1), '队长「Lead」'], [id(3), '只读成员「Review」']] as const)('blocks a legacy read-only assignment in the launch dialog and team overview', (memberId, label) => {
+  it('lets a leader on an agent without read-only mode lead', () => {
+    useCore.setState({ squads: { [squad.id]: { ...squad, members: members(['claude']).map((member) => member.id === id(1) ? { ...member, agent: linkedRole.agent } : member) } } })
+    expect(renderLaunch()).not.toContain('不支持只读模式')
+    expect(renderOverview()).not.toContain('不支持只读')
+  })
+
+  it.each([[id(3), '只读成员「Review」']] as const)('blocks a legacy read-only assignment in the launch dialog and team overview', (memberId, label) => {
     const saved = { ...squad, members: members(['claude']).map((member) => member.id === memberId ? { ...member, agent: linkedRole.agent } : member) }
     useCore.setState({ squads: { [squad.id]: saved }, error: 'Earlier error' })
     const launch = renderLaunch()
@@ -184,7 +188,7 @@ describe('development squad user paths', () => {
     expect(list).toContain('新建团队')
     selectSquad(squad.id)
     const overview = renderToStaticMarkup(createElement(SquadsView))
-    expect(overview).toContain('队长 · 只读')
+    expect(overview).toContain('data-kind="leader">队长</span>')
     expect(overview).toContain('可修改')
     expect(overview).toContain('implement and test')
     expect(overview).toContain('编辑')
@@ -397,8 +401,11 @@ describe('a team seat that only reads', () => {
     { id: '00000000-0000-4000-8000-000000000001', name: 'Lead', agent: 'gemini' as const, capability: 'readOnly' as const, model: null, effort: null, role: '' }
   ] }
   it('takes any agent kind on a core that holds it by its instructions, and one with a read-only mode on one before', () => {
-    expect(squadSeatIssues(roster, true)).toEqual([])
-    expect(squadSeatIssues(roster, false)).toMatchObject([{ agent: 'gemini', leader: true }])
+    const reader = { ...roster, leaderId: '00000000-0000-4000-8000-000000000002' }
+    expect(squadSeatIssues(reader, true)).toEqual([])
+    expect(squadSeatIssues(reader, false)).toMatchObject([{ agent: 'gemini' }])
+    // The leader needs no read-only mode.
+    expect(squadSeatIssues(roster, false)).toEqual([])
     expect(readOnlySeat('gemini', true)).toBe(true)
     expect(readOnlySeat('gemini', false)).toBe(false)
     expect(readOnlySeat('claude', false)).toBe(true)

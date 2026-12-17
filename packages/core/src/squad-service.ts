@@ -79,8 +79,8 @@ export class SquadService {
   }
   list(): Squad[] { return this.store.list() }
   resolved(id: string): Squad { return this.resolve(this.store.get(id)) }
-  // Its leader and read-only work are held to their role by their instructions, so any agent kind
-  // takes a seat: the roster is checked as resolve checks it. A developer's own mode must be one its
+  // Read-only work is held to reading by its instructions and the leader to whatever the user wrote
+  // for it, so any agent kind takes a seat: the roster is checked as resolve checks it. A developer's own mode must be one its
   // agent offers, unless the saved agent it is holds it to another.
   private async validateFields(fields: SquadFields): Promise<void> {
     const squad = this.resolve({ ...SquadFields.parse(fields), id: '', archivedAt: null, createdAt: 0, updatedAt: 0 })
@@ -427,7 +427,7 @@ export class SquadService {
   }
 
   // Work from now on runs in the new mode, and work under way switches to it, as the leader does:
-  // read-only work and the leader are held to their role by their instructions, not by a mode. A
+  // read-only work and the leader are held to their part by their instructions, not by a mode. A
   // developer with a mode of its own keeps the one it has in this run, a switch by hand included;
   // one without, or a reader, takes the team's, which is the later word over a switch by hand.
   setPermissionMode(id: string, mode: ChatPermissionMode, grantBypass = false): Promise<SquadRun> {

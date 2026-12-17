@@ -15,7 +15,7 @@ import { describeProjects } from './project-choices'
 import { EMPTY_BASELINE, type SmallModelStore } from './small-model-store'
 import { GitService } from './git-service'
 import type { GitFavoriteStore } from './git-favorite-store'
-import { codexSpritesheetFile, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
+import { codexSpritesheetFile, workspaceReadOnlyFor, isCodexPetResource, PET_PNG_READ, SourceDeliveryInfo, channelPlatform, DEFAULT_INSTANCE, taskCallOpen, type ChannelInput, type AgentProfileDeletionBlocker, type Conversation, agentDescriptor, agentSupportsReadOnly, canBindWechatAgent, isHome, checkExecutorProfile, isLocked, CORE_FEATURES, PROTOCOL_VERSION, RPC_MAX_FRAME_BYTES, type ChatPermissionMode, type PullRequestLink, type RpcParsedParams } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import type { AgentRunStore } from './agent-run-store'
 import type { ChatTurnStore } from './chat-turn-store'
@@ -1405,7 +1405,7 @@ export function createRpcHandlers(
     'terminals.list': () => terminals.list(),
     'terminals.open': ({ cwd, colorPrompt }) => terminals.open(cwd, colorPrompt),
     'terminals.run': ({ conversationId, command, cwd }) => {
-      if (conversations.get(conversationId).workspaceReadOnly) throw new Rejection('read-only-workspace')
+      if (workspaceReadOnlyFor(conversations.get(conversationId))) throw new Rejection('read-only-workspace')
       return agentTerminals.run(conversationId, command, cwd)
     },
     'terminals.read': ({ conversationId, id, tail }) => terminals.read(conversationId, id, tail),

@@ -10704,10 +10704,6 @@ export const MESSAGES = {
     "zh": "当前队长不支持团队计划审批，请选择「直接开始」。",
     "en": "This team lead doesn’t support plan approval. Choose Start directly."
   },
-  "SquadLaunchDialog.leaderReadOnlyUnsupported": {
-    "zh": "队长「{name}」使用的 {agent} 不支持只读模式，请在团队设置中更换为支持只读的外部智能体。",
-    "en": "{name}, the team lead, uses {agent}, which does not support read-only mode. Choose an agent that supports it in team settings."
-  },
   "SquadLaunchDialog.memberReadOnlyUnsupported": {
     "zh": "只读成员「{name}」使用的 {agent} 不支持只读模式，请在团队设置中更换外部智能体或将该成员切换为开发测试。",
     "en": "Read-only member {name} uses {agent}, which does not support read-only mode. Change the agent or switch the member to development and testing in team settings."
@@ -10874,22 +10870,12 @@ export const MESSAGES = {
     "zh": "还没有团队运行记录。",
     "en": "No team run history yet."
   },
-  "Squads.readOnlyLeaderBreaksDownWorkAssignsMembers": {
-    "zh": "队长只读：拆分工作、分派给成员、汇总验证结果，自己不改代码。",
-    "en": "Read-only team lead: breaks down work, assigns members, and summarizes verification; does not edit code."
+  "Squads.leaderDuty": {
+    "zh": "队长拆分工作、分派给成员、汇总验证结果，也可以自己改代码；只想让它协调，写进团队指令。",
+    "en": "The lead breaks down work, assigns members and summarizes verification, and may edit code itself; to keep it coordinating only, say so in the team instructions."
   },
   "Squads.readOnlyUnsupportedTag": { "zh": "不支持只读", "en": "No read-only support" },
-  "Squads.leaderReadOnlyUnsupportedOption": { "zh": "不支持只读模式，不能担任队长", "en": "Team leads require read-only support" },
-  "Squads.leaderReadOnlyUnsupportedHint": {
-    "zh": "{agent} 不支持只读模式，请更换为支持只读的外部智能体担任队长。",
-    "en": "{agent} does not support read-only mode. Choose an agent that supports it for the team lead."
-  },
   "Squads.capabilityReadOnlyUnsupported": { "zh": "{agent} 不支持只读模式，仅可用于开发测试", "en": "{agent} supports development and testing only" },
-  "Squads.cannotLeadReadOnlyUnsupported": { "zh": "{agent} 不支持只读模式，不能设为队长", "en": "{agent} cannot lead because it lacks read-only support" },
-  "Squads.leaderReadOnly": {
-    "zh": "队长 · 只读",
-    "en": "Team lead · Read only"
-  },
   "Squads.developmentTesting": {
     "zh": "可修改",
     "en": "Can edit"
@@ -11072,10 +11058,6 @@ export const MESSAGES = {
   "Squads.whatThisSquadDoesShownInTheSquad": {
     "zh": "这个团队负责什么，显示在团队列表里",
     "en": "What this team does; shown in the team list"
-  },
-  "Squads.atLeastOneDevelopmentTestingMemberDevelopersRun": {
-    "zh": "至少一名「可修改」成员。可修改的成员依次进行，只读的可以同时进行。",
-    "en": "At least one member who can edit. Those take turns; read-only ones can run at once."
   },
   "Squads.backToSquad": {
     "zh": "返回「{name}」",

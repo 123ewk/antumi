@@ -24,7 +24,7 @@ import { narrowList, searchNeedle } from '../list-search'
 import { withGroupSections } from '../agent-groups'
 import { askConfirm } from '../confirm-dialog'
 
-const LEADER_DUTY = () => t('Squads.readOnlyLeaderBreaksDownWorkAssignsMembers')
+const LEADER_DUTY = () => t('Squads.leaderDuty')
 
 const SaveIssues = z.array(z.object({ message: z.string(), params: z.object({ reason: z.string().optional() }).optional() }))
 
@@ -86,7 +86,7 @@ export function SquadsEntry() {
 const leaderOf = (squad: Pick<Squad, 'members' | 'leaderId'>) => squad.members.find((member) => member.id === squad.leaderId) ?? null
 
 function capabilityText(member: SquadMember, leader: boolean): string {
-  if (leader) return t('Squads.leaderReadOnly')
+  if (leader) return t('SquadWorkPanel.leader')
   return member.capability === 'develop' ? t('Squads.developmentTesting') : t('Squads.readOnlyAnalysis')
 }
 
@@ -247,14 +247,14 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
   const modesSupported = useSquadMemberModesSupported()
   const byInstruction = useReadsByInstruction()
   const supportsReadOnly = readOnlySeat(effectiveAgent, byInstruction)
-  const readOnlyUnsupported = (leader || member.capability === 'readOnly') && !supportsReadOnly
+  const readOnlyUnsupported = !leader && member.capability === 'readOnly' && !supportsReadOnly
   const referenceIssue = !member.profileId ? null : !profile || forChannels(profile) ? 'Squads.unavailableMemberProfile'
     : profile.archivedAt !== null ? 'Squads.archivedMemberProfile'
     : !takesWork(profile) ? 'Squads.coordinatorMemberProfile'
     : readOnlyUnsupported || (member.capability === 'develop' && profile.capability !== 'develop') ? 'Squads.conflictingMemberProfile' : null
   const referenceName = profile?.name ?? member.profileId ?? ''
   const profileOptions = Object.values(profiles).filter((item) => item.archivedAt === null && !forChannels(item) && takesWork(item)
-    && (item.id === member.profileId ? !referenceIssue : item.capability === 'readOnly' ? readOnlySeat(item.agent, byInstruction) : !leader))
+    && (item.id === member.profileId ? !referenceIssue : leader || (item.capability === 'readOnly' ? readOnlySeat(item.agent, byInstruction) : true)))
   return (
     <section className="squad-seat-detail" aria-label={member.name || t('Squads.untitled')}>
       <div className="squad-seat-detail-head">
@@ -270,8 +270,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
         </span>
         {!leader && (
           <span className="squad-member-actions">
-            <button type="button" className="link-button" disabled={disabled || !supportsReadOnly}
-              title={!supportsReadOnly ? t('Squads.cannotLeadReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) }) : undefined} onClick={onLead}>{t('Squads.makeLeader')}</button>
+            <button type="button" className="link-button" disabled={disabled} onClick={onLead}>{t('Squads.makeLeader')}</button>
             <button type="button" className="link-button" disabled={disabled} onClick={onRemove}>{t('ChatQuoteCards.remove')}</button>
           </span>
         )}
@@ -284,7 +283,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
                 ...withGroupSections(profileOptions, (item) => item.groupId, groups, t('AgentGroups.ungrouped')).map((item) => ({ value: item.id, label: item.name, description: item.description, section: item.section, icon: <ProfileAvatar profile={item} /> }))]}
               onChange={(id) => {
                 const picked = profiles[id]
-                onChange(picked ? { ...member, profileId: id, name: picked.name, agent: picked.agent, model: picked.model, effort: picked.effort, modelProvider: picked.modelProvider, capability: leader ? 'readOnly' : picked.capability } : { ...member, profileId: null, profile: undefined, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort, modelProvider })
+                onChange(picked ? { ...member, profileId: id, name: picked.name, agent: picked.agent, model: picked.model, effort: picked.effort, modelProvider: picked.modelProvider, capability: picked.capability } : { ...member, profileId: null, profile: undefined, agent: effectiveAgent, model: effectiveModel, effort: effectiveEffort, modelProvider })
               }} />
           </label>
           <div className="squad-member-options">
@@ -292,7 +291,6 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
             <div className="squad-field squad-field-route">{t('AgentProfiles.engineRoute')}
               <AgentRoutePicker agent={effectiveAgent} agents={agents}
                 onAgent={(agent) => { if (agent !== member.agent) onChange({ ...member, agent, model: null, effort: null, modelProvider: null }) }}
-                agentBlocker={(agent) => leader && !readOnlySeat(agent, byInstruction) ? t('Squads.leaderReadOnlyUnsupportedOption') : null}
                 catalog={catalog} choice={{ model: effectiveModel ?? undefined, effort: effectiveEffort ?? undefined }} defaultSelection={agentDefaultModelChoice(effectiveAgent, modelProvider, agentDefaultModels, catalog)} size="field" disabled={Boolean(profile) || disabled}
                 modelProvider={modelProvider} providerLocked={Boolean(profile)}
                 onProvider={providersSupported ? (value) => onChange({ ...member, modelProvider: value, model: null, effort: null }) : undefined}
@@ -314,7 +312,7 @@ function MemberEditor({ member, leader, agents, disabled, onChange, onLead, onRe
                 held={profile && agentMode(profile) ? (mode) => t('Squads.followsAgent', { mode: squadModeLabel(mode) }) : null}
                 onChange={(permissionMode) => onChange({ ...member, permissionMode })} /> })}</div>}
           </div>
-          {readOnlyUnsupported && <p className="modal-error" role="alert">{t(leader ? 'Squads.leaderReadOnlyUnsupportedHint' : 'Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
+          {readOnlyUnsupported && <p className="modal-error" role="alert">{t('Squads.capabilityReadOnlyUnsupported', { agent: agentLabel(effectiveAgent) })}</p>}
           <label className="squad-field">{tr('Squads.roleDescription', { value1: <textarea className="input" value={member.role} maxLength={2000} rows={2} placeholder={t('Squads.responsibilitiesExpertiseAndDeliveryRequirements')} onChange={(event) => onChange({ ...member, role: event.target.value })} /> })}</label>
         </fieldset>
     </section>
@@ -368,8 +366,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
   const change = (next: SquadMember) => setMembers(members.map((each) => each.id === next.id ? next : each))
   const editor = (member: SquadMember) => (
     <MemberEditor key={member.id} member={member} leader={member.id === leaderId} agents={installed} disabled={busy} onChange={change}
-      // A leader only coordinates, so it reads; the one it replaces keeps what it had.
-      onLead={() => { setLeaderId(member.id); change({ ...member, capability: 'readOnly' }) }}
+      onLead={() => setLeaderId(member.id)}
       onRemove={() => { setMembers(members.filter((each) => each.id !== member.id)); setOpened(null) }} />
   )
   const add = () => {
@@ -456,7 +453,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
       </fieldset>
       <section className="squad-block" aria-label={t('Squads.teamMembers')}>
         <h3>{t('Squads.teamMembers')} <span className="muted">{others.length}</span></h3>
-        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.atLeastOneDevelopmentTestingMemberDevelopersRun')}</p>
+        <p className="muted squad-block-hint">{LEADER_DUTY()} {t('Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis')}</p>
         <div className="squad-org squad-chart">
           {leader && <ChartSeat member={leader} lead selected={opened === leader.id} flagged={seatIssues.some((issue) => issue.memberId === leader.id)} onSelect={() => setOpened(opened === leader.id ? null : leader.id)} />}
           <span className="squad-org-stem" aria-hidden="true" />

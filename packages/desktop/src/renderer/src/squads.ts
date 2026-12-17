@@ -81,7 +81,7 @@ export function showSquadRun(taskId: string): void {
 }
 
 export function squadReadOnlyIssueText(issue: SquadReadOnlyIssue): string {
-  return t(issue.leader ? 'SquadLaunchDialog.leaderReadOnlyUnsupported' : 'SquadLaunchDialog.memberReadOnlyUnsupported', {
+  return t('SquadLaunchDialog.memberReadOnlyUnsupported', {
     name: issue.memberName, agent: agentLabel(issue.agent)
   })
 }
@@ -114,7 +114,7 @@ export function useSquadRuns(taskId: string): SquadRun[] {
   return Object.values(runs).filter((run) => run.taskId === taskId).sort((a, b) => b.createdAt - a.createdAt)
 }
 
-// What keeps a team's leader or read-only member off its agent kind: nothing on a core that holds them
+// What keeps a team's read-only member off its agent kind: nothing on a core that holds them
 // to their role by their instructions (feature read-only-by-instruction); else a kind with no read-only mode.
 export function squadSeatIssues(squad: Pick<Squad, 'members' | 'leaderId'>, byInstruction: boolean): SquadReadOnlyIssue[] {
   return byInstruction ? [] : squadReadOnlyIssues(squad)
