@@ -90,6 +90,10 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.12.0：实心图标
+
+manifest 的 `icon` 和页面的 `icon` 可以加 `"fill": true`：路径在 `0 0 24 24` 坐标中用文字颜色填充，和常见品牌图标库（如 Simple Icons）的画法一致，平台的单色 logo 可以直接用；路径上限从 1024 字符放宽到 2048。不写 `fill` 时仍是 20×20 的线条图标，原有插件不用改。旧版 Antumi 不认识 `fill`，会把实心路径当线条画，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
+
 ## 0.11.0：视图、徽标、卡片、`@` 引用和补充上下文
 
 SDK 0.11.0 让插件在 Antumi 自己的位置放界面，并参与输入框。字段、节点和限制的完整说明见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「插件界面」「输入框」，能直接改着用的例子是主仓库的 `templates/view-plugin`。`runPlugin` 多了三个可选参数 `views`、`mentions`、`promptContext`，原有的不变，旧插件不用改。
@@ -136,7 +140,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.11.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.12.0.tgz
 pnpm verify:plugin-sdk
 ```
 
