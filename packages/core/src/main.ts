@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { PLUGIN_BADGES_READ, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -56,30 +56,9 @@ import { watchBrowserHostFile } from './browser-host-file'
 import { BrowserService, WATCH_ALL } from './browser-service'
 import { CredentialStore } from './credential-store'
 import { DaemonClient } from './daemon-client'
-import { PluginService } from './plugin-service'
-import { PluginEvents } from './plugin-events'
-import { PluginData } from './plugin-data'
-import { PluginHost } from './plugin-host'
-import { PluginSettingsStore } from './plugin-settings'
-import { pluginStorageMethods } from './plugin-storage'
+import { startPlugins, type PluginSystem } from './plugin-system'
 import { PluginOrigins } from './plugin-origins'
-import { PluginRateLimits } from './plugin-rate-limits'
-import { PluginPromptContext } from './plugin-prompt-context'
-import { pluginTaskMethods } from './plugin-tasks'
-import { taskUserActs } from './task-user-acts'
-import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
-import { pluginWorkspaceMethods } from './plugin-workspace'
-import { pluginSourceMethods } from './plugin-sources'
-import { pluginAgentMethods } from './plugin-agents'
-import { pluginUsageMethods } from './plugin-usage'
-import { pluginRoutineMethods } from './plugin-routines'
-import { pluginModelMethods } from './plugin-model'
-import { pluginNotifyMethods, pluginReaders } from './plugin-notify'
-import { PluginBadges, pluginBadgeMethods } from './plugin-badges'
-import { pluginRefreshMethods } from './plugin-view-refresh'
-import { chatItemsFor, pluginCardMethods } from './plugin-chat-cards'
-import { pluginTargetRefusal } from './plugin-targets'
-import { accountQuickDeps, QuickRequests } from './quick-request'
+import { chatItemsFor } from './plugin-chat-cards'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { ProjectStar } from './project-star'
@@ -203,9 +182,9 @@ const smallModels = new SmallModelStore(paths.database)
 smallModels.recoverQuick()
 // Which plugin sent which message: shown on it, and known by the turn it starts.
 const pluginOrigins = new PluginOrigins(paths.database)
-// Events and schedules on their way to plugins (plugin-events.ts); made once the plugin service is.
-let pluginEvents: PluginEvents | undefined
-let pluginPromptContext: PluginPromptContext | undefined
+// The plugin system (plugin-system.ts), started once the stores it reads exist: nothing before
+// that reaches a plugin.
+let pluginSystem: PluginSystem | undefined
 const attachments = new AttachmentStore(paths.attachments)
 const mobileStore = new MobileStore(paths.database)
 const channelStore = new ChannelStore(paths.database)
@@ -226,35 +205,6 @@ function sourceRunHalted(conversationId: string): boolean {
   return !!taskId && !!sourceFixes?.halted(taskId)
 }
 let sourceUpdates: SourceUpdates | undefined
-// A turn that ended and a request that waits, as plugins hear of them. Neither reaches the plugin
-// whose own message started the turn. Looked at only where some plugin listens.
-function pluginChatEvents(conversationId: string, items: readonly ChatItem[]): void {
-  if (!pluginEvents?.listening('turn.ended') && !pluginEvents?.listening('request.waiting')) return
-  for (const item of items) {
-    if (item.kind === 'turn') {
-      pluginEvents.emit('turn.ended', () => {
-        const conversation = conversationsStore.get(conversationId)
-        const turn = pluginChatItem(item, () => null)
-        if (!conversation || turn?.kind !== 'turn') return null
-        return {
-          key: conversationId, conversation, skip: pluginOrigins.turnPlugin(conversationId, item.id),
-          data: { conversationId, taskId: conversation.taskId ?? null, outcome: turn.state, failure: turn.failure, durationMs: turn.durationMs, usage: turn.usage }
-        }
-      })
-    } else if ((item.kind === 'approval' || item.kind === 'question') && item.resolution === null && !(item.kind === 'question' && item.async)) {
-      pluginEvents.emit('request.waiting', () => {
-        const conversation = conversationsStore.get(conversationId)
-        if (!conversation) return null
-        // The turn it is raised in is the one the newest user message began.
-        const sent = pluginOrigins.involves(conversationId) ? conversations.chatPage(conversationId).items.findLast((each) => each.kind === 'user' && each.id.startsWith('u:')) : undefined
-        return {
-          key: `${conversationId}|${item.requestId}`, conversation, skip: sent ? pluginOrigins.messagePlugin(conversationId, sent.id.slice(2)) : null,
-          data: { conversationId, taskId: conversation.taskId ?? null, kind: item.kind }
-        }
-      })
-    }
-  }
-}
 // Changes that come together are answered once: each answer reads every watched issue.
 let sourceOwnersDue = false
 const sourceOwnersChanged = (): void => {
@@ -350,7 +300,7 @@ const conversations = new ConversationService(
       mobile.conversationDeleted(event.id)
       smallModels.interruptConversation(event.id)
       pluginOrigins.forgetConversation(event.id)
-      pluginBadges.forget({ kind: 'conversation', id: event.id })
+      pluginSystem?.conversationDeleted(event.id)
       schedules.conversationDeleted(event.id)
       routines.conversationDeleted(event.id)
       sources.tasksChanged()
@@ -392,7 +342,7 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
-      pluginChatEvents(event.conversationId, event.items)
+      pluginSystem?.chatItems(event.conversationId, event.items)
       if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
       else if (event.items.some((item) => item.kind === 'state')) squadCalls?.tick()
@@ -486,8 +436,7 @@ const service = new TaskService(
     } else {
       sourceFixes?.taskDeleted(event.id)
       server?.broadcast('tasks.deleted', { id: event.id })
-      pluginEvents?.emit('task.deleted', () => ({ key: event.id, data: { taskId: event.id } }))
-      pluginBadges.forget({ kind: 'task', id: event.id })
+      pluginSystem?.taskDeleted(event.id)
       squadCalls?.tick()
       taskCalls?.tick()
       pullRequests.current?.taskDeleted(event.id)
@@ -571,14 +520,6 @@ sourceUpdates = new SourceUpdates(sourceUpdateStore, sources, {
   changed: (summaries) => server?.broadcast('sources.updatesChanged', { summaries })
 })
 sources.setUpdateSink((target, source, snapshot) => sourceUpdates?.initial(target, source, snapshot))
-sources.setArrivals({
-  listening: () => pluginEvents?.listening('source.itemArrived') ?? false,
-  arrived: (provider, instance, keys) => { for (const key of keys) pluginEvents?.emit('source.itemArrived', () => ({ key: `${provider}/${instance}/${key}`, data: { provider, instance, key } })) }
-})
-sourceUpdates.setArrivals({
-  listening: () => pluginEvents?.listening('source.commentArrived') ?? false,
-  arrived: ({ provider, instance, key }) => pluginEvents?.emit('source.commentArrived', () => ({ key: `${provider}/${instance}/${key}`, data: { provider, instance, key } }))
-})
 const writeback = new SourceWriteback(new SourceWritebackStore(paths.database), sources, {
   owner: (target) => {
     if (target.kind === 'task') {
@@ -656,15 +597,8 @@ service.setStatusJournal((before, status) => joinLinks(writeback.journal(before,
 service.setStatusListener((before, after) => {
   writeback.taskMoved()
   channelReports.taskMoved()
-  pluginEvents?.emit('task.statusChanged', () => ({ key: after.id, data: { taskId: after.id, before: before.status, after: after.status } }))
+  pluginSystem?.taskMoved(before, after)
 })
-// A conversation is held to what a plugin may read (pluginVisible); one a plugin itself
-// sent into raises no turn.ended or request.waiting for it, the others hear of it.
-conversations.setLifecycleListener({
-  created: (conversation) => pluginEvents?.emit('conversation.created', () => ({ key: conversation.id, data: { conversationId: conversation.id, taskId: conversation.taskId ?? null }, conversation })),
-  archived: (conversation) => pluginEvents?.emit('conversation.archived', () => ({ key: conversation.id, data: { conversationId: conversation.id, taskId: conversation.taskId ?? null }, conversation }))
-})
-service.setCreatedListener((task) => pluginEvents?.emit('task.created', () => ({ key: task.id, data: { taskId: task.id } })))
 service.setSourcePrompt(async (task, conversationId, original, ref) => {
   const snapshot = task.sourceSnapshot
   if (task.squadId && sourceFixes?.taskRun(task.id)) {
@@ -709,50 +643,14 @@ ${comments}` }, [], Infinity)
 
 
 
-const pluginData = new PluginData(path.join(paths.home, 'plugin-data'))
-const pluginSettings = new PluginSettingsStore(path.join(paths.home, 'plugin-settings.json'), credentials)
-await pluginSettings.load()
-const pluginBadges = new PluginBadges(path.join(paths.home, 'plugin-badges.json'), (change) => {
-  for (const client of pluginReaders(server?.connections ?? [], PLUGIN_BADGES_READ)) client.notify('plugins.badgesChanged', change)
+// Sets the source arrival, conversation lifecycle and task creation listeners once its events exist.
+pluginSystem = await startPlugins({
+  home: paths.home, version: packageJson.version, credentials, sources, sourceConfig, sourceUpdates, browser,
+  tasks: service, conversations, storedConversation: (id) => conversationsStore.get(id), origins: pluginOrigins,
+  clients: () => server?.connections ?? [], listChanged: (plugins) => server?.broadcast('plugins.changed', { plugins })
 })
-await pluginBadges.load()
-// What a plugin's backend may call back into (plugin-host.ts): each group of methods registers here.
-const pluginHost = new PluginHost()
-// Each plugin's hourly limits on what it writes (plugin-rate-limits.ts), shared by every group.
-const pluginLimits = new PluginRateLimits()
-pluginHost.register(pluginStorageMethods(pluginData, pluginLimits))
-// What a view, a badge or a view call is about, as a plugin may read it.
-const pluginTargets = { task: (id: string) => service.find(id), conversation: (id: string) => conversations.get(id) }
-const plugins = new PluginService(path.join(paths.home, 'plugins'), packageJson.version, sources, sourceConfig, [],
-  (plugins) => {
-    server?.broadcast('plugins.changed', { plugins })
-    pluginEvents?.rebuild()
-    pluginPromptContext?.rebuild()
-    // A plugin turned off or removed takes its badges with it.
-    pluginBadges.retain(new Set(plugins.filter((plugin) => plugin.enabled).map((plugin) => plugin.id)))
-  }, browser, {
-    host: pluginHost, data: pluginData, settings: pluginSettings,
-    targets: (manifest, target) => pluginTargetRefusal(pluginTargets, manifest, target),
-    events: {
-      installed: (id) => pluginEvents?.lifecycle(id, 'plugin.installed', {}),
-      updated: (id, previousVersion) => pluginEvents?.lifecycle(id, 'plugin.updated', { previousVersion }),
-      uninstalling: (id) => pluginEvents?.uninstalling(id) ?? Promise.resolve(),
-      reset: (id) => pluginEvents?.reset(id),
-      paused: (id) => pluginEvents?.paused(id) ?? null,
-      learned: () => {
-        pluginEvents?.rebuild()
-        pluginPromptContext?.rebuild()
-      }
-    },
-    promptContext: { paused: (id) => pluginPromptContext?.paused(id) ?? null, reset: (id) => pluginPromptContext?.reset(id) }
-  })
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
-await plugins.load()
-pluginEvents = new PluginEvents({
-  targets: () => plugins.eventTargets(), manifestOf: (id) => plugins.enabledManifest(id), deliverEvents: (id, events, signal) => plugins.deliverEvents(id, events, signal),
-  deliverSchedule: (id, schedule) => plugins.deliverSchedule(id, schedule), changed: () => plugins.refresh()
-})
-pluginEvents.rebuild()
+const plugins = pluginSystem.service
 const pets = new PetLibrary(path.join(paths.home, 'pets'), {
   developmentDirectory: process.env.ANTUMI_PET_DIRECTORY,
   changed: (state) => server?.broadcast('pets.changed', state)
@@ -788,10 +686,7 @@ const quotaAlerts = new QuotaAlerts((alert) => {
     if (alert.target.kind === 'provider' || connection.usageKinds.has(alert.window)) connection.notify('quota.alert', alert)
   })
   mobile.pushQuota(alert)
-  pluginEvents?.emit('quota.alert', () => ({
-    key: `${quotaTarget(alert)}|${alert.window}|${alert.model ?? ''}`,
-    data: { agent: alert.target.kind === 'agent' ? alert.target.agent : null, window: alert.window, model: alert.model, level: alert.level, resetsAt: alert.resetsAt }
-  }))
+  pluginSystem?.quotaAlert(alert)
 })
 const usage = new UsageService(usageSources, (entry) => {
   server?.connections.forEach((connection) => {
@@ -1683,48 +1578,12 @@ wechat = new WechatRemoteService(wechatStore, {
   })
 })
 
-// A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
-// scopes; writes are held to the user's own rules and to each plugin's hourly limits.
-// A plugin's start and accept are the user's own (rpc-handlers' tasks.start and tasks.move to done).
-const pluginTaskActs = taskUserActs({ tasks: service, automatic: () => sources.automatic, squads })
-pluginHost.register(pluginTaskMethods({
-  list: () => service.list(), find: (id) => service.find(id), profileName: (id) => profiles.saved(id)?.name ?? null, recentProjects: () => projects.recent(),
-  profileAgent: (id) => profiles.saved(id)?.agent ?? null, disabledAgents: () => chatSettings.current().disabledAgents ?? [],
-  create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
-  start: (id) => pluginTaskActs.start(id, false),
-  complete: (id) => pluginTaskActs.move(id, 'done'),
-  limits: pluginLimits
-}))
-pluginHost.register(pluginConversationMethods({ chats: conversations, origins: pluginOrigins, profiles, settings: () => chatSettings.current(), recentProjects: () => projects.recent(), limits: pluginLimits }))
-pluginHost.register(pluginWorkspaceMethods({
-  task: (id) => service.find(id), conversation: (id) => conversations.get(id),
-  taskChanges: (id) => service.changes(id), taskDiff: (id, project, file) => service.diff(id, project, file),
-  conversationChanges: (id) => conversations.changes(id), conversationDiff: (id, project, file) => conversations.diff(id, project, file),
-  pullRequests: (taskId) => pullRequestStore.list(taskId)
-}))
-pluginHost.register(pluginSourceMethods({ list: () => sources.list(), inbox: (provider, instance) => sources.inbox(provider, instance), tasks: () => service.list() }))
-pluginHost.register(pluginAgentMethods({ readiness: (agent) => agentReadiness(agent, environment.current(), chatSettings.current().disabledAgents ?? [], modelProviders.list()), profiles: () => profiles.list(), squads: () => squads.list() }))
-pluginHost.register(pluginUsageMethods({ standing: () => standingUsage.list() }))
-pluginHost.register(pluginRoutineMethods({ exists: (id) => routines.get(id) !== null, runNow: (id) => routines.runNow(id), limits: pluginLimits }))
-pluginHost.register(pluginModelMethods({
-  quick: new QuickRequests(accountQuickDeps((agent) => conversations.chatCatalog(agent), smallModels, accounts, (facts) => analytics.quick(facts))),
-  smallJobModel: (agent) => chatSettings.current().titleModels?.[agent], defaultAgent: taskAgent,
-  disabledAgents: () => chatSettings.current().disabledAgents ?? [], limits: pluginLimits
-}))
-pluginHost.register(pluginNotifyMethods({ clients: () => server?.connections ?? [], task: (id) => service.find(id), conversation: (id) => conversations.get(id), limits: pluginLimits }))
-// What plugins show of their own: views changing, badges and chat cards (plugin-views.ts).
-pluginHost.register(pluginRefreshMethods({ clients: () => server?.connections ?? [], limits: pluginLimits }))
-pluginHost.register(pluginBadgeMethods({ ...pluginTargets, badges: pluginBadges, limits: pluginLimits }))
-pluginHost.register(pluginCardMethods({ chats: conversations, limits: pluginLimits }))
-// Context plugins add to what the user sends, counted against the same hourly message limit.
-pluginPromptContext = new PluginPromptContext({
-  targets: () => plugins.promptContextTargets(),
-  ask: (id, conversationId, text, signal) => plugins.askPromptContext(id, conversationId, text, signal),
-  conversation: (id) => conversations.get(id), limits: pluginLimits,
-  putText: (conversationId, text) => attachments.putText(conversationId, text),
-  changed: () => plugins.refresh()
+// The host methods that call services made since the plugins loaded, and prompt context.
+const pluginRpc = pluginSystem.attachHost({
+  tasks: service, automatic: () => sources.automatic, squads, profiles, projects, chatSettings, conversations, sources,
+  pullRequests: pullRequestStore, environment, modelProviders, standingUsage, routines, smallModels, accounts, analytics,
+  defaultAgent: taskAgent, attachments
 })
-pluginPromptContext.rebuild()
 
 const token = randomBytes(32).toString('hex')
 server = await startRpcServer({
@@ -1738,11 +1597,8 @@ server = await startRpcServer({
     // Each client gets the links on hosts it reads (pull-request-readers).
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
-      pluginEvents?.emit('pullRequest.changed', () => {
-        const pullRequests = links.map((link) => ({ number: link.number, state: link.status?.state ?? null, draft: link.status?.draft ?? null }))
-        return { key: taskId, data: { taskId, pullRequests }, same: JSON.stringify(pullRequests) }
-      })
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, { origins: pluginOrigins, badges: pluginBadges, pages: pluginEvents, promptContext: pluginPromptContext })
+      pluginSystem?.pullRequestsChanged(taskId, links)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1828,9 +1684,7 @@ async function shutdown(): Promise<void> {
   pullRequests.current?.stop()
   sourceInvestigations?.suspend()
   sources.stop()
-  pluginEvents?.close()
-  await plugins.close()
-  await pluginBadges.close()
+  await pluginSystem?.close()
   await pets.close()
   await sources.pause(sources.list().map((source) => source.provider))
   awake?.stop()
