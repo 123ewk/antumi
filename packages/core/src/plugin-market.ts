@@ -49,10 +49,11 @@ export function flagFor(id: string, version: string, flagged: readonly PluginFla
   return flagged.find((flag) => flag.id === id && flag.versions.includes(version)) ?? null
 }
 
-// From the index alone: only the version it lists is ever offered, never a flagged one. The entry
-// names no MCP servers, so what it adds is its access list and code; installing finds any servers it adds.
-export function marketUpdate(installed: Pick<PluginManifest, 'id' | 'version' | 'access' | 'entry' | 'contributes'>, entry: PinnedPluginEntry, flagged: readonly PluginFlag[], now: number): PluginUpdate {
-  const available = rcompare(entry.version, installed.version) < 0 && !flagFor(entry.id, entry.version, flagged)
+// From the index alone: only the version it lists is ever offered, never a flagged one, nor one kept
+// on disk (the user switched back from it, and the version menu has it). The entry names no MCP
+// servers, so what it adds is its access list and code; installing finds any servers it adds.
+export function marketUpdate(installed: Pick<PluginManifest, 'id' | 'version' | 'access' | 'entry' | 'contributes'>, kept: readonly string[], entry: PinnedPluginEntry, flagged: readonly PluginFlag[], now: number): PluginUpdate {
+  const available = rcompare(entry.version, installed.version) < 0 && !kept.includes(entry.version) && !flagFor(entry.id, entry.version, flagged)
   const access = available ? accessAdded(installed.access, entry.access) : null
   const code = available && entry.code && !pluginHasCode(installed)
   const added = access || code ? { ...(access ?? { antumi: [], network: [], files: [], processes: [] }), ...(code ? { code: true as const } : {}) } : null

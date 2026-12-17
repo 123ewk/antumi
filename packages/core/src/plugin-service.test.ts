@@ -939,6 +939,8 @@ describe('plugin installation and activation', () => {
     expect(github).not.toHaveBeenCalled()
     // Back to the older version, which was scanned too.
     expect((await plugins.rollback('antumi.github', '1.0.0')).scanned).toEqual({ version: '1.0.0', at: '2026-12-12' })
+    // The newer one is kept on disk: the version menu switches to it, so no update offers it again.
+    expect((await plugins.checkUpdates(true))[0]?.update).toMatchObject({ availability: 'current' })
   })
 
   it('holds off the contributions of an enabled plugin refused at load until it loads again', async () => {

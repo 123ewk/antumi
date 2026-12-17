@@ -867,7 +867,7 @@ export class PluginService {
       // A plugin the market lists updates from the index alone: never a release it has not scanned.
       const pinned = marketEntryFor(record.manifest.id, record.origin, entries)
       if (pinned) {
-        const update = marketUpdate(record.manifest, pinned, flagged, Date.now())
+        const update = marketUpdate(record.manifest, record.versions, pinned, flagged, Date.now())
         const same = record.update && isDeepStrictEqual({ ...record.update, checkedAt: 0 }, { ...update, checkedAt: 0 })
         records.push(same ? record : { ...record, update })
         continue
@@ -886,7 +886,8 @@ export class PluginService {
           await stagePlugin(this.updateSource(record), staging)
           const manifest = await readManifest(staging, this.antumiVersion)
           if (manifest.id !== record.manifest.id) throw new Error('更新包的插件 ID 不匹配')
-          const available = rcompare(manifest.version, record.manifest.version) < 0
+          // A version kept on disk is one the user switched back from: the version menu has it.
+          const available = rcompare(manifest.version, record.manifest.version) < 0 && !record.versions.includes(manifest.version)
           const added = available ? pluginAccessAdded(record.manifest, manifest) : null
           update = { availability: available ? 'available' : 'current', latestVersion: manifest.version, checkedAt: Date.now(), error: null, ...(added ? { accessAdded: added } : {}) }
         } catch (error) {
