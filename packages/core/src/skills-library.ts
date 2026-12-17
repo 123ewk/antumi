@@ -105,6 +105,15 @@ export class SkillsLibrary {
       console.error(`[antumi-core] cannot read ${this.lockFile}:`, error instanceof Error ? error.message : error)
       this.repos = []
     }
+    // Copies a crash cut short; in turn with installs, which are the only writers of them.
+    void this.serially(() => this.sweepTemporary())
+  }
+
+  private async sweepTemporary(): Promise<void> {
+    const names = await readdir(reposDir(this.root)).catch(() => [])
+    for (const name of names.filter((each) => each.startsWith('.tmp-'))) {
+      await rm(path.join(reposDir(this.root), name), { recursive: true, force: true }).catch((error: unknown) => console.error('[antumi-core] cannot remove a leftover skill copy:', name, error))
+    }
   }
 
   list(): readonly SkillRepo[] { return this.repos }

@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readFile, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CredentialStore } from './credential-store'
 import { backendService, pluginFixture } from './plugin-fixtures'
 
@@ -81,5 +81,26 @@ describe('plugin settings', () => {
     expect(JSON.parse(await readFile(path.join(root, 'plugin-settings.json'), 'utf8'))).toEqual({ version: 1, plugins: {} })
     await install('1.1.0', [fields[0], { key: 'loud', type: 'text', label: '提醒', required: false }])
     expect(backend.plugins.settings(id).values).toEqual({})
+  })
+
+  // A folder an agent's MCP server still holds on Windows; a read-only parent stands in for it here.
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('drops settings, secrets and data even when its files cannot go yet, and sweeps the files at the next start', async () => {
+    const { id } = await install()
+    await backend.plugins.saveSettings(id, { webhook: 'https://hooks.example.test/1', token: 's3cret' })
+    await backend.data.set(id, 'k', 'v')
+    const folder = path.join(root, 'plugins', id)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await chmod(folder, 0o500)
+    try {
+      await expect(backend.plugins.uninstall(id, true)).resolves.toBeUndefined()
+      expect(backend.plugins.list()).toEqual([])
+      expect(backend.credentials.get('plugin-settings', id)).toBeNull()
+      expect(JSON.parse(await readFile(path.join(root, 'plugin-settings.json'), 'utf8'))).toEqual({ version: 1, plugins: {} })
+      expect(backend.data.hasData(id)).toBe(false)
+      await expect(access(path.join(folder, '1.0.0'))).resolves.toBeUndefined()
+    } finally { await chmod(folder, 0o700) }
+    await backend.close()
+    backend = await backendService(root, { sweepAfterMs: 0 })
+    await vi.waitFor(() => expect(access(folder)).rejects.toThrow())
   })
 })

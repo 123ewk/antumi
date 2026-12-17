@@ -8,7 +8,7 @@ import { CredentialStore } from './credential-store'
 import { LoginFlows } from './source-login-flow'
 import { SourceConfigStore } from './source-config'
 import { SourceService } from './source-service'
-import { PluginService } from './plugin-service'
+import { PluginService, type PluginServiceOptions } from './plugin-service'
 import app from '../../../package.json' with { type: 'json' }
 import { packFixture, pluginFixture, pluginZip } from './plugin-fixtures'
 import { PluginProcess } from './plugin-process'
@@ -34,7 +34,7 @@ describe('plugin installation and activation', () => {
   let sources: SourceService
   let plugins: PluginService
   const none = { antumi: [], network: [], files: [], processes: [] }
-  const createService = (version = '0.15.11') => new PluginService(path.join(root, 'plugins'), version, sources, config, [])
+  const createService = (version = '0.15.11', options: PluginServiceOptions = {}) => new PluginService(path.join(root, 'plugins'), version, sources, config, [], undefined, undefined, options)
 
   beforeEach(async () => {
     root = await mkdtemp(path.join(os.tmpdir(), 'antumi-plugin-service-'))
@@ -959,6 +959,20 @@ describe('plugin installation and activation', () => {
     await writeFile(manifest, original)
     await plugins.setEnabled('demo.pack', true)
     expect(servers.list()).toMatchObject([{ name: 'docs', pluginId: 'demo.pack' }])
+  })
+
+  it('sweeps what a crash or a busy file left, off the startup path, and nothing in use', async () => {
+    await install('1.0.0')
+    const base = path.join(root, 'plugins')
+    const left = ['.install-a', '.inspect-b', '.check-c', 'gone.plugin/1.0.0', 'demo.source/0.9.0']
+    for (const name of left) await mkdir(path.join(base, name), { recursive: true })
+    await mkdir(path.join(base, 'not-a-plugin'))
+    await plugins.close()
+    plugins = createService('0.15.11', { sweepAfterMs: 0 })
+    await plugins.load()
+    await vi.waitFor(async () => expect((await readdir(base)).sort()).toEqual(['active.json', 'demo.source', 'not-a-plugin']))
+    expect(await readdir(path.join(base, 'demo.source'))).toEqual(['1.0.0'])
+    expect(plugins.list()[0]).toMatchObject({ version: '1.0.0', problem: null })
   })
 
   it('moves a plugin from the recommended list to the market path once the index pins it, rewriting nothing until it updates', async () => {

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { rcompare } from 'semver'
 import { z } from 'zod'
-import { accessCovered, isPinnedPluginEntry, type PluginAccessAdded, type PluginApproval, pluginAccessAdded, type PluginWidenedRefusal, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, SERVED_CONTRIBUTION_KINDS, type PluginStyleFiles, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
+import { accessCovered, isPinnedPluginEntry, PluginId, type PluginAccessAdded, type PluginApproval, pluginAccessAdded, type PluginWidenedRefusal, resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget, UiLocale as UiLocaleSchema, type PluginCallContext, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type UiLocale, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PinnedPluginEntry, type PluginEvent, PluginInfo, type PluginInspection, PluginManifest, type PluginMarket, type PluginMarketEntry, PluginMarketScan, type PluginPageFiles, PluginVersion, type PluginInstallSource, pluginContributions, pluginHasCode, SERVED_CONTRIBUTION_KINDS, type PluginStyleFiles, type PluginSkipped, type RecommendedPlugin } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { renameWhenFree } from './patient-rename'
 import { readStyleFiles } from './plugin-style-files'
@@ -47,6 +47,8 @@ const MENTION_CALL_MS = 5000
 const MAX_PLUGIN_MENTION_CALLS = 2
 // Several files change in a burst when a bundler writes.
 const DEV_DEBOUNCE_MS = 250
+// Well after startup, which has enough to do.
+const SWEEP_AFTER_MS = 30_000
 export type DevWatcher = { close(): void }
 // onChange fires for any change under the directory; onError when the watcher itself fails.
 export type DevWatch = (directory: string, onChange: () => void, onError: (error: Error) => void) => DevWatcher
@@ -67,7 +69,8 @@ export type PluginLifecycle = {
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
 // when it could; without it no view call takes a target.
 // promptContext: whose prompt context is paused after failures (PluginPromptContext), and forgiving it.
-export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle; targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null; promptContext?: { paused(id: string): { error: string; at: number } | null; reset(id: string): void } }
+// sweepAfterMs: how long after load the leftovers of a crash or a busy file are swept.
+export type PluginServiceOptions = { watch?: DevWatch; debounceMs?: number; sweepAfterMs?: number; host?: PluginHost; data?: PluginData; settings?: PluginSettingsStore; events?: PluginLifecycle; targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null; promptContext?: { paused(id: string): { error: string; at: number } | null; reset(id: string): void } }
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
@@ -91,6 +94,9 @@ const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, 'plugin-dev-disabl
 // What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
 // client before approvals, which accepts what core last reported (or, kept: what a version on disk adds).
 type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean }
+// A record this version cannot read still names its plugin, whose folders the sweep leaves alone.
+const UnreadRecord = z.object({ manifest: z.object({ id: z.string() }) })
+const STAGING = /^\.(?:install|inspect|check)-/
 
 export class PluginService {
   private registry: Registry = { version: 1, plugins: [], owners: { jira: 'builtin', github: 'antumi.github' } }
@@ -122,6 +128,10 @@ export class PluginService {
   private readonly lifecycle?: PluginLifecycle
   private readonly targets?: PluginServiceOptions['targets']
   private readonly promptContext?: PluginServiceOptions['promptContext']
+  // Staging directories in use, which the sweep of crash leftovers must not touch.
+  private readonly staging = new Set<string>()
+  private readonly sweepAfterMs: number
+  private sweepTimer?: NodeJS.Timeout
 
   constructor(
     private readonly root: string,
@@ -135,6 +145,7 @@ export class PluginService {
   ) {
     this.watchDev = options.watch ?? watchDirectory
     this.debounceMs = options.debounceMs ?? DEV_DEBOUNCE_MS
+    this.sweepAfterMs = options.sweepAfterMs ?? SWEEP_AFTER_MS
     this.host = options.host
     this.data = options.data
     this.settingsStore = options.settings
@@ -203,6 +214,48 @@ export class PluginService {
     void this.data?.refresh(this.registry.plugins.map((record) => record.manifest.id)).catch(() => {})
     // Off the startup path: contributors catch up with plugins removed, or added before they existed.
     void this.serialize(() => this.reconcileContributions(this.contributors)).catch(() => {})
+    this.sweepTimer = setTimeout(() => {
+      void this.serialize(() => this.sweep()).catch((error: unknown) => console.error(`[plugins] leftovers could not be swept: ${this.message(error)}`))
+    }, this.sweepAfterMs)
+    this.sweepTimer.unref()
+  }
+
+  // What a crash or a busy file left under root: staging directories, and folders of versions no
+  // record keeps (an uninstall whose folder was in use). In turn with installs, so none goes mid-way.
+  private async sweep(): Promise<void> {
+    const kept = new Map(this.registry.plugins.map((record) => [record.manifest.id, new Set(record.dev ? [] : record.versions)]))
+    const unread = this.unread.map((record) => UnreadRecord.safeParse(record).data?.manifest.id)
+    // One that names no plugin could own any folder: then only staging goes.
+    const others = unread.includes(undefined) ? null : new Set(unread)
+    const remove = (target: string) => rm(target, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 }).catch((error: unknown) => console.error(`[plugins] ${target} could not be removed: ${this.message(error)}`))
+    for (const entry of await readdir(this.root, { withFileTypes: true }).catch(() => [])) {
+      if (!entry.isDirectory()) continue
+      const folder = path.join(this.root, entry.name)
+      if (STAGING.test(entry.name)) {
+        if (!this.staging.has(folder)) await remove(folder)
+        continue
+      }
+      if (!others || others.has(entry.name) || !PluginId.safeParse(entry.name).success) continue
+      const versions = kept.get(entry.name)
+      if (!versions || versions.size === 0) {
+        await remove(folder)
+        continue
+      }
+      for (const version of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
+        if (version.isDirectory() && PluginVersion.safeParse(version.name).success && !versions.has(version.name)) await remove(path.join(folder, version.name))
+      }
+    }
+  }
+
+  private async stagingDirectory(prefix: string): Promise<string> {
+    const directory = await mkdtemp(path.join(this.root, prefix))
+    this.staging.add(directory)
+    return directory
+  }
+
+  private async dropStaging(directory: string): Promise<void> {
+    try { await rm(directory, { recursive: true, force: true }) }
+    finally { this.staging.delete(directory) }
   }
 
   // One per kind of contribution. One added after load() catches up on its own.
@@ -697,13 +750,13 @@ export class PluginService {
   // Reads a package's manifest the way install would, without keeping it or running any of it.
   async inspect(source: PluginInstallSource): Promise<PluginInspection> {
     if (this.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
-    const staging = await mkdtemp(path.join(this.root, '.inspect-'))
+    const staging = await this.stagingDirectory('.inspect-')
     try {
       const { sha256 } = await stagePlugin(source, staging)
       const manifest = await readManifest(staging, this.antumiVersion)
       return { ...this.inspection(manifest), ...(sha256 ? { sha256 } : {}) }
     } catch (error) { throw new Rejection('plugin-failed', this.message(error)) }
-    finally { await rm(staging, { recursive: true, force: true }) }
+    finally { await this.dropStaging(staging) }
   }
 
   // A version kept on disk, read the way inspect reads a package: the client cannot see its manifest.
@@ -881,7 +934,7 @@ export class PluginService {
       if (record.origin.kind === 'local' || (record.origin.kind === 'bundled' && !entries.some((entry) => entry.id === record.manifest.id))) {
         update = { availability: 'manual', latestVersion: null, checkedAt: Date.now(), error: null }
       } else {
-        const staging = await mkdtemp(path.join(this.root, '.check-'))
+        const staging = await this.stagingDirectory('.check-')
         try {
           await stagePlugin(this.updateSource(record), staging)
           const manifest = await readManifest(staging, this.antumiVersion)
@@ -892,7 +945,7 @@ export class PluginService {
           update = { availability: available ? 'available' : 'current', latestVersion: manifest.version, checkedAt: Date.now(), error: null, ...(added ? { accessAdded: added } : {}) }
         } catch (error) {
           update = { availability: 'error', latestVersion: null, checkedAt: Date.now(), error: this.message(error) }
-        } finally { await rm(staging, { recursive: true, force: true }) }
+        } finally { await this.dropStaging(staging) }
       }
       records.push({ ...record, update })
     }
@@ -972,16 +1025,25 @@ export class PluginService {
         this.problems.delete(id)
         await this.withdrawContributions(id, true)
       } finally { this.publish(ids) }
-      // Source settings, credentials and imported tasks intentionally survive uninstall. A dev
-      // plugin's directory is the author's: it is only let go of.
-      if (!record.dev) await rm(path.join(this.root, id), { recursive: true, force: true })
-      await this.settingsStore?.remove(id)
-      if (deleteData) await this.data?.remove(id)
+      // Source settings, credentials and imported tasks intentionally survive uninstall. Its own
+      // settings and secrets go, and its data when asked, whether or not its files can: a file still
+      // open (an agent's MCP server on Windows) must not keep them for the next package with its id.
+      let failure: unknown
+      await this.settingsStore?.remove(id).catch((error: unknown) => { failure ??= error })
+      if (deleteData) await this.data?.remove(id).catch((error: unknown) => { failure ??= error })
+      // A dev plugin's directory is the author's: it is only let go of. A folder still in use is
+      // swept at a later start.
+      if (!record.dev) {
+        await rm(path.join(this.root, id), { recursive: true, force: true, maxRetries: 3, retryDelay: 200 })
+          .catch((error: unknown) => console.error(`[plugins] the files of ${id} could not be removed yet: ${this.message(error)}`))
+      }
+      if (failure !== undefined) throw failure
     })
   }
 
   async close(): Promise<void> {
     this.closing = true
+    clearTimeout(this.sweepTimer)
     this.syncWatchers()
     for (const plugin of this.loaded.values()) plugin.process?.stop()
     await this.checking?.catch(() => {})
@@ -1004,7 +1066,7 @@ export class PluginService {
   // expectedId: an update of that plugin, from where it updates. consent: what the user agreed to.
   private async installInner(source: PluginInstallSource, expectedId?: string, consent: Consent = {}, pinned?: PinnedPluginEntry): Promise<PluginInfo> {
     const origin: Installed['origin'] = source
-    const staging = await mkdtemp(path.join(this.root, '.install-'))
+    const staging = await this.stagingDirectory('.install-')
     let installedPath: string | undefined
     let installedVersion: { id: string; version: string } | undefined
     try {
@@ -1067,7 +1129,7 @@ export class PluginService {
       await this.activate(record, record.enabled ? candidate : undefined, candidate)
       return this.info(manifest.id)
     } finally {
-      await rm(staging, { recursive: true, force: true })
+      await this.dropStaging(staging)
       const installed = installedVersion
       const retained = installed && this.registry.plugins.some((record) => record.manifest.id === installed.id && record.versions.includes(installed.version))
       if (installedPath && !retained) await rm(installedPath, { recursive: true, force: true })
