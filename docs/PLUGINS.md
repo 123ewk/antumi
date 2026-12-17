@@ -56,7 +56,7 @@ npm install ./vendor/antumi-plugin-sdk-0.1.2.tgz
 npm run check
 ```
 
-插件 SDK 以 MIT 授权，插件不受 Antumi 主体 AGPL-3.0 的约束，可以用任何协议发布，包括闭源。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
+插件 SDK 以 MIT 授权，插件不受 Antumi 主体 AGPL-3.0-only 的约束，可以用任何协议发布，包括闭源。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
 
 SDK 已发布到 npm 后，也可以安装你验证过的 `@antumi/plugin-sdk` 版本。首次安装生成的 `package-lock.json` 一起提交，之后独立仓库和 CI 使用 `npm ci`。使用本地 SDK 包时，`vendor/*.tgz` 也需要提交；`node_modules/`、`dist/`、Token 和 `.env` 文件不提交。
 

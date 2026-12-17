@@ -163,4 +163,4 @@ The sandbox blocks network requests (`connect-src 'none'`); fetch remote data in
 
 ## License
 
-MIT. The SDK is MIT-licensed so plugins built on it may use any license, including a proprietary one; the Antumi application itself is AGPL-3.0.
+MIT. The SDK is MIT-licensed so plugins built on it may use any license, including a proprietary one; the Antumi application itself is AGPL-3.0-only.

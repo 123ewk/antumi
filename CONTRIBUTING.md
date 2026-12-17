@@ -75,7 +75,7 @@ pnpm typecheck && pnpm test   # 改了桌面端再加 pnpm build
 
 提交即表示这些代码是你写的，或者你有权按开源协议提交它。
 
-你的贡献按提交时项目的协议授权：应用主体（`core`、`daemon`、`desktop`、`protocol` 等）为 [AGPL-3.0](LICENSE)，插件 SDK（`packages/plugin-sdk`）为 [MIT](packages/plugin-sdk/LICENSE)。提交即表示你同意项目今后可以把你的贡献改按其他 OSI 认可的开源协议发布，你的版权署名保留。名称和图标不随代码授权，见 [商标政策](TRADEMARK.md)。
+你的贡献按提交时项目的协议授权：应用主体（`core`、`daemon`、`desktop`、`protocol` 等）为 [AGPL-3.0-only](LICENSE)，插件 SDK（`packages/plugin-sdk`）为 [MIT](packages/plugin-sdk/LICENSE)。提交即表示你同意项目今后可以把你的贡献改按其他 OSI 认可的开源协议发布，你的版权署名保留。名称和图标不随代码授权，见 [商标政策](TRADEMARK.md)。
 
 ---
 
@@ -155,4 +155,4 @@ Say what changed, why, and how you verified it. Add screenshots for interface ch
 
 By submitting a contribution you confirm that you wrote it, or have the right to submit it under an open source license.
 
-Your contribution is licensed under the project's license at the time you submit it: [AGPL-3.0](LICENSE) for the application (`core`, `daemon`, `desktop`, `protocol` and the rest) and [MIT](packages/plugin-sdk/LICENSE) for the plugin SDK (`packages/plugin-sdk`). By submitting it you agree that the project may later release your contribution under another OSI-approved open source license; your copyright notice is kept. The name and icons are not licensed with the code; see the [trademark policy](TRADEMARK.md).
+Your contribution is licensed under the project's license at the time you submit it: [AGPL-3.0-only](LICENSE) for the application (`core`, `daemon`, `desktop`, `protocol` and the rest) and [MIT](packages/plugin-sdk/LICENSE) for the plugin SDK (`packages/plugin-sdk`). By submitting it you agree that the project may later release your contribution under another OSI-approved open source license; your copyright notice is kept. The name and icons are not licensed with the code; see the [trademark policy](TRADEMARK.md).

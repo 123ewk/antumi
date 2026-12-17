@@ -399,7 +399,7 @@ Antumi keeps getting better as more people join in. You are welcome to help impr
 
 ## License
 
-Antumi is open source under [AGPL-3.0](LICENSE). The plugin SDK (`packages/plugin-sdk`) is [MIT](packages/plugin-sdk/LICENSE), so plugins can use any license. Every version released before the switch, phone apps included, remains Apache-2.0. The Antumi name and icons are not licensed with the code; see the [trademark policy](TRADEMARK.md).
+Antumi is open source under [AGPL-3.0-only](LICENSE). The plugin SDK (`packages/plugin-sdk`) is [MIT](packages/plugin-sdk/LICENSE), so plugins can use any license. Every version released before the switch, phone apps included, remains Apache-2.0. The Antumi name and icons are not licensed with the code; see the [trademark policy](TRADEMARK.md).
 
 ## Star history
 

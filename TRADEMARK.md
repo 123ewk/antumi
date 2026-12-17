@@ -2,7 +2,7 @@
 
 [English](#trademark-policy)
 
-Antumi 的代码按开源协议授权（应用主体 AGPL-3.0，插件 SDK MIT），但项目的名称和标识不在授权范围内。「Antumi」「安图米」这两个名称，以及 Antumi 的图标和标志（包括蓝色三角环），统称「Antumi 标识」，归项目维护者所有。这份政策说明你可以怎样使用它们。
+Antumi 的代码按开源协议授权（应用主体 AGPL-3.0-only，插件 SDK MIT），但项目的名称和标识不在授权范围内。「Antumi」「安图米」这两个名称，以及 Antumi 的图标和标志（包括蓝色三角环），统称「Antumi 标识」，归项目维护者所有。这份政策说明你可以怎样使用它们。
 
 ## 不用问就可以
 
@@ -32,7 +32,7 @@ Antumi 的代码按开源协议授权（应用主体 AGPL-3.0，插件 SDK MIT�
 
 # Trademark policy
 
-Antumi's code is open source (the application under AGPL-3.0, the plugin SDK under MIT), but the project's name and marks are not part of that license. The names "Antumi" and "安图米" and Antumi's icons and logos, including the blue knot, together "the Antumi marks", belong to the project's maintainers. This policy explains how you may use them.
+Antumi's code is open source (the application under AGPL-3.0-only, the plugin SDK under MIT), but the project's name and marks are not part of that license. The names "Antumi" and "安图米" and Antumi's icons and logos, including the blue knot, together "the Antumi marks", belong to the project's maintainers. This policy explains how you may use them.
 
 ## Fine without asking
 
