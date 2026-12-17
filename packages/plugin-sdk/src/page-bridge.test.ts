@@ -170,13 +170,18 @@ describe('page bridge', () => {
 
     it('sends unsubscribe after the last listener, once', async () => {
       const { f, host } = await connected()
+      const seen: string[] = []
+      host.onEventStatus((status) => seen.push(status.state))
       const off = host.on('turn.ended', vi.fn())
       await Promise.resolve()
+      f.send({ kind: 'subscribed', granted: ['turn.ended'], refused: [] })
       f.messages.length = 0
       off(); off()
       await Promise.resolve()
       expect(f.messages).toEqual([{ antumiPluginPage: 'raw%20token', kind: 'unsubscribe' }])
       expect(host.eventStatus.state).toBe('idle')
+      // Listeners showing "active" hear that it went back to idle.
+      expect(seen).toEqual(['active', 'idle'])
     })
 
     it('reports unsupported when the app does not answer, and when it says it cannot, and recovers on an answer', async () => {
