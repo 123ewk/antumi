@@ -1134,6 +1134,20 @@ describe('ConversationService', () => {
     })
   })
 
+  it('asks plugins afresh for context when an edited message is sent again in its place', async () => {
+    await withLimits(async (limits) => {
+      const chat = await service.create('claude', [], false, { deferStart: true })
+      const rewind = vi.spyOn(service, 'rewind').mockResolvedValue({ files: null })
+      const addition = { text: '\n\nADDED', references: [{ start: 2, end: 7, target: { kind: 'file' as const, path: '/p/1.txt', relative: null } }] }
+      const prepare = vi.fn(async () => addition)
+      const rpc = chatRpc(limits, undefined, undefined, undefined, { prepare })
+      await rpc['conversations.rewind']({ id: chat.id, stageId: 's1', itemId: 'u1', text: 'fix TK-1', images: [], restoreFiles: false }, connection)
+      expect(prepare).toHaveBeenCalledWith(chat.id, 'fix TK-1', undefined, undefined)
+      expect(rewind).toHaveBeenCalledWith(chat.id, 's1', 'u1', 'fix TK-1\n\nADDED', [], [{ ...addition.references[0], start: 10, end: 15 }], false)
+      rewind.mockRestore()
+    })
+  })
+
   it('keeps a plugin card once in the stage, for the user alone, as a card to a client reading cards and as its fallback to any other', async () => {
     const events: ConversationEvent[] = []
     service = serve((event) => events.push(event))

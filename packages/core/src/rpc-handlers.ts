@@ -1227,7 +1227,10 @@ export function createRpcHandlers(
       return userSent(id, async () => {
         profiles?.guardUser(id, true)
         squads?.guardUser(id, true)
-        const result = await conversations.rewind(id, stageId, itemId, text, images, references, restoreFiles)
+        // Sent again in its place, the edited message gets fresh context as a new one does.
+        const addition = await promptContext?.prepare(id, text, undefined, references)
+        const sent = addition ? withPromptAddition(text, references, addition) : { text, references }
+        const result = await conversations.rewind(id, stageId, itemId, sent.text, images, sent.references, restoreFiles)
         reviews?.userSaid(id, text)
         return result
       })
@@ -1254,8 +1257,9 @@ export function createRpcHandlers(
         if (connection.mobile) taskChatReadyForPhone(params.id)
       }
       check()
-      // The one place a person's message from a client enters: plugins may add context to it here,
-      // and nowhere a plugin, routine, channel, delegation or queue sends from.
+      // Where a person's message from a client enters (and conversations.rewind, an edited one sent
+      // again): plugins may add context to it here, and nowhere a plugin, routine, channel,
+      // delegation or queue sends from.
       const adding = promptContext?.prepare(params.id, params.text, params.ref, params.references)
       if (!adding) return sendUserMessage(params, check)
       return adding.then((addition) => sendUserMessage(params, check, addition ?? undefined))
