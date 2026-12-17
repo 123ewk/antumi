@@ -78,12 +78,9 @@ import type { WireLog } from './wire-log'
 import { cleanSlug, slugPrompt } from './branch-slug'
 import { cleanCommitMessage, commitContext, commitMessagePrompt } from './commit-message'
 import { accountQuickDeps, QuickRequests } from './quick-request'
-import type { PluginOrigins } from './plugin-origins'
-import type { PluginBadges } from './plugin-badges'
-import type { PluginEvents } from './plugin-events'
-import { pluginPageEventMethods } from './plugin-page-events'
 import { chatItemsFor } from './plugin-chat-cards'
-import { withPromptAddition, type PluginPromptContext, type PromptAddition } from './plugin-prompt-context'
+import { withPromptAddition, type PromptAddition } from './plugin-prompt-context'
+import { pluginFeatureReady, pluginRpcHandlers, type PluginRpcParts } from './plugin-rpc-handlers'
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
 import { AgentDrafts } from './agent-profile-draft'
@@ -181,17 +178,12 @@ export function createRpcHandlers(
   taskCalls?: TaskCallService,
   codingRules?: CodingRuleService,
   configTransfer?: ConfigTransferService,
-  // Marks the messages plugins sent (Task/Conversation/ChatItem plugin).
-  pluginOrigins?: Pick<PluginOrigins, 'decorate'>,
-  // The badges plugins put on tasks and conversations (feature plugin-badges).
-  pluginBadges?: Pick<PluginBadges, 'list'>,
-  // Live events for a visible plugin page (feature plugin-page-events).
-  pluginPages?: Pick<PluginEvents, 'subscribePage' | 'unsubscribePage' | 'dropClient'>,
-  // Context plugins add to a message a person sends (feature plugin-prompt-context).
-  promptContext?: Pick<PluginPromptContext, 'prepare'>
+  // The running plugin system's origins, badges, page events and prompt context.
+  pluginParts?: PluginRpcParts
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
-  const pageEvents = pluginPages && pluginPageEventMethods(pluginPages)
+  const pluginOrigins = pluginParts?.origins
+  const promptContext = pluginParts?.promptContext
   const profileDeletionDependencies = (id: string) => (related: readonly Conversation[]): AgentProfileDeletionBlocker[] => {
     const blockers: AgentProfileDeletionBlocker[] = []
     const tasks = service.list()
@@ -251,7 +243,7 @@ export function createRpcHandlers(
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages', 'plugin-packs', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect'].includes(feature) || Boolean(plugins)) && (!['plugin-host', 'plugin-settings', 'plugin-events', 'plugin-commands', 'plugin-views', 'plugin-chat-cards'].includes(feature) || Boolean(plugins?.hostReady())) && (feature !== 'plugin-page-events' || Boolean(plugins?.hostReady() && pluginPages)) && (feature !== 'plugin-badges' || Boolean(plugins?.hostReady() && pluginBadges)) && (feature !== 'plugin-mentions' || Boolean(plugins?.hostReady())) && (feature !== 'plugin-prompt-context' || Boolean(plugins?.hostReady() && promptContext)) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (feature !== 'squad-calls' || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const presetService = (): DiscussionPresetService => {
     if (!discussionPresets) throw new Rejection('discussion-presets-unavailable')
     return discussionPresets
@@ -601,10 +593,6 @@ export function createRpcHandlers(
     if (!modelProviders) throw new Rejection('model-providers-unavailable')
     return modelProviders
   }
-  const pluginService = () => {
-    if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
-    return plugins
-  }
   // A conversation's to-dos, once it is known to be one.
   const todosOf = (id: string) => {
     if (!todos) throw new Rejection('todos-unavailable')
@@ -703,42 +691,7 @@ export function createRpcHandlers(
       const run = () => requirePullRequests().handoff(taskId, repoPath, kind, ids)
       return conversationId ? userSent(conversationId, run) : run()
     },
-    'plugins.recommended': () => pluginService().recommended(),
-    'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
-    'plugins.market': ({ refresh }) => pluginService().market(refresh),
-    'plugins.installMarket': ({ id, acceptAccess, approval }) => pluginService().installMarket(id, acceptAccess, approval),
-    'plugins.list': () => pluginService().list(),
-    'plugins.checkUpdates': ({ refresh }) => pluginService().checkUpdates(refresh),
-    'plugins.install': ({ source, acceptAccess, approval }) => pluginService().install(source, acceptAccess, approval),
-    'plugins.inspect': ({ source }) => pluginService().inspect(source),
-    'plugins.githubPackages': ({ repository }) => pluginService().githubPackages(repository),
-    'plugins.update': ({ id, acceptAccess, approval }) => pluginService().update(id, acceptAccess, approval),
-    'plugins.setEnabled': ({ id, enabled }) => pluginService().setEnabled(id, enabled),
-    'plugins.installDev': ({ path }) => pluginService().installDev(path),
-    'plugins.inspectDev': ({ path }) => pluginService().inspectDev(path),
-    'plugins.resumeEvents': ({ id }) => pluginService().resumeEvents(id),
-    'plugins.resumePromptContext': ({ id }) => pluginService().resumePromptContext(id),
-    'plugins.reloadDev': ({ id }) => pluginService().reloadDev(id),
-    'plugins.inspectVersion': ({ id, version }) => pluginService().inspectVersion(id, version),
-    'plugins.rollback': ({ id, version, acceptAccess, approval }) => pluginService().rollback(id, version, acceptAccess, approval),
-    'plugins.uninstall': async ({ id, deleteData }) => { await pluginService().uninstall(id, deleteData); return OK },
-    'plugins.pageFiles': ({ id, page }) => pluginService().pageFiles(id, page),
-    'plugins.styleFiles': ({ id }) => pluginService().styleFiles(id),
-    'plugins.pageCall': ({ id, page, method, params, locale }, connection) => pluginService().pageCall(id, page, method, params, (tabId) => connection.notify('browser.showTab', { tabId }), locale),
-    'plugins.subscribe': ({ id, page, events }, connection) => {
-      if (!pageEvents) throw new Rejection('plugins-unavailable')
-      return pageEvents.subscribe(connection, id, page, events)
-    },
-    'plugins.unsubscribe': ({ id, page }, connection) => { pageEvents?.unsubscribe(connection, id, page); return OK },
-    'plugins.settings': ({ id }) => pluginService().settings(id),
-    'plugins.command': ({ id, command, args, locale }) => pluginService().command(id, command, args, locale),
-    'plugins.saveSettings': ({ id, values }) => pluginService().saveSettings(id, values),
-    'plugins.view': ({ id, view, target, locale }) => pluginService().view(id, view, target, locale),
-    'plugins.mention': ({ id, locale, ...request }) => pluginService().mention(id, request, locale),
-    'plugins.badges': () => {
-      if (!pluginBadges) throw new Rejection('plugins-unavailable')
-      return { badges: pluginBadges.list() }
-    },
+    ...pluginRpcHandlers(plugins, pluginParts),
     'agentProfiles.draft': (ask) => agentDrafts.draft(ask),
     'agentProfiles.fetchMarkdown': ({ url }) => fetchAgentMarkdown(url),
     'agentProfiles.listMarkdown': ({ url }) => listAgentMarkdown(url),
