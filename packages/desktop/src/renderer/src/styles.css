@@ -12407,6 +12407,12 @@ button.squad-member-main { cursor: pointer; }
 .modal.plugin-install-dialog { width: min(560px, calc(100vw - 32px)); }
 .modal.plugin-settings-dialog { width: min(520px, calc(100vw - 32px)); }
 .plugin-settings-dialog .modal-body { max-height: min(720px, calc(100vh - 64px)); overflow-y: auto; }
+/* With a settings page it is a settings panel, large: the fields, then the page filling what is left
+   (the frame scrolls itself); with many fields the two scroll on together. */
+.modal.plugin-settings-dialog[data-page] { width: min(var(--page-form), calc(100vw - 48px)); height: min(760px, calc(100vh - 48px)); overflow: hidden; }
+.plugin-settings-dialog[data-page] .modal-body { height: 100%; max-height: none; }
+.plugin-settings-page { flex: 1 0 360px; display: flex; flex-direction: column; min-height: 0; }
+.plugin-settings-page[data-below-fields] { padding-top: 16px; border-top: 1px solid var(--border); }
 .plugin-setting-required { color: var(--danger); }
 .plugin-setting-error { color: var(--danger); }
 .plugin-setting-toggle { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }

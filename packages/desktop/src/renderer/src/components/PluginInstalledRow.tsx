@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import type { PetMetadata, PluginContribution, PluginInfo } from '@antumi/protocol'
-import { setSettingsOpen as openSettings, useCore, type perform } from '../core-store'
+import { setSettingsOpen as openSettings, useCore, usePluginPagesSupported, type perform } from '../core-store'
 import { getLocale, t } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
@@ -9,6 +9,7 @@ import { usePluginLooks } from '../plugin-looks'
 import type { PluginPalette } from '../plugin-palettes'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { pluginDescription, pluginName } from '../plugin-name'
+import { hasPluginSettings, pluginSettingsParts } from '../plugin-settings-form'
 import { settingsSectionOf } from '../source-settings-route'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
@@ -55,7 +56,10 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   // Neither is preselected: deleting a plugin's data is the user's call, so they must make it.
   const [data, setData] = useState<'keep' | 'delete' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const settingsOn = useCore((state) => state.rpc?.features.includes('plugin-settings') ?? false) && plugin.settings !== undefined
+  const settingsServed = useCore((state) => state.rpc?.features.includes('plugin-settings') ?? false)
+  const settingsParts = pluginSettingsParts(plugin, { settings: settingsServed, pages: usePluginPagesSupported() })
+  // Nothing left to set (its only part a page, and the plugin turned off): the dialog goes.
+  if (settingsOpen && !hasPluginSettings(settingsParts)) setSettingsOpen(false)
   const eventsOn = useCore((state) => state.rpc?.features.includes('plugin-events') ?? false)
   const looks = usePluginLooks((state) => state)
   // Its sources core lists (none while it is off), each opening its row under 任务来源.
@@ -82,7 +86,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
     {plugin.enabled && plugin.problem && <span className="plugin-tag" data-warn>{t('PluginSettings.failedToStart')}</span>}
     {flag && <span className="plugin-tag" data-warn>{t('PluginMarket.flaggedMark')}</span>}
     {update && <span className="plugin-tag" data-update>{t('PluginSettings.updateMark', { version: update.latestVersion ?? '' })}</span>}
-    {settingsOn && plugin.settingsMissing && <button type="button" className="plugin-tag plugin-tag-button" data-warn aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>{t('PluginSettingsForm.missingMark')}</button>}
+    {settingsParts.fields && plugin.settingsMissing && <button type="button" className="plugin-tag plugin-tag-button" data-warn aria-haspopup="dialog" onClick={() => setSettingsOpen(true)}>{t('PluginSettingsForm.missingMark')}</button>}
     {lost > 0 && <span className="plugin-tag" data-warn>{t('PluginAccess.skippedCount', { count: lost })}</span>}
   </>
 
@@ -133,7 +137,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           setMenu(menu ? null : { x: box.right, y: box.bottom + 4 })
         }}><MoreIcon /></button>
         {menu && <ContextMenu at={menu} align="end" trigger={trigger.current} label={t('PluginSettings.moreActions', { name })} onClose={closeMenu}>
-          {settingsOn && <MenuItem label={t('PluginSettingsForm.menu')} onSelect={() => { closeMenu(); setSettingsOpen(true) }} />}
+          {hasPluginSettings(settingsParts) && <MenuItem label={t('PluginSettingsForm.menu')} onSelect={() => { closeMenu(); setSettingsOpen(true) }} />}
           {sources.map((source) => <MenuItem key={source.provider} label={sources.length > 1 ? t('PluginSettings.sourceSettingsOf', { name: source.name }) : t('PluginSettings.sourceSettings')} onSelect={() => { closeMenu(); openSettings(true, settingsSectionOf(source.provider)) }} />)}
           {updatable && <MenuItem label={update ? t('PluginSettings.updateTo', { version: update.latestVersion ?? '' }) : t('PluginSettings.checkAndUpdate')} onSelect={() => { closeMenu(); void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.checkedAndAppliedAvailableUpdates'), at) }} />}
           {plugin.problem && !plugin.dev && <MenuItem label={t('PluginSettings.retryLoading')} onSelect={() => { closeMenu(); void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded'), at) }} />}
@@ -150,6 +154,6 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
         <Toggle labelId={`${ids}-name`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
       </div>
     </div>
-    {settingsOpen && <PluginSettingsDialog plugin={plugin} onClose={() => setSettingsOpen(false)} />}
+    {settingsOpen && <PluginSettingsDialog plugin={plugin} parts={settingsParts} onClose={() => setSettingsOpen(false)} />}
   </div>
 }
