@@ -600,7 +600,7 @@ runPlugin({
 | `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
 | `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
 
-写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。
+写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 一律以 `conversation-unavailable` 拒绝。
 
 每次调用里的限制：同时最多 4 个未完成的宿主请求（SDK 会替你排队，多发的等前面的完成）；整次调用最多 64 个宿主请求，超过的直接以 `rate-limited` 失败；整次调用不能超过 60 秒。处理函数返回前，所有宿主请求都要等完，否则这次调用算失败。
 
@@ -614,8 +614,8 @@ runPlugin({
 | `tasks.list` | 列出任务，可按状态筛 | `tasks:read` | `limit` 1 到 200（默认 50），`offset` 翻页，返回总数 |
 | `tasks.get` | 读一个任务 | `tasks:read` | |
 | `tasks.create` | 新建任务 | `tasks:write` | 标题最多 200 字符，说明最多 20,000；`projects` 只能是用户已经打开过的项目（最多 10 个）；可交给一个智能体或一个已保存的智能体（二选一），都不给则等用户挑 |
-| `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式 |
-| `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候 |
+| `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式；返回任务的 `id` 和 `status`，有 `tasks:read` 时另带整个 `task` |
+| `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候；返回同 `tasks.start` |
 | `conversations.list` | 列出会话 | `conversations:read` | 默认只列没有归档的、不属于任务的会话；`tasks` 加上任务里的，`archived: true` 只列已归档的；聊天平台的会话和小助手会话不列 |
 | `conversations.get` | 读一个会话的标题和状态 | `conversations:read` | 不含对话内容 |
 | `conversations.items` | 分页读会话里说过的话 | `conversations:content` | 最新的在最后；`limit` 最多 100（默认 50），一页最多约 256 KiB；文字每条最多 16,000 字符并标 `truncated`；工具调用只给摘要和最多 1000 字符的节选；没有推理过程，图片只给张数 |

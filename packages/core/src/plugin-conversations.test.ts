@@ -180,6 +180,10 @@ describe('plugin conversations', () => {
     expect(locked.chats.send).not.toHaveBeenCalled()
     const archived = setup(conversation({ archivedAt: 1 }))
     expect(await archived.call('conversations.send', { id: ID, text: 'hi' })).toMatchObject({ result: { ok: false, reason: 'conversation-archived' } })
+    // Without conversations:read, why says nothing of what a conversation is, unless the plugin opened it.
+    expect(await archived.call('conversations.send', { id: ID, text: 'hi' }, ['conversations:send'])).toMatchObject({ result: { ok: false, reason: 'conversation-unavailable' } })
+    const own = setup(conversation({ archivedAt: 1, plugin: 'acme.board' }))
+    expect(await own.call('conversations.send', { id: ID, text: 'hi' }, ['conversations:send'])).toMatchObject({ result: { ok: false, reason: 'conversation-archived' } })
     expect(archived.chats.attend).not.toHaveBeenCalled()
   })
 

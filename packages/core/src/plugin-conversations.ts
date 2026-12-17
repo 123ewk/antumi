@@ -3,7 +3,7 @@ import {
   agentDescriptor, agentSupportsReadOnly, pluginJsonBytes, resolveDefaultPermissionMode,
   PLUGIN_ITEMS_PAGE_BYTES, PLUGIN_TEXT_LIMIT, PLUGIN_TOOL_EXCERPT,
   type AgentKind, type AgentProfile, type ChatItem, type ChatPermissionMode, type Conversation, type PluginChatItem,
-  type PluginConversation, type PluginConversationState, type PluginTurnState
+  type PluginConversation, type PluginConversationState, type PluginManifest, type PluginRefusal, type PluginTurnState
 } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
 import { PluginHostError, type PluginHostHandlers } from './plugin-host'
@@ -157,6 +157,13 @@ export const SEND_BLOCKED: Record<string, string> = {
   'conversation-preparing': '问题仍在准备中'
 }
 
+// A refused send or card, by pluginSendBlocker's reason. To a plugin that may not read
+// conversations, one it did not open is not described by why it was refused: one reason for all.
+export function sendRefusal(blocker: string, conversation: Pick<Conversation, 'plugin'>, manifest: PluginManifest): PluginRefusal {
+  const described = conversation.plugin === manifest.id || Boolean(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read'))
+  return described ? refusal(blocker, SEND_BLOCKED[blocker]) : refusal('conversation-unavailable', '这个会话不接受插件消息')
+}
+
 export function pluginConversationMethods(deps: PluginConversationDeps): PluginHostHandlers {
   const { chats } = deps
   const visible = (id: string) => pluginVisibleConversation(id, (each) => chats.get(each))
@@ -209,7 +216,7 @@ export function pluginConversationMethods(deps: PluginConversationDeps): PluginH
       const conversation = await visible(id)
       deps.limits.take(manifest.id, 'message')
       const blocker = pluginSendBlocker(conversation)
-      if (blocker) return refusal(blocker, SEND_BLOCKED[blocker])
+      if (blocker) return sendRefusal(blocker, conversation, manifest)
       const ref = randomUUID()
       return refusing(async () => {
         // Not a run nobody watches: what its agent asks from now on waits for the user.

@@ -167,7 +167,8 @@ describe('chat cards', () => {
     expect(await host.call(sender, 'chat.card', { conversationId: 'gone', view, fallback: 'x' })).toMatchObject({ error: { code: 'not-found' } })
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: { children: [{ type: 'actions', actions: [{ label: 'Go', command: 'go' }] }] }, fallback: 'x' })).toMatchObject({ error: { code: 'invalid-params', message: expect.stringContaining('go') } })
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view: { children: Array.from({ length: 41 }, () => ({ type: 'stat', label: 'a', value: 'b' })) }, fallback: 'x' })).toMatchObject({ error: { code: 'invalid-params' } })
-    expect(await host.call(sender, 'chat.card', { conversationId: 'task', view, fallback: 'x' })).toMatchObject({ result: { ok: false, reason: 'task-conversation' } })
+    // Refused without saying what the conversation is: the plugin may not read conversations.
+    expect(await host.call(sender, 'chat.card', { conversationId: 'task', view, fallback: 'x' })).toMatchObject({ result: { ok: false, reason: 'conversation-unavailable' } })
     // The refused one above counted too: the hour's two are spent.
     expect(await host.call(sender, 'chat.card', { conversationId: 'c1', view, fallback: 'x' })).toMatchObject({ error: { code: 'rate-limited' } })
     expect(added).toHaveLength(1)

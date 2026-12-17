@@ -182,6 +182,9 @@ export type PluginRefusal = z.infer<typeof PluginRefusal>
 export const pluginWriteResult = <T extends z.ZodRawShape>(shape: T) => z.discriminatedUnion('ok', [z.object({ ok: z.literal(true), ...shape }), PluginRefusal])
 
 const Ids = z.array(Id).max(20)
+// What a start or an accept answers: the task's id and status, what the write itself tells, and
+// the whole task only to a plugin that may read tasks (tasks:read).
+const PluginTaskWritten = pluginWriteResult({ id: Id, status: PluginTaskStatus, task: PluginTask.optional() })
 const Projects = z.array(Path).max(MAX_TASK_REPOS)
 const Paging = { limit: z.number().int().min(1).max(PLUGIN_LIST_LIMIT).optional(), offset: z.number().int().min(0).max(1_000_000).optional() }
 const WorkspaceTarget = z.union([z.object({ taskId: Id }), z.object({ conversationId: Id })])
@@ -197,9 +200,9 @@ export const pluginDataMethods = {
     result: pluginWriteResult({ task: PluginTask }), scope: 'tasks:write'
   },
   // As the user's start with nothing picked: in the mode the task or its saved agent holds.
-  'tasks.start': { params: z.object({ id: Id }), result: pluginWriteResult({ task: PluginTask }), scope: 'tasks:write' },
+  'tasks.start': { params: z.object({ id: Id }), result: PluginTaskWritten, scope: 'tasks:write' },
   // Accepts it as done, where the user could.
-  'tasks.complete': { params: z.object({ id: Id }), result: pluginWriteResult({ task: PluginTask }), scope: 'tasks:write' },
+  'tasks.complete': { params: z.object({ id: Id }), result: PluginTaskWritten, scope: 'tasks:write' },
   // tasks: also those running a task. archived: only those put away, else none of them.
   'conversations.list': { params: z.object({ tasks: z.boolean().optional(), archived: z.boolean().optional(), ...Paging }), result: z.object({ conversations: z.array(PluginConversation), total: z.number().int() }), scope: 'conversations:read' },
   'conversations.get': { params: z.object({ id: Id }), result: z.object({ conversation: PluginConversation }), scope: 'conversations:read' },

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { type PluginSourceRef, type PluginTask, type PluginTaskStatus, type RpcParsedParams, type Task, type TaskSource, type TaskStatus } from '@antumi/protocol'
+import { type PluginManifest, type PluginRefusal, type PluginSourceRef, type PluginTask, type PluginTaskStatus, type RpcParsedParams, type Task, type TaskSource, type TaskStatus } from '@antumi/protocol'
 import type { PluginHostHandlers } from './plugin-host'
 import type { PluginRateLimits } from './plugin-rate-limits'
 import { notFound, refusal, refusing } from './plugin-refusal'
@@ -54,12 +54,30 @@ export type PluginTaskDeps = {
   limits: Pick<PluginRateLimits, 'take'>
 }
 
+const reads = (manifest: PluginManifest) => Boolean(manifest.access?.antumi.some((grant) => grant.scope === 'tasks:read'))
+
 export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
   const view = (task: Task) => pluginTask(task, deps.profileName)
   const known = (id: string) => {
     const task = deps.find(id)
     if (!task) throw notFound(`任务 ${id}`)
     return task
+  }
+  // A start or an accept answers with what the write scope justifies: the task whole only where the
+  // plugin may read tasks. Nor does how one fails describe a task the plugin could not read: there
+  // and only there, gone and refused (not pending, already done) answer alike.
+  const write = async (id: string, manifest: PluginManifest, act: (id: string) => Promise<Task>, what: string): Promise<{ ok: true; id: string; status: PluginTaskStatus; task?: PluginTask } | PluginRefusal> => {
+    const task = deps.find(id)
+    const described = reads(manifest) || (task !== null && task.plugin === manifest.id)
+    if (!described) {
+      const answer = task ? await refusing(() => act(id)) : null
+      return answer && !('ok' in answer) ? { ok: true, id: answer.id, status: STATUS[answer.status] } : refusal('task-unavailable', `这个任务现在不能${what}`)
+    }
+    if (!task) throw notFound(`任务 ${id}`)
+    return refusing(async () => {
+      const done = await act(id)
+      return { ok: true as const, id: done.id, status: STATUS[done.status], ...(reads(manifest) ? { task: view(done) } : {}) }
+    })
   }
   return {
     'tasks.list': async ({ status, limit = 50, offset = 0 }) => {
@@ -76,13 +94,7 @@ export function pluginTaskMethods(deps: PluginTaskDeps): PluginHostHandlers {
         return { ok: true as const, task: view(await deps.create({ title, details: details ?? '', repos: projects, dependsOn, agent, profileId }, manifest.id)) }
       })
     },
-    'tasks.start': async ({ id }) => {
-      known(id)
-      return refusing(async () => ({ ok: true as const, task: view(await deps.start(id)) }))
-    },
-    'tasks.complete': async ({ id }) => {
-      known(id)
-      return refusing(async () => ({ ok: true as const, task: view(await deps.complete(id)) }))
-    }
+    'tasks.start': async ({ id }, { manifest }) => write(id, manifest, deps.start, '启动'),
+    'tasks.complete': async ({ id }, { manifest }) => write(id, manifest, deps.complete, '验收')
   }
 }
