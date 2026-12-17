@@ -110,6 +110,7 @@ const Preferences = z.object({
   hiddenUsageProviders: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
+  pauseBackgroundAnimations: z.boolean().catch(true),
   // Ask before switching a runtime location; the dialog's「不再提醒」turns this off.
   backendSwitchConfirm: z.boolean().catch(true),
   // Where an agent held up on the user shows outside the window: on a card at the top of the
@@ -172,6 +173,7 @@ const Preferences = z.object({
   showAbandonedTasks: z.boolean().catch(false),
   // Creation order preserves the task list's original behavior.
   taskSort: z.enum(TASK_SORTS).catch('created'),
+  taskBoardView: z.enum(['board', 'list', 'table', 'swimlanes']).catch('board'),
   // How the Git page takes in a remote that rejected a push before pushing again; ask leaves it to the user.
   gitLastProject: z.string().catch(''),
   gitBranchWidth: z.number().min(160).max(480).catch(240),
@@ -215,7 +217,9 @@ const Preferences = z.object({
   autoTranslate: z.boolean().catch(false),
   // The model each agent does small jobs with (helpers, translation, commit messages), where
   // the user picked one; otherwise its cheapest.
-  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({})
+  quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // Whether a new helper is given the main conversation's latest messages: as last chosen.
+  helperContext: z.boolean().catch(false)
 })
 export type Preferences = z.infer<typeof Preferences>
 

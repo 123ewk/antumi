@@ -76,6 +76,7 @@ export function withListedRows(rows: readonly ModelRow[], listed: readonly Provi
       label: row.label.trim() ? row.label : found.label ?? '',
       context: row.context.trim() ? row.context : formatTokens(found.contextWindow),
       output: row.output.trim() ? row.output : formatTokens(found.maxOutput),
+      efforts: row.efforts.trim() ? row.efforts : found.efforts.join(', '),
       images: row.images || (found.images ?? false)
     }
   })

@@ -12,9 +12,11 @@ import { buildBundle, MAX_BUNDLE_BYTES, moveDir, removeBundlesOf, reposDir, safe
 import { decodeSkillText, normalizeSkillMarkdown, readPluginManifest, scanSkills, type SkillSource } from './skill-manifest'
 import { RECOMMENDED_SKILL_REPOS } from './skills-recommended'
 import { skillUpdateChanges } from './skill-update'
+import { skillFolder, snapshotSkillFolder } from './skill-folder'
 
 // held: the activation of a disabled plugin's skills, by plugin id, for when it is turned on again.
 const Lock = z.object({ version: z.literal(1), repos: z.array(SkillRepo), held: z.record(z.string(), SkillActivation).optional() })
+const rollbackRef = (commit: string) => `refs/antumi/rollback/${commit}`
 const README_LIMIT = 16 * 1024
 const MAX_METADATA_BYTES = 16 * 1024 * 1024
 // A UTF-16 manifest can use twice the bytes it occupies in the bundle.
@@ -59,14 +61,14 @@ async function readBlob(dir: string, blob: CommitBlob): Promise<Buffer> {
   return bytes
 }
 
-// A repository's name from its URL: its owner and name, as a slug.
+// A repository's owner and name, or an imported folder's basename, as a slug.
 export function skillRepoId(url: string): string {
-  const parts = new URL(url).pathname.split('/').filter(Boolean)
+  const parts = path.isAbsolute(url) ? ['local', path.basename(url)] : new URL(url).pathname.split('/').filter(Boolean)
   const slug = parts.slice(-2).join('-').replace(/\.git$/i, '').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/-+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64)
   return SkillRepoId.safeParse(slug).success ? slug : 'skills'
 }
 
-// Agent Skills installed from git, each pinned at a commit the user moves on purpose, and the
+// Agent Skills from repositories or folders, each pinned at a commit the user moves on purpose, and the
 // bundles agents are given from them. Changes run one at a time: an update and a build at once
 // must use a stable pin and catalog.
 export class SkillsLibrary {
@@ -77,7 +79,7 @@ export class SkillsLibrary {
   constructor(
     private readonly root: string,
     private readonly changed: (repos: readonly SkillRepo[]) => void,
-    // Tests install from a local repository; users only over https, which prompts for nothing.
+    // Tests clone local Git repositories. User-supplied Git URLs are HTTPS only.
     private readonly options: { allowFileUrls?: boolean; legacySkills?: () => readonly SkillRef[] } = {}
   ) {}
 
@@ -152,18 +154,35 @@ export class SkillsLibrary {
 
   // Clones at the repository's head and pins it there; a repository with no usable skill is not kept.
   install(rawUrl: string): Promise<SkillRepo> {
+    return this.installFrom({ url: rawUrl })
+  }
+
+  importFolder(path: string): Promise<SkillRepo> {
+    return this.installFrom({ path })
+  }
+
+  private installFrom(input: { url: string } | { path: string }): Promise<SkillRepo> {
     return this.serially(async () => {
-      const url = this.checkUrl(rawUrl)
-      if (this.repos.some((repo) => skillRepositoryUrl(repo.url) === url)) throw new Rejection('skills-already-installed', '这个仓库已经安装')
+      const url = 'path' in input ? await skillFolder(input.path, this.root) : this.checkUrl(input.url)
+      if (this.repos.some((repo) => 'path' in input ? repo.url === url : skillRepositoryUrl(repo.url) === url)) throw new Rejection('skills-already-installed', '这个仓库已经安装')
       const base = skillRepoId(url)
       let id = base
-      for (let n = 2; this.repos.some((repo) => repo.id === id); n++) id = `${base}-${n}`
+      for (let n = 2; this.repos.some((repo) => repo.id === id); n++) {
+        const suffix = `-${n}`
+        id = base.slice(0, 64 - suffix.length) + suffix
+      }
       await mkdir(reposDir(this.root), { recursive: true, mode: 0o700 })
       const tmp = path.join(reposDir(this.root), `.tmp-${randomBytes(4).toString('hex')}`)
       try {
-        // Checking out even once can run host-configured smudge filters before scanning.
-        await writeGit(reposDir(this.root), ['clone', '--quiet', '--no-checkout', '--no-tags', '--no-recurse-submodules', '--', url, tmp])
-        const commit = await writeGit(tmp, ['rev-parse', 'HEAD'])
+        let commit: string
+        if ('path' in input) {
+          await writeGit(reposDir(this.root), ['init', '--quiet', '--template=', '--object-format=sha1', tmp])
+          commit = await snapshotSkillFolder(tmp, url)
+        } else {
+          // Checking out even once can run host-configured smudge filters before scanning.
+          await writeGit(reposDir(this.root), ['clone', '--quiet', '--no-checkout', '--no-tags', '--no-recurse-submodules', '--', url, tmp])
+          commit = await writeGit(tmp, ['rev-parse', 'HEAD'])
+        }
         await this.pin(tmp, commit)
         const source = this.commitSource(tmp, commit)
         const skills = await scanSkills(source)
@@ -217,18 +236,22 @@ export class SkillsLibrary {
     return this.serially(async () => {
       const repo = this.require(id)
       if (repo.pluginId !== undefined) return null
-      const text = await this.commitSource(this.repoDir(id), repo.commit).read('README.md')
+      const text = await this.commitSource(this.repoDir(id), repo.commit).read(path.isAbsolute(repo.url) ? 'SKILL.md' : 'README.md')
       return text?.slice(0, README_LIMIT) ?? null
     })
   }
 
-  // What the remote's head holds now, read out of git without moving the working tree.
+  // Preview the current source without moving the installed pin.
   checkUpdate(id: string): Promise<SkillUpdateCheck> {
     return this.serially(async () => {
       const repo = this.requireGit(id)
       const dir = this.repoDir(repo.id)
-      await writeGit(dir, ['fetch', '--quiet', '--no-tags', 'origin', 'HEAD'])
-      const latest = await writeGit(dir, ['rev-parse', 'FETCH_HEAD'])
+      let latest: string
+      if (path.isAbsolute(repo.url)) latest = await snapshotSkillFolder(dir, repo.url)
+      else {
+        await writeGit(dir, ['fetch', '--quiet', '--no-tags', 'origin', 'HEAD'])
+        latest = await writeGit(dir, ['rev-parse', 'FETCH_HEAD'])
+      }
       const behind = Number(await writeGit(dir, ['rev-list', '--count', `${repo.commit}..${latest}`]))
       const skills = await scanSkills(this.commitSource(dir, latest))
       const files = (await writeGit(dir, ['diff', '--name-only', '-z', repo.commit, latest, '--'])).split('\0').filter(Boolean)
@@ -353,12 +376,19 @@ export class SkillsLibrary {
     const moved: SkillRepo = { ...repo, commit, previousCommit: repo.commit, previousActivation: repo.activation ?? null, activation, updatedAt: Date.now(), plugin: await readPluginManifest(source), skills }
     const repos = this.repos.map((each) => each.id === id ? moved : each)
     this.requireNoConflicts(repos, id)
+    // Keep both versions recoverable until the lock has recorded the new rollback target.
+    await writeGit(dir, ['update-ref', rollbackRef(repo.commit), repo.commit])
     try {
       await this.pin(dir, commit)
       await this.save(repos)
     } catch (error) {
       await this.pin(dir, repo.commit)
       throw error
+    }
+    if (repo.previousCommit && repo.previousCommit !== repo.commit) {
+      await writeGit(dir, ['update-ref', '-d', rollbackRef(repo.previousCommit)]).catch((error: unknown) => {
+        console.error('[antumi-core] cannot remove old skill rollback ref:', id, error)
+      })
     }
     return moved
   }
