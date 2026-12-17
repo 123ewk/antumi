@@ -61,7 +61,7 @@ it('preserves optional sidebar icon paths and rejects markup or external resourc
   expect(PluginManifest.parse({ ...manifest, contributes: { pages: [{ ...page, icon }] } }).contributes.pages[0]?.icon).toEqual(icon)
   const record = PluginInfo.parse({ ...manifest, enabled: true, sources: [], pages: [{ ...page, icon }], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
   expect(record.pages[0]?.icon).toEqual(icon)
-  for (const path of ['', 'M'.repeat(1025), '<svg onload="alert(1)">', 'https://example.com/logo.svg']) {
+  for (const path of ['', 'M'.repeat(2049), '<svg onload="alert(1)">', 'https://example.com/logo.svg']) {
     expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, icon: { path } }] } }).success).toBe(false)
   }
 })
@@ -74,9 +74,13 @@ it('carries a plugin\'s own icon to its info and inspection, and refuses markup 
   const info = PluginInfo.parse({ ...manifest, icon: { path: '<svg/>' }, enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
   expect(info.icon).toBeUndefined()
   expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', icon, code: false, sources: [], pages: [], contributions: [] }).icon).toEqual(icon)
-  for (const path of ['', '<svg onload="alert(1)">', 'url(https://example.com/a.png)']) {
+  for (const path of ['', '<svg onload="alert(1)">', 'url(https://example.com/a.png)', 'M'.repeat(2049)]) {
     expect(PluginManifest.safeParse({ ...manifest, icon: { path }, contributes: { pages: [page] } }).success).toBe(false)
   }
+  // A brand's solid mark, as Simple Icons draws it on a 24px grid.
+  const mark = { path: 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385', fill: true }
+  expect(PluginManifest.parse({ ...manifest, icon: mark, contributes: { pages: [page] } }).icon).toEqual(mark)
+  expect(PluginManifest.safeParse({ ...manifest, icon: { ...mark, fill: 'yes' }, contributes: { pages: [page] } }).success).toBe(false)
 })
 
 const pack = { id: 'demo.pack', version: '1.0.0', engines: { antumi: '>=0.1.0' } }
