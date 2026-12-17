@@ -35,10 +35,14 @@ export const PluginSource = z.object({ id: SourceId, name: z.string().min(1).max
 // A page the plugin draws itself, which the desktop shows in a sandboxed frame. entry is its HTML,
 // in a directory of its own inside the package: everything in that directory is served to the frame.
 export const PluginPageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
+// A stroke on a 20px grid drawn in the host's text colour, never plugin-supplied SVG markup or a
+// remote image: a package stays text the market's scan reads, and nothing is fetched to show it.
+export const PluginIcon = z.object({ path: z.string().min(1).max(1024).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/) })
+export type PluginIcon = z.infer<typeof PluginIcon>
 export const PluginPage = z.object({
   id: PluginPageId, label: z.string().min(1).max(64), translations: TextTranslations.optional(), entry: z.string().min(1).max(240),
-  // A stroke on the sidebar's 20px grid, never plugin-supplied SVG markup or a remote image.
-  icon: z.object({ path: z.string().min(1).max(1024).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/) }).optional()
+  // Its sidebar entry's.
+  icon: PluginIcon.optional()
 })
 export type PluginPage = z.infer<typeof PluginPage>
 const distinct = (values: string[]) => new Set(values).size === values.length
@@ -78,6 +82,8 @@ export const PluginManifest = z.object({
   name: z.string().min(1).max(64).optional(),
   description: z.string().max(500).optional(),
   translations: PluginTextTranslations.optional(),
+  // How the market and settings mark it; without one they show the generic plugin icon.
+  icon: PluginIcon.optional(),
   engines: z.object({ antumi: z.string().min(1).max(100) }),
   // Plugins from before pages name sources alone. The later keys stay absent rather than empty, so
   // an older manifest reads back exactly as it was saved.
@@ -198,6 +204,8 @@ export const PluginInfo = z.object({
   problem: z.string().nullable(),
   update: PluginUpdate.optional(),
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
+  // A bad one from a newer core costs the icon, never the plugin's row.
+  icon: PluginIcon.optional().catch(undefined),
   access: PluginAccess.optional(),
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
@@ -254,6 +262,8 @@ export type PluginInfo = z.infer<typeof PluginInfo>
 export const PluginInspection = z.object({
   id: PluginId, version: PluginVersion,
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
+  // A bad one from a newer core costs the icon, never the plugin's row.
+  icon: PluginIcon.optional().catch(undefined),
   access: PluginAccess.optional(), code: z.boolean(),
   sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: readableContributions,
   // The package's hash, from a ZIP (a folder has none), for the install to name in its approval.

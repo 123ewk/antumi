@@ -25,6 +25,7 @@ export function described(manifest: PluginManifest) {
     ...(manifest.name !== undefined ? { name: manifest.name } : {}),
     ...(manifest.description !== undefined ? { description: manifest.description } : {}),
     ...(manifest.translations ? { translations: manifest.translations } : {}),
+    ...(manifest.icon ? { icon: manifest.icon } : {}),
     ...(manifest.access ? { access: manifest.access } : {}),
     code: pluginHasCode(manifest)
   }

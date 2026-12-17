@@ -11,6 +11,7 @@ import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { pluginDescription, pluginName } from '../plugin-name'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
+import { PluginIconMark } from './PluginIconMark'
 import { PluginAccessDetails } from './PluginAccessList'
 import { rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
 import { PluginSettingsDialog } from './PluginSettingsDialog'
@@ -84,6 +85,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
 
   return <div className="plugin-row">
     <div className="plugin-row-main">
+      <span className="plugin-mark"><PluginIconMark icon={plugin.icon} /></span>
       <div className="plugin-row-text">
         <div className="plugin-row-title">
           <span id={`${ids}-name`} className="settings-row-label">{name}</span>

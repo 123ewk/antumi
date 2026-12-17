@@ -44,6 +44,17 @@ describe('plugin market index', () => {
     expect(index.flagged).toEqual([flag('antumi.github', ['1.0.0'])])
   })
 
+  it('keeps an entry\'s icon, and an entry whose icon it cannot read without it', () => {
+    const icon = { path: 'M4 10h12' }
+    const index = parseMarketIndex({ version: 1, plugins: [
+      { ...indexEntry(), icon },
+      { ...indexEntry({ id: 'acme.markup', author: 'acme', repository: 'acme/plugins' }), icon: { path: '<svg onload="x">' } }
+    ] })
+    expect(index.entries.map((entry) => entry.id)).toEqual(['antumi.github', 'acme.markup'])
+    expect(index.entries[0]).toMatchObject({ icon })
+    expect(index.entries[1]?.icon).toBeUndefined()
+  })
+
   it.each([[{ version: 2, plugins: [] }], [{ version: 1 }], [[]], [null]])('refuses an index whose format it does not know: %j', (raw) => {
     expect(() => parseMarketIndex(raw)).toThrow()
   })

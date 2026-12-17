@@ -66,6 +66,19 @@ it('preserves optional sidebar icon paths and rejects markup or external resourc
   }
 })
 
+it('carries a plugin\'s own icon to its info and inspection, and refuses markup in it', () => {
+  const icon = { path: 'M4 10h12M10 4v12' }
+  expect(PluginManifest.parse({ ...manifest, icon, contributes: { pages: [page] } }).icon).toEqual(icon)
+  expect(PluginInfo.parse({ ...manifest, icon, enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }).icon).toEqual(icon)
+  // One a newer core sends that this client cannot read costs the icon, not the row.
+  const info = PluginInfo.parse({ ...manifest, icon: { path: '<svg/>' }, enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
+  expect(info.icon).toBeUndefined()
+  expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', icon, code: false, sources: [], pages: [], contributions: [] }).icon).toEqual(icon)
+  for (const path of ['', '<svg onload="alert(1)">', 'url(https://example.com/a.png)']) {
+    expect(PluginManifest.safeParse({ ...manifest, icon: { path }, contributes: { pages: [page] } }).success).toBe(false)
+  }
+})
+
 const pack = { id: 'demo.pack', version: '1.0.0', engines: { antumi: '>=0.1.0' } }
 const command = { name: 'review', description: 'Review the change', prompt: 'Review $ARGUMENTS' }
 

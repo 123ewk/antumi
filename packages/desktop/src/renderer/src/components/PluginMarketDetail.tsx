@@ -2,6 +2,7 @@ import { isPinnedPluginEntry } from '@antumi/protocol'
 import { t } from '../i18n'
 import { statusText, type MarketRow } from '../plugin-market-view'
 import { PluginAccessList } from './PluginAccessList'
+import { PluginIconMark } from './PluginIconMark'
 import { PluginRepositoryLink } from './PluginRepositoryLink'
 
 // One market entry in full: what is known of it before anything is downloaded. No README is
@@ -16,9 +17,12 @@ export function PluginMarketDetail({ row, busy, installing, status, onInstall }:
   const { entry } = row
   return <div className="plugin-market-detail">
     <div className="plugin-market-detail-head">
-      <div>
+      <div className="plugin-market-detail-who">
+        <span className="plugin-mark"><PluginIconMark icon={row.icon} /></span>
+        <div>
         <h3 className="plugin-market-detail-name">{row.name}</h3>
         <p className="plugin-market-detail-meta">{t('PluginMarket.by', { author: row.author })} · {t('PluginMarket.repository')} <PluginRepositoryLink repository={entry.repository} /></p>
+        </div>
       </div>
       <div className="plugin-market-detail-action">
         <button type="button" className="button primary" disabled={busy || row.installed} onClick={onInstall}>

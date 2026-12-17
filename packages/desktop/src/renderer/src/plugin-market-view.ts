@@ -1,4 +1,4 @@
-import { isPinnedPluginEntry, type PluginInfo, type PluginMarketEntry } from '@antumi/protocol'
+import { isPinnedPluginEntry, type PluginIcon, type PluginInfo, type PluginMarketEntry } from '@antumi/protocol'
 import { getLocale, t } from './i18n'
 
 // Kinds as the index spells them (the manifest's contributes keys). One this version does not know
@@ -40,6 +40,8 @@ export type MarketRow = {
   code: boolean | null
   status: MarketStatus
   installed: boolean
+  // The manifest's own, as the index copied it; absent from entries the app's snapshot holds.
+  icon: PluginIcon | null
   entry: PluginMarketEntry
 }
 
@@ -53,7 +55,7 @@ export function marketRows(entries: readonly PluginMarketEntry[], installedIds: 
   return entries
     .map((entry): MarketRow => ({
       id: entry.id, name: entry.name, author: entryAuthor(entry), description: en ? entry.descriptionEn : entry.description,
-      kinds: isPinnedPluginEntry(entry) ? contributesLabels(entry.contributes) : [], code: isPinnedPluginEntry(entry) ? entry.code : null, status: marketStatus(entry), installed: installedIds.has(entry.id), entry
+      kinds: isPinnedPluginEntry(entry) ? contributesLabels(entry.contributes) : [], code: isPinnedPluginEntry(entry) ? entry.code : null, status: marketStatus(entry), installed: installedIds.has(entry.id), icon: isPinnedPluginEntry(entry) ? entry.icon ?? null : null, entry
     }))
     .filter((row) => !installedOnly || row.installed)
     .filter((row) => !needle || [row.name, row.description, row.author].some((text) => text.toLocaleLowerCase().includes(needle)))

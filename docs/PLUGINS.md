@@ -1312,7 +1312,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 
 任何人都可以把插件提交到市场，插件的代码和 Release 仍在自己的仓库，市场只收一条指向某个已发布版本的记录。完整的提交步骤、条目字段、扫描规则和维护者怎么审，写在插件仓库的 [`market/README.md`](https://github.com/flyhero/antumi-plugins/blob/main/market/README.md)，这里只说大意：
 
-1. 在自己的仓库发布正式 Release，附上插件 ZIP；`manifest.json` 里用 `access` 如实写明访问清单，并带 `name`、`description`。
+1. 在自己的仓库发布正式 Release，附上插件 ZIP；`manifest.json` 里用 `access` 如实写明访问清单，并带 `name`、`description`，可选带 `icon`。
 2. 本地用 `node market/scan.mjs 你的插件.zip` 扫一遍（在 `antumi-plugins` 仓库里），退出码 0 为干净。
 3. 向 `antumi-plugins` 提 PR，在 `market/plugins.json` 里加一条：插件 ID、仓库、标签、ZIP 名、ZIP 的 SHA-256，以及 manifest 里的访问清单和贡献类型。PR 上的工作流下载这个 ZIP，核对哈希并扫描，把报告写进任务摘要。
 4. 首次上架由维护者看过合并：看扫描报告有没有拦截项，访问清单的每一项是不是功能确实需要，插件 ID 和名称有没有冒用别人的；以 `antumi.` 开头的 ID 只属于 Antumi 自己的仓库。之后你发布的新版本由定时工作流发现并扫描：没有拦截项、没有新增的待审发现、访问清单没有增加就自动写进索引，否则开 PR 交给维护者。
@@ -1343,6 +1343,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
   "name": "Example Tracker",
   "description": "同步示例平台的任务。",
   "translations": { "en": { "name": "Example Tracker", "description": "Sync tasks from the example platform." } },
+  "icon": { "path": "M4 5h12M4 10h12M4 15h7" },
   "engines": { "antumi": ">=0.24.0 <1.0.0" },
   "contributes": {
     "sources": [{ "id": "tracker", "name": "Tracker", "settings": [] }]
@@ -1362,6 +1363,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `name` | 否 | 市场和设置里显示的名称，最多 64 字符；没有时显示 ID |
 | `description` | 否 | 说明，最多 500 字符 |
 | `translations` | 否 | `{ "en": { "name", "description" } }`，英文界面用 |
+| `icon` | 否 | 插件市场、市场详情和「设置 → 插件」里名字前的图标，规则和[页面的 `icon`](#插件页面) 相同：在 `0 0 20 20` 坐标中画一条 SVG 路径，用界面的文字颜色、1.6px 描边和圆角端点，路径最多 1024 字符，只接受路径指令和数字，不接受 SVG 标记或图片地址。不写时显示通用的插件图标；上架后市场索引会抄下它，旧版 Antumi 忽略这个字段 |
 | `engines.antumi` | 是 | 已验证的 Antumi 版本范围（semver 范围，含预发布）；不满足时拒绝安装 |
 | `contributes` | 是 | 见下表，至少要有一项贡献 |
 | `entry` | 有来源、页面、设置、事件、定时、命令、视图、`@` 引用来源或补充上下文时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |

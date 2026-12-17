@@ -25,6 +25,12 @@ describe('market status', () => {
 describe('market rows', () => {
   const entries = [unpinned('zed', 'Zed'), pinned('alpha', 'Alpha'), unpinned('mid', 'Mid')]
 
+  it('takes a pinned entry\'s icon and leaves the rest to the generic one', () => {
+    const icon = { path: 'M4 10h12' }
+    const rows = marketRows([{ ...pinned('alpha', 'Alpha'), icon }, pinned('beta', 'Beta'), unpinned('zed', 'Zed')], new Set())
+    expect(rows.map((row) => row.icon)).toEqual([icon, null, null])
+  })
+
   it('sorts by name only and tells installed ones', () => {
     const rows = marketRows(entries, new Set(['mid']))
     expect(rows.map((row) => row.name)).toEqual(['Alpha', 'Mid', 'Zed'])
