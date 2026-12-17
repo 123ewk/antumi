@@ -3,7 +3,7 @@
   "version": "0.11.0",
   "description": "Build standalone Antumi plugins with sources and pages",
   "type": "module",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "engines": {
     "node": ">=22.13"
   },
@@ -19,7 +19,8 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"

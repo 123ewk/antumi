@@ -5,7 +5,7 @@
   "description": "Antumi PC app for HarmonyOS 2in1",
   "main": "",
   "author": "",
-  "license": "Apache-2.0",
+  "license": "AGPL-3.0-only",
   "dependencies": {},
   "devDependencies": {}
 }
