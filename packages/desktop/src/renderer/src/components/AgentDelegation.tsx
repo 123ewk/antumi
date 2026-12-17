@@ -23,6 +23,7 @@ import { useConversationPane } from './conversation-pane'
 import { AgentAvatar, ProfileAvatar } from './AgentAvatar'
 import { AgentIcon, ChevronRightIcon, CloseIcon, SquadIcon } from './icons'
 import { withGroupSections } from '../agent-groups'
+import { useGitShortfall, worktreeBlockerText } from '../git-requirement'
 import './agent-calls.css'
 
 // A saved agent's face; an agent called as it is keeps its own logo.
@@ -98,8 +99,11 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
   // conversation has one writable project to branch from. Core checks the rest (committed, git).
   // Not for a caller that may only read now: its members read too, and core would refuse.
   const callerReads = Boolean(conversation.workspaceReadOnly || conversation.planOnly) || ['plan', 'readOnly'].includes(conversation.chatOptions?.permissionMode ?? '')
-  const worktreeOffered = edits && !callerReads && (rpc?.features.includes('delegation-worktree') ?? false)
-    && conversation.projectPaths.filter((project) => !(conversation.referencePaths ?? []).includes(project)).length === 1
+  const writable = conversation.projectPaths.filter((project) => !(conversation.referencePaths ?? []).includes(project))
+  const worktreeShown = edits && !callerReads && (rpc?.features.includes('delegation-worktree') ?? false) && writable.length === 1
+  // Its branch comes from git: without it, or in a plain folder, the box stays but says why it cannot.
+  const gitShortfall = useGitShortfall(worktreeShown ? writable : []).shortfall
+  const worktreeOffered = worktreeShown && gitShortfall === null
   const dispatch = async () => {
     if (!rpc || busy || !selected || !goal.trim() || conversation.archivedAt != null) return
     setBusy(true)
@@ -134,7 +138,7 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
           onChange={(value) => { setServiceTier(value || null); requestRef.current = crypto.randomUUID() }} /></div>}
       {!loading && !offered.length && <p className="muted">{t('AgentProfiles.noAvailable')}</p>}
       {direct && <label className="delegation-check"><input type="checkbox" checked={edits} disabled={busy || !direct.readOnly} onChange={(event) => { setDevelop(event.target.checked); requestRef.current = crypto.randomUUID() }} />{t('AgentProfiles.allowEdits')}</label>}
-      {worktreeOffered && <div className="delegation-check-group"><label className="delegation-check"><input type="checkbox" checked={inWorktree} disabled={busy} onChange={(event) => { setInWorktree(event.target.checked); requestRef.current = crypto.randomUUID() }} />{t('AgentProfiles.inWorktree')}</label><p className="delegation-check-hint muted">{t('AgentProfiles.inWorktreeHint')}</p></div>}
+      {worktreeShown && <div className="delegation-check-group"><label className="delegation-check"><input type="checkbox" checked={worktreeOffered && inWorktree} disabled={busy || !worktreeOffered} onChange={(event) => { setInWorktree(event.target.checked); requestRef.current = crypto.randomUUID() }} />{t('AgentProfiles.inWorktree')}</label><p className="delegation-check-hint muted">{gitShortfall ? worktreeBlockerText(gitShortfall) : t('AgentProfiles.inWorktreeHint')}</p></div>}
       <label className="delegation-field">{t('AgentProfiles.goal')}<textarea className="input" autoFocus required rows={3} maxLength={10000} placeholder={t('AgentProfiles.goalPlaceholder')} value={goal} disabled={busy} onChange={(event) => { setGoal(event.target.value); requestRef.current = crypto.randomUUID() }} /></label>
       <label className="delegation-field">{t('AgentProfiles.context')}<textarea className="input" rows={2} maxLength={9998} placeholder={t('AgentProfiles.contextPlaceholder')} value={context} disabled={busy} onChange={(event) => { setContext(event.target.value); requestRef.current = crypto.randomUUID() }} /></label>
       {error && <p className="modal-error" role="alert">{error}</p>}

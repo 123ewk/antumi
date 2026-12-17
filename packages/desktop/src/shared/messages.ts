@@ -6921,6 +6921,14 @@ export const MESSAGES = {
     "zh": "正在读取 Git…",
     "en": "Loading Git…"
   },
+  "gitRequirement.gitNotFound": {
+    "zh": "没有找到 Git，请先安装 Git。",
+    "en": "Git not found. Install Git first."
+  },
+  "gitRequirement.gitNotFoundWritesInPlace": {
+    "zh": "没有找到 Git，修改会直接写入原目录。",
+    "en": "Git not found. Changes are written directly to the original directory."
+  },
   "GitInspector.thisProjectIsNotInAGitRepository": {
     "zh": "这个项目不在 Git 仓库中。",
     "en": "This project is not in a Git repository."

@@ -30,7 +30,8 @@ import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel,
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
 import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SourceIcon, SpeedIcon } from './icons'
 import { ProjectPicker } from './ProjectPicker'
-import { DraftBranchPicker, useNonGitProjects, useProjectBranches } from './DraftBranchPicker'
+import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
+import { useGitShortfall, worktreeBlockerText } from '../git-requirement'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
 import { inboxKey, investigationMode, rememberInvestigationProjects } from '../source-inboxes'
 import { draftChoiceFor, providerChoiceKey, rememberedPick, type DraftChoice } from '../draft-choices'
@@ -230,10 +231,11 @@ export function ConversationDraft() {
   // The primary project's branch: where its worktree starts, or what it is switched to; null keeps
   // the one checked out. Picked again for each primary.
   const startBranchSupported = useStartBranchSupported()
-  // A worktree needs every project to be a git repo; core without projects.branches cannot say.
-  const nonGit = useNonGitProjects(startBranchSupported ? projectPaths : [])
+  // A worktree needs git and every project to be a git repo: the box stays, disabled, saying so.
+  const gitShortfall = useGitShortfall(projectPaths).shortfall
   const worktreesSupported = useConversationWorktreesSupported()
-  const worktreeOffered = worktreesSupported && projectPaths.length > 0 && nonGit.size === 0
+  const worktreeShown = worktreesSupported && projectPaths.length > 0
+  const worktreeOffered = worktreeShown && gitShortfall === null
   const inWorktree = worktree && worktreeOffered
   const primary = startBranchSupported ? (projectPaths[0] ?? null) : null
   const branches = useProjectBranches(primary)
@@ -600,15 +602,16 @@ export function ConversationDraft() {
                   onPick={setBranch}
                 />
               )}
-              {worktreeOffered && (
+              {worktreeShown && (
                 <label
                   className="chat-draft-worktree"
                   data-tooltip-side="top"
                   data-tooltip={startBranchSupported
                     ? t('ConversationDraft.createABranchAndWorktreeForEachProject')
                     : t('ConversationDraft.createABranchAndWorktreeFromEachProject')}
-                >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={worktree} disabled={busy} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
+                >{tr('ConversationDraft.newWorktree', { value1: <input type="checkbox" checked={inWorktree} disabled={busy || !worktreeOffered} onChange={(event) => setWorktree(event.target.checked)} /> })}</label>
               )}
+              {worktreeShown && gitShortfall && <span className="chat-draft-worktree-note">{worktreeBlockerText(gitShortfall)}</span>}
               {!issue && (
                 <DraftRulesControl
                   agent={agent}
