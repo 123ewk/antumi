@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { PLUGIN_BADGES_READ, agentCallOpen, checkMove, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { PLUGIN_BADGES_READ, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, quotaTarget, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -66,6 +66,7 @@ import { PluginOrigins } from './plugin-origins'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { PluginPromptContext } from './plugin-prompt-context'
 import { pluginTaskMethods } from './plugin-tasks'
+import { taskUserActs } from './task-user-acts'
 import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
 import { pluginWorkspaceMethods } from './plugin-workspace'
 import { pluginSourceMethods } from './plugin-sources'
@@ -1683,18 +1684,13 @@ wechat = new WechatRemoteService(wechatStore, {
 // A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
 // scopes; writes are held to the user's own rules and to each plugin's hourly limits.
 const pluginLimits = new PluginRateLimits()
+// A plugin's start and accept are the user's own (rpc-handlers' tasks.start and tasks.move to done).
+const pluginTaskActs = taskUserActs({ tasks: service, automatic: () => sources.automatic, squads })
 pluginHost.register(pluginTaskMethods({
   list: () => service.list(), find: (id) => service.find(id), profileName: (id) => profiles.saved(id)?.name ?? null, recentProjects: () => projects.recent(),
   create: (fields, plugin) => service.create(fields, undefined, undefined, plugin),
-  start: (id) => service.start(id, false),
-  // As the user accepting it (tasks.move to done).
-  complete: async (id) => {
-    const blocker = checkMove(service.get(id), 'done')
-    if (blocker) throw new Rejection(blocker)
-    if (service.isLaunching(id)) throw new Rejection('run-in-progress')
-    if (service.get(id).squadId) await squads.cancel(id)
-    return service.move(id, 'done')
-  },
+  start: (id) => pluginTaskActs.start(id, false),
+  complete: (id) => pluginTaskActs.move(id, 'done'),
   limits: pluginLimits
 }))
 pluginHost.register(pluginConversationMethods({ chats: conversations, origins: pluginOrigins, profiles, settings: () => chatSettings.current(), recentProjects: () => projects.recent(), limits: pluginLimits }))
