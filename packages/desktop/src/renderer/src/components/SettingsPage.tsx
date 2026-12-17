@@ -1,5 +1,5 @@
 import { UsageSettings } from './UsageSettings'
-import { getLocale, localized, messageSearchText, t, tr, useLocale } from '../i18n'
+import { getLocale, localized, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { providerOptions } from './ProviderPicker'
@@ -41,13 +41,13 @@ import {
   FolderIcon,
   GaugeIcon,
   GlobeIcon,
+  InboxIcon,
   MegaphoneIcon,
   ArrowUpIcon,
   PlugIcon,
   CloudIcon,
   PersonIcon,
   PuzzleIcon,
-  SourceIcon,
   SearchIcon,
   SparkIcon,
   BoltIcon,
@@ -70,8 +70,9 @@ import { AgentAccountSettings } from './AgentAccountSettings'
 import { AgentProxySettings } from './AgentProxySettings'
 import { CopyButton } from './CopyButton'
 import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
-import { settingsSectionOf } from './SourceInboxView'
-import { SourceSettingsSection } from './SourceSettingsSection'
+import { settingsSectionOf, sourceSearchTerms, SOURCES_SECTION } from '../source-settings-route'
+import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
+import { SourceSettingsList } from './SourceSettingsList'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
@@ -808,6 +809,8 @@ type Section = SettingsPanel & {
   Icon: () => ReactElement
   tabs?: readonly SettingsPanel[]
   action?: SettingsPanel
+  // Parts of the page that search and links reach by their own id (settings-search.ts).
+  rows?: readonly SettingsPanel[]
 }
 
 // Off for most, and its settings bring the stage, the lines and their styles: loaded when opened.
@@ -1227,53 +1230,26 @@ const PLUGINS_SECTION: Section = localized(() => ({
   grouped: true
 }))
 
-// One section per task source, from what its provider declares; they sit before 关于.
-const SOURCE_BODIES = new WeakMap<SourceDescriptor, () => ReactElement>()
-
-function sourceBody(source: SourceDescriptor): () => ReactElement {
-  const known = SOURCE_BODIES.get(source)
-  if (known) return known
-  const Body = () => <SourceSettingsSection source={source} />
-  SOURCE_BODIES.set(source, Body)
-  return Body
-}
-
-function sourceSections(sources: readonly SourceDescriptor[]): Section[] {
-  return sources.map((source) => ({
-    id: settingsSectionOf(source.provider),
+// Every task source on one page after 插件, a row each; a source's own id opens its row.
+function sourcesSection(sources: readonly SourceDescriptor[]): Section[] {
+  if (sources.length === 0) return []
+  return [{
+    id: SOURCES_SECTION,
     group: t('SettingsPage.integrations'),
-    title: source.name,
-    description: t('SettingsPage.syncIssuesAssignedToYouInToThe', { value1: source.name }),
-    keywords: [source.name, source.provider, 'token', t('SettingsPage.signIn'), t('InboxEntry.inbox_1125'), 'issue', 'bug', t('SettingsPage.integrations'), ...source.settings.map((field) => field.label)],
-    Icon: () => <SourceIcon provider={source.provider} />,
-    Body: sourceBody(source)
-  }))
-}
-
-function matchesTerms(terms: readonly string[], needle: string): boolean {
-  return terms.some((term) => messageSearchText(term).toLowerCase().includes(needle))
-}
-
-function matches(panel: SettingsPanel, needle: string): boolean {
-  return matchesTerms([panel.title, panel.description ?? '', ...(panel.keywords ?? [])], needle)
-}
-
-function sectionPanels(section: Section): readonly SettingsPanel[] {
-  const tabs = section.tabs ?? [section]
-  return section.action ? [...tabs, section.action] : tabs
-}
-
-function matchesTitle(title: string, needle: string): boolean {
-  const currentTitle = title.toLowerCase()
-  if (currentTitle === needle) return true
-  const translated = messageSearchText(title).toLowerCase()
-  return translated === `${currentTitle} ${needle}` || translated === `${needle} ${currentTitle}`
-}
-
-function searchPanel(section: Section, needle: string): SettingsPanel | undefined {
-  if (!needle) return undefined
-  const panels = sectionPanels(section)
-  return panels.find((panel) => matchesTitle(panel.title, needle)) ?? panels.find((panel) => matches(panel, needle))
+    title: t('SettingsPage.taskSources'),
+    description: t('SettingsPage.taskSourcesDescription'),
+    keywords: ['token', t('SettingsPage.signIn'), t('InboxEntry.inbox_1125'), 'issue', 'bug', 'source', t('SettingsPage.integrations')],
+    Icon: InboxIcon,
+    Body: SourceSettingsList,
+    grouped: true,
+    rows: sources.map((source) => ({
+      id: settingsSectionOf(source.provider),
+      title: source.name,
+      keywords: sourceSearchTerms(source),
+      Body: SourceSettingsList,
+      grouped: true
+    }))
+  }]
 }
 
 export function SettingsPage() {
@@ -1361,7 +1337,7 @@ export function SettingsPage() {
         }
         return [section]
       })
-    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourceSections(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
+    return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
   }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, locale])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
@@ -1387,7 +1363,9 @@ export function SettingsPage() {
     (!canNotify() && !canShowRequestPopup()) || (needle ? danmakuMatches : requestedId === 'danmaku')
   )
   const selectedId = danmakuSelected ? 'danmaku' : panel?.id
-  useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [selectedId])
+  // A row opened by a link or a search scrolls itself into view.
+  const rowSelected = active?.rows?.some((row) => row.id === selectedId) ?? false
+  useEffect(() => { if (!rowSelected) content.current?.scrollTo({ top: 0 }) }, [selectedId])
   const select = (id: string) => {
     useCore.setState({ settingsSection: id, settingsCodingRulesProject: null })
     setQuery('')

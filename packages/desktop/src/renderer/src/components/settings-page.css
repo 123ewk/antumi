@@ -463,6 +463,10 @@
 /* The ghost button's words line up with the text above it. */
 .provider-item-remove > .button.ghost:first-child { margin-left: -12px; }
 .provider-quota-refresh svg { width: 14px; height: 14px; flex-shrink: 0; }
+/* Settings › 任务来源: a source's row, which a link scrolls clear of the title bar. */
+.source-item { scroll-margin-top: calc(var(--titlebar-height, 0px) + 16px); }
+.source-item .agent-status { min-width: 0; }
+.source-item-instances { white-space: nowrap; }
 .provider-quota-refresh[data-loading] svg { animation: spin 1s linear infinite; }
 
 @media (max-width: 760px) {

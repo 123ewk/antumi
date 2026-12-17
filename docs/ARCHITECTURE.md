@@ -429,11 +429,11 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 
 输入框有两处：`@` 引用来源由客户端搜索（`plugins.mention`）、挑中后取回内容，按一段粘贴的文字附上，来源记在引用里；补充上下文（`plugin-prompt-context.ts`）只在 `conversations.send` 这一个入口、只对人从客户端发出的消息进行：先用预编译的匹配器在消息开头比对，没有插件声明时只多一次长度判断，匹配了才问插件（最多 3 个、共 3 秒），答案接在用户文字之后，标明由 Antumi 从哪个插件补充，保存成带来源的粘贴文字引用。插件给的正则不交给 `RegExp`，由 `plugin-prompt-match.ts` 的校验器只放行一个可证明线性的子集，用同步推进所有状态的匹配器运行。Markdown 主题和界面配色是数据贡献，core 只在安装时检查文件的形状和大小并通过 `plugins.styleFiles` 提供，库在客户端：配色的每个值由协议里的检查器确认是纯颜色，且只设内置配色已有的颜色项，以自定义属性设到根元素上，从不拼成样式表；插件停用或卸载时回到默认。请求弹窗和桌面宠物窗口没有插件列表，选了插件配色时自己向 core 取这一套。
 
-1. **设置**：在 设置 → 集成 → Jira 里填站点（如 `your-team.atlassian.net`）和 JQL（默认是分给你、还没完成的 issue），保存。
+1. **设置**：在 设置 → 任务来源 → Jira 里填站点（如 `your-team.atlassian.net`）和 JQL（默认是分给你、还没完成的 issue），保存。
 2. **登录**：点「登录」，按提示输入邮箱和 [API token](https://id.atlassian.com/manage-profile/security/api-tokens)（只需要读权限）。登录流程由来源驱动，界面按来源给出的提示一步步渲染。
 3. **收件箱**：core 每 15 分钟同步一次，结果出现在侧栏的「收件箱」里（在总览下面；装了提供来源的插件就一直显示，还没连好时点进去是连接引导；没装插件时侧栏没有这一项，到设置 → 插件安装。数字是待处理的 issue 数，同步失败时显示「!」）。每个 issue 可以**导入任务**，成为一个「未执行」任务；可以先**会话分析**；或者**忽略**（之后在「已忽略」里可以恢复）。
 
-GitHub 在 设置 → 集成 → GitHub 中登录，登录时输入 Personal access token。筛选条件的写法和 GitHub 网页上的搜索一样，默认是 `assignee:@me is:open`，即 token 可访问范围内、分配给当前账号且仍开放的 Issues 和 Pull Requests；条件里没写 `is:issue` 或 `is:pr` 时两种都同步，结果按更新时间排序。导入项使用 `owner/repository#number` 作为来源编号，并保存正文、标签和最近 20 条评论的快照。
+GitHub 在 设置 → 任务来源 → GitHub 中登录，登录时输入 Personal access token。筛选条件的写法和 GitHub 网页上的搜索一样，默认是 `assignee:@me is:open`，即 token 可访问范围内、分配给当前账号且仍开放的 Issues 和 Pull Requests；条件里没写 `is:issue` 或 `is:pr` 时两种都同步，结果按更新时间排序。导入项使用 `owner/repository#number` 作为来源编号，并保存正文、标签和最近 20 条评论的快照。
 
 **会话分析**适合还没想清楚怎么处理的 issue（原因不明的 bug、要先看可行性的需求）：打开新会话页，选 Agent 和项目（默认是这个收件箱上次分析用的项目），可以补一句说明。core 收到请求就建好会话并返回（以收件箱里的标题命名），页面立即进入会话；拉取在后台进行，会话这时带着 `Conversation.preparing`（`issue` 拉正文、`images` 等图片），会话页显示进度，输入框不收消息，`start` 和 `send` 都拒绝（`conversation-preparing`）。拉取像导入一样取 issue 全文和图片，写成一份分析说明放进会话的 `handoffs/` 目录，按移交的方式让 Agent 先读它，所以聊天里只显示你补充的话。插件支持时（SDK 0.1.2 的 `fetch` 选项 `images: false`，插件用 `imagesDeferred` 说明留下几张）先只取正文，再单独取图片，最多等 8 秒：图片按时到就和正文一起交给 Agent；没到就先按正文开始，说明里写明还有几张在下载，下好后作为下一条消息（排在当前回合之后）带图发过去。不支持的老插件照常连图片一起返回。拉取或启动失败时 `preparing.error` 写明原因，会话页给出「重试」（`sources.retryInvestigation`）；core 重启时中断的（有来源、还没有任何阶段的会话）同样显示为可重试。插件写到 stderr 的内容按行转进 core 日志（每次调用最多 50 行），图片没下载下来时能看到原因。说明里同样用 `<untrusted-source>` 包着原文，并要求 Agent 按事项的类型查清现状（缺陷找根因，需求看可行性和要动的地方，PR 做评审）、给出结论和方案后停下。会话默认用 Agent 的只读模式（描述符的 `discussionMode`：Claude 是规划，Codex、Cursor 是只读），调用方没指定时 core 自己补上；在新会话页改过模式后，桌面端按 Agent 记住（本机偏好 `investigationModes`），下次分析默认用它；确认方案后在同一个会话里批准计划或切换模式就能动手。会话以 issue 标题命名，记下来源（`Conversation.source`），页头链接回 issue；收件箱里这条标为「排查中」，按钮换成「看会话」，删掉会话后恢复。Antumi 不回写 issue 系统，修完在那边关掉，下次同步就离开收件箱。
 

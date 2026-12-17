@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import type { PetMetadata, PluginContribution, PluginInfo } from '@antumi/protocol'
-import { useCore, type perform } from '../core-store'
+import { setSettingsOpen as openSettings, useCore, type perform } from '../core-store'
 import { getLocale, t } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
@@ -9,6 +9,7 @@ import { usePluginLooks } from '../plugin-looks'
 import type { PluginPalette } from '../plugin-palettes'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { pluginDescription, pluginName } from '../plugin-name'
+import { settingsSectionOf } from '../source-settings-route'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
 import { PluginIconMark } from './PluginIconMark'
@@ -57,6 +58,8 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   const settingsOn = useCore((state) => state.rpc?.features.includes('plugin-settings') ?? false) && plugin.settings !== undefined
   const eventsOn = useCore((state) => state.rpc?.features.includes('plugin-events') ?? false)
   const looks = usePluginLooks((state) => state)
+  // Its sources core lists (none while it is off), each opening its row under 任务来源.
+  const sources = useCore((state) => state.sources)?.filter((source) => plugin.sources.some((own) => own.id === source.provider)) ?? []
   const asksAboutData = plugin.hasData === true
   const promptContextOn = useCore((state) => state.rpc?.features.includes('plugin-prompt-context') ?? false)
   const mentionsOn = useCore((state) => state.rpc?.features.includes('plugin-mentions') ?? false)
@@ -131,6 +134,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
         }}><MoreIcon /></button>
         {menu && <ContextMenu at={menu} align="end" trigger={trigger.current} label={t('PluginSettings.moreActions', { name })} onClose={closeMenu}>
           {settingsOn && <MenuItem label={t('PluginSettingsForm.menu')} onSelect={() => { closeMenu(); setSettingsOpen(true) }} />}
+          {sources.map((source) => <MenuItem key={source.provider} label={sources.length > 1 ? t('PluginSettings.sourceSettingsOf', { name: source.name }) : t('PluginSettings.sourceSettings')} onSelect={() => { closeMenu(); openSettings(true, settingsSectionOf(source.provider)) }} />)}
           {updatable && <MenuItem label={update ? t('PluginSettings.updateTo', { version: update.latestVersion ?? '' }) : t('PluginSettings.checkAndUpdate')} onSelect={() => { closeMenu(); void run((connection) => updateAfterReview(connection, plugin), t('PluginSettings.checkedAndAppliedAvailableUpdates'), at) }} />}
           {plugin.problem && !plugin.dev && <MenuItem label={t('PluginSettings.retryLoading')} onSelect={() => { closeMenu(); void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled: true }), t('PluginSettings.pluginReloaded'), at) }} />}
           {plugin.dev && devMode && <MenuItem label={t('PluginDev.reload')} onSelect={() => { closeMenu(); void run((connection) => connection.call('plugins.reloadDev', { id: plugin.id }), t('PluginDev.reloaded'), at) }} />}

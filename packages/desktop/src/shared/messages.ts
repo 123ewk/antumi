@@ -10221,13 +10221,22 @@ export const MESSAGES = {
     "en": "Panel"
   },
   "SettingsPage.taskSourcePluginsConfigureSignInAndFilters": {
-    "zh": "任务来源、技能、斜杠命令、MCP 服务和宠物。来源的登录和筛选在对应的集成页设置。",
-    "en": "Task sources, skills, slash commands, MCP servers and pets. Configure a source's sign-in and filters on its integration page."
+    "zh": "任务来源、技能、斜杠命令、MCP 服务和宠物。来源的登录和筛选在「任务来源」里设置。",
+    "en": "Task sources, skills, slash commands, MCP servers and pets. Configure a source's sign-in and filters under Task sources."
   },
-  "SettingsPage.syncIssuesAssignedToYouInToThe": {
-    "zh": "把 {value1} 里分给你的 issue 同步到收件箱，挑选后导入为任务。",
-    "en": "Sync issues assigned to you in {value1} to the inbox, then select issues to import as tasks."
+  "SettingsPage.taskSources": {"zh": "任务来源", "en": "Task sources"},
+  "SettingsPage.taskSourcesDescription": {
+    "zh": "把各来源里分给你的 issue 同步到收件箱，挑选后导入为任务。点开一个来源就地设置。",
+    "en": "Sync issues assigned to you in each source to the inbox, then select issues to import as tasks. Open a source to set it up."
   },
+  "SourceSettingsList.sourceSettings": {"zh": "{name} 的设置", "en": "{name} settings"},
+  "SourceSettingsList.notSetUp": {"zh": "未设置", "en": "Not set up"},
+  "SourceSettingsList.signedIn": {"zh": "已登录", "en": "Signed in"},
+  "SourceSettingsList.notSyncing": {"zh": "已登录，未同步到收件箱", "en": "Signed in, not syncing to the inbox"},
+  "SourceSettingsList.syncFailed": {"zh": "同步失败", "en": "Sync failed"},
+  "SourceSettingsList.instances": {"zh": "{count} 个实例", "en": "{count} {count, plural, one {instance} other {instances}}"},
+  "PluginSettings.sourceSettings": {"zh": "来源设置", "en": "Source settings"},
+  "PluginSettings.sourceSettingsOf": {"zh": "来源设置：{name}", "en": "Source settings: {name}"},
   "SettingsPage.settingsCategories": {
     "zh": "设置分类",
     "en": "Settings categories"
@@ -10544,12 +10553,12 @@ export const MESSAGES = {
     "en": "Issues synced from task sources: import as tasks or analyze in a conversation first."
   },
   "SourceInboxView.noTaskSourceConnectedConfigureASiteAnd": {
-    "zh": "还没有连接任务来源。在对应的集成页保存筛选条件、登录并开启「同步到收件箱」，符合条件的事项会出现在这里。",
-    "en": "No task source connected. Save your filters and sign in on the source's integration page, then enable Sync to inbox to see matching issues here."
+    "zh": "还没有连接任务来源。在「设置 → 任务来源」里点开来源，保存筛选条件、登录并开启「同步到收件箱」，符合条件的事项会出现在这里。",
+    "en": "No task source connected. Open the source in Settings → Task sources, save your filters, sign in, then enable Sync to inbox to see matching issues here."
   },
   "SourceInboxView.installASourcePluginFirst": {
-    "zh": "先在「设置 → 插件」安装任务或 Bug 来源，再到对应的集成页配置并登录。",
-    "en": "Install a task or bug source in Settings → Plugins, then configure it and sign in on its integration page."
+    "zh": "先在「设置 → 插件」安装任务或 Bug 来源，再到「设置 → 任务来源」配置并登录。",
+    "en": "Install a task or bug source in Settings → Plugins, then configure it and sign in under Settings → Task sources."
   },
   "SourceInboxView.goToSettings": {
     "zh": "去设置",
@@ -15627,12 +15636,12 @@ export const MESSAGES = {
   "PullRequest.blocker.notGithub": {"zh": "这个项目的 origin 不在 GitHub 上", "en": "The project's origin is not on GitHub"},
   "PullRequest.blocker.notHosted": {"zh": "这个项目的 origin 不在 GitHub 或已登录的 GitLab 上", "en": "The project's origin is not on GitHub or a GitLab you are signed in to"},
   "PullRequest.blocker.detachedHead": {"zh": "worktree 没有检出分支", "en": "The worktree has no branch checked out"},
-  "PullRequest.blocker.auth": {"zh": "这台电脑上没有 GitHub 凭据：登录 gh，或在 设置 → 集成 → GitHub 登录", "en": "No GitHub credential on this machine: sign in with gh, or in Settings → Integrations → GitHub"},
+  "PullRequest.blocker.auth": {"zh": "这台电脑上没有 GitHub 凭据：登录 gh，或在 设置 → 任务来源 → GitHub 登录", "en": "No GitHub credential on this machine: sign in with gh, or in Settings → Task sources → GitHub"},
   "PullRequest.blocker.notHostedCnb": {"zh": "这个项目的 origin 不在 GitHub 或已登录的 GitLab、CNB 上", "en": "The project’s origin is not on GitHub or a GitLab or CNB instance you are signed in to"},
-  "PullRequest.blocker.authCnb": {"zh": "请安装 CNB 插件，在 设置 → 集成 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限", "en": "Install the CNB plugin and sign in to this site in Settings → Integrations → CNB; PRs also need repo-basic-info:r, repo-code:r, repo-pr:r, repo-pr:rw and repo-notes:r permissions"},
+  "PullRequest.blocker.authCnb": {"zh": "请安装 CNB 插件，在 设置 → 任务来源 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限", "en": "Install the CNB plugin and sign in to this site in Settings → Task sources → CNB; PRs also need repo-basic-info:r, repo-code:r, repo-pr:r, repo-pr:rw and repo-notes:r permissions"},
   "PullRequest.draftUnsupportedCnb": {"zh": "CNB 暂只支持创建普通 PR", "en": "CNB currently supports creating regular PRs only"},
   "PullRequest.mergeOnCnb": {"zh": "在 CNB 合并", "en": "Merge on CNB"},
-  "PullRequest.blocker.authGitlab": {"zh": "这台电脑上没有这个 GitLab 的凭据：登录 glab，或在 设置 → 集成 → GitLab 登录", "en": "No credential for this GitLab on this machine: sign in with glab, or in Settings → Integrations → GitLab"},
+  "PullRequest.blocker.authGitlab": {"zh": "这台电脑上没有这个 GitLab 的凭据：登录 glab，或在 设置 → 任务来源 → GitLab 登录", "en": "No credential for this GitLab on this machine: sign in with glab, or in Settings → Task sources → GitLab"},
   "PullRequest.blocker.existingMr": {"zh": "这个分支已经有 MR。", "en": "The branch already has a merge request."},
   "PullRequest.blocker.headIsDefault": {"zh": "分支就是仓库的默认分支", "en": "The branch is the repository's default branch"},
   "PullRequest.blocker.existingPr": {"zh": "这个分支已经有 PR。", "en": "The branch already has a pull request."},
