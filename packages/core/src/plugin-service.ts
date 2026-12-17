@@ -87,7 +87,7 @@ type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: So
 const ACCESS_WIDENED = 'plugin-access-widened'
 const PACKAGE_CHANGED = 'plugin-package-changed'
 // Refusals a client acts on by their reason, passed through serialize as they are.
-const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED])
+const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, 'plugin-dev-disabled'])
 // What the user agreed to, as a call says it: an approval naming the package, or acceptAccess from a
 // client before approvals, which accepts what core last reported (or, kept: what a version on disk adds).
 type Consent = { acceptAccess?: boolean; approval?: PluginApproval; kept?: boolean }
@@ -924,6 +924,8 @@ export class PluginService {
   setEnabled(id: string, enabled: boolean): Promise<PluginInfo> {
     return this.serialize(async () => {
       const record = this.record(id)
+      // Turning one off is always allowed; running the author's files again needs the switch.
+      if (record.dev && enabled) this.requireDeveloperMode()
       const candidate = enabled ? await this.prepare(this.directoryOf(record)) : undefined
       if (record.dev) {
         if (candidate && candidate.manifest.id !== id) throw new Error(`目录里的插件 ID 变成了 ${candidate.manifest.id}，与已注册的 ${id} 不一致`)

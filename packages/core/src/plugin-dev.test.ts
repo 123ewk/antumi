@@ -66,6 +66,16 @@ describe('plugins loaded in place from a directory', () => {
     expect(plugins.list()).toEqual([])
   })
 
+  it('turns a dev plugin off with the switch off, but on again only with it on', async () => {
+    await plugins.installDev(await dev('toggle'))
+    plugins.setDeveloperMode(false)
+    expect(await plugins.setEnabled('demo.source', false)).toMatchObject({ enabled: false })
+    await expect(plugins.setEnabled('demo.source', true)).rejects.toMatchObject({ reason: 'plugin-dev-disabled' })
+    expect(info('demo.source')?.enabled).toBe(false)
+    plugins.setDeveloperMode(true)
+    expect(await plugins.setEnabled('demo.source', true)).toMatchObject({ enabled: true, problem: null })
+  })
+
   it('holds off a dev plugin\'s contributions while its reload fails, and brings them back once it loads', async () => {
     const calls: string[] = []
     plugins.addContributor({
