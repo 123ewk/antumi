@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { AGENT_KINDS, activatedSkillNames, agentDescriptor, skillNameConflicts, skillRepositoryUrl, SkillActivation, SkillRepo, SkillRepoId, type AgentKind, type RecommendedSkillRepo, type SkillEntry, type SkillRef, type SkillUpdateCheck } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { writeGit } from './git-repository'
+import { GitBlobReader } from './git-blob-reader'
 import { git, gitBytesOrNull, gitOrNull } from './git-changes'
 import { Rejection } from './rejection'
 import { buildBundle, MAX_SKILL_BYTES, moveDir, removeBundlesOf, reposDir, safeSkillSegments, type SkillBundle, type SkillMaterializer } from './skill-bundle'
@@ -284,9 +285,10 @@ export class SkillsLibrary {
 
   // Bundles are materialized directly from the pinned commit so host smudge/encryption filters or
   // modified working-tree checkouts cannot diverge from the commit scanSkills verified.
-  private commitMaterializer(): SkillMaterializer {
+  private commitMaterializer(): { materialize: SkillMaterializer; close: () => void } {
     const trees = new Map<string, Promise<CommitTree>>()
-    return async (repo, skill, target, budget) => {
+    const readers = new Map<string, GitBlobReader>()
+    const materialize: SkillMaterializer = async (repo, skill, target, budget) => {
       if (!safeSkillSegments(skill.dir) || !safeSkillSegments(skill.name)) throw new Rejection('skills-invalid-dir', '技能目录无效')
       if (repo.pluginId !== undefined) return this.materializeFromDisk(repo, skill, target, budget)
       const dir = this.repoDir(repo.id)
@@ -312,7 +314,14 @@ export class SkillsLibrary {
       for (const [rel, blob] of files) {
         const maxInput = rel === 'SKILL.md' ? MAX_SKILL_MARKDOWN_BYTES : budget.left
         if (blob.size > maxInput) throw new Rejection('skills-too-large', '技能文件过大')
-        const raw = await readBlob(dir, blob)
+        const reader = readers.get(repo.id) ?? new GitBlobReader(dir)
+        readers.set(repo.id, reader)
+        // A reader that failed stays failed: the next skill of this repository starts another.
+        const raw = await reader.read(blob.sha, blob.size).catch(() => {
+          reader.close()
+          readers.delete(repo.id)
+          throw new Rejection('skills-corrupt', '无法读取技能提交内容')
+        })
         const out = rel === 'SKILL.md' ? Buffer.from(normalizeSkillMarkdown(raw), 'utf8') : raw
         if (out.byteLength > budget.left) throw new Rejection('skills-too-large', '技能文件过大')
         budget.left -= out.byteLength
@@ -322,6 +331,7 @@ export class SkillsLibrary {
         await writeFile(dest, out, { flag: 'wx', mode: blob.executable ? 0o755 : 0o666 })
       }
     }
+    return { materialize, close: () => { for (const reader of readers.values()) reader.close() } }
   }
 
   // A plugin's skills are plain files the contributor copied into the library, not a commit.
@@ -487,7 +497,12 @@ export class SkillsLibrary {
   bundleFor(refs: readonly SkillRef[]): Promise<SkillBundle | null> {
     return this.serially(async () => {
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
-      return buildBundle(this.root, this.repos, refs, this.commitMaterializer())
+      const { materialize, close } = this.commitMaterializer()
+      try {
+        return await buildBundle(this.root, this.repos, refs, materialize)
+      } finally {
+        close()
+      }
     })
   }
 
@@ -505,7 +520,12 @@ export class SkillsLibrary {
       const refs = selected.filter((ref) => counts.get(ref.skill) === 1)
       if (refs.length !== selected.length) console.error('[antumi-core] skipped conflicting skill names for', agent)
       await mkdir(path.join(this.root, 'bundles'), { recursive: true, mode: 0o700 })
-      return buildBundle(this.root, this.repos, refs, this.commitMaterializer())
+      const { materialize, close } = this.commitMaterializer()
+      try {
+        return await buildBundle(this.root, this.repos, refs, materialize)
+      } finally {
+        close()
+      }
     })
   }
 }
