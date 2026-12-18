@@ -1,4 +1,4 @@
-import { isPinnedPluginEntry, type PluginIcon, type PluginInfo, type PluginMarketEntry } from '@antumi/protocol'
+import { isPinnedPluginEntry, type PluginDisplayIcon, type PluginInfo, type PluginMarketEntry } from '@antumi/protocol'
 import { getLocale, t } from './i18n'
 
 // Kinds as the index spells them (the manifest's contributes keys). One this version does not know
@@ -41,7 +41,7 @@ export type MarketRow = {
   status: MarketStatus
   installed: boolean
   // The manifest's own, as the index copied it; absent from entries the app's snapshot holds.
-  icon: PluginIcon | null
+  icon: PluginDisplayIcon | null
   entry: PluginMarketEntry
 }
 

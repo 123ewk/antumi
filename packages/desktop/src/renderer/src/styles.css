@@ -1283,7 +1283,7 @@ span.chat-translate .spinner { width: 12px; height: 12px; }
 .conversation-agent .agent-mark { width: 12px; height: 12px; }
 .conversation-agent .agent-avatar { width: 14px; height: 14px; }
 .conversation-source-icon { display: grid; place-items: center; width: 14px; height: 14px; color: var(--text-muted); }
-.conversation-source-icon svg { width: 14px; height: 14px; }
+.conversation-source-icon svg, .conversation-source-icon .plugin-icon-image { width: 14px; height: 14px; }
 .task-row-meta[data-source] { display: flex; align-items: center; gap: 4px; }
 .conversation-source-info { flex-shrink: 0; min-width: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A chat platform's asker: the platform's own logo, as the agent's connections show it, then who. */
@@ -6496,7 +6496,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .inbox-issue-detail { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-left: 1px solid var(--border-2); background: var(--surface); }
 .inbox-issue-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 0 0 12px 24px; flex-shrink: 0; }
 .inbox-issue-origin { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
-.inbox-issue-origin svg { width: 14px; height: 14px; flex-shrink: 0; }
+.inbox-issue-origin svg, .inbox-issue-origin .plugin-icon-image { width: 14px; height: 14px; flex-shrink: 0; }
 .inbox-issue-origin > span { color: var(--text-3); }
 .inbox-issue-tools { display: flex; align-items: center; gap: 2px; }
 .inbox-issue-original { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; color: var(--text-muted); text-decoration: none; font-size: 12px; }
@@ -9910,7 +9910,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-source-meta a { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; max-width: 100%; color: inherit; text-decoration: none; overflow-wrap: anywhere; }
 .chat-draft-source-meta a:hover { color: var(--accent); }
 .chat-draft-source-meta a:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; border-radius: var(--radius-xs); }
-.chat-draft-source-meta svg { flex-shrink: 0; width: 16px; height: 16px; }
+.chat-draft-source-meta svg, .chat-draft-source-meta .plugin-icon-image { flex-shrink: 0; width: 16px; height: 16px; }
 .chat-draft-source-meta svg:last-child { width: 12px; height: 12px; }
 .chat-draft-source-key { font-family: var(--mono); }
 .chat-draft-source-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; margin: 0; color: var(--text); font-size: calc(var(--chat-font-size) * 1.5); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
@@ -11881,7 +11881,8 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) > :is(.agent-status-mark, .discussion-mark) { grid-row: 1 / span var(--mark-rows, 3); align-self: center; width: var(--mark-size, 28px); height: var(--mark-size, 28px); margin-top: 0; }
 .conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .agent-status-mark > .agent-avatar { width: 100%; height: 100%; }
 .conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .agent-status-mark > :is(.agent-mark, .conversation-source-icon, svg),
-.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) :is(.conversation-source-icon, .discussion-mark) svg { width: 18px; height: 18px; }
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) :is(.conversation-source-icon, .discussion-mark) svg,
+.conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .conversation-source-icon .plugin-icon-image { width: 18px; height: 18px; }
 .conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *) .agent-status-ring { inset: -3px; }
 .conversation-list[data-density='comfortable'] .conversation-row:not(:is(.conversation-family-child, .pinned-agent-items > li) > *):has(> .agent-status-mark:not([data-glyph='idle'])) { --mark-clearance: 3px; }
 .conversation-row:has(> .agent-status-mark[data-glyph='awaiting']) { position: relative; isolation: isolate; }
@@ -12376,10 +12377,12 @@ button.squad-member-main { cursor: pointer; }
 .plugin-card-scan { font-size: 12px; color: var(--text-muted); }
 .plugin-card-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 .plugin-card-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+/* A logo a plugin ships, in its own colours: each place sizes it as it sizes an icon. */
+.plugin-icon-image { display: block; flex-shrink: 0; object-fit: contain; }
 /* A plugin's own stroke icon, or the puzzle piece, bare, in a box as tall as the two lines beside
    it; the stroke kept at 2px however large it is drawn. */
 .plugin-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; color: var(--text); }
-.plugin-mark svg { width: 24px; height: 24px; }
+.plugin-mark svg, .plugin-mark .plugin-icon-image { width: 24px; height: 24px; }
 .plugin-mark path { vector-effect: non-scaling-stroke; stroke-width: 2px; }
 .plugin-market-status { margin: 0 0 12px; }
 .plugin-market-detail { display: flex; flex-direction: column; gap: 12px; }
@@ -12999,7 +13002,7 @@ button.squad-member-main { cursor: pointer; }
 .source-updates-button:focus-visible { outline: 2px solid var(--focus); }
 .source-updates-button[data-pending] { color: var(--accent); }
 .source-updates-button[data-problem] { color: var(--warning); }
-.source-updates-button svg { flex-shrink: 0; width: 14px; height: 14px; }
+.source-updates-button svg, .source-updates-button .plugin-icon-image { flex-shrink: 0; width: 14px; height: 14px; }
 .source-updates-count { font-variant-numeric: tabular-nums; }
 .source-updates-unread { flex-shrink: 0; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 .source-updates[data-inspector] { display: flex; flex-direction: column; min-height: 100%; padding: 0; border: 0; font-size: 13px; }
