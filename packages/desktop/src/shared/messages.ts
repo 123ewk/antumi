@@ -5320,10 +5320,6 @@ export const MESSAGES = {
     "zh": "已沿用「{value1}」的配置，聊天上下文从空白开始。",
     "en": "Using the configuration of “{value1}” with a fresh conversation context."
   },
-  "ConversationDraft.sendingTheFirstMessageCreatesTheConversationAnd": {
-    "zh": "发出第一条消息时创建会话并启动 Agent。",
-    "en": "Sending the first message creates the conversation and starts Agent."
-  },
   "ConversationDraft.newWorktree": {
     "zh": "{value1}新 worktree",
     "en": "{value1}New worktree"
@@ -6103,7 +6099,6 @@ export const MESSAGES = {
   "DraftModeSwitch.groupHint": {"zh": "几个 Agent 一起讨论，成员只读", "en": "Several agents discuss it, read-only"},
   "DraftModeSwitch.issueBlocks": {"zh": "分析事项由一个 Agent 进行，先去掉上面的事项再切换", "en": "An issue is analyzed by one agent; remove it above to switch"},
   "DraftModeSwitch.profileBlocks": {"zh": "群聊成员不能用智能体，先去掉上面的智能体再切换", "en": "Group chat members can't use an agent profile; remove it above to switch"},
-  "DraftModeSwitch.invite": {"zh": "＋ 邀请其他 Agent 一起讨论", "en": "＋ Invite other agents to discuss"},
   "DiscussionDraft.anonymousShort": {"zh": " · 匿名互评", "en": " · anonymous"},
   "DiscussionAttachments.add": {"zh": "添加图片或文本文件", "en": "Add images or text files"},
   "DiscussionAttachments.invalidText": {"zh": "文件须为 UTF-8 编码的纯文本或 Markdown", "en": "Files must contain UTF-8 plain text or Markdown"},

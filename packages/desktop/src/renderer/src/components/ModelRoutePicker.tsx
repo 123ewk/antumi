@@ -136,6 +136,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
               onClick={() => { if (each.value !== agent) onAgent?.(each.value) }}
             >
               {each.icon}
+              {each.level && each.level !== 'normal' && <span className="chat-picker-quota-dot model-route-agent-dot" data-level={each.level} aria-hidden="true" />}
             </button>
           ))}
           {current && <span className="model-route-agent-name">{current.label}</span>}
@@ -229,8 +230,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
         <PickerShell
           label={t('ModelRoutePicker.agentLabel')}
           spoken={`${t('ModelRoutePicker.agentLabel')}：${[current?.label ?? placeholder, providerName].filter(Boolean).join(' · ')}`}
-          lead={providerName || unpicked ? current?.icon : undefined}
-          iconOnly={Boolean(current) && !providerName}
+          lead={current?.icon}
           tone={tone}
           disabled={disabled}
           title={title}
@@ -238,7 +238,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           placement={placement}
           menuWidth={railShown ? 560 : 340}
           kind="route"
-          value={current && !providerName ? current.icon : providerName ? <>{providerFixed && <span className="chat-picker-icon" aria-hidden="true"><LockIcon /></span>}{providerName}</> : placeholder}
+          value={current && !providerName ? <span className="chat-picker-agent-name">{current.label}</span> : providerName ? <>{providerFixed && <span className="chat-picker-icon" aria-hidden="true"><LockIcon /></span>}{providerName}</> : placeholder}
         >
           {routeMenu}
         </PickerShell>

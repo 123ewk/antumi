@@ -9494,9 +9494,15 @@ div.inspector-empty > p { margin: 0 0 8px; }
 /* Where the agent runs, at the composer's start: names several things, so it may take more room. */
 .chat-picker[data-kind='route']:not([data-size]) { max-width: min(360px, 60cqi); }
 .chat-picker[data-kind='route'] .chat-picker-lead-icon svg { opacity: 1; }
+/* The agent's name follows its icon while the chat is wide enough; a narrow one keeps the icon. */
+@container chat-view (max-width: 640px) {
+  .chat-picker-agent-name { display: none; }
+}
 .tool-button[data-kind='route'] .agent-mark { width: 15px; height: 15px; }
 /* A faster tier than Standard: a tinted bolt after the model, nothing while it is off. Switching it
    on lets a light run across the model's name and the bolt jump, once. */
+.chat-picker-quota-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--level-color); }
+.model-route-agent-dot { position: absolute; top: 3px; right: 3px; }
 .chat-picker-trail { display: inline-flex; flex-shrink: 0; align-items: center; margin-left: 2px; color: var(--warning); }
 .chat-picker .chat-picker-trail svg { width: 13px; height: 13px; opacity: 1; }
 .chat-picker[data-flash] .chat-picker-trail svg { animation: chat-picker-fast-bolt 0.7s ease-out 1; }
@@ -9641,7 +9647,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .model-route-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
 /* The agents, by their marks, above where they run. */
 .model-route-agents { display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
-.model-route-agent { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.model-route-agent { position: relative; display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
 .model-route-agent :is(svg, .agent-mark, .agent-avatar) { width: 18px; height: 18px; }
 .model-route-agent:hover:not(:disabled) { background: var(--surface-muted); }
 .model-route-agent[aria-checked='true'] { border-color: var(--border-2); background: var(--surface); box-shadow: var(--shadow); }
@@ -12105,7 +12111,6 @@ button.island-compact:focus-visible { outline: 2px solid var(--focus); outline-o
 .button.discussion-draft-start { display: inline-flex; align-items: center; gap: 6px; }
 .button.discussion-draft-start svg { width: 14px; height: 14px; }
 .chat-draft-mode { flex-shrink: 0; }
-.chat-draft-invite { font-size: 13px; }
 .discussion-draft-field { display: flex; flex-direction: column; gap: 8px; }
 .discussion-draft-field > span { font-weight: 600; font-size: 12px; color: var(--text-muted); }
 .discussion-draft-topic,

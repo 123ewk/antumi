@@ -459,7 +459,6 @@ it('opens an agent-specific draft without agent selection or group chat controls
   expect(html).toContain('检查代码并提出建议')
   expect(html).toContain('agent-avatar')
   expect(html).not.toContain('role="radiogroup"')
-  expect(html).not.toContain('chat-draft-invite')
   // The route names the profile's agent, which is not the user's to switch here.
   const route = captured.elements.find((each) => isValidElement(each) && each.type === ModelRoutePicker)
   if (!isValidElement<{ agents: readonly { value: string }[]; onAgent?: unknown }>(route)) throw new Error('missing route picker')
@@ -474,7 +473,6 @@ it('opens an agent-specific draft without agent selection or group chat controls
   if (!isValidElement<{ onAgent?: unknown }>(switchable)) throw new Error('missing route picker')
   expect(switchable.props.onAgent).toBeTypeOf('function')
   expect(ordinary).toContain('chat-draft-mode')
-  expect(ordinary).toContain('chat-draft-invite')
 })
 
 it.each(['archived', 'channels', 'agent-changed', 'deleted'] as const)('degrades a reused draft when its profile is %s', (change) => {

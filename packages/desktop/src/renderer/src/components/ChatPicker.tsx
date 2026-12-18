@@ -8,7 +8,7 @@ import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, SearchIcon, TrashI
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
 // `outlined` and the row actions let one row stand apart: a mark of its own, a dashed box, a pencil
 // or a bin beside it.
-export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string; leading?: ReactNode; outlined?: boolean; edit?: { label: string; onSelect: () => void }; delete?: { label: string; onSelect: () => void } }
+export type PickerOption = { value: string; label: string; description?: string | null; suffix?: string; disabled?: boolean; icon?: ReactNode; section?: string; leading?: ReactNode; outlined?: boolean; level?: string; edit?: { label: string; onSelect: () => void }; delete?: { label: string; onSelect: () => void } }
 export type PickerSize = 'large' | 'field'
 
 type SearchablePickerOption = Pick<PickerOption, 'value' | 'label' | 'description' | 'suffix'>

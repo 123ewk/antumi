@@ -4,7 +4,7 @@ import { useShortcutLabel } from '../keyboard-shortcuts'
 import { getLocale, t, tr } from '../i18n'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { accountsSupported, activeAccount, agentDescriptor, isAuthoritativeCatalog, permissionModesForClient, restorePermissionMode, agentMode, offersServiceTier, agentSupportsReadOnly, ChatPermissionMode, heldMode, needsCatalogForMode, quotaVerdict, resolveDefaultPermissionMode, RPC_ERROR, RpcError, type AgentKind, type AgentProfile, type ChatCatalog, type ConversationConfiguration } from '@antumi/protocol'
-import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, setSettingsOpen, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useDiscussionsSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
+import { closeConversationDraft, perform, retryChatSettings, retryEnvironment, setSettingsOpen, showError, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, switchDraftMode, type DraftCarry, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useFileMentionsSupported, usePastedTextSupported, useSourceInvestigateSupported, useStartBranchSupported } from '../core-store'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
 import { OtherProjectsHint } from './OtherProjectsHint'
@@ -14,7 +14,7 @@ import { useInstalledAgents } from '../installed-agents'
 import { agentLabel } from '../labels'
 import { agentEntries, antumiEntries, commandQuery } from '../chat-commands'
 import { useAgentCommands } from '../agent-command-catalog'
-import { AgentQuotaHint, confirmQuota, modelText, quotaText, useRecommendation } from './AgentQuota'
+import { confirmQuota, modelText, quotaLevel, quotaText, useRecommendation } from './AgentQuota'
 import { setPreference, usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { openWithFirstMessage, startOptions } from './ConversationActions'
@@ -437,7 +437,6 @@ export function ConversationDraft() {
     setPicks({ ...picks, [pickKey]: next })
     remember({ model: next.model ?? modelId ?? undefined, effort: next.effort })
   }
-  const discussionsSupported = useDiscussionsSupported()
   const discussionProvidersSupported = useDiscussionModelProvidersSupported()
   const toGroup = () => ({
     text, projects: projectPaths, agent,
@@ -562,7 +561,7 @@ export function ConversationDraft() {
   ] : []
   const route = (
     <ModelRoutePicker
-      agents={agentChoices.map((kind) => ({ value: kind, label: agentLabel(kind), icon: <AgentIcon agent={kind} />, description: agentNote(kind) }))}
+      agents={agentChoices.map((kind) => ({ value: kind, label: agentLabel(kind), icon: <AgentIcon agent={kind} />, description: agentNote(kind), level: providerOf(kind) ? undefined : quotaLevel(quotaVerdict(usage?.[kind], now, modelFor(kind))) }))}
       agent={agent ?? undefined}
       onAgent={profile ? undefined : (value) => {
         const kind = agentChoices.find((each) => each === value)
@@ -653,15 +652,13 @@ export function ConversationDraft() {
                   {profile.description && <p className="chat-draft-profile-description muted">{profile.description}</p>}
                 </div>
               ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : t('ConversationDraft.startANewConversation')}</h2>}
-              {agent && !providerId && <AgentQuotaHint agent={agent} model={modelFor(agent)} />}
-              {discussionsSupported && !groupBlocked && (
-                <button type="button" className="link-button chat-draft-invite" disabled={busy} onClick={() => switchDraftMode('group', toGroup())}>{t('DraftModeSwitch.invite')}</button>
+              {(issue || from) && (
+                <p className="chat-draft-hint muted">
+                  {issue
+                    ? t('ConversationDraft.agentReadsTheOriginalIssueAndInvestigatesIn')
+                    : t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from?.title })}
+                </p>
               )}
-              <p className="chat-draft-hint muted">
-                {issue
-                  ? t('ConversationDraft.agentReadsTheOriginalIssueAndInvestigatesIn')
-                  : from ? t('ConversationDraft.usingTheConfigurationOfWithAFreshConversation', { value1: from.title }) : t('ConversationDraft.sendingTheFirstMessageCreatesTheConversationAnd')}
-              </p>
               <OtherProjectsHint agent={agent} projectCount={projectPaths.length} />
               {!issue && !profile && <ConversationTip agent={agent} agents={installed.length} images={imagesSupported} />}
             </div>

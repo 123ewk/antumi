@@ -74,21 +74,29 @@ export function delegationQuotaText(quota: DelegationQuota, display: Preferences
 
 // The agent's tightest window, for wherever it is about to be picked. Says nothing while the usage
 // is unknown (signed out, an older core) rather than guessing.
-export function AgentQuotaHint({ agent, model, className }: { agent: AgentKind; model?: string | null; className?: string }) {
-  const usage = useCore((s) => s.usage?.[agent])
+export function quotaLevel(verdict: QuotaVerdict): 'normal' | 'warning' | 'critical' {
+  if (!verdict.window) return 'normal'
+  return verdict.state === 'exhausted' || verdict.state === 'tight' ? 'critical' : usageLevel(verdict.window.usedPercent)
+}
+
+export function useAgentQuota(agent: AgentKind | null, model?: string | null) {
+  const usage = useCore((s) => (agent ? s.usage?.[agent] : undefined))
   const display = usePreferences((s) => s.usageDisplay)
   const now = useNow(60_000)
   const adviceOn = usePreferences((s) => s.quotaAdvice)
+  if (!agent) return null
   const verdict = quotaVerdict(usage, now, model)
   const text = quotaText(verdict, display, now)
-  if (!text || !verdict.window) {
-    return null
-  }
-  const level = verdict.state === 'exhausted' || verdict.state === 'tight' ? 'critical' : usageLevel(verdict.window.usedPercent)
-  const advice = adviceOn ? modelAdvice(agent, model, now) : null
+  if (!text || !verdict.window) return null
+  return { text, level: quotaLevel(verdict), advice: adviceOn ? modelAdvice(agent, model, now) : null }
+}
+
+export function AgentQuotaHint({ agent, model, className }: { agent: AgentKind; model?: string | null; className?: string }) {
+  const quota = useAgentQuota(agent, model)
+  if (!quota) return null
   return (
-    <span className={['agent-quota', className].filter(Boolean).join(' ')} data-level={level} title={advice ?? undefined}>
-      {text}
+    <span className={['agent-quota', className].filter(Boolean).join(' ')} data-level={quota.level} title={quota.advice ?? undefined}>
+      {quota.text}
     </span>
   )
 }

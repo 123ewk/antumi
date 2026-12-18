@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { getLocale, localized, t } from '../i18n'
 import { accountsSupported, agentBypassMode, agentDescriptor, permissionModesForClient, agentModeText, hasReadOnlyFence, helperAllowsMode, isHelper, readOnlyManaged, squadTeamModes, startModes, type AgentKind, type ChatItem, type ChatModel, type ChatOption, type ChatPermissionMode, type Conversation } from '@antumi/protocol'
 import { perform, setConversationAccount, setSettingsOpen, showError, useCore } from '../core-store'
@@ -13,7 +13,7 @@ import { ContextUsage } from './ContextUsage'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { RouteBadge, routeText } from './RouteBadge'
 import { agentLabel } from '../labels'
-import { AgentIcon, ShieldCheckIcon } from './icons'
+import { AgentIcon, LockIcon, ShieldCheckIcon, ShieldEllipsisIcon, ShieldIcon, ShieldOffIcon, ShieldPlusIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
 // The fixed provider's row in the route's column; never sent, as nothing there can be picked.
@@ -53,11 +53,25 @@ export function globalPermissionModeDescription(mode: ChatPermissionMode): strin
   }
 }
 
+// A shield per mode, the mark inside saying how much it asks; a mode an agent names for itself has none.
+export function modeIcon(mode: string | null): ReactNode {
+  switch (mode) {
+    case 'ask': return <ShieldIcon />
+    case 'acceptEdits': return <ShieldPlusIcon />
+    case 'auto': return <ShieldCheckIcon />
+    case 'plan': return <ShieldEllipsisIcon />
+    case 'readOnly': return <LockIcon />
+    case 'bypass': case 'fullAccess': case 'danger-full-access': return <ShieldOffIcon />
+    default: return undefined
+  }
+}
+
 // The modes as the picker lists them; one the agent offers but cannot be picked now stays greyed.
 export function modeOptions(agent: AgentKind, modes: readonly string[], offered: readonly string[] = modes): PickerOption[] {
   return modes.map((mode) => ({
     value: mode,
     label: modeLabel(agent, mode),
+    icon: modeIcon(mode),
     description: agentModeText(agent, mode, getLocale())?.description ?? null,
     disabled: !offered.includes(mode)
   }))
@@ -309,7 +323,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       {(repairPermission || modes.length > 0) && (
         <ChatPicker
           {...permission}
-          buttonIcon={<ShieldCheckIcon />}
+          buttonIcon={modeIcon(permission.value) ?? <ShieldCheckIcon />}
           label={permissionLabel}
           placeholder={permissionLabel}
           tone={modeTone(permission.value)}
