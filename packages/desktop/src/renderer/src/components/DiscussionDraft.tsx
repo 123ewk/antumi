@@ -325,7 +325,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
         </div>
       </header>
       <div className="terminal-body">
-        <div className="chat-view" data-width={width} {...typeface}>
+        <div className="chat-view chat-draft-view" data-width={width} {...typeface}>
           <div className="chat-list chat-draft">
             <DraftModeSwitch mode="group" carry={toSingle} disabled={busy} />
             <div className="chat-draft-start discussion-draft-start">
@@ -464,8 +464,8 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               )}
               <div className="chat-options">
                 {attachments.picker}
-                <span className="discussion-draft-readonly" data-tooltip={t('DiscussionDraft.membersReadOnlyHint')} data-tooltip-side="top">{t('DiscussionDraft.membersReadOnly')}</span>
                 <span className="chat-dock-spacer" />
+                <span className="discussion-draft-readonly" data-tooltip={t('DiscussionDraft.membersReadOnlyHint')} data-tooltip-side="top-end">{t('DiscussionDraft.membersReadOnly')}</span>
                 <VoiceInputButton voice={voice} />
                 <button type="button" className="button primary discussion-draft-start" data-tooltip={startLabel} data-tooltip-side="top-end" disabled={!canStart} onClick={() => void start()}>
                   {busy ? t('DiscussionDraft.starting') : reviewing ? t('DiscussionDraft.startReview') : researching ? t('DiscussionDraft.startResearch') : free ? t('DiscussionDraft.startFreeChat') : t('DiscussionDraft.startDiscussion')}
@@ -474,6 +474,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               </div>
             </div>
           </div>
+          <div className="chat-draft-tail" aria-hidden="true" />
         </div>
       </div>
     </section>

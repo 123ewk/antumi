@@ -482,6 +482,8 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const offered = idle ? conversation.chat?.suggestion ?? null : null
   // Another agent picked in the agent switch: the next send hands the chat to it instead.
   const handoff = useComposerHandoff(conversation, attached.images)
+  // Its picker names the agent, so the route beside it need not.
+  const handoffShown = !editing && !compact && handoff.targets.length > 0
   const handingOff = editing || hidden ? null : handoff.target?.agent ?? null
   // The toolbar shows for a running agent's state, or for the next start's saved choices.
   const optionsBar = Boolean(repairPermission) || optionsSupported && (conversation.sessionId !== null ? Boolean(state) : Boolean(conversation.chatOptions))
@@ -824,16 +826,16 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       {!hidden && <div className="chat-options">
         {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
         {/* Only a handoff under way holds the picker: a send's busy moment would make it blink. */}
-        {!editing && !compact && handoff.targets.length > 0 && <HandoffAgentPicker conversationId={id} handoff={handoff} disabled={(busy && handingOff !== null) || starting || switchingPermission} />}
-        {!compact && !handoff.target && !(optionsBar && providerSwitchable) && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />}
+        {handoffShown && <HandoffAgentPicker conversationId={id} handoff={handoff} disabled={(busy && handingOff !== null) || starting || switchingPermission} />}
+        {!compact && !handoff.target && !optionsBar && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />}
         {handingOff ? (
           <>
-            <HandoffModePicker conversationId={id} handoff={handoff} />
             <HandoffProviderPicker conversationId={id} agent={handingOff} />
-            <span className="chat-dock-spacer" />
             <HandoffModelPicker conversationId={id} agent={handingOff} />
+            <span className="chat-dock-spacer" />
+            <HandoffModePicker conversationId={id} handoff={handoff} />
           </>
-        ) : optionsBar ? <ChatOptionsBar compact={compact} conversation={conversation} state={state} repairPermission={repairPermission} /> : compact ? <HelperStartOptions conversation={conversation} /> : null}
+        ) : optionsBar ? <ChatOptionsBar compact={compact} conversation={conversation} state={state} repairPermission={repairPermission} agentShown={handoffShown} /> : compact ? <HelperStartOptions conversation={conversation} /> : null}
         {suggestion && suggestionKey && (
           <span className="chat-suggestion-hint" aria-hidden="true">{tr('ChatComposer.useSuggestion', { value1: <kbd>{suggestionKey}</kbd> })}</span>
         )}
