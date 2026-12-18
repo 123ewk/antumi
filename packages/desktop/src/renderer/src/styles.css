@@ -9916,25 +9916,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft-source-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; margin: 0; color: var(--text); font-size: calc(var(--chat-font-size) * 1.5); font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-draft-source-remove { position: absolute; top: 0; right: 0; color: var(--text-3); }
 .chat-draft-start[data-investigation] > .chat-draft-title { margin-bottom: -8px; color: var(--text-muted); font-size: var(--chat-font-size); font-weight: 500; }
-/* One row of agent cards: when it does not fit it slides, dragged with the mouse (ConversationDraft's
-   drag scroll), and no scrollbar shows. The auto margins center it while it fits and let it start at
-   its first card once it overflows. Its scroll box would clip the card's recommended mark, which
-   pokes above it, so the padding holds room for that and the margin keeps the layout as it was. */
-.chat-draft-agents {
-  display: flex;
-  gap: 10px;
-  max-width: 100%;
-  padding: 12px 4px 2px;
-  margin: -10px -4px 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-  cursor: grab;
-}
-.chat-draft-agents > :first-child { margin-left: auto; }
-.chat-draft-agents > :last-child { margin-right: auto; }
-.chat-draft-agents > .chat-draft-agent { flex-shrink: 0; }
-.chat-draft-agents[data-dragging] { cursor: grabbing; user-select: none; }
-.chat-draft-agents::-webkit-scrollbar { display: none; }
+.chat-draft-agents { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
 
 .chat-draft-agent {
   position: relative;
