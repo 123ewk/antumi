@@ -18,6 +18,10 @@
 
 - OpenCode 用账号登录时，模型列表不再缺少 opencode-go 等账号模型，默认模型也随配置（感谢 @Tong-bit-art 贡献）。
 
+### 修复
+
+- DeepSeek Harness 在 pnpm 8、9 下不再因「ERR_PNPM_ADDING_TO_ROOT」准备运行时失败。
+
 ## 0.23.3-beta.3 — 2026-12-18
 
 ### 新功能
