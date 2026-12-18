@@ -1,6 +1,7 @@
 // Application-owned text. Values and external content are passed separately.
 export const MESSAGES = {
   "ModelRoutePicker.label": { "zh": "服务商、模型、推理强度和速度", "en": "Provider, model, reasoning effort and speed" },
+  "ModelRoutePicker.agentLabel": { "zh": "智能体、账号与服务商", "en": "Agent, account and provider" },
   "ModelRoutePicker.standard": { "zh": "标准", "en": "Standard" },
   "ModelRoutePicker.accountsAndProviders": { "zh": "账号与服务商", "en": "Account and provider" },
   "ProviderPicker.switch": { "zh": "更换服务商", "en": "Switch provider" },

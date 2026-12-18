@@ -101,7 +101,7 @@ describe('models before an imported session resumes', () => {
       conversation: { ...conversation, agent: 'dsh', sessionId: 'running' },
       state: { ...state, model: model.id, models: [{ ...model, efforts: ['default', 'high'] }], effort: 'default' }
     }))
-    expect(html).toContain('class="chat-picker-suffix"> · </span>默认')
+    expect(html).toContain(`aria-label="${t('ChatPicker.reasoningEffort_373')}：默认"`)
   })
 })
 
@@ -155,11 +155,14 @@ describe('a team member at work', () => {
 it('puts where the agent runs at the start and how freely it acts at the end', () => {
   const working = { ...state, permissionMode: 'acceptEdits', permissionModes: ['ask', 'acceptEdits'], models: [model], model: model.id }
   const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...conversation, sessionId: 'session' }, state: working }))
-  const route = html.indexOf(`aria-label="${t('ModelRoutePicker.label')}：ZCode · GLM Flash"`)
+  // The agent's mark, then the model, each a button of its own.
+  const route = html.indexOf(`aria-label="${t('ModelRoutePicker.agentLabel')}：ZCode"`)
+  const modelAt = html.indexOf(`aria-label="${t('AgentModelPicker.model')}：GLM Flash"`)
   const spacer = html.indexOf('class="chat-dock-spacer"')
   const mode = html.indexOf('aria-label="权限模式：')
   expect(route).toBeGreaterThanOrEqual(0)
-  expect(spacer).toBeGreaterThan(route)
+  expect(modelAt).toBeGreaterThan(route)
+  expect(spacer).toBeGreaterThan(modelAt)
   expect(mode).toBeGreaterThan(spacer)
 })
 
@@ -195,7 +198,7 @@ describe('speed tier', () => {
     expect(render()).not.toContain('Fast')
   })
 
-  it('names a fast tier in the route only once Codex reports it', () => {
+  it('marks a fast tier with a bolt after the model only once Codex reports it', () => {
     useCore.setState({
       rpc: { ...createRpcClient(() => {}), features: ['chat-service-tier'], close() {}, closed: new Promise(() => {}) }
     })
@@ -204,14 +207,19 @@ describe('speed tier', () => {
     const draft: Conversation = { ...conversation, agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null } }
     const running = { ...draft, sessionId: 'session' }
     const stage = { ...state, model: sol.id, models: [sol] }
-    const route = (html: string) => /aria-label="([^"]*)"/.exec(html)?.[1] ?? ''
+    const modelLabel = (html: string) => new RegExp(`aria-label="${t('AgentModelPicker.model')}：([^"]*)"`).exec(html)?.[1] ?? ''
 
-    expect(route(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null })))).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol`)
-    expect(route(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage })))).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol`)
+    const draftHtml = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null }))
+    expect(modelLabel(draftHtml)).toBe('Sol')
+    expect(draftHtml).not.toContain('model-route-fast')
+    expect(modelLabel(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage })))).toBe('Sol')
     const fast = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'priority' } }))
-    expect(route(fast)).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol · Fast`)
-    expect(fast).toContain('data-tone="fast"')
-    expect(route(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } })))).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol`)
+    expect(modelLabel(fast)).toBe('Sol · Fast')
+    expect(fast).toContain('class="model-route-fast"')
+    expect(fast).not.toContain('data-tone="fast"')
+    const standard = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } }))
+    expect(modelLabel(standard)).toBe('Sol')
+    expect(standard).not.toContain('model-route-fast')
   })
 
   it('offers Standard and the model’s tiers for Codex on its own account', () => {

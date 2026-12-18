@@ -469,7 +469,7 @@ it('opens an agent-specific draft without agent selection or group chat controls
   useCore.setState({ draftProfileId: null })
   captured.elements.length = 0
   const ordinary = renderToStaticMarkup(createElement(ConversationDraft))
-  expect(ordinary).toContain(`aria-label="${t('ModelRoutePicker.label')}：`)
+  expect(ordinary).toContain(`aria-label="${t('ModelRoutePicker.agentLabel')}：`)
   const switchable = captured.elements.find((each) => isValidElement(each) && each.type === ModelRoutePicker)
   if (!isValidElement<{ onAgent?: unknown }>(switchable)) throw new Error('missing route picker')
   expect(switchable.props.onAgent).toBeTypeOf('function')
@@ -493,7 +493,7 @@ it.each(['archived', 'channels', 'agent-changed', 'deleted'] as const)('degrades
   const html = renderToStaticMarkup(createElement(ConversationDraft))
   expect(html).not.toContain('代码审查</h2>')
   expect(html).not.toContain('class="agent-avatar"')
-  expect(html).toContain(`aria-label="${t('ModelRoutePicker.label')}：Codex`)
+  expect(html).toContain(`aria-label="${t('ModelRoutePicker.agentLabel')}：Codex`)
   expect(html).toContain('aria-label="权限模式：规划"')
 })
 

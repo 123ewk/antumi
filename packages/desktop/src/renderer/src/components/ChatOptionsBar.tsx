@@ -135,9 +135,10 @@ export function squadMemberModeSwitchable(conversation: Pick<Conversation, 'squa
   return Boolean(conversation.squadRunId) && !conversation.parentConversationId && !hasReadOnlyFence(conversation)
 }
 
-// The composer's toolbar, inside its box after the ＋: where the agent runs on the left, as one
-// picker (its provider or account, model, effort and speed); on the right, how freely it may act
-// beside how full its context is. The route changes between turns, the mode at any time. With no agent running, the
+// The composer's toolbar, inside its box after the ＋: where the agent runs on the left (its mark,
+// opening the whole route with provider or account, then the model and the effort as buttons of their
+// own); on the right, how freely it may act beside how full its context is. The route changes between
+// turns, the mode at any time. With no agent running, the
 // choices are for the next start, from what the last stage offered: as chosen since, or as that
 // stage left them. Imported histories get their choices from the agent until first resumed.
 // permissionOnly: just the mode, for a team member at work, whose composer is the steer box.
@@ -268,6 +269,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       onAccount={(account) => void setConversationAccount(id, account || null)}
       onManage={providerSwitchable ? () => setSettingsOpen(true, 'model-providers') : undefined}
       providersLocked={Boolean(conversation.starting)}
+      split
       placeholder={refreshingCatalog ? t('AgentModelPicker.loadingModels') : t('ChatPicker.defaultModel')}
       models={models.map((each) => {
         const tiers = tiersFor(each)

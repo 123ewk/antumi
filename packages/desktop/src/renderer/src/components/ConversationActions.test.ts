@@ -47,9 +47,9 @@ function localProfile(change: 'missing' | 'archived' | 'channels' | 'agent-chang
   } }
 }
 
-// What the composer's route picker names: the agent, then its account or provider and model.
+// What the composer's agent button names: the agent, then its account or provider.
 function route(html: string): string {
-  return new RegExp(`aria-label="${t('ModelRoutePicker.label')}：([^"]*)"`).exec(html)?.[1] ?? ''
+  return new RegExp(`aria-label="${t('ModelRoutePicker.agentLabel')}：([^"]*)"`).exec(html)?.[1] ?? ''
 }
 
 function connect(features = ['conversation-configuration', 'chat-options']) {

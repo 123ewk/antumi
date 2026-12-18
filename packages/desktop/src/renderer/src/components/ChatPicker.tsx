@@ -2,7 +2,7 @@ import { t } from '../i18n'
 import type { ChatModel } from '@antumi/protocol'
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ContextMenu, type MenuPoint } from './ContextMenu'
-import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, TrashIcon } from './icons'
+import { CheckIcon, ChevronDownIcon, PencilIcon, RefreshIcon, SearchIcon, TrashIcon } from './icons'
 
 // `icon`: a mark before the label, in the menu and on the button, as an agent's. `section`: the
 // heading it is listed under, as an agent's group; options of one section come together. `leading`,
@@ -273,10 +273,17 @@ function ModelHeading({ onRefresh, refreshing = false, refreshFailed = false }: 
   refreshFailed?: boolean
 }) {
   if (!onRefresh) return <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
-  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
   return (
     <div className="chat-picker-heading-row">
       <div className="chat-picker-heading">{t('AgentModelPicker.model')}</div>
+      <ModelRefresh onRefresh={onRefresh} refreshing={refreshing} refreshFailed={refreshFailed} />
+    </div>
+  )
+}
+
+function ModelRefresh({ onRefresh, refreshing, refreshFailed }: { onRefresh: () => void; refreshing: boolean; refreshFailed: boolean }) {
+  const refreshLabel = t(refreshing ? 'AgentModelPicker.refreshingModels' : refreshFailed ? 'AgentModelPicker.refreshFailed' : 'AgentModelPicker.refreshModels')
+  return (
       <button
         type="button"
         className="tool-button chat-picker-refresh"
@@ -289,6 +296,39 @@ function ModelHeading({ onRefresh, refreshing = false, refreshFailed = false }: 
       >
         <RefreshIcon />
       </button>
+  )
+}
+
+// A long model list opens on a search: a glass and a bare field, the list's refresh at its end.
+function ModelSearchHeader({ query, onQuery, onEnter, onRefresh, refreshing, refreshFailed }: {
+  query: string
+  onQuery: (next: string) => void
+  onEnter: () => void
+  onRefresh?: () => void
+  refreshing: boolean
+  refreshFailed: boolean
+}) {
+  const composing = useRef(false)
+  const label = t('ChatPicker.searchModels')
+  return (
+    <div className="chat-picker-header model-search">
+      <SearchIcon />
+      <input
+        className="model-search-input"
+        data-menu-search=""
+        aria-label={label}
+        placeholder={`${label}…`}
+        value={query}
+        onChange={(event) => onQuery(event.target.value)}
+        onCompositionStart={() => { composing.current = true }}
+        onCompositionEnd={() => { composing.current = false }}
+        onKeyDown={(event) => {
+          if (!shouldSubmitPickerSearch({ key: event.key, isComposing: composing.current || event.nativeEvent.isComposing, keyCode: event.nativeEvent.keyCode })) return
+          event.preventDefault()
+          onEnter()
+        }}
+      />
+      {onRefresh && <ModelRefresh onRefresh={onRefresh} refreshing={refreshing} refreshFailed={refreshFailed} />}
     </div>
   )
 }
@@ -393,16 +433,16 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, foote
   return (
     <>
       {searchable && (
-        <PickerSearchHeader
-          heading={t('AgentModelPicker.model')}
-          header={heading}
-          label={t('ChatPicker.searchModels')}
+        <ModelSearchHeader
           query={query}
           onQuery={onQuery}
           onEnter={() => {
             const first = firstMatchingOption(shown, query)
             if (first) onPickModel(first)
           }}
+          onRefresh={onRefresh}
+          refreshing={refreshing}
+          refreshFailed={refreshFailed}
         />
       )}
       <div ref={scrollRef} className="chat-picker-scroll" data-menu-scroll="">

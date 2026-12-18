@@ -596,6 +596,7 @@ export function ConversationDraft() {
       }}
       onManage={takesProviders && !profile ? () => setSettingsOpen(true, 'model-providers') : undefined}
       providersLocked={Boolean(profile && providerId)}
+      split
       placeholder={!agent ? t('ConversationDraft.chooseAnAgent') : optionsSupported && catalog === undefined ? t('AgentModelPicker.loadingModels') : t('AgentModelPicker.agentDefaultModel')}
       models={routeModels}
       model={modelId}
