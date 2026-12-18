@@ -40,6 +40,28 @@ export const PluginPageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
 // with fill, a solid shape on the 24px grid brand marks come on (Simple Icons), so one drops in as is.
 export const PluginIcon = z.object({ path: z.string().min(1).max(2048).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/), fill: z.boolean().optional() })
 export type PluginIcon = z.infer<typeof PluginIcon>
+// A platform's own logo in its own colours, never recoloured: an .svg or .png in the package, on
+// the plugin's top-level icon only. Core checks the file when it reads the package (an SVG may carry
+// no script, event handler or reference outside itself) and hands clients its bytes as a data URL.
+// The market's scan holds a file to the same rules (antumi-plugins, market/manifest-contract.mjs).
+export const MAX_PLUGIN_ICON_BYTES = 64 * 1024
+// Decoded bytes of padded base64.
+const imageSize = (value: string) => value.length / 4 * 3 - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0)
+// Strict, as the market's scan is: { file } alone, never beside a path.
+export const PluginIconFile = z.strictObject({ file: z.string().min(1).max(240).regex(/\.(?:svg|png)$/, { message: 'An icon file is an .svg or a .png' }) })
+export type PluginIconFile = z.infer<typeof PluginIconFile>
+const ICON_DATA_PREFIX = /^data:image\/(?:svg\+xml|png);base64,/
+export const PluginIconImage = z.object({
+  data: z.string().max('data:image/svg+xml;base64,'.length + Math.ceil(MAX_PLUGIN_ICON_BYTES / 3) * 4)
+    .refine((value) => {
+      const base64 = value.replace(ICON_DATA_PREFIX, '')
+      return base64 !== value && base64.length > 0 && base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64) && imageSize(base64) <= MAX_PLUGIN_ICON_BYTES
+    }, { message: 'An icon image is an SVG or PNG data URL of at most 64 KiB' })
+})
+export type PluginIconImage = z.infer<typeof PluginIconImage>
+// What clients are given to draw: a path as declared, or a checked file's bytes.
+export const PluginDisplayIcon = z.union([PluginIcon, PluginIconImage])
+export type PluginDisplayIcon = z.infer<typeof PluginDisplayIcon>
 export const PluginPage = z.object({
   id: PluginPageId, label: z.string().min(1).max(64), translations: TextTranslations.optional(), entry: z.string().min(1).max(240),
   // Its sidebar entry's.
@@ -86,8 +108,9 @@ export const PluginManifest = z.object({
   name: z.string().min(1).max(64).optional(),
   description: z.string().max(500).optional(),
   translations: PluginTextTranslations.optional(),
-  // How the market and settings mark it; without one they show the generic plugin icon.
-  icon: PluginIcon.optional(),
+  // How the market and settings mark it; without one they show the generic plugin icon. A path
+  // naming a file too is neither form, rather than a path with the file dropped.
+  icon: z.union([PluginIconFile, PluginIcon.extend({ file: z.never().optional() })]).optional(),
   engines: z.object({ antumi: z.string().min(1).max(100) }),
   // Plugins from before pages name sources alone. The later keys stay absent rather than empty, so
   // an older manifest reads back exactly as it was saved.
@@ -210,7 +233,7 @@ export const PluginInfo = z.object({
   update: PluginUpdate.optional(),
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.
-  icon: PluginIcon.optional().catch(undefined),
+  icon: PluginDisplayIcon.optional().catch(undefined),
   access: PluginAccess.optional(),
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
@@ -268,7 +291,7 @@ export const PluginInspection = z.object({
   id: PluginId, version: PluginVersion,
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.
-  icon: PluginIcon.optional().catch(undefined),
+  icon: PluginDisplayIcon.optional().catch(undefined),
   access: PluginAccess.optional(), code: z.boolean(),
   sources: z.array(PluginSource), pages: z.array(PluginPage), contributions: readableContributions,
   // The package's hash, from a ZIP (a folder has none), for the install to name in its approval.
@@ -303,7 +326,6 @@ export const RecommendedPlugin = z.object({
 export type RecommendedPlugin = z.infer<typeof RecommendedPlugin>
 
 export const MAX_SOURCE_IMAGE_BYTES = 50 * 1024 * 1024
-const imageSize = (value: string) => value.length / 4 * 3 - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0)
 const SourceImage = z.object({
   name: z.string().max(4096),
   base64: z.string().max(Math.ceil(MAX_ATTACHMENT_BYTES / 3) * 4)

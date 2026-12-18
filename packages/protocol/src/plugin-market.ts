@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { PluginAccess } from './plugin-access'
-import { PluginIcon, PluginId, PluginVersion, RecommendedPlugin } from './plugin'
+import { PluginDisplayIcon, PluginId, PluginVersion, RecommendedPlugin } from './plugin'
 
 // The plugin market: an index in flyhero/antumi-plugins (market/plugins.json, checked by its
 // market/index.mjs) naming each listed plugin's scanned release, plus a snapshot shipped in the app.
@@ -22,8 +22,9 @@ const pinnedFields = {
   tag: ReleaseTag, version: PluginVersion, asset: z.string().max(200).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.zip$/),
   sha256: z.string().regex(/^[0-9a-f]{64}$/), code: z.boolean(), contributes: z.array(z.string().min(1).max(64)).max(32),
   access: PluginAccess, scanned: PluginMarketScan,
-  // The manifest's icon, copied by the index; a bad one costs the icon, never the entry.
-  icon: PluginIcon.optional().catch(undefined)
+  // The manifest's icon, copied by the index (a file's as its data URL); a bad one costs the icon,
+  // never the entry.
+  icon: PluginDisplayIcon.optional().catch(undefined)
 }
 
 // The index's own rules (market/index.mjs) that the download address and the author column rest on.
