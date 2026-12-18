@@ -21,9 +21,20 @@ export const raccoonFiles = (home: string) => ({
   catalog: path.join(home, 'model-catalog.json')
 })
 
-// Where the desktop app keeps its sign-in (box-agent's auth.json in the app's own profile).
-export function desktopAuthFile(home: string = os.homedir()): string {
-  return path.join(home, '.office-raccoon', 'agent', 'config', 'auth.json')
+// On macOS the desktop app moved its sign-in into Application Support. Only a missing
+// file warrants trying the old location: never override a signed-out or expired account.
+export function desktopAuthFiles(home = os.homedir(), platform = process.platform): string[] {
+  const legacy = path.join(home, '.office-raccoon', 'agent', 'config', 'auth.json')
+  return platform === 'darwin'
+    ? [path.join(home, 'Library', 'Application Support', 'office-raccoon', 'agent', 'config', 'auth.json'), legacy]
+    : [legacy]
+}
+
+async function readDesktopAuth(source: string | string[]): Promise<unknown> {
+  for (const file of typeof source === 'string' ? [source] : source) {
+    const auth = await readJsonIfExists(file).catch(() => null)
+    if (auth !== undefined) return auth
+  }
 }
 
 // On the hosted gateway the sign-in is all box-agent needs; the model comes with each session.
@@ -63,9 +74,9 @@ export type RaccoonSignIn = { state: 'ok'; token: string } | { state: 'missing' 
 
 // Copies the app's sign-in into Antumi's home whenever it differs, and removes the copy once the app
 // has none.
-export async function syncSignIn(home: string, source = desktopAuthFile(), now = Date.now()): Promise<RaccoonSignIn> {
+export async function syncSignIn(home: string, source: string | string[] = desktopAuthFiles(), now = Date.now()): Promise<RaccoonSignIn> {
   const target = raccoonFiles(home).auth
-  const copy = signInCopy(await readJsonIfExists(source).catch(() => undefined))
+  const copy = signInCopy(await readDesktopAuth(source))
   if (!copy) {
     await rm(target, { force: true })
     return { state: 'missing' }
@@ -152,8 +163,8 @@ export async function raccoonModels(home = raccoonHome(), options: { source?: st
   return (await raccoonCatalogModels(home, options)).models
 }
 
-export async function raccoonSignedIn(source = desktopAuthFile(), now = Date.now()): Promise<boolean> {
-  const token = tokenOf(Auth.safeParse(await readJsonIfExists(source).catch(() => undefined)).data)
+export async function raccoonSignedIn(source: string | string[] = desktopAuthFiles(), now = Date.now()): Promise<boolean> {
+  const token = tokenOf(Auth.safeParse(await readDesktopAuth(source)).data)
   if (!token) return false
   const expiry = tokenExpiry(token)
   return expiry === null || expiry > now
