@@ -27,6 +27,11 @@ import { PluginPets } from './plugin-pets'
 import { PluginSkills } from './plugin-skills'
 import { SkillsLibrary } from './skills-library'
 
+// The installation paths here are those of the snapshot's unpinned entries (installed as the old
+// recommended list did, latest release by tag prefix), held fixed so refreshing the real snapshot
+// with scanned releases does not change what these tests exercise. Pinned installs have their own.
+vi.mock('./plugins-market-snapshot.json', async () => ({ default: (await import('./fixtures/market-snapshot-unpinned.json', { with: { type: 'json' } })).default }))
+
 describe('plugin installation and activation', () => {
   let root: string
   let config: SourceConfigStore
