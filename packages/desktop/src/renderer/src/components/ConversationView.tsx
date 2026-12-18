@@ -20,6 +20,7 @@ import { ConversationChat } from './ConversationChat'
 import { ConversationInspector } from './ConversationInspector'
 import { ConversationStatus } from './ConversationStatus'
 import { beginHandoff, newConversationFrom, renameConversation, useReuseConversationSupported } from './ConversationActions'
+import { ConversationHandoffDialog } from './ConversationHandoffDialog'
 import { CloseIcon, CopyIcon, InspectorIcon, SplitIcon } from './icons'
 import { useShortcutLabel } from '../keyboard-shortcuts'
 import { DEFAULT_SIDE_PANEL_RATIO } from './side-panel-size'
@@ -78,6 +79,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
   }, [id])
   const [renaming, setRenaming] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [handoffOpen, setHandoffOpen] = useState(false)
   const reuseSupported = useReuseConversationSupported()
   const inspectorOpen = useCore((state) => state.conversationInspectorOpen)
   const [panelRatio, setPanelRatio] = useState(DEFAULT_SIDE_PANEL_RATIO)
@@ -162,7 +164,10 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
         {conversation.source && <span className="muted conversation-origin">{tr('ConversationView.investigate', { value1: conversation.source.name, value2: <SourceLink source={conversation.source} /> })}</span>}
         {conversation.autoInvestigationId && conversation.source && !archived && <SourceTaskDraftLink key={id} id={id} source={conversation.source} />}
         {conversation.routineId && (
-          <span className="muted conversation-origin">{tr('ConversationView.fromRoutine', { value1: routine ? `「${routine.title}」` : '', value2: <button type="button" className="link-button" onClick={() => setRoutinesOpen(true, 'routines')}>{t('ConversationView.backToRoutine')}</button> })}</span>
+          <span className="muted conversation-origin">
+            {tr('ConversationView.fromRoutine', { value1: routine ? `「${routine.title}」` : '', value2: <button type="button" className="link-button" onClick={() => setRoutinesOpen(true, 'routines')}>{t('ConversationView.backToRoutine')}</button> })}
+            {routine && <> · <button type="button" className="link-button" onClick={() => setHandoffOpen(true)}>{t('ConversationHandoff.handoff')}</button></>}
+          </span>
         )}
         {conversation.discussionId && (
           <span className="muted conversation-origin" title={t('ConversationView.messagesSentHereGoOnlyToThisMember')}>{tr('ConversationView.memberOfGroupChat', { value1: discussion ? `「${discussion.title}」` : '', value2: <button type="button" className="link-button" onClick={() => conversation.discussionId && selectDiscussion(conversation.discussionId)}>{t('ConversationView.backToGroupChat')}</button> })}</span>
@@ -196,6 +201,7 @@ export function ConversationView({ id, pane }: { id: string; pane?: Conversation
     <div className="terminal-body">
       <ConversationChat conversation={conversation} onHandoff={conversation.discussionId || conversation.parentConversationId || conversation.profile || conversation.helperOf ? undefined : openHandoff} />
     </div>
+    {handoffOpen && routine && <ConversationHandoffDialog conversation={conversation} routine={routine} onClose={() => setHandoffOpen(false)} />}
     {dropping && <div className="split-drop" aria-hidden="true"><SplitIcon /><strong>{t('ConversationView.releaseToOpenInARightSplitPane')}</strong></div>}
   </section>
   if (pane) return view
