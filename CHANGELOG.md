@@ -25,9 +25,6 @@
 - 桌宠的工作状态面板里，已恢复的失败不再在 Agent 空闲回收后重新显示为执行失败（感谢 @luffify 贡献）。
 - WorkBuddy 国际账号的 DeepSeek-V4.1-Flash 等模型会用上更大的上下文窗口，不再停在 300K（感谢 @Tong-bit-art 贡献）。
 - 鸿蒙 PC：终端可以正常打开，不再提示找不到终端组件（感谢 @sxgou 贡献）。
-
-### 修复
-
 - DeepSeek Harness 在 pnpm 8、9 下不再因「ERR_PNPM_ADDING_TO_ROOT」准备运行时失败。
 
 ## 0.23.3-beta.3 — 2026-12-18
