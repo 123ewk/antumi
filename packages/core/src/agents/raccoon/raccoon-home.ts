@@ -21,13 +21,14 @@ export const raccoonFiles = (home: string) => ({
   catalog: path.join(home, 'model-catalog.json')
 })
 
-// On macOS the desktop app moved its sign-in into Application Support. Only a missing
-// file warrants trying the old location: never override a signed-out or expired account.
-export function desktopAuthFiles(home = os.homedir(), platform = process.platform): string[] {
+// The desktop app keeps its sign-in in its Electron profile; earlier versions used ~/.office-raccoon.
+// Only a missing file warrants trying the old location: never override a signed-out or expired account.
+export function desktopAuthFiles(home = os.homedir(), platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+  const auth = ['office-raccoon', 'agent', 'config', 'auth.json']
   const legacy = path.join(home, '.office-raccoon', 'agent', 'config', 'auth.json')
-  return platform === 'darwin'
-    ? [path.join(home, 'Library', 'Application Support', 'office-raccoon', 'agent', 'config', 'auth.json'), legacy]
-    : [legacy]
+  if (platform === 'darwin') return [path.join(home, 'Library', 'Application Support', ...auth), legacy]
+  if (platform === 'win32') return [path.win32.join(env.APPDATA || path.win32.join(home, 'AppData', 'Roaming'), ...auth), legacy]
+  return [path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), ...auth), legacy]
 }
 
 async function readDesktopAuth(source: string | string[]): Promise<unknown> {

@@ -26,10 +26,16 @@ describe('Raccoon home', () => {
   })
   afterEach(() => rmSync(root, { recursive: true, force: true }))
 
+  it('looks in the app profile on each platform before the old location', () => {
+    const tail = ['office-raccoon', 'agent', 'config', 'auth.json']
+    expect(desktopAuthFiles(root, 'win32', { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' })).toEqual([path.win32.join('C:\\Users\\u\\AppData\\Roaming', ...tail), source])
+    expect(desktopAuthFiles(root, 'win32', {})[0]).toBe(path.win32.join(root, 'AppData', 'Roaming', ...tail))
+    expect(desktopAuthFiles(root, 'linux', {})).toEqual([path.join(root, '.config', ...tail), source])
+    expect(desktopAuthFiles(root, 'linux', { XDG_CONFIG_HOME: '/xdg' })[0]).toBe(path.join('/xdg', ...tail))
+  })
+
   it('prefers the macOS app sign-in and only falls back when its file is missing', async () => {
     const files = desktopAuthFiles(root, 'darwin')
-    expect(desktopAuthFiles(root, 'win32')).toEqual([source])
-    expect(desktopAuthFiles(root, 'linux')).toEqual([source])
     writeSource({ access_token: 'legacy' })
     expect(await syncSignIn(home, files)).toEqual({ state: 'ok', token: 'legacy' })
 
