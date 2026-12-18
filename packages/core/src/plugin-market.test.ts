@@ -191,7 +191,8 @@ describe('fetching the plugin market', () => {
     const bare = await market.market()
     expect(bare).toMatchObject({ from: 'snapshot', fetchedAt: null })
     expect(bare.error).toBeTruthy()
-    expect(bare.entries.every((entry) => !('sha256' in entry))).toBe(true)
+    // Offline with no copy on disk: the snapshot the app ships, not the index it fetched earlier.
+    expect(bare.entries).toEqual(parseMarketSnapshot(snapshot).entries)
   })
 
   it('refetches a stale copy on its own, and keeps entries it cannot read in the cache for a later version', async () => {
