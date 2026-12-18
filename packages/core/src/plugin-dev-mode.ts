@@ -2,7 +2,7 @@ import { watch, type FSWatcher } from 'node:fs'
 import { lstat, realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type { PluginInfo, PluginInspection } from '@antumi/protocol'
-import { readManifest } from './plugin-package'
+import { readManifest, readPluginPackage } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
 import type { PluginRegistry } from './plugin-registry'
 import { Rejection } from './rejection'
@@ -62,8 +62,8 @@ export class PluginDevMode {
     this.requireOn()
     if (this.registry.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
     try {
-      const manifest = await readManifest(await this.directory(directory), this.antumiVersion)
-      return inspection(manifest, this.registry.find(manifest.id))
+      const read = await readPluginPackage(await this.directory(directory), this.antumiVersion)
+      return inspection(read, this.registry.find(read.manifest.id))
     }
     catch (error) { throw new Rejection('plugin-failed', message(error)) }
   }

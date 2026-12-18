@@ -3,12 +3,13 @@ import path from 'node:path'
 import { fromBuffer } from 'yauzl'
 import { prerelease, rcompare, satisfies, valid, validRange } from 'semver'
 import { createHash } from 'node:crypto'
-import { PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginInstallSource } from '@antumi/protocol'
+import { PLUGIN_MARKET_INDEX_URL, PluginManifest, type PluginIconImage, type PluginInstallSource } from '@antumi/protocol'
 import { z } from 'zod'
 import { networkFailure } from './network-failure'
 import { pluginEnvironment } from './plugin-process'
 import { packageEntry, packagePath } from './plugin-package-path'
 import { checkStyleFiles } from './plugin-style-files'
+import { readIconFile } from './plugin-icon-file'
 
 export { packagePath }
 
@@ -22,6 +23,13 @@ function allowedFile(name: string): boolean {
 }
 
 export async function readManifest(root: string, antumiVersion: string): Promise<PluginManifest> {
+  return (await readPluginPackage(root, antumiVersion)).manifest
+}
+
+// The manifest checked against the package's files, with the logo its icon names as clients draw it.
+export type PluginPackage = { manifest: PluginManifest; icon?: PluginIconImage }
+
+export async function readPluginPackage(root: string, antumiVersion: string): Promise<PluginPackage> {
   const file = path.join(root, 'manifest.json')
   const info = await lstat(file)
   if (!info.isFile() || info.size > 128 * 1024) throw new Error('插件 manifest 无效或过大')
@@ -58,12 +66,14 @@ export async function readManifest(root: string, antumiVersion: string): Promise
     if (!(await packageEntry(root, pet.path))?.isDirectory()) throw new Error(`找不到插件宠物目录 ${pet.path}`)
   }
   await checkStyleFiles(root, manifest.contributes)
+  const icon = manifest.icon?.file !== undefined ? await readIconFile(root, manifest.icon.file) : undefined
   pluginEnvironment(manifest.env, {})
-  if (!manifest.entry) return manifest
-  if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
-  const main = packagePath(root, manifest.entry.main)
-  if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
-  return manifest
+  if (manifest.entry) {
+    if (!/\.(?:mjs|cjs|js)$/.test(manifest.entry.main)) throw new Error('插件入口必须是 JavaScript')
+    const main = packagePath(root, manifest.entry.main)
+    if (!(await lstat(main)).isFile()) throw new Error('找不到插件入口')
+  }
+  return { manifest, ...(icon ? { icon } : {}) }
 }
 
 export async function copyPlugin(from: string, to: string): Promise<void> {

@@ -119,7 +119,7 @@ export class PluginService {
         enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
         problem: this.registry.problem(record.manifest.id) ?? null,
         ...(record.update ? { update: record.update } : {}),
-        ...described(record.manifest),
+        ...described(record.manifest, this.registry.icon(record.manifest.id)),
         contributions: pluginContributions(record.manifest),
         ...(skipped ? { skipped } : {}),
         ...(record.dev ? { dev: true as const } : {}),

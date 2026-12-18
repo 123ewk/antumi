@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginInspection } from '@antumi/protocol'
+import { PluginInfo, PluginManifest, PluginMarketScan, PluginVersion, UiLocale, pluginAccessAdded, pluginContributions, pluginHasCode, type PluginDisplayIcon, type PluginIconImage, type PluginInspection } from '@antumi/protocol'
 import type { PluginProcess } from './plugin-process'
 import type { SourceProvider } from './source-provider'
 
@@ -18,21 +18,30 @@ export const DevStored = z.object({ dev: z.literal(true), manifest: PluginManife
 export const Registry = z.object({ version: z.literal(1), plugins: z.array(Installed), owners: z.record(z.string(), z.string()), locale: UiLocale.optional() })
 export type Registry = Omit<z.infer<typeof Registry>, 'plugins'> & { plugins: Installed[] }
 // process is absent for a package of data alone; handshaken, when preparing it called the plugin.
-export type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: SourceProvider[]; handshaken: boolean }
+// icon: the logo the manifest's icon file names, read with it.
+export type Loaded = { manifest: PluginManifest; process?: PluginProcess; providers: SourceProvider[]; handshaken: boolean; icon?: PluginIconImage }
 
-export function described(manifest: PluginManifest) {
+// image: the checked logo, for a manifest naming an icon file; clients never see the file form.
+function displayIcon(manifest: PluginManifest, image: PluginIconImage | undefined): PluginDisplayIcon | undefined {
+  const icon = manifest.icon
+  if (!icon) return undefined
+  return icon.file === undefined ? { path: icon.path, ...(icon.fill !== undefined ? { fill: icon.fill } : {}) } : image
+}
+
+export function described(manifest: PluginManifest, image?: PluginIconImage) {
+  const icon = displayIcon(manifest, image)
   return {
     ...(manifest.name !== undefined ? { name: manifest.name } : {}),
     ...(manifest.description !== undefined ? { description: manifest.description } : {}),
     ...(manifest.translations ? { translations: manifest.translations } : {}),
-    ...(manifest.icon ? { icon: manifest.icon } : {}),
+    ...(icon ? { icon } : {}),
     ...(manifest.access ? { access: manifest.access } : {}),
     code: pluginHasCode(manifest)
   }
 }
 
 // added: over the version of it installed now (current), which installing or switching would replace.
-export function inspection(manifest: PluginManifest, current: Installed | undefined): PluginInspection {
+export function inspection({ manifest, icon }: { manifest: PluginManifest; icon?: PluginIconImage }, current: Installed | undefined): PluginInspection {
   const added = current && !current.dev ? pluginAccessAdded(current.manifest, manifest) : null
-  return { id: manifest.id, version: manifest.version, ...described(manifest), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}) }
+  return { id: manifest.id, version: manifest.version, ...described(manifest, icon), sources: manifest.contributes.sources, pages: manifest.contributes.pages, contributions: pluginContributions(manifest), ...(added ? { added } : {}) }
 }

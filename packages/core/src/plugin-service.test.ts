@@ -523,6 +523,39 @@ describe('plugin installation and activation', () => {
     expect(call).not.toHaveBeenCalled()
   })
 
+  it('shows the logo file a version names, as a data URL, through switching, turning off, restarts and removal', async () => {
+    const logo = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#e24329" d="M0 0h24v24H0z"/></svg>'
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+    const svgData = { data: `data:image/svg+xml;base64,${Buffer.from(logo).toString('base64')}` }
+    const pngData = { data: `data:image/png;base64,${png.toString('base64')}` }
+    const first = path.join(root, 'pack-logo-1')
+    await packFixture(first, { extra: { icon: { file: 'icon.svg' } } })
+    await writeFile(path.join(first, 'icon.svg'), logo)
+    expect((await plugins.inspect({ kind: 'local', path: first })).icon).toEqual(svgData)
+    expect((await plugins.install({ kind: 'local', path: first })).icon).toEqual(svgData)
+    const second = path.join(root, 'pack-logo-2')
+    await packFixture(second, { version: '1.1.0', extra: { icon: { file: 'assets/icon.png' } } })
+    await mkdir(path.join(second, 'assets'))
+    await writeFile(path.join(second, 'assets/icon.png'), png)
+    expect((await plugins.install({ kind: 'local', path: second })).icon).toEqual(pngData)
+    expect((await plugins.inspectVersion('demo.pack', '1.0.0')).icon).toEqual(svgData)
+    expect((await plugins.rollback('demo.pack', '1.0.0')).icon).toEqual(svgData)
+    expect((await plugins.setEnabled('demo.pack', false)).icon).toEqual(svgData)
+    await restart()
+    expect(plugins.list()[0]).toMatchObject({ enabled: false, icon: svgData })
+    expect((await plugins.setEnabled('demo.pack', true)).icon).toEqual(svgData)
+    await restart()
+    expect(plugins.list()[0]).toMatchObject({ enabled: true, icon: svgData })
+    await plugins.uninstall('demo.pack')
+
+    // A path icon goes out as it is; a hostile logo refuses the package.
+    expect((await installPack('1.0.0', { icon: { path: 'M4 10h12' } })).icon).toEqual({ path: 'M4 10h12' })
+    const hostile = path.join(root, 'pack-logo-bad')
+    await packFixture(hostile, { id: 'demo.bad', extra: { icon: { file: 'icon.svg' } } })
+    await writeFile(path.join(hostile, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>')
+    await expect(plugins.install({ kind: 'local', path: hostile })).rejects.toThrow('事件属性')
+  })
+
   it('tells contributors when a plugin\'s contributions come and go, and cleans up at startup', async () => {
     const calls: string[] = []
     const contributor: PluginContributor = {
