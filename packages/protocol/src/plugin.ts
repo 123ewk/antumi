@@ -44,7 +44,8 @@ export type PluginIcon = z.infer<typeof PluginIcon>
 // the plugin's top-level icon only. Core checks the file when it reads the package (an SVG may carry
 // no script, event handler or reference outside itself) and hands clients its bytes as a data URL.
 // The market's scan holds a file to the same rules (antumi-plugins, market/manifest-contract.mjs).
-export const MAX_PLUGIN_ICON_BYTES = 64 * 1024
+// Small enough that the market index, which carries each listed plugin's logo, stays small.
+export const MAX_PLUGIN_ICON_BYTES = 16 * 1024
 // Decoded bytes of padded base64.
 const imageSize = (value: string) => value.length / 4 * 3 - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0)
 // Strict, as the market's scan is: { file } alone, never beside a path.
@@ -56,7 +57,7 @@ export const PluginIconImage = z.object({
     .refine((value) => {
       const base64 = value.replace(ICON_DATA_PREFIX, '')
       return base64 !== value && base64.length > 0 && base64.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(base64) && imageSize(base64) <= MAX_PLUGIN_ICON_BYTES
-    }, { message: 'An icon image is an SVG or PNG data URL of at most 64 KiB' })
+    }, { message: 'An icon image is an SVG or PNG data URL of at most 16 KiB' })
 })
 export type PluginIconImage = z.infer<typeof PluginIconImage>
 // What clients are given to draw: a path as declared, or a checked file's bytes.

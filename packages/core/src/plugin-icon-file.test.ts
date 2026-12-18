@@ -94,7 +94,7 @@ describe('a plugin\'s logo file', () => {
     it('refuses a file that is missing, oversized, mislabelled, outside the package or a link', async () => {
       await expect(readIconFile(root, 'icon.svg')).rejects.toThrow('找不到插件图标 icon.svg')
       await writeFile(path.join(root, 'big.svg'), `<svg>${' '.repeat(MAX_PLUGIN_ICON_BYTES)}</svg>`)
-      await expect(readIconFile(root, 'big.svg')).rejects.toThrow('超过 64 KiB')
+      await expect(readIconFile(root, 'big.svg')).rejects.toThrow('超过 16 KiB')
       await writeFile(path.join(root, 'fake.png'), LOGO)
       await expect(readIconFile(root, 'fake.png')).rejects.toThrow('内容与扩展名不符')
       await expect(readIconFile(root, '../icon.svg')).rejects.toThrow('路径')

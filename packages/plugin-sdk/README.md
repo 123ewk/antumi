@@ -92,7 +92,7 @@ runPlugin({
 
 ## 0.14.0：原版 logo 图标
 
-manifest 顶层的 `icon` 可以写 `{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写，最多 64 KiB）：它按平台官方 logo 原本的颜色显示，不随界面重新着色，所以请用原版 logo，不要改色。页面的 `icon` 仍只能是路径。SDK 只检查写法，文件由 Antumi 在安装时检查：SVG 不能含脚本、事件属性、指向文件外的引用、DOCTYPE、`@import` 或反斜杠，规则见 Antumi 的插件文档（docs/PLUGINS.md 里 manifest 的 `icon`）。打包脚本要把这个文件一起放进 ZIP（模板的打包脚本只复制它们自己的文件，需要自己加上）。旧版 SDK 和旧版 Antumi 不认识这种写法，会拒绝整个 manifest，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
+manifest 顶层的 `icon` 可以写 `{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写，最多 16 KiB）：它按平台官方 logo 原本的颜色显示，不随界面重新着色，所以请用原版 logo，不要改色。页面的 `icon` 仍只能是路径。SDK 只检查写法，文件由 Antumi 在安装时检查：SVG 不能含脚本、事件属性、指向文件外的引用、DOCTYPE、`@import` 或反斜杠，规则见 Antumi 的插件文档（docs/PLUGINS.md 里 manifest 的 `icon`）。打包脚本要把这个文件一起放进 ZIP，四个模板的打包脚本已经会这样做。旧版 SDK 和旧版 Antumi 不认识这种写法，会拒绝整个 manifest，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
 
 ## 0.13.0：设置页
 
