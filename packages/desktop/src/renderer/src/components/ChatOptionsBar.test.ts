@@ -198,7 +198,7 @@ describe('speed tier', () => {
     expect(render()).not.toContain('Fast')
   })
 
-  it('marks a fast tier with a bolt after the model only once Codex reports it', () => {
+  it('lights a bolt of its own for the fast tier only once Codex reports it', () => {
     useCore.setState({
       rpc: { ...createRpcClient(() => {}), features: ['chat-service-tier'], close() {}, closed: new Promise(() => {}) }
     })
@@ -207,19 +207,19 @@ describe('speed tier', () => {
     const draft: Conversation = { ...conversation, agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null } }
     const running = { ...draft, sessionId: 'session' }
     const stage = { ...state, model: sol.id, models: [sol] }
-    const modelLabel = (html: string) => new RegExp(`aria-label="${t('AgentModelPicker.model')}：([^"]*)"`).exec(html)?.[1] ?? ''
+    // Standard and one faster tier: a bolt that is lit or not, the model's name left alone.
+    const bolt = (html: string) => /<button[^>]*class="tool-button chat-speed-toggle"[^>]*>/.exec(html)?.[0] ?? ''
+    const speed = t('AgentProfiles.speed')
 
     const draftHtml = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null }))
-    expect(modelLabel(draftHtml)).toBe('Sol')
-    expect(draftHtml).not.toContain('chat-picker-trail')
-    expect(modelLabel(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage })))).toBe('Sol')
+    expect(draftHtml).toContain(`aria-label="${t('AgentModelPicker.model')}：Sol"`)
+    expect(bolt(draftHtml)).toContain('aria-pressed="false"')
+    expect(bolt(draftHtml)).toContain(`aria-label="${speed}：Standard"`)
     const fast = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'priority' } }))
-    expect(modelLabel(fast)).toBe('Sol · Fast')
-    expect(fast).toContain('class="chat-picker-trail"')
-    expect(fast).not.toContain('data-tone="fast"')
-    const standard = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } }))
-    expect(modelLabel(standard)).toBe('Sol')
-    expect(standard).not.toContain('chat-picker-trail')
+    expect(bolt(fast)).toContain('aria-pressed="true"')
+    expect(bolt(fast)).toContain(`aria-label="${speed}：Fast"`)
+    expect(fast).toContain(`aria-label="${t('AgentModelPicker.model')}：Sol"`)
+    expect(bolt(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } })))).toContain('aria-pressed="false"')
   })
 
   it('offers Standard and the model’s tiers for Codex on its own account', () => {

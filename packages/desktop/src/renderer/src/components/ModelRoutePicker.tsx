@@ -1,4 +1,4 @@
-import { Fragment, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { t } from '../i18n'
 import { BoltIcon, BrainIcon } from './icons'
 import { Segmented, Toggle } from './SettingsControls'
@@ -11,8 +11,8 @@ export type RouteModel = ModelOption & { tiers?: readonly PickerOption[] }
 // it runs, in a single menu. Providers list in a column on the left (only when there is a choice), the
 // model's own efforts and speeds below its list. The button names them: "DeepSeek · V4 Pro · 高", a
 // tinted bolt after them while a faster tier is on. For settings, dialogs and forms as one field; the
-// composer's toolbar splits it (`split`): the agent's mark opens the whole menu, the model and the
-// effort beside it each a list of their own. Presentational: the caller resolves catalogs and
+// composer's toolbar splits it (`split`): the agent's mark opens the whole menu, the model, the effort
+// and the speed beside it each a control of their own. Presentational: the caller resolves catalogs and
 // defaults, as the agent pickers do.
 // What the model takes besides its name, one row each below the list: its effort levels as a
 // segmented track, and its speed as a switch when it has one tier besides Standard, else as a track.
@@ -115,8 +115,6 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   const modelName = running?.label ?? placeholder ?? t('ChatPicker.defaultModel')
   const current = agents.find((each) => each.value === agent)
   const bolt = fast ? <BoltIcon /> : undefined
-  // A provider's own logo before its name; an account of the agent's own has none.
-  const providerIcon = providerName && !ownAccount ? providers.find((each) => each.value === provider)?.icon : undefined
   const modelSpoken = [modelName, fast ? tierName : undefined].filter(Boolean).join(' · ')
   const routeMenu = (close: () => void) => (
     <div className="model-route">
@@ -237,7 +235,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           placement={placement}
           menuWidth={railShown ? 560 : 340}
           kind="route"
-          value={current && !providerName ? current.icon : providerName ? <>{providerIcon && <span className="chat-picker-icon">{providerIcon}</span>}{providerName}</> : placeholder}
+          value={current && !providerName ? current.icon : providerName ?? placeholder}
         >
           {routeMenu}
         </PickerShell>
@@ -245,14 +243,12 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
       {!unpicked && (
         <PickerShell
           label={t('AgentModelPicker.model')}
-          spoken={`${t('AgentModelPicker.model')}：${modelSpoken}`}
+          spoken={`${t('AgentModelPicker.model')}：${modelName}`}
           disabled={disabled}
           title={title}
           align={align}
           placement={placement}
           kind="route-model"
-          trail={bolt}
-          flash={fast}
           value={modelName}
         >
           {(close) => (
@@ -264,6 +260,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
                 effort={effort}
                 tier={tier}
                 withEfforts={false}
+                withTiers={false}
                 defaultChoice={defaultChoice}
                 onDefault={onDefault && (() => { close(); onDefault() })}
                 onModel={onModel}
@@ -292,20 +289,88 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           onChange={onEffort}
         />
       )}
+      {!unpicked && tiers.length > 1 && <SpeedControl tiers={tiers} tier={tier} disabled={disabled} title={title} align={align} placement={placement} onTier={onTier} />}
     </>
+  )
+}
+
+// The speed, beside the effort: with one tier besides Standard, a bolt lit while it is on, a click
+// switching it; with more, their list. Switching to a faster tier plays the light once.
+function SpeedControl({ tiers, tier, disabled, title, align, placement, onTier }: {
+  tiers: readonly PickerOption[]
+  tier?: string | null
+  disabled: boolean
+  title?: string
+  align: 'start' | 'end'
+  placement: 'above' | 'below'
+  onTier?: (tier: string) => void
+}) {
+  const extra = tiers.filter((each) => each.value !== 'default')
+  const single = tiers.length === 2 && extra.length === 1 ? extra[0] : undefined
+  const current = tier ?? 'default'
+  const on = single ? current === single.value : current !== 'default' && current !== 'inherit' && current !== ''
+  const button = useRef<HTMLButtonElement>(null)
+  const wasOn = useRef(on)
+  useEffect(() => {
+    const switchedOn = on && !wasOn.current
+    wasOn.current = on
+    const element = button.current
+    if (!switchedOn || !element) return
+    element.dataset.flash = ''
+    const done = setTimeout(() => { delete element.dataset.flash }, 900)
+    return () => {
+      clearTimeout(done)
+      delete element.dataset.flash
+    }
+  }, [on])
+  if (!single) {
+    return (
+      <ChatPicker
+        lead={<BoltIcon />}
+        label={t('AgentProfiles.speed')}
+        value={tier ?? null}
+        placeholder={t('AgentProfiles.defaultSpeed')}
+        options={tiers}
+        tone={on ? 'fast' : undefined}
+        disabled={disabled}
+        title={title}
+        align={align}
+        placement={placement}
+        onChange={(next) => onTier?.(next)}
+      />
+    )
+  }
+  const standard = tiers.find((each) => each.value === 'default')?.label ?? t('ModelRoutePicker.standard')
+  const state = `${t('AgentProfiles.speed')}：${on ? single.label : standard}`
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="tool-button chat-speed-toggle"
+      aria-pressed={on}
+      aria-label={state}
+      data-tooltip={[state, single.description].filter(Boolean).join(' · ')}
+      title={title}
+      data-tooltip-side="top"
+      disabled={disabled}
+      onClick={() => onTier?.(on ? 'default' : single.value)}
+    >
+      <BoltIcon />
+    </button>
   )
 }
 
 // The models and, below them, what the one picked takes. A model a running agent has yet to confirm
 // shows its efforts and speeds at once, which wait for it; held only while the menu is open.
-function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts = true, defaultChoice, onDefault, onModel, onEffort, onTier, close, onRefresh, refreshing, refreshFailed }: {
+function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts = true, withTiers = true, defaultChoice, onDefault, onModel, onEffort, onTier, close, onRefresh, refreshing, refreshFailed }: {
   models: readonly RouteModel[]
   model: string | null
   resolvedModel?: string | null
   effort: string | null
   tier?: string | null
-  // Off where the effort has a button of its own: only the speed below the list.
+  // Off where the effort, or the speed, has a button of its own.
   withEfforts?: boolean
+  withTiers?: boolean
   defaultChoice: ModelDefaultChoice | null
   onDefault?: () => void
   onModel: (model: string) => void
@@ -320,7 +385,7 @@ function RouteModels({ models, model, resolvedModel, effort, tier, withEfforts =
   const switching = picked !== null && picked !== model ? picked : null
   const running = models.find((each) => each.value === (switching ?? resolvedModel ?? model))
   const efforts = withEfforts ? running?.efforts ?? [] : []
-  const tiers = running?.tiers ?? []
+  const tiers = withTiers ? running?.tiers ?? [] : []
   return (
     <ChatModelMenu
       models={models}

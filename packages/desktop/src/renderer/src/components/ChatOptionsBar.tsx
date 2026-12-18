@@ -136,8 +136,8 @@ export function squadMemberModeSwitchable(conversation: Pick<Conversation, 'squa
 }
 
 // The composer's toolbar, inside its box after the ＋: where the agent runs on the left (its mark,
-// opening the whole route with provider or account, then the model and the effort as buttons of their
-// own); on the right, how freely it may act beside how full its context is. The route changes between
+// opening the whole route with provider or account, then the model, the effort and the speed as
+// controls of their own); on the right, how freely it may act beside how full its context is. The route changes between
 // turns, the mode at any time. With no agent running, the
 // choices are for the next start, from what the last stage offered: as chosen since, or as that
 // stage left them. Imported histories get their choices from the agent until first resumed.

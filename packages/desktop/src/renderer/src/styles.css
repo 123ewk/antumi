@@ -9500,7 +9500,12 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-picker-trail { display: inline-flex; flex-shrink: 0; align-items: center; margin-left: 2px; color: var(--warning); }
 .chat-picker .chat-picker-trail svg { width: 13px; height: 13px; opacity: 1; }
 .chat-picker[data-flash] .chat-picker-trail svg { animation: chat-picker-fast-bolt 0.7s ease-out 1; }
-.chat-picker[data-kind='route-model'][data-flash] .chat-picker-value,
+/* The speed with one faster tier: a bolt, lit while it is on; switching it on makes it jump once. */
+.chat-speed-toggle { width: 24px; height: 24px; color: var(--text-3); }
+.chat-speed-toggle svg { width: 14px; height: 14px; }
+.chat-speed-toggle[aria-pressed='true'] { color: var(--warning); }
+.chat-speed-toggle[data-flash] svg { animation: chat-picker-fast-bolt 0.7s ease-out 1; }
+@media (prefers-reduced-motion: reduce) { .chat-speed-toggle[data-flash] svg { animation: none; } }
 .chat-picker[data-kind='route'][data-flash] .chat-picker-value {
   background: linear-gradient(90deg, var(--text-muted) 30%, var(--warning) 50%, var(--text-muted) 70%);
   background-size: 300% 100%;
@@ -9510,12 +9515,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-picker[data-flash] .chat-picker-trail svg { animation: none; }
-  .chat-picker[data-kind='route-model'][data-flash] .chat-picker-value,
   .chat-picker[data-kind='route'][data-flash] .chat-picker-value { animation: none; background: none; color: inherit; }
 }
-/* A provider's logo in a picker: the size of an agent's mark beside it. */
-.chat-picker-icon .provider-mark { width: 13px; height: 13px; font-size: 10px; }
-.chat-picker-item .chat-picker-icon .provider-mark { width: 16px; height: 16px; }
 /* The model button's own menu: the list and, below it, only the speed. */
 .menu:has(> .model-route-models) { display: flex; padding: 0; overflow: hidden; max-height: 420px; width: 340px; }
 .chat-picker[data-tone='bypass'] { color: var(--danger); }
