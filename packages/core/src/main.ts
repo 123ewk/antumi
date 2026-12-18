@@ -1172,7 +1172,7 @@ conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(
 conversations.setSkillsProvider(async (agent, selected) => {
   if (!agentDescriptor(agent).capabilities.skills) return null
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
-  return bundle ? { dir: bundle.dir } : null
+  return bundle ? { dir: bundle.dir, skipped: bundle.skipped } : null
 })
 conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
