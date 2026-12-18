@@ -9931,6 +9931,13 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .chat-draft { justify-content: flex-start; scrollbar-gutter: stable; }
 .chat-draft > .chat-draft-mode { align-self: center; margin: 24px 0; }
 .chat-draft > .chat-draft-start { margin-top: auto; }
+/* Same room for what the page says on both pages, so the composer lands on one line: a single
+   conversation's short welcome centres in it, a group chat's form fills it from the top. The dock and
+   its card get one least height for the same reason. */
+.chat-draft > .chat-draft-start { min-height: min(300px, 36vh); justify-content: center; }
+.chat-draft > .chat-draft-start.discussion-draft-start { justify-content: flex-start; }
+.chat-draft-view .chat-dock { min-height: 168px; }
+.chat-draft-view .chat-input-card { min-height: 88px; }
 
 .chat-draft-start {
   display: flex;

@@ -398,27 +398,6 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               <section className="discussion-draft-section">
                 <h3 className="discussion-draft-section-label">{t('discussionFlow.label')}</h3>
                 <DiscussionFlowStrip steps={flowSteps(format, members.length, chair, rounds)} members={joining} names={names} />
-                <div className="discussion-draft-pills">
-                  <DiscussionRoundsPicker compact format={format} value={rounds} placement="below" disabled={busy} onChange={setRoundsPicked} />
-                  <button type="button" className="chat-picker" aria-pressed={anonymous} data-tooltip={t('DiscussionDraft.useMemberABWithoutRevealingAgentOr')} disabled={busy} onClick={() => setAnonymous(!anonymous)}>
-                    {t(anonymous ? 'DiscussionDraft.anonymousOn' : 'DiscussionDraft.anonymousOff')}
-                  </button>
-                  {requirementsSupported && (
-                    <span className="menu-anchor">
-                      <button type="button" className="chat-picker" aria-haspopup="dialog" aria-expanded={requirementsOpen} disabled={busy} onClick={() => setRequirementsOpen(!requirementsOpen)}>
-                        <span className="chat-picker-value">{t('DiscussionDraft.requirementsPill', { state: requirements.trim() === DEFAULT_DISCUSSION_REQUIREMENTS ? t('DiscussionDraft.requirementsDefault') : requirements.trim() ? t('DiscussionDraft.requirementsCustom') : t('DiscussionDraft.requirementsNone') })}</span>
-                        <ChevronDownIcon />
-                      </button>
-                      {requirementsOpen && (
-                        <Popover label={t('DiscussionRequirements.discussionRequirementsOptional')} onClose={closeRequirements}>
-                          <div className="discussion-draft-requirements-panel">
-                            <DiscussionRequirements value={requirements} onChange={setRequirements} disabled={busy} roundtable={format === 'roundtable'} onPreset={pickPreset} />
-                          </div>
-                        </Popover>
-                      )}
-                    </span>
-                  )}
-                </div>
               </section>
               {imagesLeft > 0 && <p className="chat-draft-hint muted">{t('DiscussionDraft.imagesStayBehind', { count: imagesLeft })}</p>}
             </div>
@@ -426,6 +405,25 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
           <div className="chat-dock">
             <div className="chat-dock-header chat-draft-projects">
               <ProjectPicker projects={projectPaths.map((path) => ({ path, worktreePath: null }))} onChange={setProjectPaths} locked={busy} />
+              <DiscussionRoundsPicker compact format={format} value={rounds} placement="above" disabled={busy} onChange={setRoundsPicked} />
+              <button type="button" className="chat-picker" aria-pressed={anonymous} data-tooltip={t('DiscussionDraft.useMemberABWithoutRevealingAgentOr')} disabled={busy} onClick={() => setAnonymous(!anonymous)}>
+                {t(anonymous ? 'DiscussionDraft.anonymousOn' : 'DiscussionDraft.anonymousOff')}
+              </button>
+              {requirementsSupported && (
+                <span className="menu-anchor">
+                  <button type="button" className="chat-picker" aria-haspopup="dialog" aria-expanded={requirementsOpen} disabled={busy} onClick={() => setRequirementsOpen(!requirementsOpen)}>
+                    <span className="chat-picker-value">{t('DiscussionDraft.requirementsPill', { state: requirements.trim() === DEFAULT_DISCUSSION_REQUIREMENTS ? t('DiscussionDraft.requirementsDefault') : requirements.trim() ? t('DiscussionDraft.requirementsCustom') : t('DiscussionDraft.requirementsNone') })}</span>
+                    <ChevronDownIcon />
+                  </button>
+                  {requirementsOpen && (
+                    <Popover label={t('DiscussionRequirements.discussionRequirementsOptional')} onClose={closeRequirements}>
+                      <div className="discussion-draft-requirements-panel">
+                        <DiscussionRequirements value={requirements} onChange={setRequirements} disabled={busy} roundtable={format === 'roundtable'} onPreset={pickPreset} />
+                      </div>
+                    </Popover>
+                  )}
+                </span>
+              )}
             </div>
             <div className="chat-input-card" data-working={busy || undefined} {...attachments.handlers}>
               {attachments.preview}
