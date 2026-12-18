@@ -114,7 +114,9 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   const fast = Boolean(tier && tier !== 'default' && tier !== 'inherit' && tierName)
   const modelName = running?.label ?? placeholder ?? t('ChatPicker.defaultModel')
   const current = agents.find((each) => each.value === agent)
-  const bolt = fast ? <span className="model-route-fast" aria-hidden="true"><BoltIcon /></span> : null
+  const bolt = fast ? <BoltIcon /> : undefined
+  // A provider's own logo before its name; an account of the agent's own has none.
+  const providerIcon = providerName && !ownAccount ? providers.find((each) => each.value === provider)?.icon : undefined
   const modelSpoken = [modelName, fast ? tierName : undefined].filter(Boolean).join(' · ')
   const routeMenu = (close: () => void) => (
     <div className="model-route">
@@ -209,7 +211,9 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
         size={size}
         menuWidth={railShown ? 560 : 340}
         kind="route"
-        value={<>{parts.map((part, index) => <Fragment key={index}>{index > 0 && <span className="chat-picker-suffix"> · </span>}{part}</Fragment>)}{bolt}</>}
+        trail={bolt}
+        flash={fast}
+        value={<>{parts.map((part, index) => <Fragment key={index}>{index > 0 && <span className="chat-picker-suffix"> · </span>}{part}</Fragment>)}</>}
       >
         {routeMenu}
       </PickerShell>
@@ -233,7 +237,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           placement={placement}
           menuWidth={railShown ? 560 : 340}
           kind="route"
-          value={current && !providerName ? current.icon : providerName ?? placeholder}
+          value={current && !providerName ? current.icon : providerName ? <>{providerIcon && <span className="chat-picker-icon">{providerIcon}</span>}{providerName}</> : placeholder}
         >
           {routeMenu}
         </PickerShell>
@@ -247,7 +251,9 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           align={align}
           placement={placement}
           kind="route-model"
-          value={<>{modelName}{bolt}</>}
+          trail={bolt}
+          flash={fast}
+          value={modelName}
         >
           {(close) => (
             <div className="model-route model-route-models" role="presentation">

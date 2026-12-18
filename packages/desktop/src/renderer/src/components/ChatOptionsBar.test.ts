@@ -211,15 +211,15 @@ describe('speed tier', () => {
 
     const draftHtml = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null }))
     expect(modelLabel(draftHtml)).toBe('Sol')
-    expect(draftHtml).not.toContain('model-route-fast')
+    expect(draftHtml).not.toContain('chat-picker-trail')
     expect(modelLabel(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage })))).toBe('Sol')
     const fast = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'priority' } }))
     expect(modelLabel(fast)).toBe('Sol · Fast')
-    expect(fast).toContain('class="model-route-fast"')
+    expect(fast).toContain('class="chat-picker-trail"')
     expect(fast).not.toContain('data-tone="fast"')
     const standard = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } }))
     expect(modelLabel(standard)).toBe('Sol')
-    expect(standard).not.toContain('model-route-fast')
+    expect(standard).not.toContain('chat-picker-trail')
   })
 
   it('offers Standard and the model’s tiers for Codex on its own account', () => {

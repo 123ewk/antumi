@@ -82,7 +82,7 @@ export function modelMeta(model: Pick<ChatModel, 'contextWindow' | 'costRate'>):
 // A choice in the composer's toolbar: its value as a small button as wide as its words, and a menu
 // above it. A native select is as wide as its longest option, which left most values far from their
 // arrow.
-export function PickerShell({ id, kind, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, menuWidth, value, onClose, children }: {
+export function PickerShell({ id, kind, label, spoken, tone, flash = false, disabled, title, align, placement = 'above', size, iconOnly = false, lead, trail, menuWidth, value, onClose, children }: {
   id?: string
   // What the picker sets, for a style of its own: 'route' names several things and takes more room.
   kind?: string
@@ -90,6 +90,8 @@ export function PickerShell({ id, kind, label, spoken, tone, disabled, title, al
   // The button's name for a screen reader, which cannot see the value's colour or suffix.
   spoken: string
   tone?: string
+  // A faster tier is on: switching it on plays the light once, as a fast tone does.
+  flash?: boolean
   disabled: boolean
   title?: string
   align: 'start' | 'end'
@@ -102,6 +104,8 @@ export function PickerShell({ id, kind, label, spoken, tone, disabled, title, al
   iconOnly?: boolean
   // A mark for what the picker sets, before its value: a bolt for speed, a brain for the model.
   lead?: ReactNode
+  // A mark after the value, kept out of its ellipsis: the bolt of a faster tier.
+  trail?: ReactNode
   // A field's menu is as wide as the field, or this when it needs more room, as one with columns.
   menuWidth?: number
   value: ReactNode
@@ -112,19 +116,20 @@ export function PickerShell({ id, kind, label, spoken, tone, disabled, title, al
   const [at, setAt] = useState<MenuPoint | null>(null)
   // Switching to fast plays the light once; a picker that mounts already fast stays still. Set on
   // the element rather than in state, so it costs no render and no extra hook.
-  const lastTone = useRef(tone)
+  const lit = tone === 'fast' || flash
+  const lastLit = useRef(lit)
   useEffect(() => {
-    const switchedOn = tone === 'fast' && lastTone.current !== 'fast'
-    lastTone.current = tone
+    const switchedOn = lit && !lastLit.current
+    lastLit.current = lit
     const element = button.current
     if (!switchedOn || !element) return
     element.dataset.flash = ''
-    const done = setTimeout(() => { delete element.dataset.flash }, 1200)
+    const done = setTimeout(() => { delete element.dataset.flash }, 1400)
     return () => {
       clearTimeout(done)
       delete element.dataset.flash
     }
-  }, [tone])
+  }, [lit])
   const dismiss = useCallback(() => {
     setAt(null)
     onClose?.()
@@ -156,7 +161,7 @@ export function PickerShell({ id, kind, label, spoken, tone, disabled, title, al
         disabled={disabled}
         onClick={() => (at ? dismiss() : open())}
       >
-        {iconOnly ? value : <>{lead && <span className="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">{lead}</span>}<span className="chat-picker-value">{value}</span><ChevronDownIcon /></>}
+        {iconOnly ? value : <>{lead && <span className="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">{lead}</span>}<span className="chat-picker-value">{value}</span>{trail && <span className="chat-picker-trail" aria-hidden="true">{trail}</span>}<ChevronDownIcon /></>}
       </button>
       {at && (
         <ContextMenu at={at} align={align} above={placement === 'above'} trigger={button.current} width={size === 'field' ? Math.max(button.current?.getBoundingClientRect().width ?? 0, menuWidth ?? 0) : undefined} label={label} onClose={dismiss}>
