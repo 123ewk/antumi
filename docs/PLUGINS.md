@@ -150,7 +150,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
   "name": "评审工具包",
   "description": "代码评审用的技能和一条命令。",
   "translations": { "en": { "name": "Review kit", "description": "A skill and a command for code review." } },
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "skills": [{ "path": "skills/review-checklist" }],
     "chatCommands": [{ "name": "review", "description": "按清单评审改动", "prompt": "按评审清单检查当前改动：$ARGUMENTS" }]
@@ -543,7 +543,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 {
   "id": "acme.hello",
   "version": "0.1.0",
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "settings": [
       { "key": "greeting", "type": "text", "label": "问候语", "required": false, "default": "你好" },
@@ -914,7 +914,7 @@ SDK 0.11.0 在此之上加了视图、引用来源、补充上下文和页面订
   "id": "acme.review-board",
   "version": "0.1.0",
   "name": "评审板",
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "views": [
       { "id": "files", "slot": "panel", "title": "改动文件", "translations": { "en": { "title": "Changed files" } }, "render": "declarative" },
@@ -1204,7 +1204,7 @@ runPlugin({
   "id": "acme.looks",
   "version": "1.0.0",
   "name": "海湾",
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "markdownThemes": [{ "path": "looks/notes.json" }],
     "palettes": [{ "path": "looks/bay.json" }]
@@ -1349,7 +1349,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
   "description": "同步示例平台的任务。",
   "translations": { "en": { "name": "Example Tracker", "description": "Sync tasks from the example platform." } },
   "icon": { "path": "M4 5h12M4 10h12M4 15h7" },
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "sources": [{ "id": "tracker", "name": "Tracker", "settings": [] }]
   },

@@ -7,7 +7,7 @@
     "en": { "name": "Example Pack", "description": "An example skill and slash command, with no code." }
   },
   "engines": {
-    "antumi": ">=0.23.1 <1.0.0"
+    "antumi": ">=0.23.3-beta.3 <1.0.0"
   },
   "contributes": {
     "skills": [{ "path": "skills/hello-skill" }],

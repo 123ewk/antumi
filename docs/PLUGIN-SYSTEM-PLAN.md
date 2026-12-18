@@ -121,7 +121,7 @@ pets/<名字>/…
   "name": "评审通知",
   "description": "任务进入评审后发到企业微信。",
   "translations": { "en": { "name": "Review notify", "description": "…" } },
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "entry": { "runtime": "node", "main": "main.mjs" },
   "contributes": {
     "settings": [{ "key": "webhook", "type": "secret", "label": "机器人地址", "required": true }],
