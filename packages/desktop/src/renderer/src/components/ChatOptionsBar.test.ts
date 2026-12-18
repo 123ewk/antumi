@@ -62,8 +62,9 @@ describe('models before an imported session resumes', () => {
       conversation: { ...conversation, providerChangePending: true, chatOptions: { permissionMode: null, model: selected, effort: null, account: null } },
       state: { ...state, model: 'stale-provider-model', models: [{ ...model, id: 'stale-provider-model', label: 'Old provider model' }] }
     }))
+    // Nothing picked names the new catalog's default, not the stage's model.
     const html = render(null)
-    expect(html).toContain('默认模型')
+    expect(html).toContain('GLM Flash')
     expect(html).not.toContain('Old provider model')
     expect(render('zai/flash')).toContain('GLM Flash')
     expect(useAgentCatalog).toHaveBeenCalledWith('zcode', true, null, undefined, undefined)
@@ -100,7 +101,7 @@ describe('models before an imported session resumes', () => {
       conversation: { ...conversation, agent: 'dsh', sessionId: 'running' },
       state: { ...state, model: model.id, models: [{ ...model, efforts: ['default', 'high'] }], effort: 'default' }
     }))
-    expect(html).toContain('class="chat-picker-suffix"> · 默认</span>')
+    expect(html).toContain('class="chat-picker-suffix"> · </span>默认')
   })
 })
 
@@ -151,6 +152,17 @@ describe('a team member at work', () => {
   })
 })
 
+it('puts where the agent runs at the start and how freely it acts at the end', () => {
+  const working = { ...state, permissionMode: 'acceptEdits', permissionModes: ['ask', 'acceptEdits'], models: [model], model: model.id }
+  const html = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...conversation, sessionId: 'session' }, state: working }))
+  const route = html.indexOf(`aria-label="${t('ModelRoutePicker.label')}：ZCode · GLM Flash"`)
+  const spacer = html.indexOf('class="chat-dock-spacer"')
+  const mode = html.indexOf('aria-label="权限模式：')
+  expect(route).toBeGreaterThanOrEqual(0)
+  expect(spacer).toBeGreaterThan(route)
+  expect(mode).toBeGreaterThan(spacer)
+})
+
 describe('effort options', () => {
   it('names the persistent level and says it keeps working for hours', () => {
     expect(effortOption('persistent')).toEqual({ value: 'persistent', label: t('ChatOptionsBar.persistent'), description: t('ChatOptionsBar.persistentHint') })
@@ -174,16 +186,16 @@ describe('speed tier', () => {
         anthropic: null, openai: { responsesUrl: 'https://example.org/v1/responses', chatUrl: null },
         models: [{ ...sol, fast: true, contextWindow: null, maxOutput: null }], defaultModel: sol.id, smallModel: sol.id }]
     })
-    const chat: Conversation = { ...conversation, agent: 'codex', modelProvider: id, chatOptions: { permissionMode: null, model: sol.id, effort: 'high' } }
+    const chat: Conversation = { ...conversation, agent: 'codex', modelProvider: id, chatOptions: { permissionMode: null, model: sol.id, effort: 'high', serviceTier: 'priority' } }
     const stage = { ...state, model: sol.id, models: [sol] }
     vi.mocked(useAgentCatalog).mockReturnValue({ models: [{ ...sol, serviceTiers: tiers }] })
     const render = () => renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: chat, state: stage }))
-    expect(render()).toContain(t('AgentProfiles.defaultSpeed'))
+    expect(render()).toContain('Fast')
     vi.mocked(useAgentCatalog).mockReturnValue({ models: [sol] })
-    expect(render()).not.toContain(t('AgentProfiles.defaultSpeed'))
+    expect(render()).not.toContain('Fast')
   })
 
-  it('shows the default-following speed until Codex reports its tier', () => {
+  it('names a fast tier in the route only once Codex reports it', () => {
     useCore.setState({
       rpc: { ...createRpcClient(() => {}), features: ['chat-service-tier'], close() {}, closed: new Promise(() => {}) }
     })
@@ -192,13 +204,14 @@ describe('speed tier', () => {
     const draft: Conversation = { ...conversation, agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null } }
     const running = { ...draft, sessionId: 'session' }
     const stage = { ...state, model: sol.id, models: [sol] }
-    const speedLabel = t('AgentProfiles.speed')
-    const followsDefault = `aria-label="${speedLabel}：${t('AgentProfiles.defaultSpeed')}"`
+    const route = (html: string) => /aria-label="([^"]*)"/.exec(html)?.[1] ?? ''
 
-    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null }))).toContain(followsDefault)
-    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage }))).toContain(followsDefault)
-    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'priority' } }))).toContain(`aria-label="${speedLabel}：Fast"`)
-    expect(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } }))).toContain(`aria-label="${speedLabel}：Standard"`)
+    expect(route(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: draft, state: null })))).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol`)
+    expect(route(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: stage })))).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol`)
+    const fast = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'priority' } }))
+    expect(route(fast)).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol · Fast`)
+    expect(fast).toContain('data-tone="fast"')
+    expect(route(renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: running, state: { ...stage, serviceTier: 'default' } })))).toBe(`${t('ModelRoutePicker.label')}：Codex · Sol`)
   })
 
   it('offers Standard and the model’s tiers for Codex on its own account', () => {
@@ -253,7 +266,7 @@ describe('installed-agent default models on stopped conversations', () => {
     vi.mocked(useAgentCatalog).mockReturnValue({ models, source: 'provider', complete: true })
     useCore.setState({ chatSettings: { promptSuggestions: true, agentDefaultModels: { claude: { model: 'opus', effort: 'high' } } } })
     const onProvider = renderToStaticMarkup(createElement(ChatOptionsBar, { conversation: { ...unpicked, modelProvider: '00000000-0000-4000-8000-000000000123' }, state: null }))
-    expect(onProvider).toContain('默认模型')
+    expect(onProvider).toContain('Claude Haiku')
     expect(onProvider).not.toContain('Claude Opus')
   })
 })

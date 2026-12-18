@@ -5306,10 +5306,7 @@ export const MESSAGES = {
   "ConversationTip.sendWays": {"zh": "Agent 工作时发的消息会等这一回合结束再送达，按 {keys} 可立刻插入；鼠标停在发送按钮上能看到全部发送方式。", "en": "A message sent while the agent works waits for the turn to end; {keys} inserts it now. Hover the send button for every way to send."},
   "ConversationTip.sendToNewConversation": {"zh": "会话中按 {keys}，可把消息发到一个新会话，沿用原会话的 Agent 和设置。", "en": "In a conversation, {keys} sends the message to a new one with the same agent and settings."},
   "ConversationTip.schedule": {"zh": "额度不够或想晚点再做？会话中点输入框里的时钟「预约发送」，额度恢复后或到点自动发出。", "en": "Out of quota or want it later? In a conversation, click the clock in the input to schedule it for when quota resets or a time you pick."},
-  "ConversationDraft.chooseAnAgentToStart": {
-    "zh": "用哪个开始呢？",
-    "en": "Which one to start with?"
-  },
+  "ConversationDraft.chooseAnAgent": {"zh": "选择 Agent", "en": "Choose an agent"},
   "ConversationDraft.usingAgent": {
     "zh": "使用智能体",
     "en": "Using agent"
@@ -5342,10 +5339,7 @@ export const MESSAGES = {
     "zh": "第一条消息",
     "en": "First message"
   },
-  "ConversationDraft.chooseAnAgentAboveFirst": {
-    "zh": "先在上面选一个 Agent",
-    "en": "Choose an Agent above first"
-  },
+  "ConversationDraft.chooseAnAgentBelowFirst": {"zh": "先在下方选一个 Agent", "en": "Choose an agent below first"},
   "ConversationDraft.additionalInstructionsOptionalEnterToInvestigate": {"zh": "补充说明（可选）{send}", "en": "Additional instructions (optional){send}"},
   "ConversationDraft.sendTheFirstMessageToEnterToSend": {"zh": "给 {value1} 发第一条消息{send}，Shift+Enter 换行", "en": "Send the first message to {value1}{send}; Shift+Enter for a new line"},
   "ConversationDraft.readingIssueAndStarting": {

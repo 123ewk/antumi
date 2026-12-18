@@ -82,8 +82,10 @@ export function modelMeta(model: Pick<ChatModel, 'contextWindow' | 'costRate'>):
 // A choice in the composer's toolbar: its value as a small button as wide as its words, and a menu
 // above it. A native select is as wide as its longest option, which left most values far from their
 // arrow.
-export function PickerShell({ id, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, menuWidth, value, onClose, children }: {
+export function PickerShell({ id, kind, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, menuWidth, value, onClose, children }: {
   id?: string
+  // What the picker sets, for a style of its own: 'route' names several things and takes more room.
+  kind?: string
   label: string
   // The button's name for a screen reader, which cannot see the value's colour or suffix.
   spoken: string
@@ -143,6 +145,7 @@ export function PickerShell({ id, label, spoken, tone, disabled, title, align, p
         ref={button}
         type="button"
         className={iconOnly ? 'tool-button' : 'chat-picker'}
+        data-kind={kind}
         data-tone={tone}
         data-size={size}
         data-tooltip={iconOnly && !at ? spoken : undefined}
