@@ -868,6 +868,20 @@ export function RefreshIcon() {
   )
 }
 
+// Six dots: what a row is dragged by.
+export function GripIcon() {
+  return (
+    <svg {...stroked}>
+      <circle cx="7.5" cy="6" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="6" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="7.5" cy="10" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="10" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="7.5" cy="14" r="0.9" fill="currentColor" stroke="none" />
+      <circle cx="12.5" cy="14" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  )
+}
+
 export function ChevronRightIcon() {
   return (
     <svg {...stroked}>
