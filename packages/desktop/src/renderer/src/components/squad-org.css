@@ -51,8 +51,8 @@ button.squad-chart-seat:hover:not(:disabled), .squad-chart-add:hover:not(:disabl
 .squad-fields-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .squad-field-name { flex: 0 1 240px; }
 .squad-field-description { flex: 1 1 280px; }
-/* An agent's logo needs no tile; only the drawn faces sit on one. */
-.squad-org-face:has(> .agent-mark), .squad-org-seat[data-lead] .squad-org-face:has(> .agent-mark) { background: none; }
+/* A logo or a drawn face needs no tile: the people carry their own backdrop, the clay none. */
+.squad-org-face:has(> .agent-mark), .squad-org-face:has(> .agent-avatar), .squad-org-seat[data-lead] .squad-org-face:has(> .agent-mark), .squad-org-seat[data-lead] .squad-org-face:has(> .agent-avatar) { background: none; }
 .squad-org-face > .agent-mark { width: 28px; height: 28px; }
 .squad-org-seat[data-lead] .squad-org-face > .agent-mark { width: 36px; height: 36px; }
 

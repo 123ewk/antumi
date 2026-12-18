@@ -16,7 +16,8 @@
 .agent-profile-card-main { align-items: center; text-align: center; gap: 8px; padding: 24px 16px 12px; }
 .agent-profile-card-main .squad-card-top { flex-direction: column; justify-content: center; gap: 8px; width: 100%; }
 .agent-profile-card-main .squad-card-name { flex: none; max-width: 100%; font-size: 16px; }
-.agent-badge-photo { display: grid; place-items: center; width: 96px; height: 96px; flex-shrink: 0; border-radius: var(--radius-lg); background: var(--fill); }
+/* A drawn face carries its own backdrop (the people) or none (the clay), so it gets no tile of its own. */
+.agent-badge-photo { display: grid; place-items: center; width: 96px; height: 96px; flex-shrink: 0; }
 .agent-badge-photo > .agent-avatar { width: 88px; height: 88px; }
 .agent-profile-card-main .squad-card-description { min-height: 3.2em; }
 .agent-profile-card-main .squad-card-members { justify-content: center; }
