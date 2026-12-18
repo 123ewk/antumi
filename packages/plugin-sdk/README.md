@@ -90,6 +90,10 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.14.0：原版 logo 图标
+
+manifest 顶层的 `icon` 可以写 `{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写，最多 64 KiB）：它按平台官方 logo 原本的颜色显示，不随界面重新着色，所以请用原版 logo，不要改色。页面的 `icon` 仍只能是路径。SDK 只检查写法，文件由 Antumi 在安装时检查：SVG 不能含脚本、事件属性、指向文件外的引用、DOCTYPE、`@import` 或反斜杠，规则见 Antumi 的插件文档（docs/PLUGINS.md 里 manifest 的 `icon`）。打包脚本要把这个文件一起放进 ZIP（模板的打包脚本只复制它们自己的文件，需要自己加上）。旧版 SDK 和旧版 Antumi 不认识这种写法，会拒绝整个 manifest，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
+
 ## 0.13.0：设置页
 
 页面可以加 `"placement": "settings"`，标成这个插件的设置页：它不进侧栏，而是在「设置 → 插件」里这个插件的「设置」对话框中，画在声明的设置项下面，适合可编辑的列表、「测试连接」按钮、OAuth 授权这类表单画不了的设置。一个插件最多一个设置页，页面的写法和后台方法不变，`leave()` 在这里是关闭对话框。不写 `placement` 时仍在侧栏，原有插件不用改。旧版 SDK 打包时会丢掉这个字段，旧版 Antumi 不认识它，会把设置页当普通页面放进侧栏，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
@@ -144,7 +148,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.13.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.14.0.tgz
 pnpm verify:plugin-sdk
 ```
 
