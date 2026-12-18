@@ -198,13 +198,15 @@ describe('agent delegation MCP', () => {
       expect(result.filter((entry: { id?: string }) => entry.id)).toEqual([expect.objectContaining({ id: savedId })])
     })
   })
-  it.each([null, 'gateway'])('lists speed tiers for a saved Codex agent on %s and forwards them to supporting cores', async (modelProvider) => {
+  it('keeps speed tiers out of the agent tools and drops a serviceTier an agent still sends', async () => {
     const id = '00000001-0000-4000-8000-000000000000'
     const profileId = '00000002-0000-4000-8000-000000000000'
     const tiers = [{ id: 'priority', name: 'Fast', description: 'Increased usage' }]
     const responses: Record<string, unknown> = {
-      'agentCalls.targets': [{ profileId, name: 'Sol', description: '', agent: 'codex', capability: 'readOnly', readOnly: true,
-        model: 'gpt-6.2-sol', modelProvider, quota: { state: 'unknown', window: null, stale: false } }],
+      'agentCalls.targets': [
+        { profileId, name: 'Sol', description: '', agent: 'codex', capability: 'readOnly', readOnly: true, model: 'gpt-6.2-sol', quota: { state: 'unknown', window: null, stale: false } },
+        { profileId: null, name: 'codex', description: '', agent: 'codex', capability: null, readOnly: true, quota: { state: 'ok', window: null, stale: false } }
+      ],
       'conversations.chatCatalog': { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', description: null, isDefault: true, efforts: ['low'], serviceTiers: tiers }] }
     }
     const features = ['direct-agent-calls', 'delegation-service-tier']
@@ -216,16 +218,19 @@ describe('agent delegation MCP', () => {
       queueMicrotask(() => client.receive(JSON.stringify({ jsonrpc: '2.0', id: frame.id, result: responses[frame.method] ?? {} })))
     })
     const rpc: RpcConnection = { ...client, features, close: () => {}, closed: new Promise(() => {}) }
-    const tools = (enabled: string[]) => agentToolsOverCore(async (action) => action(rpc), id, enabled)
-    const dispatch = (enabled: string[]) => tools(enabled).find((tool) => tool.spec.name === 'antumi_agent_dispatch')!
-    const list = await tools(features).find((tool) => tool.spec.name === 'antumi_agent_list')!.run({})
-    expect(JSON.parse(list.content[0]!.text)).toMatchObject([{ id: profileId, model: 'gpt-6.2-sol', serviceTiers: tiers }])
-    expect(JSON.stringify(dispatch(features).spec.inputSchema)).toContain('"serviceTier"')
-    expect(JSON.stringify(dispatch([]).spec.inputSchema)).not.toContain('"serviceTier"')
-    const input = { profileId, instruction: 'Review', ref: 'speed', serviceTier: 'priority' }
-    expect((await dispatch([]).run(input)).content[0]!.text).toContain('不支持指定委派的速度档')
-    await dispatch(features).run(input)
-    expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch').map((frame) => frame.params)).toEqual([{ id, ...input }])
+    const tools = agentToolsOverCore(async (action) => action(rpc), id, features)
+    const list = tools.find((tool) => tool.spec.name === 'antumi_agent_list')!
+    const dispatch = tools.find((tool) => tool.spec.name === 'antumi_agent_dispatch')!
+    const listed = await list.run({})
+    expect(JSON.parse(listed.content[0]!.text)).toEqual([
+      { id: profileId, name: 'Sol', agent: 'codex', description: '', capability: 'readOnly', quota: { state: 'unknown' } },
+      { name: 'codex', agent: 'codex', readOnly: true, quota: { state: 'ok' }, models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', default: true, efforts: ['low'] }] }
+    ])
+    // Only the external agent's catalog is asked: a saved agent's was read just for its speed tiers.
+    expect(sent.filter((frame) => frame.method === 'conversations.chatCatalog')).toHaveLength(1)
+    for (const tool of [list, dispatch]) expect(JSON.stringify(tool.spec)).not.toMatch(/serviceTier|速度档/)
+    await dispatch.run({ profileId, instruction: 'Review', ref: 'speed', serviceTier: 'priority' })
+    expect(sent.filter((frame) => frame.method === 'agentCalls.dispatch').map((frame) => frame.params)).toEqual([{ id, profileId, instruction: 'Review', ref: 'speed' }])
   })
   it('offers a member a scope only on a core that keeps members to it', async () => {
     const sent: { method: string; params: unknown }[] = []

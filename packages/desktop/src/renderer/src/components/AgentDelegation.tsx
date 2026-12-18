@@ -1,7 +1,7 @@
 import { useTeamCalls } from '../team-calls'
 import { useTaskCalls } from '../task-calls'
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
-import type { AgentKind, AgentProfile, ChatItem, Conversation, DelegationTarget } from '@antumi/protocol'
+import { agentDescriptor, type AgentKind, type AgentProfile, type ChatItem, type Conversation, type DelegationTarget } from '@antumi/protocol'
 import { showAgentCalls, useAgentCalls } from '../agent-calls'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useDisclosure } from '../chat-disclosure'
@@ -16,8 +16,7 @@ import { ChatCopyRegion } from './ChatCopyRegion'
 import { ChatMarkdown } from './ChatMarkdown'
 import { ChatPicker } from './ChatPicker'
 import { useChatSurface } from './chat-surface'
-import { ProviderPicker } from './ProviderPicker'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog, type ModelChoice } from '../agent-models'
 import { useConversationPane } from './conversation-pane'
 import { AgentAvatar, ProfileAvatar } from './AgentAvatar'
@@ -127,11 +126,15 @@ export function DelegationDialog({ conversation, onClose, onHistory, initial }: 
       <div className="delegation-field"><span>{t('AgentProfiles.role')}</span><ChatPicker label={t('AgentProfiles.role')} value={profileId} placeholder={t('AgentProfiles.chooseRole')} size="field" placement="below" disabled={busy || loading} options={listed.map((item) => ({ value: valueOf(item), label: item.name, disabled: Boolean(item.profileId && item.quota.state === 'exhausted'), icon: item.profileId ? <ProfileAvatar profile={{ id: item.profileId, agent: item.agent }} /> : <AgentIcon agent={item.agent} />, section: item.section,
         description: [item.profileId ? item.description || agentLabel(item.agent) : t('AgentProfiles.engine'), direct && valueOf(item) === valueOf(direct) && modelProvider ? t('ProviderPicker.provider') : delegationQuotaText(item.quota, display, now)].filter(Boolean).join(' · ') }))}
         onChange={(value) => { setProfileId(value); setProviderPick(undefined); setModelChoice({}); setServiceTier(null); requestRef.current = crypto.randomUUID() }} /></div>
-      {selected && rpc?.features.includes('provider-selection-v2') && <div className="delegation-field">
-        <ProviderPicker agent={selected.agent} value={modelProvider} disabled={busy || Boolean(selected.profileId)} size="field" placement="below" onChange={(value) => { setProviderPick(value); setModelChoice({}); setServiceTier(null); requestRef.current = crypto.randomUUID() }} />
-        <AgentModelPicker catalog={catalog} choice={choice} defaultSelection={agentDefault} disabled={busy || Boolean(selected.profileId)} size="field" onChange={(value) => { if (value.model !== modelChoice.model) setServiceTier(null); setModelChoice(value); requestRef.current = crypto.randomUUID() }} />
+      {selected && rpc?.features.includes('provider-selection-v2') && <div className="delegation-field"><span>{t(agentDescriptor(selected.agent).capabilities.modelProviders.length > 0 ? 'ProfileEditor.route' : 'AgentModelPicker.model')}</span>
+        <AgentRoutePicker agent={selected.agent} catalog={catalog} choice={choice} defaultSelection={agentDefault} disabled={busy || Boolean(selected.profileId)} size="field"
+          modelProvider={modelProvider} providerLocked={Boolean(selected.profileId)}
+          onProvider={(value) => { setProviderPick(value); setModelChoice({}); setServiceTier(null); requestRef.current = crypto.randomUUID() }}
+          onChange={(value) => { if (value.model !== modelChoice.model) setServiceTier(null); setModelChoice(value); requestRef.current = crypto.randomUUID() }}
+          serviceTier={serviceTier} tierFollowsAgent onServiceTier={direct && serviceTiers ? (value) => { setServiceTier(value); requestRef.current = crypto.randomUUID() } : undefined} />
       </div>}
-      {serviceTiers && <div className="delegation-field"><span>{t('AgentProfiles.speed')}</span>
+      {/* A saved agent's model is its own, so its picker above is locked: its speed is still the caller's to pick. */}
+      {serviceTiers && !direct && <div className="delegation-field"><span>{t('AgentProfiles.speed')}</span>
         <ChatPicker label={t('AgentProfiles.speed')} placeholder={t('AgentProfiles.defaultSpeed')} value={serviceTier ?? ''} size="field" placement="below" disabled={busy}
           options={[{ value: '', label: t('AgentProfiles.defaultSpeed') }, { value: 'default', label: 'Standard' },
             ...serviceTiers.filter((tier) => tier.id !== 'default').map((tier) => ({ value: tier.id, label: tier.name, description: tier.description }))]}

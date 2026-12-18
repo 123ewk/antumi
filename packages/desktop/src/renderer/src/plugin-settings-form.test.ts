@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { PluginSettingsState } from '@antumi/protocol'
+import { PluginInfo, type PluginSettingsState } from '@antumi/protocol'
 import { setLocale } from './i18n'
-import { errorField, initialForm, localizedField, settingsChange, settingsDirty, settingsErrors } from './plugin-settings-form'
+import { errorField, hasPluginSettings, initialForm, localizedField, pluginSettingsParts, settingsChange, settingsDirty, settingsErrors } from './plugin-settings-form'
 
 afterEach(() => setLocale('zh-CN'))
 
@@ -63,5 +63,29 @@ describe('plugin settings form', () => {
     expect(field.label).toBe('Name')
     expect(localizedField(state.fields[2]!, 'en').options?.map((option) => option.label)).toEqual(['Alpha', '乙'])
     expect(localizedField(state.fields[0]!, 'zh-CN').label).toBe('名称')
+  })
+})
+
+describe('what a plugin\'s settings hold', () => {
+  const field = { key: 'token', type: 'secret', label: '令牌', required: true }
+  const setup = { id: 'setup', label: '设置', entry: 'setup/index.html', placement: 'settings' }
+  const reader = { id: 'reader', label: '阅读', entry: 'reader/index.html' }
+  const info = (extra: Record<string, unknown>) => PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null, ...extra })
+  const served = { settings: true, pages: true }
+
+  it('offers 设置 for declared fields, a settings page, or both', () => {
+    expect(pluginSettingsParts(info({ settings: [field] }), served)).toEqual({ fields: true, page: null })
+    expect(pluginSettingsParts(info({ pages: [reader, setup] }), served)).toMatchObject({ fields: false, page: { id: 'setup' } })
+    expect(pluginSettingsParts(info({ settings: [field], pages: [setup] }), served)).toMatchObject({ fields: true, page: { id: 'setup' } })
+    expect(hasPluginSettings(pluginSettingsParts(info({ pages: [setup] }), served))).toBe(true)
+    // A sidebar page alone, or nothing, is not settings.
+    expect(hasPluginSettings(pluginSettingsParts(info({ pages: [reader] }), served))).toBe(false)
+    expect(hasPluginSettings(pluginSettingsParts(info({}), served))).toBe(false)
+  })
+
+  it('offers no page a core does not serve, nor one of a plugin turned off', () => {
+    expect(hasPluginSettings(pluginSettingsParts(info({ pages: [setup] }), { settings: true, pages: false }))).toBe(false)
+    expect(hasPluginSettings(pluginSettingsParts(info({ pages: [setup], enabled: false }), served))).toBe(false)
+    expect(pluginSettingsParts(info({ settings: [field], pages: [setup] }), { settings: false, pages: true })).toMatchObject({ fields: false, page: { id: 'setup' } })
   })
 })

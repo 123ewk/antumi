@@ -28,7 +28,8 @@ import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInpu
 import { messageReferences, writeMentionedText } from '../chat-mentions'
 import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatModelPicker, ChatPicker, modelMeta } from './ChatPicker'
-import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SourceIcon, SpeedIcon } from './icons'
+import { AgentIcon, BrainIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon, SpeedIcon } from './icons'
+import { SourceMark } from './SourceMark'
 import { ProjectPicker } from './ProjectPicker'
 import { DraftBranchPicker, useProjectBranches } from './DraftBranchPicker'
 import { useGitShortfall, worktreeBlockerText } from '../git-requirement'
@@ -596,7 +597,7 @@ export function ConversationDraft() {
                     <span>{t('ConversationDraft.investigationContext')}</span>
                     <span className="chat-draft-source-divider" aria-hidden="true">·</span>
                     <a href={issue.url} target="_blank" rel="noreferrer" data-tooltip={t('ConversationDraft.openIn', { value1: issue.source })}>
-                      <SourceIcon provider={issue.provider} /><span>{issue.source}</span><span className="chat-draft-source-key">{issue.key}</span><ExternalIcon />
+                      <SourceMark provider={issue.provider} /><span>{issue.source}</span><span className="chat-draft-source-key">{issue.key}</span><ExternalIcon />
                     </a>
                   </div>
                   <h1 className="chat-draft-source-title" title={issue.title}>{issue.title}</h1>

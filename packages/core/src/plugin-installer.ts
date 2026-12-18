@@ -7,7 +7,7 @@ import { accessCovered, isPinnedPluginEntry, PluginId, PluginVersion, pluginAcce
 import { renameWhenFree } from './patient-rename'
 import type { PluginData } from './plugin-data'
 import { flagFor, marketEntryFor, marketUpdate, PluginMarketIndex, sameAccess, sameMarketAccess } from './plugin-market'
-import { githubPluginPackages, readManifest, stagePinnedPlugin, stagePlugin } from './plugin-package'
+import { githubPluginPackages, readManifest, readPluginPackage, stagePinnedPlugin, stagePlugin } from './plugin-package'
 import { inspection, type Installed } from './plugin-record'
 import { ACCESS_WIDENED, PACKAGE_CHANGED, type PluginLifecycle, type PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
@@ -197,8 +197,8 @@ export class PluginInstaller {
     const staging = await this.stagingDirectory('.inspect-')
     try {
       const { sha256 } = await stagePlugin(source, staging)
-      const manifest = await readManifest(staging, this.antumiVersion)
-      return { ...inspection(manifest, this.registry.find(manifest.id)), ...(sha256 ? { sha256 } : {}) }
+      const read = await readPluginPackage(staging, this.antumiVersion)
+      return { ...inspection(read, this.registry.find(read.manifest.id)), ...(sha256 ? { sha256 } : {}) }
     } catch (error) { throw new Rejection('plugin-failed', message(error)) }
     finally { await this.dropStaging(staging) }
   }
@@ -208,8 +208,8 @@ export class PluginInstaller {
     try {
       const record = this.registry.record(id)
       if (record.dev || !record.versions.includes(version)) throw new Error('没有保留这个版本')
-      const manifest = await readManifest(path.join(this.root, id, version), this.antumiVersion)
-      return inspection(manifest, this.registry.find(manifest.id))
+      const read = await readPluginPackage(path.join(this.root, id, version), this.antumiVersion)
+      return inspection(read, this.registry.find(read.manifest.id))
     } catch (error) { throw new Rejection('plugin-failed', message(error)) }
   }
 

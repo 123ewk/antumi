@@ -12,22 +12,14 @@
 ## 使用
 
 ```sh
-# 在 Antumi 主仓库里打出 SDK 包（SDK 发布到 npm 前都这样做）
-git clone https://github.com/flyhero/antumi.git && cd antumi
-pnpm install --frozen-lockfile
-mkdir -p work
-pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.11.0.tgz
-cd ..
-
-# 复制模板，把 SDK 包放进它的 vendor/
+git clone https://github.com/flyhero/antumi.git
+# 复制模板，SDK 从 npm 安装（@antumi/plugin-sdk）
 cp -R antumi/templates/event-plugin my-plugin && cd my-plugin
-mkdir -p vendor
-cp ../antumi/work/antumi-plugin-sdk-0.11.0.tgz vendor/
-npm install ./vendor/antumi-plugin-sdk-0.11.0.tgz
+npm install
 npm run check
 ```
 
-`npm install ./vendor/…` 会把 package.json 里 `@antumi/plugin-sdk` 的依赖改写成 `file:vendor/antumi-plugin-sdk-0.11.0.tgz` 并生成 package-lock.json；SDK 发布到 npm 后可改回版本号。
+首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。
 
 `npm run check` 依次做类型检查、测试（用假的宿主和假的 `fetch`，不联网）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 包的更多说明见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。在「设置 → 插件 → 从其他位置安装」选 `dist/plugin/` 或 ZIP 安装，到插件的设置里填 webhook 地址，再在搜索面板运行「发送测试消息」。
 

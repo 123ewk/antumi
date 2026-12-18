@@ -166,6 +166,18 @@ export function hasReadOnlyFence(conversation: Pick<Conversation, 'workspaceRead
   return Boolean(conversation.workspaceReadOnly) && !conversation.readOnlyByInstruction
 }
 
+// A team's leader: its task's conversation, marked read-only by its brief alone. That brief no
+// longer holds it to reading (the user's instructions for the team do), so nothing a read-only
+// workspace withholds is withheld from it; the mark stays so every client keeps it team-managed.
+export function leadsSquad(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId'>): boolean {
+  return Boolean(conversation.workspaceReadOnly && conversation.readOnlyByInstruction && conversation.taskId)
+}
+
+// Whether its workspace is read-only, for what it is given: tools that act, rules, the vault.
+export function workspaceReadOnlyFor(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId'>): boolean {
+  return Boolean(conversation.workspaceReadOnly) && !leadsSquad(conversation)
+}
+
 // Whether its read-only role keeps its mode from being switched in it: fenced, or a team's leader (a
 // task's conversation read-only by its brief), which follows its run. One of an agent that only
 // reads, told so, is the user's to switch like any other.

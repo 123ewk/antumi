@@ -25,10 +25,9 @@ import { hasWork, useAgentWork, useAgentWorkSupported, workCounts } from '../age
 import { agentPageSection, agentPageSections, type AgentPageSection } from '../agent-page-sections'
 import { conversationState } from '../conversation-state'
 import { AgentWork } from './AgentWork'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { ChatPicker } from './ChatPicker'
 import { modeLabel, modeOptions } from './ChatOptionsBar'
-import { ProviderPicker } from './ProviderPicker'
 import { AgentWechatAccess } from './AgentWechatAccess'
 import { InfoTip } from './InfoTip'
 import { Segmented, Toggle } from './SettingsControls'
@@ -433,14 +432,12 @@ export function AgentProfileEditor({ profile, seed, template, copyFrom, imported
   const moreSettings = <>
     <div className="profile-editor-group">
       <h4>{t('ProfileEditor.groupRunner')}{lockedDown && <InfoTip text={t('AgentProfiles.channelsRunHint')} />}</h4>
-      <SettingRow id={`${formId}-engine`} label={t('ProfileEditor.engine')} hint={t('ProfileEditor.engineHint')} tip={agentDescriptor(fields.agent).capabilities.keepsOwnMemory ? t('AgentProfiles.engineOwnMemory', { agent: agentLabel(fields.agent) }) : null}>
-        <ChatPicker label={t('ProfileEditor.engine')} value={fields.agent} placeholder="" size="field" placement="below" options={channelAgentChoices(fields, agents, opens).map(({ agent, blocker: unfit }) => ({ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} />, ...(channelsEnabled && unfit ? { disabled: agent !== fields.agent, description: t(ownedChannels.length > 0 ? 'ProfileEditor.agentUnfitForConnections' : 'labels.agentNoLockdown') } : {}) }))} onChange={(value) => { const agent = agents.find((item) => item === value); if (agent) { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) } }} />
-      </SettingRow>
-      {hasProviders && <SettingRow id={`${formId}-provider`} label={t('ProviderPicker.provider')} hint={t('ProfileEditor.providerHint')}>
-        <ProviderPicker agent={fields.agent} value={fields.modelProvider ?? null} size="field" placement="below" onChange={(modelProvider) => { setImportedModelCheck(false); setFields({ ...fields, modelProvider, model: null, effort: null }); setModelPending(Boolean(template)) }} />
-      </SettingRow>}
-      <SettingRow id={`${formId}-model`} label={t('AgentModelPicker.model')} hint={t('ProfileEditor.modelHint')} tip={template ? t('AgentTemplates.modelHint') : null}>
-        <AgentModelPicker catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} defaultSelection={agentDefaultModelChoice(fields.agent, fields.modelProvider, agentDefaultModels, catalog)} size="field" disabled={busy || readOnlyUnsupported} onRefresh={busy || readOnlyUnsupported ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed} onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} />
+      <SettingRow id={`${formId}-model`} label={t('ProfileEditor.engineRoute')} hint={t('ProfileEditor.engineRouteHint')} tip={[template ? t('AgentTemplates.modelHint') : null, agentDescriptor(fields.agent).capabilities.keepsOwnMemory ? t('AgentProfiles.engineOwnMemory', { agent: agentLabel(fields.agent) }) : null].filter(Boolean).join(' ') || null}>
+        <AgentRoutePicker agent={fields.agent} agents={agents} onAgent={(agent) => { setImportedModelCheck(false); setFields({ ...fields, agent, model: null, effort: null, modelProvider: null, ...(permissionsSupported ? {} : { delegationMode: fields.delegationMode && delegationModes(agent).includes(fields.delegationMode) ? fields.delegationMode : null }) }); setModelPending(Boolean(template)) }}
+          agentBlocker={(agent) => channelsEnabled && channelAgentChoices(fields, [agent], opens)[0]?.blocker ? t(ownedChannels.length > 0 ? 'ProfileEditor.agentUnfitForConnections' : 'labels.agentNoLockdown') : null}
+          catalog={catalog} choice={{ model: fields.model ?? undefined, effort: fields.effort ?? undefined }} defaultSelection={agentDefaultModelChoice(fields.agent, fields.modelProvider, agentDefaultModels, catalog)} modelProvider={fields.modelProvider ?? null} size="field" disabled={busy} onRefresh={busy || readOnlyUnsupported ? undefined : refresh} refreshing={refreshing} refreshFailed={refreshFailed}
+          onProvider={hasProviders ? (modelProvider) => { setImportedModelCheck(false); setFields({ ...fields, modelProvider, model: null, effort: null }); setModelPending(Boolean(template)) } : undefined}
+          onChange={(choice) => { setImportedModelCheck(false); setModelPending(false); setFields({ ...fields, model: choice.model ?? null, effort: choice.effort ?? null }) }} />
       </SettingRow>
       {legacyModeShown && <SettingRow id={`${formId}-delegation-mode`} label={t('ProfileEditor.ask')} hint={t('ProfileEditor.askHint')}>
         <ChatPicker label={t('ProfileEditor.ask')} value={fields.delegationMode ?? CALLER_MODE} placeholder="" size="field" placement="below"

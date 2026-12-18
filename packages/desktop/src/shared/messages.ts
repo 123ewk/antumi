@@ -1,5 +1,8 @@
 // Application-owned text. Values and external content are passed separately.
 export const MESSAGES = {
+  "ModelRoutePicker.label": { "zh": "服务商、模型、推理强度和速度", "en": "Provider, model, reasoning effort and speed" },
+  "ModelRoutePicker.standard": { "zh": "标准", "en": "Standard" },
+  "ModelRoutePicker.accountsAndProviders": { "zh": "账号与服务商", "en": "Account and provider" },
   "ProviderPicker.switch": { "zh": "更换服务商", "en": "Switch provider" },
   "ProviderPicker.unavailable": { "zh": "服务商不可用", "en": "Provider unavailable" },
   "ProviderPicker.unavailableHint": { "zh": "这个服务商已删除或不再服务该 Agent，请重新选择或检查设置", "en": "This provider was removed or no longer serves this agent. Choose another or check settings." },
@@ -1130,10 +1133,9 @@ export const MESSAGES = {
   "ProfileEditor.groupRunner": {"zh":"由谁来做","en":"Who does the work"},
   "ProfileEditor.groupOthers": {"zh":"和其他智能体","en":"With other agents"},
   "ProfileEditor.groupRules": {"zh":"规则和能力","en":"Rules and abilities"},
-  "ProfileEditor.engine": {"zh":"用哪个 AI 工具","en":"Which AI tool"},
-  "ProfileEditor.engineHint": {"zh":"背后实际干活的程序","en":"The program that does the work"},
-  "ProfileEditor.providerHint": {"zh":"用哪家的账号或接口","en":"Whose account or API it runs on"},
-  "ProfileEditor.modelHint": {"zh":"默认用所选工具当前的模型","en":"By default, the tool’s current model"},
+  "ProfileEditor.engineRoute": {"zh":"用哪个 AI 工具和模型","en":"Which AI tool and model"},
+  "ProfileEditor.engineRouteHint": {"zh":"背后实际干活的程序，用谁的账号或接口；默认用它当前的模型","en":"The program that does the work and whose account or API it runs on; by default, its current model"},
+  "ProfileEditor.route": {"zh":"服务商与模型","en":"Provider and model"},
   "ProfileEditor.ask": {"zh":"执行时要不要问我","en":"Ask me before acting?"},
   "ProfileEditor.askHint": {"zh":"运行命令、改文件前先不先问你","en":"Whether it checks with you before running commands or changing files"},
   "ProfileEditor.workModeHint": {"zh":"只分派时，它拆活、派活，自己不动手","en":"When only dispatching, it splits and hands out work and does none itself"},
@@ -1248,6 +1250,7 @@ export const MESSAGES = {
   "AgentProfiles.name": {"zh": "名称", "en": "Name"},
   "AgentProfiles.instructions": {"zh": "工作指令", "en": "Instructions"},
   "AgentProfiles.engine": {"zh": "外部智能体", "en": "External agent"},
+  "AgentProfiles.engineRoute": {"zh": "外部智能体与模型", "en": "Agent and model"},
   "AgentProfiles.engineOwnMemory": {"zh": "{agent} 自己攒下的记忆在智能体运行时仍会带上，Antumi 关不掉；智能体的记忆以「记忆」里的为准。", "en": "{agent} brings the memory it keeps by itself into the agent’s runs, which Antumi cannot turn off; the agent’s own memory is what its Memory section holds."},
   "AgentProfiles.allowEdits": {"zh": "允许修改文件", "en": "Allow file edits"},
   "AgentProfiles.inWorktree": {"zh": "在独立 worktree 里做", "en": "Work in its own worktree"},
@@ -1975,8 +1978,8 @@ export const MESSAGES = {
   "sidebar.conversations": { "zh": "会话", "en": "Chats" },
   "sidebar.conversationsUnread": { "zh": "会话 · {count} 个会话有未读回复", "en": "Chats · {count} unread {count, plural, one {chat} other {chats}}" },
   "squad.readOnlyUnsupported": { "zh": "团队中的队长或只读成员需要使用支持只读模式的外部智能体。请在团队设置中修改。", "en": "The team lead and read-only members need agents that support read-only mode. Update the team settings." },
-  "squad.leaderReadOnly": { "zh": "队长必须是只读成员", "en": "The team lead must be a read-only member" },
-  "squad.developerRequired": { "zh": "至少需要一名可修改的成员", "en": "At least one member who can edit is required" },
+  "squad.leaderReadOnly": { "zh": "连接的 Antumi 后端版本较旧，还要求队长只读。请升级后端，或改选一名只读成员当队长。", "en": "The connected Antumi backend is older and still requires a read-only team lead. Update the backend, or make a read-only member the lead." },
+  "squad.developerRequired": { "zh": "连接的 Antumi 后端版本较旧，还要求团队至少有一名可修改的成员。请升级后端，或把一名成员设为「可修改」。", "en": "The connected Antumi backend is older and still requires a member who can edit. Update the backend, or let one member edit." },
   "squad.memberDuplicate": { "zh": "成员标识和名称不能重复", "en": "Member IDs and names must be unique" },
   "SettingsPage.theme": { "zh": "主题", "en": "Theme" },
   "common.off": { "zh": "关闭", "en": "Off" },
@@ -9471,10 +9474,6 @@ export const MESSAGES = {
     "zh": "{picked}（已下线，改用自动：{cheapestLabel}）",
     "en": "{picked} (unavailable; using automatic: {cheapestLabel})"
   },
-  "SettingsPage.modelForQuickTasks": {
-    "zh": "{value1} 做轻量任务用的模型",
-    "en": "Model for {value1} quick tasks"
-  },
   "SettingsPage.automatic_1569": {
     "zh": "自动",
     "en": "Automatic"
@@ -10230,13 +10229,22 @@ export const MESSAGES = {
     "en": "Panel"
   },
   "SettingsPage.taskSourcePluginsConfigureSignInAndFilters": {
-    "zh": "任务来源、技能、斜杠命令、MCP 服务和宠物。来源的登录和筛选在对应的集成页设置。",
-    "en": "Task sources, skills, slash commands, MCP servers and pets. Configure a source's sign-in and filters on its integration page."
+    "zh": "任务来源、技能、斜杠命令、MCP 服务和宠物。来源的登录和筛选在「任务来源」里设置。",
+    "en": "Task sources, skills, slash commands, MCP servers and pets. Configure a source's sign-in and filters under Task sources."
   },
-  "SettingsPage.syncIssuesAssignedToYouInToThe": {
-    "zh": "把 {value1} 里分给你的 issue 同步到收件箱，挑选后导入为任务。",
-    "en": "Sync issues assigned to you in {value1} to the inbox, then select issues to import as tasks."
+  "SettingsPage.taskSources": {"zh": "任务来源", "en": "Task sources"},
+  "SettingsPage.taskSourcesDescription": {
+    "zh": "把各来源里分给你的 issue 同步到收件箱，挑选后导入为任务。点开一个来源就地设置。",
+    "en": "Sync issues assigned to you in each source to the inbox, then select issues to import as tasks. Open a source to set it up."
   },
+  "SourceSettingsList.sourceSettings": {"zh": "{name} 的设置", "en": "{name} settings"},
+  "SourceSettingsList.notSetUp": {"zh": "未设置", "en": "Not set up"},
+  "SourceSettingsList.signedIn": {"zh": "已登录", "en": "Signed in"},
+  "SourceSettingsList.notSyncing": {"zh": "已登录，未同步到收件箱", "en": "Signed in, not syncing to the inbox"},
+  "SourceSettingsList.syncFailed": {"zh": "同步失败", "en": "Sync failed"},
+  "SourceSettingsList.instances": {"zh": "{count} 个实例", "en": "{count} {count, plural, one {instance} other {instances}}"},
+  "PluginSettings.sourceSettings": {"zh": "来源设置", "en": "Source settings"},
+  "PluginSettings.sourceSettingsOf": {"zh": "来源设置：{name}", "en": "Source settings: {name}"},
   "SettingsPage.settingsCategories": {
     "zh": "设置分类",
     "en": "Settings categories"
@@ -10553,12 +10561,12 @@ export const MESSAGES = {
     "en": "Issues synced from task sources: import as tasks or analyze in a conversation first."
   },
   "SourceInboxView.noTaskSourceConnectedConfigureASiteAnd": {
-    "zh": "还没有连接任务来源。在对应的集成页保存筛选条件、登录并开启「同步到收件箱」，符合条件的事项会出现在这里。",
-    "en": "No task source connected. Save your filters and sign in on the source's integration page, then enable Sync to inbox to see matching issues here."
+    "zh": "还没有连接任务来源。在「设置 → 任务来源」里点开来源，保存筛选条件、登录并开启「同步到收件箱」，符合条件的事项会出现在这里。",
+    "en": "No task source connected. Open the source in Settings → Task sources, save your filters, sign in, then enable Sync to inbox to see matching issues here."
   },
   "SourceInboxView.installASourcePluginFirst": {
-    "zh": "先在「设置 → 插件」安装任务或 Bug 来源，再到对应的集成页配置并登录。",
-    "en": "Install a task or bug source in Settings → Plugins, then configure it and sign in on its integration page."
+    "zh": "先在「设置 → 插件」安装任务或 Bug 来源，再到「设置 → 任务来源」配置并登录。",
+    "en": "Install a task or bug source in Settings → Plugins, then configure it and sign in under Settings → Task sources."
   },
   "SourceInboxView.goToSettings": {
     "zh": "去设置",
@@ -10703,10 +10711,6 @@ export const MESSAGES = {
   "SquadLaunchDialog.leaderPlanUnsupported": {
     "zh": "当前队长不支持团队计划审批，请选择「直接开始」。",
     "en": "This team lead doesn’t support plan approval. Choose Start directly."
-  },
-  "SquadLaunchDialog.leaderReadOnlyUnsupported": {
-    "zh": "队长「{name}」使用的 {agent} 不支持只读模式，请在团队设置中更换为支持只读的外部智能体。",
-    "en": "{name}, the team lead, uses {agent}, which does not support read-only mode. Choose an agent that supports it in team settings."
   },
   "SquadLaunchDialog.memberReadOnlyUnsupported": {
     "zh": "只读成员「{name}」使用的 {agent} 不支持只读模式，请在团队设置中更换外部智能体或将该成员切换为开发测试。",
@@ -10874,22 +10878,12 @@ export const MESSAGES = {
     "zh": "还没有团队运行记录。",
     "en": "No team run history yet."
   },
-  "Squads.readOnlyLeaderBreaksDownWorkAssignsMembers": {
-    "zh": "队长只读：拆分工作、分派给成员、汇总验证结果，自己不改代码。",
-    "en": "Read-only team lead: breaks down work, assigns members, and summarizes verification; does not edit code."
+  "Squads.leaderDuty": {
+    "zh": "队长拆分工作、分派给成员、汇总验证结果，也可以自己改代码；只想让它协调，写进团队指令。",
+    "en": "The lead breaks down work, assigns members and summarizes verification, and may edit code itself; to keep it coordinating only, say so in the team instructions."
   },
   "Squads.readOnlyUnsupportedTag": { "zh": "不支持只读", "en": "No read-only support" },
-  "Squads.leaderReadOnlyUnsupportedOption": { "zh": "不支持只读模式，不能担任队长", "en": "Team leads require read-only support" },
-  "Squads.leaderReadOnlyUnsupportedHint": {
-    "zh": "{agent} 不支持只读模式，请更换为支持只读的外部智能体担任队长。",
-    "en": "{agent} does not support read-only mode. Choose an agent that supports it for the team lead."
-  },
   "Squads.capabilityReadOnlyUnsupported": { "zh": "{agent} 不支持只读模式，仅可用于开发测试", "en": "{agent} supports development and testing only" },
-  "Squads.cannotLeadReadOnlyUnsupported": { "zh": "{agent} 不支持只读模式，不能设为队长", "en": "{agent} cannot lead because it lacks read-only support" },
-  "Squads.leaderReadOnly": {
-    "zh": "队长 · 只读",
-    "en": "Team lead · Read only"
-  },
   "Squads.developmentTesting": {
     "zh": "可修改",
     "en": "Can edit"
@@ -10995,10 +10989,6 @@ export const MESSAGES = {
     "zh": "名称{value1}",
     "en": "Name{value1}"
   },
-  "Squads.model": {
-    "zh": "模型{value1}",
-    "en": "Model{value1}"
-  },
   "Squads.capability": {
     "zh": "能力{value1}",
     "en": "Capability{value1}"
@@ -11054,8 +11044,8 @@ export const MESSAGES = {
     "en": "Check team configuration"
   },
   "Squads.chooseEditableMember": {
-    "zh": "团队至少需要一名可修改的成员。请展开一名团队成员，将其能力设为「可修改」，再保存。",
-    "en": "The team needs at least one member who can edit. Expand a team member, set their capability to allow edits, and save again."
+    "zh": "连接的 Antumi 后端版本较旧，还要求团队至少有一名可修改的成员。请升级后端，或展开一名成员，将其能力设为「可修改」再保存。",
+    "en": "The connected Antumi backend is older and still requires a member who can edit. Update the backend, or expand a member, let them edit, and save again."
   },
   "Squads.saveFailed": {
     "zh": "团队保存失败",
@@ -11077,9 +11067,25 @@ export const MESSAGES = {
     "zh": "这个团队负责什么，显示在团队列表里",
     "en": "What this team does; shown in the team list"
   },
-  "Squads.atLeastOneDevelopmentTestingMemberDevelopersRun": {
-    "zh": "至少一名「可修改」成员。可修改的成员依次进行，只读的可以同时进行；点一行展开设置。",
-    "en": "At least one member who can edit. Those take turns; read-only ones can run at once. Click a row to configure."
+  "Squads.backToSquad": {
+    "zh": "返回「{name}」",
+    "en": "Back to “{name}”"
+  },
+  "Squads.needTwoMembers": {
+    "zh": "团队至少要有队长和一名成员",
+    "en": "A team needs a leader and at least one member"
+  },
+  "Squads.autosaved": {
+    "zh": "已自动保存",
+    "en": "Saved automatically"
+  },
+  "Squads.notSaved": {
+    "zh": "还没保存：{message}",
+    "en": "Not saved yet: {message}"
+  },
+  "Squads.pickSeatToEdit": {
+    "zh": "点一个成员，在这里修改它的设置",
+    "en": "Pick a member to change its settings here"
   },
   "Squads.upToMembersIncludingTheLeader": {
     "zh": "最多 {MAX_MEMBERS} 人（含队长）",
@@ -15620,12 +15626,12 @@ export const MESSAGES = {
   "PullRequest.blocker.notGithub": {"zh": "这个项目的 origin 不在 GitHub 上", "en": "The project's origin is not on GitHub"},
   "PullRequest.blocker.notHosted": {"zh": "这个项目的 origin 不在 GitHub 或已登录的 GitLab 上", "en": "The project's origin is not on GitHub or a GitLab you are signed in to"},
   "PullRequest.blocker.detachedHead": {"zh": "worktree 没有检出分支", "en": "The worktree has no branch checked out"},
-  "PullRequest.blocker.auth": {"zh": "这台电脑上没有 GitHub 凭据：登录 gh，或在 设置 → 集成 → GitHub 登录", "en": "No GitHub credential on this machine: sign in with gh, or in Settings → Integrations → GitHub"},
+  "PullRequest.blocker.auth": {"zh": "这台电脑上没有 GitHub 凭据：登录 gh，或在 设置 → 任务来源 → GitHub 登录", "en": "No GitHub credential on this machine: sign in with gh, or in Settings → Task sources → GitHub"},
   "PullRequest.blocker.notHostedCnb": {"zh": "这个项目的 origin 不在 GitHub 或已登录的 GitLab、CNB 上", "en": "The project’s origin is not on GitHub or a GitLab or CNB instance you are signed in to"},
-  "PullRequest.blocker.authCnb": {"zh": "请安装 CNB 插件，在 设置 → 集成 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限", "en": "Install the CNB plugin and sign in to this site in Settings → Integrations → CNB; PRs also need repo-basic-info:r, repo-code:r, repo-pr:r, repo-pr:rw and repo-notes:r permissions"},
+  "PullRequest.blocker.authCnb": {"zh": "请安装 CNB 插件，在 设置 → 任务来源 → CNB 登录这个站点；PR 还需 repo-basic-info:r、repo-code:r、repo-pr:r、repo-pr:rw 和 repo-notes:r 权限", "en": "Install the CNB plugin and sign in to this site in Settings → Task sources → CNB; PRs also need repo-basic-info:r, repo-code:r, repo-pr:r, repo-pr:rw and repo-notes:r permissions"},
   "PullRequest.draftUnsupportedCnb": {"zh": "CNB 暂只支持创建普通 PR", "en": "CNB currently supports creating regular PRs only"},
   "PullRequest.mergeOnCnb": {"zh": "在 CNB 合并", "en": "Merge on CNB"},
-  "PullRequest.blocker.authGitlab": {"zh": "这台电脑上没有这个 GitLab 的凭据：登录 glab，或在 设置 → 集成 → GitLab 登录", "en": "No credential for this GitLab on this machine: sign in with glab, or in Settings → Integrations → GitLab"},
+  "PullRequest.blocker.authGitlab": {"zh": "这台电脑上没有这个 GitLab 的凭据：登录 glab，或在 设置 → 任务来源 → GitLab 登录", "en": "No credential for this GitLab on this machine: sign in with glab, or in Settings → Task sources → GitLab"},
   "PullRequest.blocker.existingMr": {"zh": "这个分支已经有 MR。", "en": "The branch already has a merge request."},
   "PullRequest.blocker.headIsDefault": {"zh": "分支就是仓库的默认分支", "en": "The branch is the repository's default branch"},
   "PullRequest.blocker.existingPr": {"zh": "这个分支已经有 PR。", "en": "The branch already has a pull request."},
@@ -16870,6 +16876,8 @@ export const MESSAGES = {
   "PluginDev.confirm": {"zh": "加载", "en": "Load"},
   "PluginMarket.by": {"zh": "作者 {author}", "en": "By {author}"},
   "PluginMarket.install": {"zh": "安装", "en": "Install"},
+  "PluginMarket.authorPrompt": {"zh": "做了插件？", "en": "Made a plugin?"},
+  "PluginMarket.submit": {"zh": "提交到插件市场", "en": "Submit it to the market"},
   "PluginMarket.search": {"zh": "搜索名称、描述或作者", "en": "Search names, descriptions or authors"},
   "PluginMarket.empty": {"zh": "市场里暂时没有插件", "en": "No plugins in the market yet"},
   "PluginMarket.loading": {"zh": "正在读取插件市场…", "en": "Loading the plugin market…"},
@@ -16889,6 +16897,7 @@ export const MESSAGES = {
   "PluginMarket.back": {"zh": "返回", "en": "Back"},
   "PluginMarket.repository": {"zh": "仓库", "en": "Repository"},
   "PluginMarket.scannedOn": {"zh": "扫描于 {date}", "en": "Scanned on {date}"},
+  "PluginMarket.updatedOn": {"zh": "更新于 {date}", "en": "Updated {date}"},
   "PluginMarket.contributes": {"zh": "提供：{kinds}", "en": "Provides: {kinds}"},
   "PluginMarket.accessHeading": {"zh": "访问清单", "en": "Access list"},
   "PluginMarket.noAccessList": {"zh": "这个插件没有经过扫描，下载前没有访问清单可看；装好后会列在已安装的插件里。", "en": "This plugin has not been scanned, so there is no access list to show before the download; it is listed under the installed plugin afterwards."},
@@ -16908,6 +16917,7 @@ export const MESSAGES = {
   "PluginSettingsForm.title": {"zh": "{name} 设置", "en": "{name} settings"},
   "PluginSettingsForm.menu": {"zh": "设置", "en": "Settings"},
   "PluginSettingsForm.save": {"zh": "保存", "en": "Save"},
+  "PluginSettingsForm.saved": {"zh": "已保存", "en": "Saved"},
   "PluginSettingsForm.loading": {"zh": "正在读取设置…", "en": "Loading settings…"},
   "PluginSettingsForm.loadFailed": {"zh": "没能读取设置", "en": "Could not load the settings"},
   "PluginSettingsForm.required": {"zh": "必填", "en": "Required"},

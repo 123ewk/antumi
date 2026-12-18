@@ -18,7 +18,7 @@ import readline from 'node:readline'
 import { readFile, stat } from 'node:fs/promises'
 import { extname, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { AgentKind, agentDescriptor, connectRpc, MANAGEMENT_TOOL_GROUPS, managementToolsOff, type AntumiToolGroup, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
+import { AgentKind, workspaceReadOnlyFor, agentDescriptor, connectRpc, MANAGEMENT_TOOL_GROUPS, managementToolsOff, type AntumiToolGroup, coreUrl, canDelegate, imageMarker, isPreviewImage, PREVIEW_EXTENSIONS, PREVIEW_FILES_MAX, PREVIEW_LAYOUTS, previewLayout, PreviewInput, SHOW_PREVIEW_TOOL, type ChatImage, type Conversation, type PreviewLayout, type RpcConnection } from '@antumi/protocol'
 import { readCoreEndpoint, antumiPaths } from '@antumi/protocol/node'
 import { AttachmentStore } from './attachment-store'
 import { BROWSER_ARGUMENTS, BROWSER_TOOL_SPECS, browserToolsOverCore, type BrowserTools, type ToolOutcome } from './mcp-browser-tools'
@@ -372,9 +372,9 @@ function scopedPreview(withCore: WithCore, attachments: Pick<AttachmentStore, 'p
 
 // A group chat member only talks: like a read-only workspace it gets no tool that acts, and no to-dos,
 // since its findings go to the group's summary, not onto a list of the user's.
-export function conversationToolLimits(conversation: Pick<Conversation, 'workspaceReadOnly' | 'discussionId' | 'parentConversationId'>): { readOnly: boolean; todos: boolean } {
+export function conversationToolLimits(conversation: Pick<Conversation, 'workspaceReadOnly' | 'readOnlyByInstruction' | 'taskId' | 'discussionId' | 'parentConversationId'>): { readOnly: boolean; todos: boolean } {
   const member = Boolean(conversation.discussionId)
-  return { readOnly: Boolean(conversation.workspaceReadOnly) || member, todos: !member && !conversation.parentConversationId }
+  return { readOnly: workspaceReadOnlyFor(conversation) || member, todos: !member && !conversation.parentConversationId }
 }
 
 // A server started for a conversation has the browser tools, acting for that conversation alone;

@@ -1,5 +1,15 @@
-import { acceptsValue, translatedText, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState, type UiLocale } from '@antumi/protocol'
+import { acceptsValue, translatedText, type PluginInfo, type PluginPage, type PluginSettingField, type PluginSettingsChange, type PluginSettingsState, type UiLocale } from '@antumi/protocol'
 import { t } from './i18n'
+import { pluginSettingsPage } from './plugin-pages'
+
+// What a plugin's settings dialog holds: the fields it declares, when core serves settings, and its
+// settings page, when core serves pages. 设置 is offered when it holds either.
+export type PluginSettingsParts = { fields: boolean; page: PluginPage | null }
+export function pluginSettingsParts(plugin: Pick<PluginInfo, 'settings' | 'enabled' | 'pages'>, served: { settings: boolean; pages: boolean }): PluginSettingsParts {
+  return { fields: served.settings && plugin.settings !== undefined, page: served.pages ? pluginSettingsPage(plugin) : null }
+}
+
+export const hasPluginSettings = (parts: PluginSettingsParts): boolean => parts.fields || parts.page !== null
 
 // What the user does to a secret: nothing, a new value, or removal. Its current value never reaches
 // the client, only whether one is set.

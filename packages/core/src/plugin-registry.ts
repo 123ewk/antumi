@@ -2,9 +2,9 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import type { PluginManifest, UiLocale } from '@antumi/protocol'
+import type { PluginIconImage, PluginManifest, UiLocale } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
-import { packagePath, readManifest } from './plugin-package'
+import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
 import { DevStored, Installed, Registry, type Loaded } from './plugin-record'
 import type { PluginSettingsStore } from './plugin-settings'
@@ -56,6 +56,8 @@ export class PluginRegistry {
   private registry: Registry = { version: 1, plugins: [], owners: { jira: 'builtin', github: 'antumi.github' } }
   private readonly loaded = new Map<string, Loaded>()
   private readonly problems = new Map<string, string>()
+  // The logo of each record's manifest that names an icon file, read with the manifest it came with.
+  private readonly icons = new Map<string, PluginIconImage>()
   // Saved records this version cannot read (a newer Antumi's, say), written back as they were.
   private unreadRecords: unknown[] = []
   private lastLocale?: UiLocale
@@ -82,6 +84,12 @@ export class PluginRegistry {
   process(id: string): PluginProcess | undefined { return this.loaded.get(id)?.process }
   isLoaded(id: string): boolean { return this.loaded.has(id) }
   problem(id: string): string | undefined { return this.problems.get(id) }
+  icon(id: string): PluginIconImage | undefined { return this.icons.get(id) }
+
+  private keepIcon(id: string, icon: PluginIconImage | undefined): void {
+    if (icon) this.icons.set(id, icon)
+    else this.icons.delete(id)
+  }
 
   directoryOf(record: Installed): string {
     return record.dev && record.origin.kind === 'local' ? record.origin.path : path.join(this.root, record.manifest.id, record.manifest.version)
@@ -116,7 +124,7 @@ export class PluginRegistry {
       try {
         const directory = this.directoryOf(record)
         if (!record.enabled) {
-          await readManifest(directory, this.antumiVersion)
+          this.keepIcon(record.manifest.id, (await readPluginPackage(directory, this.antumiVersion)).icon)
           continue
         }
         if (record.dev) {
@@ -126,6 +134,7 @@ export class PluginRegistry {
           const adopted = { ...record, manifest: candidate.manifest }
           this.registry = { ...this.registry, plugins: this.registry.plugins.map((entry) => entry === record ? adopted : entry), owners: withOwners(this.registry.owners, adopted) }
           this.loaded.set(record.manifest.id, candidate)
+          this.keepIcon(record.manifest.id, candidate.icon)
           continue
         }
         // A plugin reading no environment has nothing to learn at startup once it has handshaken.
@@ -133,6 +142,7 @@ export class PluginRegistry {
         const candidate = await this.prepare(directory, deferred)
         if (!isDeepStrictEqual(candidate.manifest, record.manifest)) throw new Error('已安装插件的 manifest 发生改变')
         this.loaded.set(record.manifest.id, candidate)
+        this.keepIcon(record.manifest.id, candidate.icon)
         if (candidate.handshaken && record.handshakeVersion !== record.manifest.version) marked.add(record.manifest.id)
       } catch (error) { this.problems.set(record.manifest.id, message(error)) }
     }
@@ -175,12 +185,13 @@ export class PluginRegistry {
 
   // deferred: build the providers without starting the plugin (see deferredProviders).
   async prepare(directory: string, deferred = false): Promise<Loaded> {
-    const manifest = await readManifest(directory, this.antumiVersion)
+    const { manifest, icon } = await readPluginPackage(directory, this.antumiVersion)
     this.checkOwners(manifest)
-    if (!manifest.entry) return { manifest, providers: [], handshaken: false }
+    const read = { manifest, ...(icon ? { icon } : {}) }
+    if (!manifest.entry) return { ...read, providers: [], handshaken: false }
     const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main))
     process.onAnnounced = () => this.options.lifecycle?.learned?.(manifest.id)
-    return deferred ? { manifest, process, providers: process.deferredProviders(), handshaken: false } : { manifest, process, providers: await process.providers(), handshaken: true }
+    return deferred ? { ...read, process, providers: process.deferredProviders(), handshaken: false } : { ...read, process, providers: await process.providers(), handshaken: true }
   }
 
   checkOwners(manifest: PluginManifest): void {
@@ -234,6 +245,8 @@ export class PluginRegistry {
       this.loaded.get(id)?.process?.stop()
       if (candidate) this.loaded.set(id, candidate)
       else this.loaded.delete(id)
+      // checked was read from record's manifest; without it (turned off) the manifest is unchanged.
+      if (checked) this.keepIcon(id, checked.icon)
       this.problems.delete(id)
       // Turned on or off, or a new version: what failed before no longer counts against delivery.
       lifecycle?.reset(id)
@@ -275,6 +288,7 @@ export class PluginRegistry {
       this.loaded.get(id)?.process?.stop()
       this.loaded.delete(id)
       this.problems.delete(id)
+      this.icons.delete(id)
       await this.options.hooks.withdraw(id, true)
     } finally { this.publish(ids) }
   }

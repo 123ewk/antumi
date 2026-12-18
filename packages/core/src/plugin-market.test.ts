@@ -46,13 +46,19 @@ describe('plugin market index', () => {
 
   it('keeps an entry\'s icon, and an entry whose icon it cannot read without it', () => {
     const icon = { path: 'M4 10h12' }
+    // A shipped logo file, as the index lists it.
+    const logo = { data: 'data:image/png;base64,iVBORw0KGgo=' }
     const index = parseMarketIndex({ version: 1, plugins: [
       { ...indexEntry(), icon },
-      { ...indexEntry({ id: 'acme.markup', author: 'acme', repository: 'acme/plugins' }), icon: { path: '<svg onload="x">' } }
+      { ...indexEntry({ id: 'acme.markup', author: 'acme', repository: 'acme/plugins' }), icon: { path: '<svg onload="x">' } },
+      { ...indexEntry({ id: 'acme.logo', author: 'acme', repository: 'acme/plugins' }), icon: logo },
+      { ...indexEntry({ id: 'acme.remote', author: 'acme', repository: 'acme/plugins' }), icon: { data: 'https://example.com/logo.png' } }
     ] })
-    expect(index.entries.map((entry) => entry.id)).toEqual(['antumi.github', 'acme.markup'])
+    expect(index.entries.map((entry) => entry.id)).toEqual(['antumi.github', 'acme.markup', 'acme.logo', 'acme.remote'])
     expect(index.entries[0]).toMatchObject({ icon })
     expect(index.entries[1]?.icon).toBeUndefined()
+    expect(index.entries[2]).toMatchObject({ icon: logo })
+    expect(index.entries[3]?.icon).toBeUndefined()
   })
 
   it.each([[{ version: 2, plugins: [] }], [{ version: 1 }], [[]], [null]])('refuses an index whose format it does not know: %j', (raw) => {
@@ -185,7 +191,8 @@ describe('fetching the plugin market', () => {
     const bare = await market.market()
     expect(bare).toMatchObject({ from: 'snapshot', fetchedAt: null })
     expect(bare.error).toBeTruthy()
-    expect(bare.entries.every((entry) => !('sha256' in entry))).toBe(true)
+    // Offline with no copy on disk: the snapshot the app ships, not the index it fetched earlier.
+    expect(bare.entries).toEqual(parseMarketSnapshot(snapshot).entries)
   })
 
   it('refetches a stale copy on its own, and keeps entries it cannot read in the cache for a later version', async () => {

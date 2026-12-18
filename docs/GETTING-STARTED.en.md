@@ -62,7 +62,7 @@ Antigravity authorizes your Google account in the browser, with progress in the 
 ![Settings → Plugins → Plugin market](assets/guide/plugins.en.png)
 
 1. In [**Settings → Plugins**](antumi:settings/plugins), click **Install plugin**.
-2. Open **Settings → Integrations → the source's name**, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
+2. Open **Settings → Task sources** and expand the source, fill in the site and filters, click **Sign in** with your token, and turn on **Sync to inbox**.
 3. In **Inbox** in the sidebar, click **Sync now**, then **Import task** on an issue.
 
 | Source | What you need |

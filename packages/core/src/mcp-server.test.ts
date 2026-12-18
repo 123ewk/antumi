@@ -53,6 +53,11 @@ describe('antumi MCP server', () => {
     expect(conversationToolLimits({})).toEqual({ readOnly: false, todos: true })
   })
 
+  it('gives a team leader the tools that act, as it may edit', () => {
+    expect(conversationToolLimits({ workspaceReadOnly: true, readOnlyByInstruction: true, taskId: 'task' })).toEqual({ readOnly: false, todos: true })
+    expect(conversationToolLimits({ workspaceReadOnly: true, readOnlyByInstruction: true })).toEqual({ readOnly: true, todos: true })
+  })
+
   it('answers the handshake with the client version and a tools capability', async () => {
     const response = await handle(frame('initialize', { protocolVersion: '2025-03-26', capabilities: {} }))
     expect(response?.result).toMatchObject({ protocolVersion: '2025-03-26', capabilities: { tools: {} } })

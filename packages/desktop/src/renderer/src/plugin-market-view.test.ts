@@ -31,6 +31,11 @@ describe('market rows', () => {
     expect(rows.map((row) => row.icon)).toEqual([icon, null, null])
   })
 
+  it('passes a shipped logo on as the index gives it', () => {
+    const logo = { data: 'data:image/svg+xml;base64,PHN2Zy8+' }
+    expect(marketRows([{ ...pinned('alpha', 'Alpha'), icon: logo }], new Set())[0]?.icon).toEqual(logo)
+  })
+
   it('sorts by name only and tells installed ones', () => {
     const rows = marketRows(entries, new Set(['mid']))
     expect(rows.map((row) => row.name)).toEqual(['Alpha', 'Mid', 'Zed'])

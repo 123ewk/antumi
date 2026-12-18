@@ -209,7 +209,7 @@ describe('squad execution', () => {
     expect(send).toHaveBeenCalledOnce()
     const sent = userFrames(chats.get(leaderId()).sessionId!)
     expect(sent).toHaveLength(1)
-    expect(JSON.stringify(sent[0])).toContain('只负责协调')
+    expect(JSON.stringify(sent[0])).toContain('负责拆分工作、派活和汇总结果')
   })
 
 
@@ -236,7 +236,7 @@ describe('squad execution', () => {
     if (run.openingPending?.handoffPath) {
       const handoff = readFileSync(run.openingPending.handoffPath, 'utf8')
       expect(handoff).toContain('Split the work for review.')
-      expect(handoff).toContain('只负责协调')
+      expect(handoff).toContain('负责拆分工作、派活和汇总结果')
     }
 
     await squads.control(run.id, 'stop')
@@ -249,7 +249,7 @@ describe('squad execution', () => {
     expect(current()).toMatchObject({ state: 'running', openingPending: null })
     const sent = userFrames(chats.get(leaderId()).sessionId!)
     expect(sent).toHaveLength(1)
-    expect(JSON.stringify(sent[0])).toContain('只负责协调')
+    expect(JSON.stringify(sent[0])).toContain('负责拆分工作、派活和汇总结果')
     if (!sameWorkspace) expect(JSON.stringify(sent[0])).toContain('handoffs')
   })
 
@@ -944,7 +944,7 @@ describe('squad execution', () => {
       expect(sent).toContain('移交文件')
       const handoff = readFileSync(/移交文件 (\S+?)，/.exec(sent)![1]!, 'utf8')
       expect(handoff).toContain('Acceptance criteria')
-      expect(handoff).toContain('只负责协调')
+      expect(handoff).toContain('负责拆分工作、派活和汇总结果')
       if (restart) {
         daemon.emit('pipe-2', { id: 'gemini-prompt-1', result: { stopReason: 'end_turn' } })
         await waitFor(() => chats.get(leader.id).chat?.turn === 'idle')
@@ -1068,7 +1068,7 @@ describe('squad execution', () => {
     expect(chats.get(leaderId()).modelProvider).toBe(provider.id)
   })
 
-  it('launches a coordinator its brief keeps from editing, binds MCP scope before first dispatch and freezes the roster', async () => {
+  it('launches a leader in the run’s mode, binds MCP scope before first dispatch and freezes the roster', async () => {
     let startupRoster: SquadRun | null | undefined
     chats.setGitGuard(async () => {
       const leader = chatsStore.byTask(taskId)
@@ -1083,7 +1083,7 @@ describe('squad execution', () => {
     // In the run's mode with nothing fenced, and not in plan mode, where Claude would propose a
     // plan instead of handing work out.
     expect(daemon.spawns[0]?.args).not.toContain('--disallowedTools')
-    await waitFor(() => JSON.stringify(daemon.written(chats.get(leaderId()).sessionId!)).includes('即使当前权限允许'))
+    await waitFor(() => JSON.stringify(daemon.written(chats.get(leaderId()).sessionId!)).includes('不要同时修改文件'))
     const args = daemon.spawns[0]?.args ?? []
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('default')
     expect(daemon.spawns[0]?.args).not.toContain('--allow-dangerously-skip-permissions')
@@ -1506,7 +1506,7 @@ describe('squad execution', () => {
     // The leader goes on from its own planning session rather than a fresh one.
     const leading = daemon.spawns.at(-1)!.args
     expect(leading.slice(leading.indexOf('--resume'), leading.indexOf('--resume') + 2)).toEqual(['--resume', providerSession])
-    await waitFor(() => JSON.stringify(daemon.written(chats.get(conversationId).sessionId!)).includes('只负责协调'))
+    await waitFor(() => JSON.stringify(daemon.written(chats.get(conversationId).sessionId!)).includes('负责拆分工作、派活和汇总结果'))
     expect(daemon.written(planning).filter((frame) => JSON.stringify(frame).includes('"behavior":"allow"'))).toEqual([])
   })
 
@@ -1596,7 +1596,7 @@ describe('squad execution', () => {
     const sent = daemon.written(leading).filter((frame) => JSON.stringify(frame).includes('"type":"user"'))
     expect(sent).toHaveLength(1)
     expect(JSON.stringify(sent[0])).toContain('handoffs')
-    expect(JSON.stringify(sent[0])).toContain('只负责协调')
+    expect(JSON.stringify(sent[0])).toContain('负责拆分工作、派活和汇总结果')
   })
 
   it('picks a stopped planning leader up again as planning, not as a squad run', async () => {

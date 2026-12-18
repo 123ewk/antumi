@@ -82,7 +82,7 @@ export function modelMeta(model: Pick<ChatModel, 'contextWindow' | 'costRate'>):
 // A choice in the composer's toolbar: its value as a small button as wide as its words, and a menu
 // above it. A native select is as wide as its longest option, which left most values far from their
 // arrow.
-function PickerShell({ id, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, value, onClose, children }: {
+export function PickerShell({ id, label, spoken, tone, disabled, title, align, placement = 'above', size, iconOnly = false, lead, menuWidth, value, onClose, children }: {
   id?: string
   label: string
   // The button's name for a screen reader, which cannot see the value's colour or suffix.
@@ -100,6 +100,8 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
   iconOnly?: boolean
   // A mark for what the picker sets, before its value: a bolt for speed, a brain for the model.
   lead?: ReactNode
+  // A field's menu is as wide as the field, or this when it needs more room, as one with columns.
+  menuWidth?: number
   value: ReactNode
   onClose?: () => void
   children: (close: () => void) => ReactNode
@@ -154,7 +156,7 @@ function PickerShell({ id, label, spoken, tone, disabled, title, align, placemen
         {iconOnly ? value : <>{lead && <span className="chat-picker-icon chat-picker-lead-icon" aria-hidden="true">{lead}</span>}<span className="chat-picker-value">{value}</span><ChevronDownIcon /></>}
       </button>
       {at && (
-        <ContextMenu at={at} align={align} above={placement === 'above'} trigger={button.current} width={size === 'field' ? button.current?.getBoundingClientRect().width : undefined} label={label} onClose={dismiss}>
+        <ContextMenu at={at} align={align} above={placement === 'above'} trigger={button.current} width={size === 'field' ? Math.max(button.current?.getBoundingClientRect().width ?? 0, menuWidth ?? 0) : undefined} label={label} onClose={dismiss}>
           {children(closeAfterSelect)}
         </ContextMenu>
       )}
@@ -365,12 +367,14 @@ export type ModelOption = PickerOption & { efforts: readonly PickerOption[] }
 // explicitly, so a picked model can always be given back to the one the agent would run anyway.
 export type ModelDefaultChoice = { label: string; description?: string | null }
 
-export function ChatModelMenu({ models, model, effort, switching, efforts, defaultChoice, onPickModel, onDefault, onEffort, onRefresh, refreshing = false, refreshFailed = false }: {
+export function ChatModelMenu({ models, model, effort, switching, efforts, footer, defaultChoice, onPickModel, onDefault, onEffort, onRefresh, refreshing = false, refreshFailed = false }: {
   models: readonly ModelOption[]
   model: string | null
   effort: string | null
   switching: string | null
   efforts: readonly PickerOption[]
+  // Replaces the effort chips below the list, as the settings picker's rows do.
+  footer?: ReactNode
   defaultChoice?: ModelDefaultChoice | null
   onPickModel: (option: ModelOption) => void
   onDefault?: () => void
@@ -411,7 +415,7 @@ export function ChatModelMenu({ models, model, effort, switching, efforts, defau
         ))}
         {searchable && shown.length === 0 && <p className="menu-note">{t('ChatPicker.noMatchingModels')}</p>}
       </div>
-      {efforts.length > 0 && (
+      {footer !== undefined ? footer : efforts.length > 0 && (
         <div className="chat-picker-efforts">
           <div className="chat-picker-heading">{t('ChatPicker.reasoningEffort_373')}</div>
           <div className="chat-picker-chips" data-menu-group="">

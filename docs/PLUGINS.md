@@ -150,7 +150,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
   "name": "评审工具包",
   "description": "代码评审用的技能和一条命令。",
   "translations": { "en": { "name": "Review kit", "description": "A skill and a command for code review." } },
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "skills": [{ "path": "skills/review-checklist" }],
     "chatCommands": [{ "name": "review", "description": "按清单评审改动", "prompt": "按评审清单检查当前改动：$ARGUMENTS" }]
@@ -186,27 +186,19 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 
 准备 Node 24、npm，以及 Antumi 主仓库约定的 pnpm 12。下面的命令在 macOS/Linux 终端执行，Windows 可以复制相同目录和文件后运行对应的 npm 命令。
 
-SDK 尚未发布到 npm 时，可从主仓库生成一个独立的 SDK 包。它包含运行时代码和类型声明，插件仓库之后只需保留这个包，无需依赖本地 Antumi 源码：
+SDK 是 npm 上的 [`@antumi/plugin-sdk`](https://www.npmjs.com/package/@antumi/plugin-sdk)，模板的 `package.json` 已经依赖它。复制模板后直接安装：
 
 ```sh
 git clone https://github.com/flyhero/antumi.git
-cd antumi
-pnpm install --frozen-lockfile
-mkdir -p work
-pnpm --dir packages/plugin-sdk pack --out ../../work/antumi-plugin-sdk-0.11.0.tgz
-cd ..
-
 cp -R antumi/templates/source-plugin antumi-plugin-acme
-mkdir -p antumi-plugin-acme/vendor
-cp antumi/work/antumi-plugin-sdk-0.11.0.tgz antumi-plugin-acme/vendor/
 cd antumi-plugin-acme
-npm install ./vendor/antumi-plugin-sdk-0.11.0.tgz
+npm install
 npm run check
 ```
 
 插件 SDK 以 MIT 授权，插件不受 Antumi 主体 AGPL-3.0-only 的约束，可以用任何协议发布，包括闭源。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
 
-SDK 已发布到 npm 后，也可以安装你验证过的 `@antumi/plugin-sdk` 版本。首次安装生成的 `package-lock.json` 一起提交，之后独立仓库和 CI 使用 `npm ci`。使用本地 SDK 包时，`vendor/*.tgz` 也需要提交；`node_modules/`、`dist/`、Token 和 `.env` 文件不提交。
+首次安装生成的 `package-lock.json` 一起提交，之后独立仓库和 CI 使用 `npm ci`。要试用主仓库里还没发布的 SDK 改动，可以用 `pnpm --dir packages/plugin-sdk pack` 打出 tgz，再 `npm install` 这个文件；这时 `vendor/*.tgz` 也要提交。`node_modules/`、`dist/`、Token 和 `.env` 文件不提交。
 
 模板无需真实平台账号，先返回一条 `EX-1` 演示事项。执行检查后，在 Antumi 的「设置 → 插件 → 从其他位置安装」选择 `dist/plugin/` 或生成的 ZIP，即可验证安装、登录、收件箱和详情拉取。
 
@@ -340,7 +332,7 @@ pnpm exec tsx scripts/verify-source-plugin.ts ../antumi-plugin-acme/dist/antumi-
 
 ## 插件页面
 
-插件可以自带页面：安装并启用后，侧栏多一个入口，点开后页面占满主区域。页面的界面由插件自己画，Antumi 只负责显示它、把它的调用转给插件的后台。一个插件可以只有页面、没有任务来源。需要 core 声明 `plugin-pages`；连到不支持的旧 core 时侧栏不显示入口。
+插件可以自带页面：安装并启用后，侧栏多一个入口，点开后页面占满主区域（标成[设置页](#设置页sdk-0130)的除外，它在插件的设置里）。页面的界面由插件自己画，Antumi 只负责显示它、把它的调用转给插件的后台。一个插件可以只有页面、没有任务来源。需要 core 声明 `plugin-pages`；连到不支持的旧 core 时侧栏不显示入口。
 
 ```
 页面（隔离 iframe，插件自己的 HTML/JS/CSS）
@@ -362,7 +354,7 @@ core（PluginService）──启动──> 插件的 Node 进程
 
 `id` 以小写字母开头，只含小写字母、数字和连字符，最多 32 字符；一个插件最多 4 个页面。`label` 是侧栏入口的名字。`entry` 是页面的 HTML，必须放在包里的子目录中：这个目录下的所有文件都会交给页面，所以不能是包的根目录。包里除 JS、JSON、Markdown 外，还可以有 `.html`、`.css` 和图片（`.svg .png .jpg .jpeg .webp .gif`），不接受字体。
 
-页面可选 `icon: { "path": "M6 4v12h9" }`，声明侧栏入口图标：在 `0 0 20 20` 坐标中画一条 SVG 路径，使用宿主文字颜色、1.6px 描边和圆角端点；路径最多 1024 字符，仅接受路径指令与数字，不接受 SVG 标记或图片地址。未声明或连接旧 core 时沿用通用插件图标。
+页面可选 `icon: { "path": "M6 4v12h9" }`，声明侧栏入口图标：在 `0 0 20 20` 坐标中画一条 SVG 路径，使用宿主文字颜色、1.6px 描边和圆角端点；加 `"fill": true` 则是在 `0 0 24 24` 坐标中填充的实心图形。路径最多 2048 字符，仅接受路径指令与数字，不接受 SVG 标记或图片地址。未声明或连接旧 core 时沿用通用插件图标。
 
 后台用 SDK 的 `runPlugin` 注册页面可以调用的方法，页面 id 必须和 manifest 完全一致：
 
@@ -400,7 +392,7 @@ const topics = await host.call('list', { channel: 'hot' })
 | `locale` | 界面语言，`zh-CN` 或 `en` |
 | `state`、`setState` | 页面想留到下次的少量数据（JSON） |
 | `open(url)` | 在内置浏览器打开 http/https 链接 |
-| `leave()` | 回到会话 |
+| `leave()` | 回到会话；设置页里是关闭设置对话框 |
 
 页面在隔离的 iframe 里（`sandbox="allow-scripts"`，没有自己的源），受这条 CSP 约束：
 
@@ -417,6 +409,19 @@ connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'
 - 没有 `localStorage`、cookie 和 IndexedDB，要留的数据用 `setState`。
 - 页面不能跳转，链接用 `open()`。
 - 焦点在页面里时，带 ⌘/Ctrl/Alt 的组合键和 F1–F12 由 SDK 转给应用，应用快捷键照常可用。
+
+### 设置页（SDK 0.13.0）
+
+页面加 `"placement": "settings"`，就是这个插件的设置页：它不进侧栏，而在「设置 → 插件」里这个插件那一行的菜单 →「设置」打开的对话框里，画在[声明的设置项](#插件设置)下面（没有设置项时只有它），对话框随之放大成一块设置面板。可编辑的列表、「测试连接」按钮、OAuth 授权这类六种字段画不了的设置，就做成设置页。
+
+```json
+{ "id": "setup", "label": "设置", "entry": "setup/index.html", "placement": "settings" }
+```
+
+- 一个插件最多一个设置页，声明两个时 manifest 不通过；不写 `placement` 或写 `"sidebar"` 是普通的侧栏页面。
+- 它和别的页面一样在隔离的 iframe 里、用同一套 `connect()`，数据经自己的后台方法保存（比如存进插件存储），对话框的「保存」只管上面的设置项。`leave()` 在这里是关闭对话框。
+- 对话框关上，页面就卸载，不像侧栏页面那样藏着保留；下次打开从 `state` 恢复。插件停用时设置页不显示。
+- 旧版 Antumi 不认识 `placement`，会把设置页当普通页面放进侧栏；旧版 SDK 打包时会丢掉这个字段。依赖它的插件应使用 SDK 0.13.0，并把 `engines.antumi` 设为认识它的版本。
 
 ### 离开和回来（SDK 0.4.0）
 
@@ -508,7 +513,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 
 ### 插件设置
 
-插件的设置写在 `contributes.settings`，由 Antumi 画成表单，用户在「设置 → 插件」里这个插件那一行的菜单里选「设置」打开。每个字段：
+插件的设置写在 `contributes.settings`，由 Antumi 画成表单，用户在「设置 → 插件」里这个插件那一行的菜单里选「设置」打开。下面这六种字段不够用时（可编辑的列表、「测试连接」、OAuth 授权），把一个页面标成[设置页](#设置页sdk-0130)，它画在同一个对话框里、这些字段下面。每个字段：
 
 | 字段 | 说明 |
 |---|---|
@@ -538,7 +543,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 {
   "id": "acme.hello",
   "version": "0.1.0",
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "settings": [
       { "key": "greeting", "type": "text", "label": "问候语", "required": false, "default": "你好" },
@@ -909,7 +914,7 @@ SDK 0.11.0 在此之上加了视图、引用来源、补充上下文和页面订
   "id": "acme.review-board",
   "version": "0.1.0",
   "name": "评审板",
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "views": [
       { "id": "files", "slot": "panel", "title": "改动文件", "translations": { "en": { "title": "Changed files" } }, "render": "declarative" },
@@ -1199,7 +1204,7 @@ runPlugin({
   "id": "acme.looks",
   "version": "1.0.0",
   "name": "海湾",
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "markdownThemes": [{ "path": "looks/notes.json" }],
     "palettes": [{ "path": "looks/bay.json" }]
@@ -1313,8 +1318,8 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 任何人都可以把插件提交到市场，插件的代码和 Release 仍在自己的仓库，市场只收一条指向某个已发布版本的记录。完整的提交步骤、条目字段、扫描规则和维护者怎么审，写在插件仓库的 [`market/README.md`](https://github.com/flyhero/antumi-plugins/blob/main/market/README.md)，这里只说大意：
 
 1. 在自己的仓库发布正式 Release，附上插件 ZIP；`manifest.json` 里用 `access` 如实写明访问清单，并带 `name`、`description`，可选带 `icon`。
-2. 本地用 `node market/scan.mjs 你的插件.zip` 扫一遍（在 `antumi-plugins` 仓库里），退出码 0 为干净。
-3. 向 `antumi-plugins` 提 PR，在 `market/plugins.json` 里加一条：插件 ID、仓库、标签、ZIP 名、ZIP 的 SHA-256，以及 manifest 里的访问清单和贡献类型。PR 上的工作流下载这个 ZIP，核对哈希并扫描，把报告写进任务摘要。
+2. 打开插件市场底部的「提交到插件市场」，也就是 `antumi-plugins` 的 [提交表单](https://github.com/flyhero/antumi-plugins/issues/new?template=submit-plugin.yml)，填仓库和 Release 标签（Release 里有多个 ZIP 时再填文件名）。工作流下载这个 ZIP、核对并扫描，从 manifest 生成市场索引里的那条记录，开一个 PR，并把扫描报告回帖到你的 Issue。
+3. 不想用表单也可以：在 `antumi-plugins` 里运行 `node market/entry.mjs 你的账号/仓库 标签` 生成记录，自己提 PR 加进 `market/plugins.json`；PR 上的工作流同样会下载、核对和扫描。
 4. 首次上架由维护者看过合并：看扫描报告有没有拦截项，访问清单的每一项是不是功能确实需要，插件 ID 和名称有没有冒用别人的；以 `antumi.` 开头的 ID 只属于 Antumi 自己的仓库。之后你发布的新版本由定时工作流发现并扫描：没有拦截项、没有新增的待审发现、访问清单没有增加就自动写进索引，否则开 PR 交给维护者。
 
 扫描检查什么：包结构（路径不越界、没有符号链接、原生二进制和可执行文件，声明的入口和贡献的文件都在包里，不带 `entry` 的包里没有 JS）；代码能否读懂（不接受压缩或混淆过的入口文件）；动态代码（`eval`、`new Function`、`vm`、WebAssembly 等）；网络（代码里出现的站点要写进 `access.network`）；子进程和文件模块（要写进 `access.processes`、`access.files`）；环境变量（要写进 `env`）；代码里调用的宿主方法和订阅的事件，所需的范围要写进 `access.antumi`，声明了事件、定时、命令、视图或引用来源却完全没有 `access` 的包会被拦下；声明了补充上下文却缺少它需要的两个范围的包、主题或配色文件不合格的包也会被拦下；自绘视图的入口和页面一样被扫描；以及和上一个版本对比，新增的访问、宿主方法和事件单独列出。检查对入口文件做语法分析后按规则匹配，不运行插件，也不用任何 AI 模型。
@@ -1344,7 +1349,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
   "description": "同步示例平台的任务。",
   "translations": { "en": { "name": "Example Tracker", "description": "Sync tasks from the example platform." } },
   "icon": { "path": "M4 5h12M4 10h12M4 15h7" },
-  "engines": { "antumi": ">=0.24.0 <1.0.0" },
+  "engines": { "antumi": ">=0.23.3-beta.3 <1.0.0" },
   "contributes": {
     "sources": [{ "id": "tracker", "name": "Tracker", "settings": [] }]
   },
@@ -1363,7 +1368,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `name` | 否 | 市场和设置里显示的名称，最多 64 字符；没有时显示 ID |
 | `description` | 否 | 说明，最多 500 字符 |
 | `translations` | 否 | `{ "en": { "name", "description" } }`，英文界面用 |
-| `icon` | 否 | 插件市场、市场详情和「设置 → 插件」里名字前的图标，规则和[页面的 `icon`](#插件页面) 相同：在 `0 0 20 20` 坐标中画一条 SVG 路径，用界面的文字颜色、1.6px 描边和圆角端点，路径最多 1024 字符，只接受路径指令和数字，不接受 SVG 标记或图片地址。不写时显示通用的插件图标；上架后市场索引会抄下它，旧版 Antumi 忽略这个字段 |
+| `icon` | 否 | 插件市场、市场详情、「设置 → 插件」里名字前的图标，带任务来源的插件在来源出现的地方（来源设置、收件箱、会话）也用它。三种写法：<br>**线条**，规则和[页面的 `icon`](#插件页面) 相同：一条 SVG 路径，用界面的文字颜色画，最多 2048 字符，只接受路径指令和数字，不接受 SVG 标记或图片地址；在 `0 0 20 20` 坐标中描边，1.6px、圆角端点。<br>**实心**：加 `"fill": true`，在 `0 0 24 24` 坐标中填充，和常见品牌图标库（如 Simple Icons）的画法一致，平台的单色 logo 可以直接放进来。<br>**原版 logo**（SDK 0.14.0 起）：`{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写），路径规则同其他包内文件，最多 16 KiB，只能用在插件顶层的 `icon`，页面不行；`file` 单独写，不能和 `path`、`fill` 同用。它按文件原本的颜色显示、不随界面重新着色，所以请直接用平台官方的原版 logo，不要自己改色。安装、检查和加载时 Antumi 读这个文件：PNG 要以 PNG 签名开头；SVG 要是 UTF-8 文本（可带 BOM，不含 NUL），在可选的 `<?xml …?>` 声明、注释和空白之后第一个元素是 `<svg`，并且整个文件里（包括 `<title>`、`<desc>`，不分大小写）不能有：`<script`（带前缀的如 `<svg:script` 也算）、`foreignObject`、`<image`、任何 `on…=` 事件属性、不是指向文件内 `#id` 的 `href` / `xlink:href` 或 `url(…)`、DOCTYPE 或 `<!ENTITY`、CSS 的 `@import`、反斜杠。不合规则时整个包无效、装不上，错误里写明原因；插件市场的扫描用同一套规则。旧版 Antumi 不认识这种写法，会因此拒绝整个 manifest，所以用它的插件要把 `engines.antumi` 设为支持它的版本。logo 的商标归各自的所有者。<br>不写时显示通用的插件图标；上架后市场索引会抄下它（原版 logo 抄成文件内容的 data URL），旧版 Antumi 在市场里读不懂的图标只是不显示 |
 | `engines.antumi` | 是 | 已验证的 Antumi 版本范围（semver 范围，含预发布）；不满足时拒绝安装 |
 | `contributes` | 是 | 见下表，至少要有一项贡献 |
 | `entry` | 有来源、页面、设置、事件、定时、命令、视图、`@` 引用来源或补充上下文时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |

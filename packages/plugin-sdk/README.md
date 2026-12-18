@@ -90,6 +90,18 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.14.0：原版 logo 图标
+
+manifest 顶层的 `icon` 可以写 `{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写，最多 16 KiB）：它按平台官方 logo 原本的颜色显示，不随界面重新着色，所以请用原版 logo，不要改色。页面的 `icon` 仍只能是路径。SDK 只检查写法，文件由 Antumi 在安装时检查：SVG 不能含脚本、事件属性、指向文件外的引用、DOCTYPE、`@import` 或反斜杠，规则见 Antumi 的插件文档（docs/PLUGINS.md 里 manifest 的 `icon`）。打包脚本要把这个文件一起放进 ZIP，四个模板的打包脚本已经会这样做。旧版 SDK 和旧版 Antumi 不认识这种写法，会拒绝整个 manifest，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
+
+## 0.13.0：设置页
+
+页面可以加 `"placement": "settings"`，标成这个插件的设置页：它不进侧栏，而是在「设置 → 插件」里这个插件的「设置」对话框中，画在声明的设置项下面，适合可编辑的列表、「测试连接」按钮、OAuth 授权这类表单画不了的设置。一个插件最多一个设置页，页面的写法和后台方法不变，`leave()` 在这里是关闭对话框。不写 `placement` 时仍在侧栏，原有插件不用改。旧版 SDK 打包时会丢掉这个字段，旧版 Antumi 不认识它，会把设置页当普通页面放进侧栏，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
+
+## 0.12.0：实心图标
+
+manifest 的 `icon` 和页面的 `icon` 可以加 `"fill": true`：路径在 `0 0 24 24` 坐标中用文字颜色填充，和常见品牌图标库（如 Simple Icons）的画法一致，平台的单色 logo 可以直接用；路径上限从 1024 字符放宽到 2048。不写 `fill` 时仍是 20×20 的线条图标，原有插件不用改。旧版 Antumi 不认识 `fill`，会把实心路径当线条画，所以用了它的插件应把 `engines.antumi` 设为认识它的版本。
+
 ## 0.11.0：视图、徽标、卡片、`@` 引用和补充上下文
 
 SDK 0.11.0 让插件在 Antumi 自己的位置放界面，并参与输入框。字段、节点和限制的完整说明见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「插件界面」「输入框」，能直接改着用的例子是主仓库的 `templates/view-plugin`。`runPlugin` 多了三个可选参数 `views`、`mentions`、`promptContext`，原有的不变，旧插件不用改。
@@ -136,7 +148,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.11.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.14.0.tgz
 pnpm verify:plugin-sdk
 ```
 
@@ -144,7 +156,7 @@ pnpm verify:plugin-sdk
 
 `verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
-初次发布前，可将生成的 tgz 放进插件仓库 `vendor/`，以 `file:vendor/antumi-plugin-sdk-0.11.0.tgz` 依赖它；无需 npm 发布权限即可独立安装、构建。npm 正式发布后，把依赖改为正式版本并更新锁文件。SDK 维护者发布前需确认 npm 包名的所有权，执行全仓库检查和独立包验证；发布是单独操作。
+SDK 发布在 npm 的 `@antumi/plugin-sdk`，`@antumi` 这个 scope 属于 npm 上的 `antumi` 组织。发布前执行全仓库检查和独立包验证，再用 `pnpm --filter @antumi/plugin-sdk pack` 打包（它会把 `catalog:` 换成实际版本），用 `npm publish <tgz> --access public` 发布：npm 自己处理两步验证，在没有交互终端的环境里 `pnpm publish` 会在验证这一步失败。同一个版本号只能发布一次，改了内容就升版本。要在发布前试用改动，可以把 tgz 放进插件仓库的 `vendor/`，以 `file:vendor/<文件名>` 依赖它。
 
 SDK API 遵循语义化版本。只重构 SDK 不改变插件协议；更改协议时必须同步宿主支持和 `PLUGIN_PROTOCOL_VERSION`，不得让已经发布的 v1 插件失效。
 

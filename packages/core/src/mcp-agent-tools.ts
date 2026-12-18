@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AGENT_CALL_TOOLS, AgentCallScope, DelegationMode, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, ChatServiceTierId, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
+import { AGENT_CALL_TOOLS, AgentCallScope, DelegationMode, CallerAnswerText, CallerQuestionOptions, CallerQuestionText, AgentCallWorkspace, DirectAgentCall, MAX_MEMORY_CHARS, MEMORY_NOTE_TOOL, MemoryInput, MemoryScope, type ChatCatalog, type DelegationQuota, type DelegationTarget, type RpcConnection } from '@antumi/protocol'
 import { memoryNoteText } from './mcp-memory-tools'
 import { mcpInputSchema } from './mcp-schema'
 import { MAX_QUERY, pickSaved, shortDescription } from './agent-list-search'
@@ -35,32 +35,30 @@ function quotaSummary(quota: DelegationQuota) {
     ...window.resetsAt ? { resetsAt: new Date(window.resetsAt).toLocaleString('zh-CN', { hour12: false }) } : {} } : {}, ...quota.stale ? { stale: true } : {} }
 }
 // The models an agent called as it is takes, by id, with the efforts each takes: what dispatch's
-// model and effort may be. null when the agent lists none.
+// model and effort may be. null when the agent lists none. Speed tiers stay out: a delegation's
+// speed is the user's to pick, in the delegation dialog, never the calling agent's.
 const modelsOf = (catalog: ChatCatalog | null) => catalog?.models.length
-  ? catalog.models.map((model) => ({ id: model.id, label: model.label, ...model.isDefault ? { default: true } : {}, ...model.efforts.length ? { efforts: model.efforts } : {},
-    ...(model.serviceTiers ? { serviceTiers: model.serviceTiers } : {}) })) : null
-// undefined: the catalog did not load in time or failed; a saved agent then just omits speed tiers.
-// An external agent says so with modelsUnavailable, or leaves models out when a search skipped them.
-function listed(target: DelegationTarget, catalog: ChatCatalog | null | undefined, skipped = false) {
-  const { profileId, name, agent, model } = target
-  const quota = quotaSummary(target.quota)
-  if (!profileId) return { name, agent, readOnly: target.readOnly, quota, ...skipped ? {} : catalog === undefined ? { modelsUnavailable: true } : { models: modelsOf(catalog) } }
-  const selected = catalog?.models.find((entry) => model ? entry.id === model : entry.isDefault)
-  return { id: profileId, name, agent, description: target.description, capability: target.capability, quota,
-    ...(selected?.serviceTiers ? { model: selected.id, serviceTiers: selected.serviceTiers } : {}) }
+  ? catalog.models.map((model) => ({ id: model.id, label: model.label, ...model.isDefault ? { default: true } : {}, ...model.efforts.length ? { efforts: model.efforts } : {} })) : null
+// undefined: the catalog did not load in time or failed, said with modelsUnavailable; a search that
+// skipped it leaves models out.
+function listedExternal(target: DelegationTarget, catalog: ChatCatalog | null | undefined, skipped = false) {
+  const { name, agent } = target
+  return { name, agent, readOnly: target.readOnly, quota: quotaSummary(target.quota), ...skipped ? {} : catalog === undefined ? { modelsUnavailable: true } : { models: modelsOf(catalog) } }
+}
+function listedSaved(target: DelegationTarget) {
+  return { id: target.profileId, name: target.name, agent: target.agent, description: target.description, capability: target.capability, quota: quotaSummary(target.quota) }
 }
 // A slow CLI probe (seconds on some agents) must not hold the whole list; core keeps asking and caches a
 // success, so a later call finds it ready.
 const CATALOG_DEADLINE_MS = 1500
 const slowCatalogNote = '部分智能体的模型列表没能及时加载（modelsUnavailable）：不传 model/effort 委派会用它的默认值，或稍后再查一次。'
 const skippedCatalogNote = '按名称查找时不列外部智能体的 models；要选模型，不带 query 再调用一次。'
-// A direct target's catalog, or a saved target's speed tiers, asked once per agent and provider, all at
-// once. A catalog that fails or is past the deadline is undefined.
+// The external agents' catalogs, asked once per agent and provider, all at once. A catalog that
+// fails or is past the deadline is undefined.
 async function catalogsFor(rpc: RpcConnection, targets: readonly DelegationTarget[]): Promise<Map<DelegationTarget, ChatCatalog | null | undefined>> {
   const found = new Map<string, Promise<ChatCatalog | null | undefined>>()
   const asking: [DelegationTarget, Promise<ChatCatalog | null | undefined>][] = []
   for (const target of targets) {
-    if (target.profileId && target.model === undefined) continue
     const key = `${target.agent}|${target.modelProvider ?? ''}`
     const asked = found.get(key) ?? withDeadline(rpc.call('conversations.chatCatalog', { agent: target.agent, ...(target.modelProvider ? { modelProvider: target.modelProvider } : {}) }))
     found.set(key, asked)
@@ -108,15 +106,10 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
   const redirects = features.includes('agent-call-redirect')
   const answers = features.includes('agent-call-questions')
   const modes = scopes && features.includes('caller-permission-mode')
-  const speed = features.includes('delegation-service-tier')
   const dispatchSchema = modes ? argumentsFor.dispatchInMode : scopes ? argumentsFor.dispatchInScope : worktrees ? argumentsFor.dispatchInWorktree : argumentsFor.dispatch
-  const serviceTier = ChatServiceTierId.optional()
-  const dispatchWithSpeed = dispatchSchema.extend({ serviceTier })
-  const describe = (kind: CallKind) => kind === 'dispatch' ? [descriptions.dispatch, worktrees && descriptions.workspace, scopes && descriptions.scope, modes && descriptions.permissionMode,
-    speed && '列出速度档的模型（含已启用 Fast 的 Codex 服务商模型）可用 serviceTier 指定这次委派的速度档（选 antumi_agent_list 返回的 serviceTiers 中的 id；default 为 Standard）。未传则跟随 Agent 默认。'].filter(Boolean).join(' ')
-    : kind === 'list' && speed ? `${descriptions.list} 模型的 serviceTiers 是可用的速度档；存在时也可指定 default（Standard）。`
+  const describe = (kind: CallKind) => kind === 'dispatch' ? [descriptions.dispatch, worktrees && descriptions.workspace, scopes && descriptions.scope, modes && descriptions.permissionMode].filter(Boolean).join(' ')
     : kind === 'steer' && redirects ? `${descriptions.steer}${descriptions.interrupt}` : descriptions[kind]
-  const schema = (kind: CallKind) => kind === 'dispatch' ? speed ? dispatchWithSpeed : dispatchSchema
+  const schema = (kind: CallKind) => kind === 'dispatch' ? dispatchSchema
     : kind === 'steer' && redirects ? argumentsFor.steerOrInterrupt : argumentsFor[kind]
   // What the user says of a member's work is said to its caller; on a core that keeps agents'
   // memories the caller can leave it with the member.
@@ -154,24 +147,23 @@ export function agentToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) =>
           const { shown, compact, note } = pickSaved(targets.filter((target) => target.profileId), query, (target) => target.profileId)
           // A search that found a saved agent is a lookup by name: it must not wait on any catalog.
           const lookup = Boolean(query?.trim()) && shown.length > 0
-          // Catalogs only feed external agents and a saved agent's speed tiers, which a compact entry leaves out.
-          const catalogs = lookup ? new Map<DelegationTarget, ChatCatalog | null | undefined>() : await catalogsFor(rpc, compact ? external : [...shown, ...external])
+          const catalogs = lookup ? new Map<DelegationTarget, ChatCatalog | null | undefined>() : await catalogsFor(rpc, external)
           const entries = compact
             ? shown.map((target) => ({ id: target.profileId, name: target.name, capability: target.capability, agent: target.agent, description: shortDescription(target.description) }))
-            : shown.map((target) => listed(target, catalogs.get(target)))
+            : shown.map(listedSaved)
           // A query ranks the saved agents; without one the core's order stays.
-          const rest = external.map((target) => listed(target, catalogs.get(target), lookup))
+          const rest = external.map((target) => listedExternal(target, catalogs.get(target), lookup))
           const all = query?.trim() ? [...entries, ...rest] : targets.map((target) => target.profileId ? entries[shown.indexOf(target)] : rest[external.indexOf(target)])
           const notes = [note, lookup && external.length ? skippedCatalogNote : undefined, rest.some((entry) => 'modelsUnavailable' in entry) ? slowCatalogNote : undefined].filter(Boolean)
           return notes.length ? [...all, { note: notes.join(' ') }] : all
         })
         else if (kind === 'dispatch') {
-          const parsed = argumentsFor.dispatchInMode.extend({ serviceTier }).parse(raw)
+          const parsed = argumentsFor.dispatchInMode.parse(raw)
           if (parsed.workspace === 'worktree' && !worktrees) throw new Error('这个 core 不支持 worktree 委派，请不传 workspace')
           if (parsed.scope && !scopes) throw new Error('这个 core 不支持 scope，请不传 scope')
           if (parsed.permissionMode && !modes) throw new Error('这个 core 不支持指定成员的权限模式，请不传 permissionMode')
-          if (parsed.serviceTier && !speed) throw new Error('这个 core 不支持指定委派的速度档，请不传 serviceTier')
-          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...(speed ? dispatchWithSpeed : dispatchSchema).parse(raw) })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
+          // A serviceTier an agent still sends (older tools offered it) is dropped by the parse: the member runs at its agent's own speed.
+          result = await withCore((rpc) => rpc.call('agentCalls.dispatch', { id, ...dispatchSchema.parse(raw) })).catch((error: unknown) => { throw new Error(untrusted(error) ?? (error instanceof Error ? error.message : String(error))) })
         }
         else if (kind === 'status') result = await withCore((rpc) => rpc.call('agentCalls.list', { id, read: true }))
         else if (kind === 'cancel') result = await withCore((rpc) => rpc.call('agentCalls.cancel', { id, ...argumentsFor.cancel.parse(raw) }))

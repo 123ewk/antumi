@@ -39,7 +39,9 @@ const MAX_FRAME_MESSAGE = MAX_PLUGIN_PAGE_PARAMS + 1024
 // address as ?targetKind=task|conversation&targetId=<id> (read from location.search), the bridge
 // having no message for it. A new target is a new frame, as a reload is; what the page keeps
 // with setState stays.
-export function PluginPageView({ plugin, page, visible = true, target = null }: PluginPageRef & { visible?: boolean; target?: PluginViewTarget | null }) {
+// embedded: drawn inside another surface (a plugin's settings dialog) rather than the main pane,
+// sized by it; the page's leave() closes that surface rather than leaving a sidebar page.
+export function PluginPageView({ plugin, page, visible = true, target = null, embedded = null }: PluginPageRef & { visible?: boolean; target?: PluginViewTarget | null; embedded?: { onLeave: () => void } | null }) {
   const rpc = useCore((s) => s.rpc)
   const locale = useLocale((s) => s.locale)
   const version = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.version ?? null)
@@ -55,6 +57,9 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
   const shown = useRef(visible)
   shown.current = visible
   const sendVisibility = useRef<(() => void) | null>(null)
+  // Read when the page asks, so a new callback each render reloads nothing.
+  const leave = useRef(embedded?.onLeave ?? leavePluginPage)
+  leave.current = embedded?.onLeave ?? leavePluginPage
   const [generation, setGeneration] = useState(0)
   const [src, setSrc] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -160,7 +165,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null }: 
         keyed = now
         runShortcutChord({ key: message.key, code: message.code, metaKey: message.meta, ctrlKey: message.ctrl, altKey: message.alt, shiftKey: message.shift })
       } else if (message.kind === 'leave') {
-        leavePluginPage()
+        leave.current()
       }
     }
     window.addEventListener('message', onMessage)

@@ -8,12 +8,11 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { agentLabel } from '../labels'
 import { resolveSquadRoster } from '../squads'
 import { agentDefaultModelChoice, resolveEffectiveModelChoice, resolveModel, useProviderCatalog } from '../agent-models'
-import { AgentModelPicker } from './AgentModelPicker'
+import { AgentRoutePicker } from './AgentRoutePicker'
 import { effortLabel, modeLabel, modeOptions, modeTone, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { ProjectPicker } from './ProjectPicker'
 import { setPreference, usePreferences } from '../preferences'
-import { ProviderPicker } from './ProviderPicker'
 import { SettingsRow, Toggle } from './SettingsControls'
 import { AnalysisStop, SourceFixStatus } from './SourceFixStatus'
 import { AnalysisQuestion } from './SourceQuestion'
@@ -211,17 +210,15 @@ function CoordinatorDialog({ choice, installed, profiles, squads, catalog, restr
             onChange({ agent: next.data, modelProvider: usePreferences.getState().defaultProviders[next.data] ?? undefined, ...(profiles ? { profileId: null } : {}), ...(squads ? { squadId: null } : {}) })
           }} />
         </div>
-        {bare && agent && descriptor && descriptor.capabilities.modelProviders.length > 0 && <div className="modal-field">
-          <span className="modal-label">{t('ProviderPicker.provider')}</span>
-          <ProviderPicker size="field" placement="below" agent={agent} value={choice.modelProvider ?? null} remember={false} onChange={(value) => {
-            if (value === (choice.modelProvider ?? null)) return
-            providerChanged.current = true
-            onChange({ ...choice, modelProvider: value ?? undefined, model: undefined, effort: undefined })
-          }} />
-        </div>}
         {bare && agent && <div className="modal-field">
-          <span className="modal-label">{t('AgentModelPicker.model')}</span>
-          <AgentModelPicker size="field" catalog={catalog} choice={choice} defaultSelection={agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog)} onChange={(model) => onChange({ ...choice, model: model.model, effort: model.effort })} />
+          <span className="modal-label">{t(descriptor && descriptor.capabilities.modelProviders.length > 0 ? 'ProfileEditor.route' : 'AgentModelPicker.model')}</span>
+          <AgentRoutePicker size="field" agent={agent} catalog={catalog} choice={choice} defaultSelection={agentDefaultModelChoice(agent, choice.modelProvider, agentDefaultModels, catalog)} modelProvider={choice.modelProvider ?? null} remember={false}
+            onProvider={(value) => {
+              if (value === (choice.modelProvider ?? null)) return
+              providerChanged.current = true
+              onChange({ ...choice, modelProvider: value ?? undefined, model: undefined, effort: undefined })
+            }}
+            onChange={(model) => onChange({ ...choice, model: model.model, effort: model.effort })} />
         </div>}
         {profile && agent && profile.capability === 'develop' && <div className="modal-field">
           <span className="modal-label">{t('ChatHandoff.permissionMode')}</span>

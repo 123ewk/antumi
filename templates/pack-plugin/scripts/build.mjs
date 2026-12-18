@@ -28,6 +28,14 @@ const walk = async (directory) => {
   }
 }
 await walk('skills')
+// A logo file the manifest names goes into the package beside it, at the same path.
+const iconFile = manifest.icon && 'file' in manifest.icon ? manifest.icon.file : null
+const iconBytes = iconFile ? new Uint8Array(await readFile(path.join(root, iconFile))) : null
+if (iconFile && iconBytes) {
+  await mkdir(path.dirname(path.join(artifact, iconFile)), { recursive: true })
+  await writeFile(path.join(artifact, iconFile), iconBytes)
+}
+if (iconFile && iconBytes) files[iconFile] = iconBytes
 const name = `${pkg.name}-${pkg.version}.zip`
 await writeFile(path.join(dist, name), zipSync(files))
 process.stdout.write(`Built dist/${name}\n`)

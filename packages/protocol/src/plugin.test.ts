@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { rpcNotifications, rpcSchemas } from './rpc'
-import { githubRepository, PluginCall, pluginContributions, PluginInfo, PluginInspection, PluginInstallSource, PluginManifest, pluginSchemas, PluginUpdate, RecommendedPlugin } from './plugin'
+import { githubRepository, MAX_PLUGIN_ICON_BYTES, PluginCall, pluginContributions, PluginInfo, PluginInspection, PluginInstallSource, PluginManifest, pluginSchemas, PluginUpdate, RecommendedPlugin } from './plugin'
 
 const detail = { key: 'DEMO-1', title: 'Example', url: 'https://example.com/1', status: 'Open', statusCategory: 'todo', type: 'Issue', priority: null, updatedAt: null, markdown: '# Example' }
 
@@ -49,6 +49,17 @@ it('keeps source-only manifests as they were and accepts pages beside or instead
   expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: Array.from({ length: 5 }, (_, index) => ({ ...page, id: `p${index}` })) } }).success).toBe(false)
 })
 
+it('takes one page as the settings page, carried to the info and inspection, and refuses a second', () => {
+  const settings = { ...page, id: 'setup', placement: 'settings' }
+  const parsed = PluginManifest.parse({ ...manifest, contributes: { pages: [page, settings] } })
+  expect(parsed.contributes.pages.map((each) => each.placement)).toEqual([undefined, 'settings'])
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, placement: 'sidebar' }, settings] } }).success).toBe(true)
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [settings, { ...settings, id: 'more' }] } }).success).toBe(false)
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, placement: 'panel' }] } }).success).toBe(false)
+  expect(PluginInfo.parse({ ...manifest, enabled: true, sources: [], pages: [settings], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }).pages[0]?.placement).toBe('settings')
+  expect(PluginInspection.parse({ id: 'demo.plugin', version: '1.0.0', code: true, sources: [], pages: [settings], contributions: [] }).pages[0]?.placement).toBe('settings')
+})
+
 it('reads a handshake and a plugin record from before pages', () => {
   expect(pluginSchemas.handshake.result.parse({ protocolVersion: 1, id: 'demo.plugin', version: '1.0.0', sources: ['demo'] }).pages).toEqual([])
   expect(PluginInfo.parse({ id: 'demo.plugin', version: '1.0.0', enabled: true, sources: [source], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }).pages).toEqual([])
@@ -61,7 +72,7 @@ it('preserves optional sidebar icon paths and rejects markup or external resourc
   expect(PluginManifest.parse({ ...manifest, contributes: { pages: [{ ...page, icon }] } }).contributes.pages[0]?.icon).toEqual(icon)
   const record = PluginInfo.parse({ ...manifest, enabled: true, sources: [], pages: [{ ...page, icon }], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
   expect(record.pages[0]?.icon).toEqual(icon)
-  for (const path of ['', 'M'.repeat(1025), '<svg onload="alert(1)">', 'https://example.com/logo.svg']) {
+  for (const path of ['', 'M'.repeat(2049), '<svg onload="alert(1)">', 'https://example.com/logo.svg']) {
     expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, icon: { path } }] } }).success).toBe(false)
   }
 })
@@ -74,9 +85,44 @@ it('carries a plugin\'s own icon to its info and inspection, and refuses markup 
   const info = PluginInfo.parse({ ...manifest, icon: { path: '<svg/>' }, enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null })
   expect(info.icon).toBeUndefined()
   expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', icon, code: false, sources: [], pages: [], contributions: [] }).icon).toEqual(icon)
-  for (const path of ['', '<svg onload="alert(1)">', 'url(https://example.com/a.png)']) {
+  for (const path of ['', '<svg onload="alert(1)">', 'url(https://example.com/a.png)', 'M'.repeat(2049)]) {
     expect(PluginManifest.safeParse({ ...manifest, icon: { path }, contributes: { pages: [page] } }).success).toBe(false)
   }
+  // A brand's solid mark, as Simple Icons draws it on a 24px grid.
+  const mark = { path: 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385', fill: true }
+  expect(PluginManifest.parse({ ...manifest, icon: mark, contributes: { pages: [page] } }).icon).toEqual(mark)
+  expect(PluginManifest.safeParse({ ...manifest, icon: { ...mark, fill: 'yes' }, contributes: { pages: [page] } }).success).toBe(false)
+})
+
+it('takes a logo file on the plugin\'s icon only, and carries it to clients as a data URL', () => {
+  expect(PluginManifest.parse({ ...manifest, icon: { file: 'icon.svg' }, contributes: { pages: [page] } }).icon).toEqual({ file: 'icon.svg' })
+  expect(PluginManifest.parse({ ...manifest, icon: { file: 'assets/logo.png' }, contributes: { pages: [page] } }).icon).toEqual({ file: 'assets/logo.png' })
+  // Lower-case extensions only, as the market's scan takes them.
+  for (const file of ['', 'icon.gif', 'icon.svg.js', 'logo.SVG', 'logo.Png', 'a'.repeat(237) + '.svg']) {
+    expect(PluginManifest.safeParse({ ...manifest, icon: { file }, contributes: { pages: [page] } }).success).toBe(false)
+  }
+  // A file stands alone: beside a path or fill it is neither form, not a path with the file dropped.
+  for (const icon of [{ file: 'icon.svg', path: 'M4 10h12' }, { file: 'icon.svg', fill: true }]) {
+    expect(PluginManifest.safeParse({ ...manifest, icon, contributes: { pages: [page] } }).success).toBe(false)
+  }
+  expect(PluginManifest.safeParse({ ...manifest, contributes: { pages: [{ ...page, icon: { file: 'icon.svg' } }] } }).success).toBe(false)
+
+  const record = { ...manifest, enabled: true, sources: [], versions: ['1.0.0'], origin: { kind: 'bundled' }, problem: null }
+  for (const data of ['data:image/svg+xml;base64,PHN2Zy8+', 'data:image/png;base64,iVBORw0KGgo=']) {
+    expect(PluginInfo.parse({ ...record, icon: { data } }).icon).toEqual({ data })
+    expect(PluginInspection.parse({ id: 'demo.pack', version: '1.0.0', icon: { data }, code: false, sources: [], pages: [], contributions: [] }).icon).toEqual({ data })
+  }
+  const largest = `data:image/svg+xml;base64,${Buffer.alloc(MAX_PLUGIN_ICON_BYTES).toString('base64')}`
+  expect(PluginInfo.parse({ ...record, icon: { data: largest } }).icon).toEqual({ data: largest })
+  // Anything else costs the icon, never the row.
+  for (const data of ['data:image/gif;base64,R0lGODlh', 'data:text/html;base64,PHNjcmlwdD4=', 'https://example.com/logo.png', 'data:image/png;base64,', 'data:image/png;base64,abc', 'data:image/svg+xml,<svg/>',
+    `data:image/png;base64,${Buffer.alloc(MAX_PLUGIN_ICON_BYTES + 3).toString('base64')}`]) {
+    const parsed = PluginInfo.parse({ ...record, icon: { data } })
+    expect(parsed.icon).toBeUndefined()
+    expect(parsed.id).toBe('demo.plugin')
+  }
+  // A file form is the manifest's, never a client's: core sends the data.
+  expect(PluginInfo.parse({ ...record, icon: { file: 'icon.svg' } }).icon).toBeUndefined()
 })
 
 const pack = { id: 'demo.pack', version: '1.0.0', engines: { antumi: '>=0.1.0' } }

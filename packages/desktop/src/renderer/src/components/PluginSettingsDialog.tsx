@@ -4,13 +4,16 @@ import { useOccludesBrowser } from '../browser-occlusion'
 import { perform } from '../core-store'
 import { getLocale, t } from '../i18n'
 import { pluginName } from '../plugin-name'
-import { errorField, initialForm, localizedField, settingsChange, settingsDirty, settingsErrors, type SettingsForm } from '../plugin-settings-form'
+import { errorField, initialForm, localizedField, settingsChange, settingsDirty, settingsErrors, type PluginSettingsParts, type SettingsForm } from '../plugin-settings-form'
 import { CloseIcon } from './icons'
 import { PluginFieldRow } from './PluginFieldRow'
+import { PluginPageView } from './PluginPageView'
 
 // A plugin's own settings, drawn from the fields it declares. A secret never comes back: it shows
-// only that one is set, and is replaced or cleared.
-export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; onClose: () => void }) {
+// only that one is set, and is replaced or cleared. Below the fields, the plugin's settings page,
+// when it has one, in the frame a sidebar page gets; it saves through its own backend calls, and
+// closing the dialog unloads it.
+export function PluginSettingsDialog({ plugin, parts, onClose }: { plugin: PluginInfo; parts: PluginSettingsParts; onClose: () => void }) {
   useOccludesBrowser()
   const dialog = useRef<HTMLDialogElement>(null)
   const ids = useId()
@@ -20,8 +23,11 @@ export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; 
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
+  // Fields saved while the plugin's own page stays open below them.
+  const [savedNote, setSavedNote] = useState(false)
   useEffect(() => { const element = dialog.current; element?.showModal(); return () => element?.close() }, [])
   useEffect(() => {
+    if (!parts.fields) return
     let current = true
     void perform((rpc) => rpc.call('plugins.settings', { id: plugin.id }), () => { if (current) setFailed(true) }).then((loaded) => {
       if (!current || !loaded) return
@@ -29,7 +35,7 @@ export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; 
       setForm(initialForm(loaded))
     })
     return () => { current = false }
-  }, [plugin.id])
+  }, [plugin.id, parts.fields])
 
   const fields = state?.fields ?? []
   const dirty = state !== null && form !== null && settingsDirty(state, form)
@@ -37,6 +43,7 @@ export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; 
     setForm((current) => current && patch(current))
     setErrors(({ [key]: _gone, ...rest }) => rest)
     setFormError(null)
+    setSavedNote(false)
   }
   const setValue = (key: string, value: string | boolean) => edit((current) => ({ ...current, values: { ...current.values, [key]: value } }), key)
   const setSecret = (key: string, secret: SettingsForm['secrets'][string]) => edit((current) => ({ ...current, secrets: { ...current.secrets, [key]: secret } }), key)
@@ -54,7 +61,13 @@ export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; 
         if (key) setErrors({ [key]: message })
         else setFormError(message)
       })
-      if (saved) onClose()
+      if (!saved) return
+      // With the plugin's page below, saving keeps the dialog: what was just saved (a token, say) is
+      // often what the page goes on to use, as a test connection button does.
+      if (!parts.page) return onClose()
+      const fresh = await perform((rpc) => rpc.call('plugins.settings', { id: plugin.id }))
+      if (fresh) { setState(fresh); setForm(initialForm(fresh)) }
+      setSavedNote(true)
     } finally { setSaving(false) }
   }
 
@@ -91,16 +104,20 @@ export function PluginSettingsDialog({ plugin, onClose }: { plugin: PluginInfo; 
     </div>
   }
 
-  return <dialog ref={dialog} className="modal plugin-settings-dialog" aria-labelledby={`${ids}-title`} onCancel={(event) => { event.preventDefault(); if (!saving) onClose() }}>
+  return <dialog ref={dialog} className="modal plugin-settings-dialog" data-page={parts.page ? '' : undefined} aria-labelledby={`${ids}-title`} onCancel={(event) => { event.preventDefault(); if (!saving) onClose() }}>
     <form className="modal-body" noValidate onSubmit={(event) => { event.preventDefault(); void save() }}>
       <header className="modal-header"><h2 id={`${ids}-title`}>{t('PluginSettingsForm.title', { name: pluginName(plugin) })}</h2><button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} disabled={saving} onClick={onClose}><CloseIcon /></button></header>
-      {!state && <p className="muted" role="status">{failed ? t('PluginSettingsForm.loadFailed') : t('PluginSettingsForm.loading')}</p>}
+      {parts.fields && !state && <p className="muted" role="status">{failed ? t('PluginSettingsForm.loadFailed') : t('PluginSettingsForm.loading')}</p>}
       {state && fields.map(control)}
       {formError && <p className="settings-status" role="alert">{formError}</p>}
-      <footer className="modal-footer">
+      {savedNote && <p className="settings-status" role="status" data-ok>{t('PluginSettingsForm.saved')}</p>}
+      {parts.page && <div className="plugin-settings-page" data-below-fields={parts.fields || undefined}>
+        <PluginPageView plugin={plugin.id} page={parts.page.id} embedded={{ onLeave: () => { if (!saving) onClose() } }} />
+      </div>}
+      {parts.fields && <footer className="modal-footer">
         <button className="button primary" type="submit" disabled={saving || !state || !dirty}>{saving ? t('PluginSettings.processing') : t('PluginSettingsForm.save')}</button>
         <button className="button" type="button" disabled={saving} onClick={onClose}>{t('ChatCommandSettings.cancel')}</button>
-      </footer>
+      </footer>}
     </form>
   </dialog>
 }
