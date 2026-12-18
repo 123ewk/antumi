@@ -118,14 +118,14 @@ export function settleChoice(wanted: Partial<RaccoonChoice>, models: readonly Ra
 
 // The _meta session/new and session/load take for a choice (box_agent/acp/__init__.py): the model
 // as a binding to Antumi's profile, so its thinking level applies, and that level.
-export function sessionMeta(choice: RaccoonChoice, models: readonly RaccoonModel[], revision: string | null): Record<string, unknown> {
+export function sessionMeta(choice: RaccoonChoice, models: readonly RaccoonModel[], revision: string | null, camelCase = false): Record<string, unknown> {
   const model = models.find((each) => each.id === choice.model)
   const level = choice.effort ? levelOf(choice.effort) : null
   return {
-    permission_mode: choice.mode,
+    [camelCase ? 'permissionMode' : 'permission_mode']: choice.mode,
     ...(model && revision ? {
-      llm_binding: { source: 'profile', version: 2, profileId: RACCOON_PROFILE_ID, profileRevision: revision, routingMode: 'manual', model: model.id, ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) },
-      ...(model.thinking && level ? { raccoon_thinking_level: level } : {})
+      [camelCase ? 'llmBinding' : 'llm_binding']: { source: 'profile', version: 2, profileId: RACCOON_PROFILE_ID, profileRevision: revision, routingMode: 'manual', model: model.id, ...(model.contextWindow ? { contextWindow: model.contextWindow } : {}) },
+      ...(model.thinking && level ? { [camelCase ? 'raccoonThinkingLevel' : 'raccoon_thinking_level']: level } : {})
     } : {})
   }
 }
