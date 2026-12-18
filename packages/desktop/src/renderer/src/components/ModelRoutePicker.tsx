@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { t } from '../i18n'
-import { BoltIcon, BrainIcon } from './icons'
+import { BoltIcon, BrainIcon, LockIcon } from './icons'
 import { Segmented, Toggle } from './SettingsControls'
 import { ChatModelMenu, ChatPicker, PickerItem, PickerShell, type ModelDefaultChoice, type ModelOption, type PickerOption, type PickerSize } from './ChatPicker'
 
@@ -55,7 +55,7 @@ function RouteSettings({ efforts, effort, tiers, tier, disabled, onEffort, onTie
   )
 }
 
-export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, closeOnProvider = false, accounts = [], account, onAccount, onManage, providersLocked = false, split = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'start', placement = 'below', size, onRefresh, refreshing = false, refreshFailed = false }: {
+export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], provider, onProvider, closeOnProvider = false, accounts = [], account, onAccount, onManage, providersLocked = false, providerFixed = false, split = false, placeholder, models, model, resolvedModel, effort, tier, onModel, onEffort, onTier, defaultChoice = null, onDefault, disabled = false, title, tone, align = 'start', placement = 'below', size, onRefresh, refreshing = false, refreshFailed = false }: {
   // The agents the route may run on, each with its mark as icon, as a row above the rest; picking one
   // is the caller's to follow with its providers and models. A disabled one says why in description.
   agents?: readonly PickerOption[]
@@ -75,6 +75,8 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   onManage?: () => void
   // The route is fixed elsewhere (a role's, the caller's): the providers show but cannot be picked.
   providersLocked?: boolean
+  // The provider is set elsewhere for good (a role's, a team's): a lock before its name, and locked.
+  providerFixed?: boolean
   // The composer's toolbar: the agent, the model and the effort as buttons of their own.
   split?: boolean
   // What the button says while no model is known: the catalog loading, or the agent's own default.
@@ -101,6 +103,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
   refreshing?: boolean
   refreshFailed?: boolean
 }) {
+  const locked = providersLocked || providerFixed
   // One entry is nothing to pick: no column, and the button does not name it.
   const railShown = providers.length > 1 || accounts.length > 0
   const running = models.find((each) => each.value === (resolvedModel ?? model))
@@ -148,14 +151,14 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
               const checked = each.value === (provider ?? '')
               return (
                 <Fragment key={each.value}>
-                  <PickerItem option={providersLocked ? { ...each, disabled: true } : each} checked={checked && (!own || accounts.length === 0)} onSelect={() => {
+                  <PickerItem option={locked ? { ...each, disabled: true } : each} checked={checked && (!own || accounts.length === 0)} onSelect={() => {
                     if (checked) return
                     if (closeOnProvider) close()
                     onProvider?.(each.value)
                   }} />
                   {own && accounts.map((one) => (
                     <div key={one.value} className="model-route-sub">
-                      <PickerItem option={providersLocked ? { ...one, disabled: true } : one} checked={checked && one.value === (account ?? '')} onSelect={() => {
+                      <PickerItem option={locked ? { ...one, disabled: true } : one} checked={checked && one.value === (account ?? '')} onSelect={() => {
                         if (!checked) onProvider?.('')
                         if (one.value !== (account ?? '')) onAccount?.(one.value)
                       }} />
@@ -165,7 +168,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
               )
             })}
           </div>
-          {onManage && !providersLocked && (
+          {onManage && !locked && (
             <>
               <div className="menu-separator" role="separator" />
               <button type="button" role="menuitem" className="menu-item" onClick={() => { close(); onManage() }}>{t('ProviderPicker.manage')}</button>
@@ -235,7 +238,7 @@ export function ModelRoutePicker({ agents = [], agent, onAgent, providers = [], 
           placement={placement}
           menuWidth={railShown ? 560 : 340}
           kind="route"
-          value={current && !providerName ? current.icon : providerName ?? placeholder}
+          value={current && !providerName ? current.icon : providerName ? <>{providerFixed && <span className="chat-picker-icon" aria-hidden="true"><LockIcon /></span>}{providerName}</> : placeholder}
         >
           {routeMenu}
         </PickerShell>

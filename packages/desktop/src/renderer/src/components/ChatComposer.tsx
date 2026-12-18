@@ -827,7 +827,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
         {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
         {/* Only a handoff under way holds the picker: a send's busy moment would make it blink. */}
         {handoffShown && <HandoffAgentPicker conversationId={id} handoff={handoff} disabled={(busy && handingOff !== null) || starting || switchingPermission} />}
-        {!compact && !handoff.target && !(optionsBar && providerSwitchable) && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />}
+        {!compact && !handoff.target && !optionsBar && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />}
         {handingOff ? (
           <>
             <HandoffProviderPicker conversationId={id} agent={handingOff} />

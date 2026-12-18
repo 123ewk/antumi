@@ -11,10 +11,13 @@ import { accountPickerOptions } from './AccountPicker'
 import { ChatPicker, modelMeta, type PickerOption } from './ChatPicker'
 import { ContextUsage } from './ContextUsage'
 import { ModelRoutePicker } from './ModelRoutePicker'
+import { RouteBadge, routeText } from './RouteBadge'
 import { agentLabel } from '../labels'
 import { AgentIcon, ShieldCheckIcon } from './icons'
 
 export type StateItem = Extract<ChatItem, { kind: 'state' }>
+// The fixed provider's row in the route's column; never sent, as nothing there can be picked.
+const FIXED_ROUTE = '\u0000fixed'
 // note: which mode the agent the draft goes to is set to, shown beside the picker.
 export type RepairPermission = { value: string | null; options: readonly PickerOption[]; note?: string; disabled: boolean; onChange: (value: string) => void }
 
@@ -177,7 +180,8 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       : onProviderCatalog && catalog?.models.length ? catalog.models.map((each) => stageModels.find((staged) => staged.id === each.id) ?? each)
         : stageModels
   // An older core takes options only from a running agent.
-  if (!running && !next && !repairPermission) return null
+  // An older core takes options only from a running agent; where its provider is fixed, it still says so.
+  if (!running && !next && !repairPermission) return compact ? null : <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />
   // Work the agent left in the background runs on between turns, which take a new model as well.
   const idle = !running || conversation.chat?.turn === 'idle' || Boolean(conversation.chat?.betweenTurns)
   const set = (option: ChatOption, value: string) => {
@@ -243,8 +247,12 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
   const accountChoice = accountsOn && accounts && accountsSupported(agent) && !conversation.modelProvider && !isHelper(conversation)
     ? accountPickerOptions(accounts, agent, next?.account ?? null) : null
   const served = providerSwitchable ? servingProviders(providers, agent) : []
-  const routeProviders = (providerSwitchable && (served.length > 0 || conversation.modelProvider)) || accountChoice
-    ? providerOptions(agent, served, conversation.modelProvider ?? null) : []
+  // A provider set by a role, team or group chat shows in its column, locked, with what it means.
+  const fixedRoute = providerSwitchable ? null : routeText(conversation)
+  const routeProviders = fixedRoute
+    ? [...providerOptions(agent, [], null), { value: FIXED_ROUTE, label: fixedRoute.short, description: fixedRoute.title }]
+    : (providerSwitchable && (served.length > 0 || conversation.modelProvider)) || accountChoice
+      ? providerOptions(agent, served, conversation.modelProvider ?? null) : []
   const routeLocked = managed || switchingProvider || switchingPermission || !idle
   const defaultModelId = effectiveModelId ?? availableModels.find((each) => each.isDefault)?.id ?? null
   const route = (
@@ -252,7 +260,9 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       agents={agentShown ? [] : [{ value: agent, label: agentLabel(agent), icon: <AgentIcon agent={agent} /> }]}
       agent={agent}
       providers={routeProviders}
-      provider={conversation.modelProvider ?? ''}
+      provider={fixedRoute ? FIXED_ROUTE : conversation.modelProvider ?? ''}
+      providerFixed={Boolean(fixedRoute)}
+      tone={conversation.route?.reason === 'unavailable' ? 'warning' : undefined}
       closeOnProvider
       onProvider={(value) => {
         const modelProvider = value || null
@@ -283,7 +293,7 @@ export function ChatOptionsBar({ conversation, state, compact = false, repairPer
       onEffort={(value) => set('effort', value)}
       onTier={(value) => set('serviceTier', value)}
       disabled={routeLocked || (models.length === 0 && routeProviders.length === 0)}
-      title={managed ? fixedHint : later ?? (idle ? (accountChoice && running ? t('AccountPicker.restarts') : undefined) : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
+      title={fixedRoute && !managed ? fixedRoute.title : managed ? fixedHint : later ?? (idle ? (accountChoice && running ? t('AccountPicker.restarts') : undefined) : t('ChatOptionsBar.changeModelAndReasoningEffortAfterThisTurn'))}
       onRefresh={!routeLocked ? refreshCatalog : undefined}
       refreshing={refreshingCatalog}
       refreshFailed={refreshCatalogFailed}
