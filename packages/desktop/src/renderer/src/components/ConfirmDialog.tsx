@@ -16,10 +16,9 @@ function ConfirmForm() {
   const submit = useRef<HTMLButtonElement>(null)
   const asking = useConfirmDialog((state) => state.asking)
   const [ticked, setTicked] = useState(() => asking?.options?.map((option) => option.checked) ?? [])
-  // Enter takes the action only when it loses nothing; otherwise focus stays on Cancel, first.
   useEffect(() => {
     dialog.current?.showModal()
-    if (!useConfirmDialog.getState().asking?.danger) submit.current?.focus()
+    if (useConfirmDialog.getState().asking?.focusConfirm) submit.current?.focus()
     return () => dialog.current?.close()
   }, [])
   if (!asking) return null
