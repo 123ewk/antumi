@@ -323,9 +323,10 @@ export class SquadService {
   async steer(conversationId: string, workId: string, text: string): Promise<void> {
     const run = this.forLeader(conversationId)
     const work = run.works.find((each) => each.id === workId)
-    if (!work || !squadWorkOpen(work)) throw new Rejection('chat-no-steer', '当前团队没有这项工作或工作已结束，消息没有发送')
+    if (!work || !squadWorkOpen(work)) throw new Rejection('squad-managed', '当前团队没有这项工作或工作已结束，消息没有发送')
     if (work.state === 'queued' || work.state === 'starting' || !work.conversationId) throw new Rejection('chat-no-steer', '成员还在排队或启动，消息没有发送')
-    await this.chats.steer(work.conversationId, text)
+    // Marked as the leader's, so the member does not take it for the user's own word.
+    await this.chats.steer(work.conversationId, `队长补充：${text}`)
   }
 
   async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string): Promise<SquadWork> {

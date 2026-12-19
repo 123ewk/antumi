@@ -1152,12 +1152,12 @@ describe('squad execution', () => {
     const running = current().works[0]!
     const member = running.conversationId!
     await expect(squads.steer(member, work.id, 'wrong caller')).rejects.toMatchObject({ reason: 'squad-not-leader' })
-    await expect(steer(id(99))).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    await expect(steer(id(99))).rejects.toMatchObject({ reason: 'squad-managed' })
     await steer()
-    expect(chats.chatPage(member).items.filter((item) => item.kind === 'user' && item.steer)).toMatchObject([{ text: 'Keep the API' }])
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'user' && item.steer)).toMatchObject([{ text: '队长补充：Keep the API' }])
     complete(workSession(running))
     await waitFor(() => current().works[0]?.state === 'completed')
-    await expect(steer()).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    await expect(steer()).rejects.toMatchObject({ reason: 'squad-managed' })
     expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
     expect(current().works).toHaveLength(1)
   })
