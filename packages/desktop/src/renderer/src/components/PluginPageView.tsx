@@ -63,8 +63,9 @@ export function PluginPageView({ plugin, page, visible = true, target = null, em
   const [generation, setGeneration] = useState(0)
   const [src, setSrc] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // Fresh for every frame: what the frame says is believed only with it.
-  const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation, targetQuery])
+  // Fresh for every frame: what the frame says is believed only with it. A page hears the language
+  // only in init, so a language change is a new frame too; what it kept with setState comes back.
+  const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation, targetQuery, language])
   const supported = Boolean(window.antumi?.pluginPageCreate)
 
   useEffect(() => {
