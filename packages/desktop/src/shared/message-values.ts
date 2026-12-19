@@ -3310,6 +3310,7 @@ export interface MessageValues {
   "AgentQuota.limitReached": { value1: unknown; reset: unknown; stale: unknown }
   "AgentQuota.remaining": { value1: unknown }
   "AgentQuota.used": { used: unknown }
+  "AgentQuota.usedUp": NoValues
   "AgentQuota.stillHasQuotaYouCanSwitchToIt": { value1: unknown; value2: unknown }
   "AgentQuota.youCanAlsoCancelAndUseTheClock": NoValues
   "AgentQuota.hasUsedItsQuotaStartWithAnyway": { value1: unknown; value2: unknown; value3: unknown; suggestion: unknown; later: unknown; value6: unknown }
@@ -4004,7 +4005,8 @@ export interface MessageValues {
   "ConversationDraft.openIn": { value1: unknown }
   "ConversationDraft.stopInvestigatingThisIssue": NoValues
   "ConversationDraft.switchToRegularConversation": NoValues
-  "ConversationDraft.startANewConversation": NoValues
+  "ConversationDraft.greeting": { part: string }
+  "ConversationDraft.askAgent": { agent: unknown }
   "ConversationDraft.chooseAnAgent": NoValues
   "ConversationDraft.agentReadsTheOriginalIssueAndInvestigatesIn": NoValues
   "ConversationDraft.usingTheConfigurationOfWithAFreshConversation": { value1: unknown }

@@ -68,6 +68,20 @@ export function quotaText(verdict: QuotaVerdict, display: Preferences['usageDisp
   return `${windowLabel(window)} ${display === 'remaining' ? t('AgentQuota.remaining', { value1: 100 - used }) : t('AgentQuota.used', { used: used })}${stale}`
 }
 
+// "5h 86%", "本周 57%", "已用完": the tightest window on a card, without the model it is for or when
+// it resets (the tooltip has those). null when there is nothing worth saying.
+export function quotaTag(verdict: QuotaVerdict, display: Preferences['usageDisplay']): string | null {
+  const { window } = verdict
+  if (!window) {
+    return null
+  }
+  if (verdict.state === 'exhausted') {
+    return t('AgentQuota.usedUp')
+  }
+  const used = Math.round(window.usedPercent)
+  return `${windowLabel({ ...window, model: null })} ${display === 'remaining' ? 100 - used : used}%`
+}
+
 // The same for whom work is delegated to; nothing for one on a model provider, which has no quota.
 export function delegationQuotaText(quota: DelegationQuota, display: Preferences['usageDisplay'], now: number): string | null {
   return quota.state === 'provider' ? null : quotaText({ state: quota.state, window: quota.window, stale: quota.stale }, display, now)

@@ -3511,6 +3511,7 @@
     "limitReached": "{value1} limit reached{reset}{stale}",
     "remaining": "{value1}% remaining",
     "used": "{used}% used",
+    "usedUp": "Used up",
     "stillHasQuotaYouCanSwitchToIt": "\n{value1} still has quota{value2}. You can switch to it first.",
     "youCanAlsoCancelAndUseTheClock": "\nYou can also cancel and use the clock button to schedule a start when quota resets.",
     "hasUsedItsQuotaStartWithAnyway": "{value1} has used its {value2}quota{value3}.{suggestion}{later}\n\nStart with {value6} anyway?"
@@ -4307,7 +4308,8 @@
     "openIn": "Open in {value1}",
     "stopInvestigatingThisIssue": "Stop analyzing this issue",
     "switchToRegularConversation": "Switch to regular conversation",
-    "startANewConversation": "Start a new conversation",
+    "greeting": "{part, select, morning {Good morning. What shall we work on?} afternoon {Good afternoon. What shall we work on?} night {It’s late. What shall we work on?} other {Good evening. What shall we work on?}}",
+    "askAgent": "What should {agent} work on?",
     "chooseAnAgent": "Choose an agent",
     "agentReadsTheOriginalIssueAndInvestigatesIn": "Agent reads the original issue and analyzes it in read-only mode, then stops with findings and a plan. After approval, switch modes to work on it in this conversation.",
     "usingTheConfigurationOfWithAFreshConversation": "Using the configuration of “{value1}” with a fresh conversation context.",

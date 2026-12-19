@@ -3511,6 +3511,7 @@
     "limitReached": "{value1} 已用完{reset}{stale}",
     "remaining": "剩 {value1}%",
     "used": "已用 {used}%",
+    "usedUp": "已用完",
     "stillHasQuotaYouCanSwitchToIt": "\n{value1} 还有额度{value2}，可以先换成它。",
     "youCanAlsoCancelAndUseTheClock": "\n也可以取消，点旁边的时钟按钮预约，额度恢复后自动开始。",
     "hasUsedItsQuotaStartWithAnyway": "{value1} 已用完{value2}额度{value3}。{suggestion}{later}\n\n仍要用 {value6} 启动吗？"
@@ -4307,7 +4308,8 @@
     "openIn": "在 {value1} 中打开",
     "stopInvestigatingThisIssue": "不分析这个 issue",
     "switchToRegularConversation": "改成普通会话",
-    "startANewConversation": "开始新的会话",
+    "greeting": "{part, select, morning {早上好，想做点什么？} afternoon {下午好，想做点什么？} night {夜深了，想做点什么？} other {晚上好，想做点什么？}}",
+    "askAgent": "想让 {agent} 做点什么？",
     "chooseAnAgent": "选择 Agent",
     "agentReadsTheOriginalIssueAndInvestigatesIn": "Agent 先读这个 issue 的原文，只读分析，给出结论和方案后停下；确认后可以切换模式，就在这个会话里动手。",
     "usingTheConfigurationOfWithAFreshConversation": "已沿用「{value1}」的配置，聊天上下文从空白开始。",
