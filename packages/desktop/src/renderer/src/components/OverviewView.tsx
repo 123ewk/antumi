@@ -32,6 +32,7 @@ import { canResume, resumableSessions } from '../resumable-sessions'
 import { useExternalSessionsWhen } from '../external-sessions'
 import { usePreferences } from '../preferences'
 import { useProviderProbes } from '../provider-probes'
+import { labelValue } from '../text-punctuation'
 
 const KIND_ICON = { task: BoardIcon, conversation: ChatIcon, squad: SquadIcon, routine: RefreshIcon, schedule: ClockIcon }
 const KIND_LABEL = localized(() => ({ task: t('GitInspector.task'), conversation: t('BrowserPanel.conversation'), squad: t('NewTaskDialog.developmentSquad'), routine: t('OverviewView.routines'), schedule: t('OverviewView.schedules') }))
@@ -310,7 +311,7 @@ function TodoLineView({ entry, line, batch, showSource = false }: { entry: TodoE
       : picked ? t('OverviewView.deselectTodoItem', { value1: line.item.text }) : t('OverviewView.selectTodoItem', { value1: line.item.text })
     : showSource
       ? done ? t('OverviewView.markIncompleteFromSource', { value1: line.item.text, value2: entry.title }) : t('OverviewView.completeTodoItemFromSource', { value1: line.item.text, value2: entry.title })
-      : `${done ? t('OverviewView.markIncomplete') : t('ChatSubagents.done')}：${line.item.text}`
+      : labelValue(done ? t('OverviewView.markIncomplete') : t('ChatSubagents.done'), line.item.text)
   const agentAction = !batch.active && line.item.owner === 'agent' && !done && (
     <span className="overview-actions overview-secondary">
       <button type="button" className="button ghost" aria-label={t('OverviewView.assignToAgent_1297', { value1: line.item.text })} data-tooltip={t('OverviewView.openConversationAndPutThisInTheComposer')}
