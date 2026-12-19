@@ -324,9 +324,9 @@ function PluginPanelButtons({ side }: { side?: TooltipSide }) {
   const supported = useCore((s) => s.rpc?.features.includes(PLUGIN_VIEWS_FEATURE) ?? false)
   const plugins = useCore((s) => s.plugins)
   const order = useCore((s) => s.utilityPanelOrder)
-  const locale = useLocale((s) => s.locale)
+  const language = useLocale((s) => s.language)
   if (!supported) return null
-  return <>{pluginViewEntries(plugins, 'panel', locale).map((entry) => {
+  return <>{pluginViewEntries(plugins, 'panel', language).map((entry) => {
     const open = order.includes(pluginPanelKind(entry.plugin, entry.view.id))
     const owner = pluginOwnerName(plugins, entry.plugin)
     return <button

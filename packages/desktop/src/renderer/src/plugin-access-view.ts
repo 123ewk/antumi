@@ -1,5 +1,5 @@
 import { pluginAccessScopeText, type PluginAccess, type PluginAccessAdded, PluginAccessGrant, PluginAccessScope, PluginContribution, PluginContributionKind, PluginSkipped } from '@antumi/protocol'
-import { contentText, getLocale, type MessageKey, t } from './i18n'
+import { getLocale, type MessageKey, t, translation } from './i18n'
 
 export function scopeText(scope: PluginAccessScope): string {
   return pluginAccessScopeText(scope, getLocale())
@@ -11,7 +11,7 @@ export type AccessLine = { id: string; text: string; why?: string }
 export type AccessView = { antumi: AccessLine[]; declared: AccessLine[]; brings: AccessLine[] }
 
 function reason(grant: PluginAccessGrant): string | undefined {
-  return contentText({ zh: undefined, en: grant.translations?.en.why }) ?? grant.why
+  return translation(grant.translations)?.why ?? grant.why
 }
 
 export function accessView(access: PluginAccess | PluginAccessAdded): AccessView {

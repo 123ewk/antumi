@@ -26,7 +26,7 @@ import { PluginPageEvents, PluginPageEventNames, PluginPageSubscribed } from './
 import { PluginMentionAnswer, PluginMentionRequest } from './plugin-mentions'
 import { PluginStyleFiles } from './plugin-styles'
 import { PluginBadge, PluginBadgesChange, PluginViewChanged, PluginViewId, PluginViewShown, PluginViewTarget } from './plugin-views'
-import { UiLocale } from './localization'
+import { InterfaceLanguage, UiLocale } from './localization'
 import { PluginMarket } from './plugin-market'
 import { PetId, PetLibraryState, PetResourceData, PetConflictStrategy, PetImportResult, PetLocalScanCandidate, PetCommunityEntry, PetCommunitySearchParams, PetCommunitySearchResult, PetCommunityPreviewResult } from './pet'
 import { QuotaAlert } from './quota-alert'
@@ -430,28 +430,29 @@ export const rpcMethods = {
   'plugins.uninstall': { params: z.object({ id: PluginId, deleteData: z.boolean().optional() }), result: Ok },
   // page: a page's id, or a frame view's (feature plugin-views): the two share one namespace.
   'plugins.pageFiles': { params: z.object({ id: PluginId, page: PluginPageId }), result: PluginPageFiles },
-  // locale: the client's interface language, which the backend gets in its call context.
+  // locale: the client's content locale (zh-CN or en), for a core before language; language: its
+  // interface language (pt-BR), which the backend gets as its call context's locale.
   // A visible page's live events (feature plugin-page-events), tied to this connection: events is
   // everything it wants, replacing what it asked before; the answer is the part core will send.
   // At most 14 names and 8 subscriptions per connection; no plugin process starts for one.
   'plugins.subscribe': { params: z.object({ id: PluginId, page: PluginPageId, events: PluginPageEventNames }), result: PluginPageSubscribed },
   'plugins.unsubscribe': { params: z.object({ id: PluginId, page: PluginPageId }), result: Ok },
-  'plugins.pageCall': { params: z.object({ id: PluginId, page: PluginPageId, method: PluginPageMethod, params: z.unknown(), locale: UiLocale.optional() }), result: z.object({ result: z.unknown() }) },
+  'plugins.pageCall': { params: z.object({ id: PluginId, page: PluginPageId, method: PluginPageMethod, params: z.unknown(), locale: UiLocale.optional(), language: InterfaceLanguage.optional() }), result: z.object({ result: z.unknown() }) },
   // A plugin's own settings (feature plugin-settings): secrets read back only as whether they are set.
   'plugins.settings': { params: z.object({ id: PluginId }), result: PluginSettingsState },
   // Runs one of the plugin's declared commands (feature plugin-commands); args is what the user acted on.
-  'plugins.command': { params: z.object({ id: PluginId, command: PluginCommandId, args: PluginCommandArgs.optional(), locale: UiLocale.optional() }), result: PluginCommandResult },
+  'plugins.command': { params: z.object({ id: PluginId, command: PluginCommandId, args: PluginCommandArgs.optional(), locale: UiLocale.optional(), language: InterfaceLanguage.optional() }), result: PluginCommandResult },
   'plugins.saveSettings': { params: z.object({ id: PluginId, values: PluginSettingsChange }), result: PluginSettingsState },
   // A declarative view's content (feature plugin-views); target: the task or conversation a panel
   // follows, which the plugin must be able to read. Refused for a frame view, whose files and calls
   // go through plugins.pageFiles and plugins.pageCall.
-  'plugins.view': { params: z.object({ id: PluginId, view: PluginViewId, target: PluginViewTarget.optional(), locale: UiLocale.optional() }), result: z.object({ view: PluginViewShown }) },
+  'plugins.view': { params: z.object({ id: PluginId, view: PluginViewId, target: PluginViewTarget.optional(), locale: UiLocale.optional(), language: InterfaceLanguage.optional() }), result: z.object({ view: PluginViewShown }) },
   // Every plugin's badges (feature plugin-badges); plugins.badgesChanged then tells what changes.
   'plugins.badges': { params: z.object({}), result: z.object({ badges: z.array(PluginBadge) }) },
   // Searches one of a plugin's `@` sources, or resolves the item picked (feature plugin-mentions);
   // the answer is the action's. conversationId: the one being written in, which the plugin must be
   // able to read. A newer search of the same source replaces one still waiting to start.
-  'plugins.mention': { params: z.intersection(PluginMentionRequest, z.object({ id: PluginId, locale: UiLocale.optional() })), result: PluginMentionAnswer },
+  'plugins.mention': { params: z.intersection(PluginMentionRequest, z.object({ id: PluginId, locale: UiLocale.optional(), language: InterfaceLanguage.optional() })), result: PluginMentionAnswer },
   // The Markdown themes and palettes a plugin declares, as parsed JSON (feature plugin-styles): the
   // desktop holds those libraries, and core may be on another machine.
   'plugins.styleFiles': { params: z.object({ id: PluginId }), result: PluginStyleFiles },

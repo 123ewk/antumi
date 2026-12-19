@@ -1,4 +1,4 @@
-import { getLanguage, getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject, type HTMLAttributes } from 'react'
 import type { EditorView } from '@codemirror/view'
 import { agentDescriptor, forChannels, canDelegate, takesWork, PluginMentionResolved, PluginMentionResults } from '@antumi/protocol'
@@ -143,7 +143,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
   // of its items attaches its text as pasted text, which a core without pasted text cannot keep.
   const pluginsList = useCore((s) => s.plugins)
   const pluginsOn = Boolean(rpc?.features.includes('plugin-mentions') && rpc.features.includes('pasted-text'))
-  const pluginTabs = useMemo(() => pluginsOn ? pluginMentionTabs(pluginsList, getLocale()) : [], [pluginsOn, pluginsList, getLanguage()])
+  const pluginTabs = useMemo(() => pluginsOn ? pluginMentionTabs(pluginsList, getLanguage()) : [], [pluginsOn, pluginsList, getLanguage()])
   const supported = (fileMentions || references || delegates || teamsSupported || pluginTabs.length > 0) && agent !== null
   const draftProfileId = draft?.profileId
   const draftMode = draft?.permissionMode
@@ -331,7 +331,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     let current = true
     // A newer word supersedes an older one: its answer is dropped, and core drops one not yet started.
     const timer = setTimeout(() => {
-      rpc.call('plugins.mention', pluginMentionSearch(activePlugin, query, conversationId, getLocale())).then((answer) => {
+      rpc.call('plugins.mention', pluginMentionSearch(activePlugin, query, conversationId, getLanguage())).then((answer) => {
         if (!current) return
         const results = PluginMentionResults.safeParse(answer)
         setPluginResult({ key: searchKey, items: results.success ? results.data.items : [], error: results.success ? null : t('PluginMention.badAnswer') })
@@ -407,7 +407,7 @@ export function useChatMentionMenu({ value, setText, setValue, roots, cwd, agent
     setResolving(key)
     setResolveError(null)
     try {
-      const resolved = PluginMentionResolved.safeParse(await rpc.call('plugins.mention', pluginMentionResolve(picked.tab, picked.item, conversationId, getLocale())))
+      const resolved = PluginMentionResolved.safeParse(await rpc.call('plugins.mention', pluginMentionResolve(picked.tab, picked.item, conversationId, getLanguage())))
       if (!resolved.success) throw new Error(t('PluginMention.badAnswer'))
       const target = await attachPluginText(conversationId ?? null, resolved.data.text, pluginMentionOrigin(picked.tab, picked.item, resolved.data))
       if (!target) throw new Error(t('PluginMention.notKept'))

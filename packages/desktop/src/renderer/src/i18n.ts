@@ -1,6 +1,6 @@
 import { Fragment, createElement, isValidElement, type ReactNode } from 'react'
 import { create } from 'zustand'
-import type { LanguagePreference, UiLocale } from '@antumi/protocol'
+import { translatedText, translationFor, type LanguagePreference, type UiLocale } from '@antumi/protocol'
 import en from '../../shared/locales/en.json'
 import zhCN from '../../shared/locales/zh-CN.json'
 import type { FormatXMLElementFn } from 'intl-messageformat'
@@ -32,10 +32,21 @@ export const useLocale = create<{ language: string; locale: UiLocale }>()(() => 
 export const getLocale = (): UiLocale => useLocale.getState().locale
 export const getLanguage = (): string => useLocale.getState().language
 
-// Text from outside the catalog (plugin manifests, pets, agent descriptors) has only Chinese and
+// Text from outside the catalog (pets, agent descriptors, the plugin market's index) has only Chinese and
 // English: a Chinese interface reads the Chinese, every other language the English.
 export function contentText<T>(text: { zh: T; en: T }): T {
   return getLocale() === 'zh-CN' ? text.zh : text.en
+}
+
+// Text a plugin or source declares may come in any language (protocol's translationChain): the
+// interface language's own, its base language's, then English; else, or in a Chinese interface,
+// the original. translated() takes the value whose fields it overlays, translation() the
+// translations alone.
+export function translated<T extends { translations?: Readonly<Record<string, object | undefined>> }>(value: T): T {
+  return translatedText(value, getLanguage())
+}
+export function translation<T extends object>(translations: Readonly<Record<string, T | undefined>> | undefined): T | undefined {
+  return translationFor(translations, getLanguage())
 }
 
 function apply(language: string): void {
