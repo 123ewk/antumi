@@ -10,7 +10,7 @@ import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-pr
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
-type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
+type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 'stop' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
 const openingRef = (runId: string) => `squad-opening:${runId}`
@@ -320,6 +320,14 @@ export class SquadService {
     if (!run || run.leaderConversationId !== conversationId || run.state !== 'running' || this.tasks.get(run.taskId).status !== 'running') throw new Rejection('squad-not-leader')
     return run
   }
+  async steer(conversationId: string, workId: string, text: string): Promise<void> {
+    const run = this.forLeader(conversationId)
+    const work = run.works.find((each) => each.id === workId)
+    if (!work || !squadWorkOpen(work)) throw new Rejection('chat-no-steer', '当前团队没有这项工作或工作已结束，消息没有发送')
+    if (work.state === 'queued' || work.state === 'starting' || !work.conversationId) throw new Rejection('chat-no-steer', '成员还在排队或启动，消息没有发送')
+    await this.chats.steer(work.conversationId, text)
+  }
+
   async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string): Promise<SquadWork> {
     const current = this.forLeader(conversationId)
     return this.serially(current.id, async () => {
