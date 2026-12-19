@@ -185,7 +185,7 @@ export function WorktreeManager() {
       <header className="worktrees-header">
         <div className="worktrees-heading">
           <h2>Worktree</h2>
-          <p className="muted">{tr('WorktreeManager.totalUsedCleanable', { value1: summary.count, value2: formatBytes(summary.bytes), value3: summary.counting ? t('WorktreeManager.stillCalculating') : '', value4: summary.cleanable })}</p>
+          <p className="muted">{tr('WorktreeManager.totalUsedCleanable', { value1: summary.count, value2: formatBytes(summary.bytes), counting: summary.counting ? 'yes' : 'no', value4: summary.cleanable })}</p>
           <p className="muted">{tr('WorktreeManager.cleanupDeletesOnlyWorktreeDirectories', { CLEAN_NOTE: CLEAN_NOTE() })}</p>
         </div>
         {freed !== null && <span className="worktrees-freed" role="status"><CheckIcon />{t('WorktreeManager.freed', { size: formatBytes(freed) })}</span>}

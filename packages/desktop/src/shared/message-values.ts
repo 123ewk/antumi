@@ -3954,7 +3954,7 @@ export interface MessageValues {
   "ConversationList.openSource": NoValues
   "ConversationBranches.switchedToAgentWillBeNotifiedWithYour": { branch: unknown }
   "ConversationBranches.thereAreUncommittedChangesCommitOrStashThem": { value1: unknown }
-  "ConversationBranches.alsoUseThisDirectoryAndWillSeeDifferent": { value1: unknown }
+  "ConversationBranches.alsoUseThisDirectoryAndWillSeeDifferent": { count: number; value1: unknown }
   "ConversationBranches.conversation": { title: unknown }
   "ConversationBranches.searchBranchesEnterToSwitchToTheFirst": NoValues
   "ConversationBranches.searchBranches": NoValues
@@ -5586,8 +5586,7 @@ export interface MessageValues {
   "WorktreeManager.openConversation": NoValues
   "WorktreeManager.openInTerminal": NoValues
   "WorktreeManager.worktrees": { value1: number | string }
-  "WorktreeManager.totalUsedCleanable": { value1: unknown; value2: unknown; value3: unknown; value4: unknown }
-  "WorktreeManager.stillCalculating": NoValues
+  "WorktreeManager.totalUsedCleanable": { value1: unknown; value2: unknown; counting: string; value4: unknown }
   "WorktreeManager.cleanupDeletesOnlyWorktreeDirectories": { CLEAN_NOTE: unknown }
   "WorktreeManager.cleanSelected": { value1: unknown }
   "WorktreeManager.noAntumiWorktrees": NoValues

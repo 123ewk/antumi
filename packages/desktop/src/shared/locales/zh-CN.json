@@ -4253,7 +4253,7 @@
   "ConversationBranches": {
     "switchedToAgentWillBeNotifiedWithYour": "已切到 {branch}，下一条消息会告诉 Agent。",
     "thereAreUncommittedChangesCommitOrStashThem": "有 {value1} 个未提交的改动，先提交或暂存再切换。",
-    "alsoUseThisDirectoryAndWillSeeDifferent": "{value1}也在用这个目录，切换后它们看到的文件也会变。",
+    "alsoUseThisDirectoryAndWillSeeDifferent": "{count, plural, other {{value1}也在用这个目录}}，切换后它们看到的文件也会变。",
     "conversation": "会话「{title}」",
     "searchBranchesEnterToSwitchToTheFirst": "搜索分支，回车切到第一个",
     "searchBranches": "搜索分支",
@@ -6095,8 +6095,7 @@
     "openConversation": "打开会话",
     "openInTerminal": "在终端里打开",
     "worktrees": " {value1} 个 worktree",
-    "totalUsedCleanable": "共 {value1} 个 · 占用 {value2}{value3} · {value4} 个可以清理",
-    "stillCalculating": "（还在统计）",
+    "totalUsedCleanable": "共 {value1} 个 · 占用 {value2}{counting, select, yes {（还在统计）} other {}} · {value4} 个可以清理",
     "cleanupDeletesOnlyWorktreeDirectories": "默认只删 worktree 目录。{CLEAN_NOTE}",
     "cleanSelected": "清理所选（{value1} 个）",
     "noAntumiWorktrees": "没有 Antumi 建的 worktree。",
