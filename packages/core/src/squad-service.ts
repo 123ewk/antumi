@@ -13,6 +13,7 @@ import type { AgentCallWorktree } from '@antumi/protocol'
 import type { TrustedSetup } from './project-config'
 import type { DelegationWorkspaces, GitLock } from './agent-profile-service'
 import { worktreeRoots } from './worktree-roots'
+import { squadChangedFiles } from './squad-changed-files'
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
@@ -422,7 +423,7 @@ export class SquadService {
       if (run.state !== 'running' && run.state !== 'paused') throw new Rejection('not-running')
       const work = this.retireRetry(run, workId)
       const at = Date.now()
-      this.announce(this.store.patchRun(id, { works: [...this.store.run(id).works, { ...work, worktree: undefined, id: randomUUID(), retryOf: work.id, conversationId: null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at }] }))
+      this.announce(this.store.patchRun(id, { works: [...this.store.run(id).works, { ...work, worktree: undefined, changedFiles: undefined, changedFilesTruncated: undefined, id: randomUUID(), retryOf: work.id, conversationId: null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at }] }))
       this.tick()
       return this.store.run(id)
     })
@@ -719,19 +720,29 @@ export class SquadService {
           await stopChat(conversation).finally(() => this.stopTerminals(leader))
         }
       }
-      for (const work of run.works) {
-        const setup = this.memberSetups.get(work.id)
-        setup?.abort.abort()
-        await setup?.done
-      }
+      await this.stopMemberSetups(run)
       const members = new Set(run.works.flatMap((work) => work.conversationId ? [work.conversationId] : []))
       for (const conversationId of members) {
         await stopChat(chat(conversationId))
         await this.stopTerminals(conversationId)
       }
-      this.announce(this.store.patchRun(id, { works: await Promise.all(this.store.run(id).works.map(async (work) => squadWorkOpen(work) ? { ...work, ...await this.memberResult(work, null), state: 'cancelled' as const, error: '用户停止了团队', updatedAt: Date.now() } : work)) }))
+      this.announce(this.store.patchRun(id, { works: await this.cancelledWorks(run, '用户停止了团队') }))
     })
   }
+  private async stopMemberSetups(run: SquadRun): Promise<void> {
+    const active = run.works.flatMap((work) => this.memberSetups.get(work.id) ?? [])
+    for (const setup of active) setup.abort.abort()
+    await Promise.all(active.map((setup) => setup.done))
+  }
+
+  private async cancelledWorks(run: SquadRun, error: string): Promise<SquadWork[]> {
+    return Promise.all(this.store.run(run.id).works.map(async (work) => {
+      if (!squadWorkOpen(work)) return work
+      const report = await this.failureResult(run, work, null)
+      return { ...work, ...report, state: 'cancelled', error, updatedAt: Date.now() }
+    }))
+  }
+
   async remove(taskId: string): Promise<void> {
     await this.cancel(taskId)
     for (const run of this.store.runs(taskId)) for (const work of run.works) if (work.conversationId) await this.chats.delete(work.conversationId)
@@ -795,7 +806,12 @@ export class SquadService {
     if (this.closed) return
     let run = this.store.run(id)
     if (run.state !== 'running' || this.starting.has(run.taskId)) return
-    if (this.tasks.get(run.taskId).status !== 'running') { await this.stopProcesses(run); this.announce(this.store.patchRun(id, { state: 'cancelled' })); return }
+    if (this.tasks.get(run.taskId).status !== 'running') {
+      await this.stopMemberSetups(run)
+      await this.stopProcesses(run)
+      this.announce(this.store.patchRun(id, { state: 'cancelled', works: await this.cancelledWorks(run, '任务已停止') }))
+      return
+    }
     if (run.openingPending) return
     for (const work of run.works.filter(squadWorkActive)) {
       if (this.memberSetups.has(work.id)) continue
@@ -998,9 +1014,16 @@ export class SquadService {
     return { worktree: { ...tree, outcome }, result: [report, commits, result].filter(Boolean).join('\n\n') }
   }
 
+  private async failureResult(run: SquadRun, work: SquadWork, result: string | null): Promise<Partial<SquadWork>> {
+    const report = await this.memberResult(work, result)
+    if (work.capability !== 'develop' || !work.conversationId || (work.workspace === 'worktree' && !work.worktree)) return report
+    const { note, ...files } = await squadChangedFiles(work, this.tasks.get(run.taskId), this.chats)
+    return { ...report, ...files, result: [note, report.result].filter(Boolean).join('\n\n') }
+  }
+
   private async failWork(run: SquadRun, work: SquadWork, error: string, result: string | null = null, cancelled = false, reason?: WorkFailureReason): Promise<void> {
     const current = this.store.run(run.id).works.find((each) => each.id === work.id)!
-    const report = await this.memberResult(current, result)
+    const report = await this.failureResult(run, current, result)
     this.announce(this.store.patchWork(run.id, work.id, { state: 'failed', error, ...report }))
     if (!cancelled && run.leaderConversationId) {
       this.events.workFailed?.({ id: work.id, conversationId: run.leaderConversationId, kind: 'member', ...(reason && { reason }) })

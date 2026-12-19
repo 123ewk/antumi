@@ -90,6 +90,8 @@ export const SquadWork = z.object({
   // whose claims do not overlap run at once; none (or absent, from before) holds the whole worktree.
   workspace: AgentCallWorkspace.optional(),
   worktree: AgentCallWorktree.optional(),
+  changedFiles: z.array(z.string()).optional(),
+  changedFilesTruncated: z.boolean().optional(),
   scope: z.array(z.string()).nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
