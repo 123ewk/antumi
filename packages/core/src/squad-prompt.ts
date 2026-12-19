@@ -33,7 +33,7 @@ export function squadLeaderPrompt(squad: Squad, singleGit: boolean): string {
     singleGit ? '几个人要改同一批文件时可选 workspace=worktree，各自从任务当前提交开始，可以单独回退，每人都要跑 setup；合并时可能冲突，由你在空闲的任务工作区 git merge、解决冲突并重新验证，或派一项不带 scope 的共用开发工作来做。' : '这个任务只能在共用工作区按 scope 拆分并行开发。',
     '派活工具立即返回工作 ID。派活后结束本回合，系统在成员结果返回后自动唤醒你，不要循环查询或阻塞等待。',
     '成员失败不代表工作完成。可以重新派活修复或向用户说明阻碍。不要让成员通过原生子 Agent 绕过团队分工。',
-    `整体完成且没有未处理工作时，调用 ${SQUAD_TOOL_NAMES.finish}，提交成果摘要与验证结果，然后结束回合。用户负责最终验收。`,
+    `整体完成且没有未处理工作时，调用 ${SQUAD_TOOL_NAMES.finish}，提交成果摘要与验证结果，然后结束回合；你自己动手做完、没有派活时也一样，不调用任务会一直停在运行中。用户负责最终验收。`,
     squadRoster(squad)
   ].join('\n')
 }
