@@ -784,11 +784,17 @@ export class SquadService {
       }
       return
     }
-    if (leader?.sessionId) await this.chats.stop(leader.id)
-    for (const work of this.store.run(id).works.filter((each) => each.state === 'queued')) {
+    let releaseLeader = leader?.sessionId ? leader.id : null
+    for (const work of run.works.filter((each) => each.state === 'queued')) {
       run = this.store.run(id)
       if (run.works.some((each) => squadWorkActive(each) && (each.memberId === work.memberId || (work.capability === 'develop' && each.capability === 'develop')))) continue
       const member = run.squad.members.find((each) => each.id === work.memberId)!
+      // Keep the leader reachable until a member can actually take its slot.
+      if (releaseLeader) {
+        if (!this.chats.capacityAvailable(member.agent, releaseLeader)) continue
+        await this.chats.stop(releaseLeader)
+        releaseLeader = null
+      }
       if (!this.chats.capacityAvailable(member.agent)) continue
       const conversationId = randomUUID()
       this.announce(this.store.patchWork(id, work.id, { conversationId, state: 'starting' }))
