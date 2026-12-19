@@ -5,8 +5,12 @@ import { catalogEntries, MESSAGE_TAGS, messageArguments, messageValuesSource, pl
 import { OFFERED_LANGUAGES } from '../../shared/ui-languages'
 
 const shared = new URL('../../shared/', import.meta.url)
-const read = (file: string): Catalog => JSON.parse(readFileSync(new URL(`locales/${file}`, shared), 'utf8'))
-const LOCALES = new Map(readdirSync(new URL('locales/', shared)).filter((file) => file.endsWith('.json')).map((file) => [file.slice(0, -'.json'.length), new Map(catalogEntries(read(file)))]))
+const locales = new URL('locales/', shared)
+const read = (file: string, folder = locales): Catalog => JSON.parse(readFileSync(new URL(file, folder), 'utf8'))
+const catalogs = (folder: URL) => readdirSync(folder).filter((file) => file.endsWith('.json')).map((file) => [file.slice(0, -'.json'.length), new Map(catalogEntries(read(file, folder)))] as const)
+const LOCALES = new Map(catalogs(locales))
+// Test fixtures never ship, but are held to the same rules as a translation in progress.
+const CHECKED = [...LOCALES, ...catalogs(new URL('../../fixtures/locales/', import.meta.url))]
 const EN = LOCALES.get('en') ?? new Map<string, string>()
 const names = (text: string) => [...messageArguments(text).keys()].sort()
 const offered = (locale: string) => OFFERED_LANGUAGES.some((each) => each === locale)
@@ -26,15 +30,14 @@ describe('message catalog', () => {
 
   it('gives every offered language exactly the English keys; one in progress only some of them', () => {
     for (const locale of OFFERED_LANGUAGES) expect(LOCALES.has(locale), locale).toBe(true)
+    for (const [locale, messages] of CHECKED) expect([...messages.keys()].filter((key) => !EN.has(key)), locale).toEqual([])
     for (const [locale, messages] of LOCALES) {
-      const unknown = [...messages.keys()].filter((key) => !EN.has(key))
-      expect(unknown, locale).toEqual([])
       if (offered(locale)) expect([...EN.keys()].filter((key) => !messages.has(key)), locale).toEqual([])
     }
   })
 
   it('keeps every message valid ICU with the English placeholders, and covers its plural forms', () => {
-    for (const [locale, messages] of LOCALES) {
+    for (const [locale, messages] of CHECKED) {
       const categories = requiredPluralCategories(locale)
       for (const [key, text] of messages) {
         const where = `${locale} ${key}`
@@ -58,13 +61,13 @@ describe('message catalog', () => {
   })
 
   it("has no ASCII apostrophe before a brace, which ICU reads as quoting: l'{name} shows l{name}", () => {
-    for (const [locale, messages] of LOCALES) {
+    for (const [locale, messages] of CHECKED) {
       for (const [key, text] of messages) expect(text, `${locale} ${key}`).not.toMatch(/'[{}]/)
     }
   })
 
   it('uses only known tags, and quotes any other angle bracket', () => {
-    for (const [locale, messages] of LOCALES) {
+    for (const [locale, messages] of CHECKED) {
       for (const [key, text] of messages) {
         const where = `${locale} ${key}`
         expect(unquotedAngles(text), where).toEqual([])
@@ -77,7 +80,7 @@ describe('message catalog', () => {
   })
 
   it('returns text with no ICU syntax unchanged, which is why it skips compiling', () => {
-    for (const [locale, messages] of LOCALES) {
+    for (const [locale, messages] of CHECKED) {
       for (const [key, text] of messages) {
         if (/[{<]|''/.test(text)) continue
         expect(new IntlMessageFormat(text, locale).format(), `${locale} ${key}`).toBe(text)

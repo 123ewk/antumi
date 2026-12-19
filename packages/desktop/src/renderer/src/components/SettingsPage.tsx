@@ -29,6 +29,8 @@ import { agentLabel, agoText } from '../labels'
 import { appVersion, canManageLoginItem, canNotify, canShowIsland, canShowRequestPopup, getLoginItem, setLoginItem } from '../desktop-bridge'
 import { updateCloseBehavior, useCloseBehavior, useCloseBehaviorSupported } from '../close-behavior'
 import type { CloseBehavior } from '../../../shared/close-behavior'
+import { nativeLanguageName, OFFERED_LANGUAGES } from '../../../shared/ui-languages'
+import { languageOptions } from '../language'
 import { formatBytes } from '../wire-entries'
 import {
   AgentIcon,
@@ -172,7 +174,7 @@ function GeneralSettings() {
       <SettingsGroup>
         <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
           control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
-            options={[{ value: 'system', label: t('SettingsPage.system') }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }]} />} />
+            options={languageOptions(OFFERED_LANGUAGES)} />} />
         {canManageLoginItem() && <StartupSettings />}
         {closeBehavior && <WindowTraySettings />}
         <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
@@ -984,7 +986,7 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
     title: t('SettingsPage.general'),
     description: t('SettingsPage.generalDescription'),
     keywords: [
-      'language', 'locale', 'English', '简体中文', '语言', t('language.interfaceLanguage'),
+      'language', 'locale', ...OFFERED_LANGUAGES.map(nativeLanguageName), '语言', t('language.interfaceLanguage'),
       'performance', 'battery', '性能', '省电', t('SettingsPage.pauseBackgroundAnimations'), t('SettingsPage.pauseBackgroundAnimationsDescription'),
       ...(loginItem ? [
         'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',
