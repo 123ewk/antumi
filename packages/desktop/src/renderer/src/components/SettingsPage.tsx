@@ -75,6 +75,7 @@ import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from 
 import { SourceSettingsList } from './SourceSettingsList'
 import { projectName } from './ProjectPicker'
 import { Segmented, SettingsGroup, SettingsRow, Stepper, Toggle } from './SettingsControls'
+import { WebhookSettings } from './WebhookSettings'
 import { MobileSettings, useMobileSupported } from './MobileSettings'
 import { StorageSettings, useAttachmentSweepSupported } from './StorageSettings'
 import { BackendLocationSettings } from './BackendLocationSettings'
@@ -838,19 +839,26 @@ const DANMAKU_SEARCH_TERMS = localized(() => [
 
 function NotificationSettings({ selectedId, onSelect }: { selectedId: string; onSelect: (id: string) => void }) {
   const id = useId()
-  if (!canNotify() && !canShowRequestPopup()) return <DanmakuSettings />
+  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
+  const native = canNotify() || canShowRequestPopup()
+  if (!native && !webhooks) return <DanmakuSettings />
 
   const tabs = [
-    { id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <SettingsGroup><NativeNotificationRows /></SettingsGroup> },
-    { id: 'danmaku', label: t('Danmaku.title'), panel: <DanmakuSettings /> }
+    ...(native ? [{ id: 'notifications', label: t('SettingsPage.notificationGeneral'), panel: <SettingsGroup><NativeNotificationRows /></SettingsGroup> }] : []),
+    { id: 'danmaku', label: t('Danmaku.title'), panel: <DanmakuSettings /> },
+    ...(webhooks ? [{ id: 'webhooks', label: t('Webhook.tab'), panel: <WebhookSettings /> }] : [])
   ]
   const onTabsKey = (event: KeyboardEvent<HTMLDivElement>) => {
     let next: number
     switch (event.key) {
       case 'ArrowLeft':
-      case 'ArrowRight': next = selectedId === 'danmaku' ? 0 : 1; break
+      case 'ArrowRight': {
+        const index = tabs.findIndex((tab) => tab.id === selectedId)
+        next = (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+        break
+      }
       case 'Home': next = 0; break
-      case 'End': next = 1; break
+      case 'End': next = tabs.length - 1; break
       default: return
     }
     const tab = tabs[next]
@@ -1269,6 +1277,7 @@ export function SettingsPage() {
   const plugins = useCore((s) => s.rpc?.features.includes('plugins') ?? false)
   const browser = useBrowserSupported()
   const phones = useMobileSupported()
+  const webhooks = useCore((s) => s.rpc?.features.includes('webhook-notices'))
   const storage = useAttachmentSweepSupported()
   const knowledge = useKnowledgeBaseSupported()
   const skills = useSkillsSupported()
@@ -1350,14 +1359,16 @@ export function SettingsPage() {
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'
-  if (requestedId === 'danmaku') activeId = 'notifications'
+  if (requestedId === 'danmaku' || requestedId === 'webhooks') activeId = 'notifications'
   if (requestedId === 'startup' || requestedId === 'window-tray' || requestedId === 'storage') activeId = 'general'
   const [query, setQuery] = useState('')
   useEffect(() => { setQuery('') }, [requestedId])
   const needle = query.trim().toLowerCase()
   const danmakuMatches = needle !== '' && matchesTerms(DANMAKU_SEARCH_TERMS, needle)
+  const webhookMatches = webhooks && needle !== '' && matchesTerms([t('Webhook.tab'), t('MobileSettings.pushUrl'), 'ntfy',
+    t('Webhook.platform.dingtalk'), t('Webhook.platform.feishu'), t('Webhook.platform.wecom'), 'Slack', 'Lark'], needle)
   const visible = needle ? sections.filter((section) => matches(section, needle)
-    || searchPanel(section, needle) || (section.id === 'notifications' && danmakuMatches)) : sections
+    || searchPanel(section, needle) || (section.id === 'notifications' && (danmakuMatches || webhookMatches))) : sections
   const exact = needle ? visible.find((section) => [section, ...sectionPanels(section)]
     .some((item) => matchesTitle(item.title, needle))) : undefined
   const active = exact ?? visible.find((section) => section.id === activeId
@@ -1367,10 +1378,11 @@ export function SettingsPage() {
     ?? sectionPanels(active).find((item) => item.id === activeId)
     ?? active.tabs?.[0]
     ?? active)
-  const danmakuSelected = active?.id === 'notifications' && (
+  const webhookSelected = webhooks && active?.id === 'notifications' && (needle ? webhookMatches : requestedId === 'webhooks')
+  const danmakuSelected = !webhookSelected && active?.id === 'notifications' && (
     (!canNotify() && !canShowRequestPopup()) || (needle ? danmakuMatches : requestedId === 'danmaku')
   )
-  const selectedId = danmakuSelected ? 'danmaku' : panel?.id
+  const selectedId = webhookSelected ? 'webhooks' : danmakuSelected ? 'danmaku' : panel?.id
   // A row opened by a link or a search scrolls itself into view.
   const rowSelected = active?.rows?.some((row) => row.id === selectedId) ?? false
   useEffect(() => { if (!rowSelected) content.current?.scrollTo({ top: 0 }) }, [selectedId])
@@ -1413,7 +1425,7 @@ export function SettingsPage() {
                     type="button"
                     className="settings-nav-item"
                     aria-current={section.id === active?.id ? 'page' : undefined}
-                    onClick={() => select(section.id === 'notifications' && danmakuMatches ? 'danmaku' : searchPanel(section, needle)?.id ?? section.id)}
+                    onClick={() => select(section.id === 'notifications' && webhookMatches ? 'webhooks' : section.id === 'notifications' && danmakuMatches ? 'danmaku' : searchPanel(section, needle)?.id ?? section.id)}
                   >
                     <section.Icon />
                     {section.title}

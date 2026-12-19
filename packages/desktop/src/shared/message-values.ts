@@ -7567,4 +7567,55 @@ export interface MessageValues {
   "Native.back": NoValues
   "Native.forward": NoValues
   "Native.copyPageAddress": NoValues
+  "Webhook.tab": NoValues
+  "Webhook.add": NoValues
+  "Webhook.editTitle": NoValues
+  "Webhook.edit": NoValues
+  "Webhook.delete": NoValues
+  "Webhook.confirm": { name: unknown }
+  "Webhook.save": NoValues
+  "Webhook.cancel": NoValues
+  "Webhook.open": NoValues
+  "Webhook.test": NoValues
+  "Webhook.queued": NoValues
+  "Webhook.resume": NoValues
+  "Webhook.enabled": NoValues
+  "Webhook.off": NoValues
+  "Webhook.never": NoValues
+  "Webhook.paused": NoValues
+  "Webhook.privacy": NoValues
+  "Webhook.dingLimit": NoValues
+  "Webhook.name": NoValues
+  "Webhook.platform": NoValues
+  "Webhook.platform.dingtalk": NoValues
+  "Webhook.platform.feishu": NoValues
+  "Webhook.platform.lark": NoValues
+  "Webhook.platform.wecom": NoValues
+  "Webhook.platform.slack": NoValues
+  "Webhook.url": NoValues
+  "Webhook.secret": NoValues
+  "Webhook.stored": NoValues
+  "Webhook.clear": NoValues
+  "Webhook.kinds": NoValues
+  "Webhook.kind.waiting": NoValues
+  "Webhook.kind.finishedAsking": NoValues
+  "Webhook.kind.finished": NoValues
+  "Webhook.kind.workFailed": NoValues
+  "Webhook.kind.crashed": NoValues
+  "Webhook.content": NoValues
+  "Webhook.content.minimal": NoValues
+  "Webhook.content.title": NoValues
+  "Webhook.content.excerpt": NoValues
+  "Webhook.result.sent": NoValues
+  "Webhook.result.network": NoValues
+  "Webhook.result.limited": NoValues
+  "Webhook.result.signature": NoValues
+  "Webhook.result.keyword": NoValues
+  "Webhook.result.address": NoValues
+  "Webhook.result.rejected": NoValues
+  "Webhook.limit": NoValues
+  "Webhook.storage": NoValues
+  "Webhook.invalid": NoValues
+  "Webhook.invalidSecret": NoValues
+  "Webhook.missing": NoValues
 }
