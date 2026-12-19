@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { applicationMenu } from './application-menu'
-import { hasNativeText, loadNativeText, nativeText } from './native-text'
+import { addNativeText, hasNativeText, loadNativeText, nativeText } from './native-text'
 import { trayMenuTemplate } from './system-tray'
+
+// A few Portuguese strings that do not ship, so the test never depends on a real translation.
+addNativeText('pt-BR', () => import('../fixtures/locales/pt-BR.json').then((module) => module.default.Native))
 
 describe('native text', () => {
   it('loads a language that is not bundled, falling back to English for what it lacks', async () => {

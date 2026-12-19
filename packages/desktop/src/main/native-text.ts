@@ -21,6 +21,11 @@ const LOADERS = new Map(Object.entries(import.meta.glob<Readonly<Record<string, 
   { import: 'Native' }
 )).map(([path, load]) => [path.slice(path.lastIndexOf('/') + 1, -'.json'.length), load]))
 
+// A Native part that does not ship, loaded the way a shipped one is: tests use it for a fixture.
+export function addNativeText(language: string, load: () => Promise<Readonly<Record<string, string>>>): void {
+  LOADERS.set(language, load)
+}
+
 export function hasNativeText(language: string): boolean {
   return messages.has(language) || LOADERS.has(language)
 }
