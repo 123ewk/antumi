@@ -449,19 +449,15 @@ export function timeOfDay(ms: number): string {
 // "9月25日 09:28": this app's timestamps are recent enough that the year is noise.
 export function dayAndTime(ms: number): string {
   const date = new Date(ms)
-  if (getLocale() === 'en') return `${date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} ${clock(date)}`
-  return t('labels.dateAndTime', { value1: date.getMonth() + 1, value2: date.getDate(), value3: clock(date) })
+  return `${date.toLocaleDateString(getLanguage(), { month: 'short', day: 'numeric' })} ${clock(date)}`
 }
 
 // A day and time in a chat, with the year once it is not this one: a conversation can go on for
 // longer than the rest of the app's timestamps.
 export function chatDayAndTime(ms: number, now = Date.now()): string {
-  const year = new Date(ms).getFullYear()
-  if (getLocale() === 'en' && year !== new Date(now).getFullYear()) {
-    const date = new Date(ms)
-    return `${date.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })} ${clock(date)}`
-  }
-  return year === new Date(now).getFullYear() ? dayAndTime(ms) : t('labels._2502', { year: year, value2: dayAndTime(ms) })
+  const date = new Date(ms)
+  if (date.getFullYear() === new Date(now).getFullYear()) return dayAndTime(ms)
+  return `${date.toLocaleDateString(getLanguage(), { year: 'numeric', month: 'short', day: 'numeric' })} ${clock(date)}`
 }
 
 // A chat message's time: the time alone today, and the day too before that, so a conversation

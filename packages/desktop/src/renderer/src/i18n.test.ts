@@ -110,6 +110,12 @@ describe('a language that is not bundled', () => {
     expect(compact(12_345)).toBe('12,3\u00a0mil')
     expect(finePercent(0.987)).toBe('98,7%')
   })
+
+  it('writes dates the way the interface language does', async () => {
+    await setLanguage('pt-BR')
+    const now = new Date(2026, 9, 20, 12).getTime()
+    expect(chatDayAndTime(new Date(2025, 9, 19, 9, 5).getTime(), now)).toBe('19 de out. de 2025 09:05')
+  })
 })
 
 describe('live language changes', () => {

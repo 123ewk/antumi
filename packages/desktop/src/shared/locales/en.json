@@ -465,11 +465,9 @@
     "commitWasKeptLocallyButPushFailed": "Commit was kept locally, but push failed",
     "gitOperationFailed": "Git operation failed",
     "invalidProjectConfigurationAntumiProjectJson": "Invalid project configuration .antumi/project.json",
-    "_2502": "{value2}/{year}",
     "hoursAgo": "{value1} {value1, plural, one {hour} other {hours}} ago",
     "yesterday": "Yesterday",
     "weeksAgo": "{value1} {value1, plural, one {week} other {weeks}} ago",
-    "dateAndTime": "{value1}/{value2} {value3}",
     "branchDivergedSwitchToUpdate": "This branch has diverged from its remote; switch to it to update it.",
     "notPushed": "Not pushed",
     "pushRejected": "Push rejected",
@@ -509,7 +507,8 @@
     "codingRuleNotFound": "This coding rule no longer exists",
     "codingRuleProjectRequired": "Project-scoped coding rules require a valid project directory",
     "codingRuleNativeNotFound": "Native rule file not found or not allowed",
-    "codingRuleNativeTooLarge": "Native rule file exceeds the 512 KB import limit"
+    "codingRuleNativeTooLarge": "Native rule file exceeds the 512 KB import limit",
+    "listSeparator": ", "
   },
   "AgentCoordinator": {
     "workMode": "How it works",
@@ -6231,8 +6230,7 @@
   },
   "dashboardModel": {
     "unchanged": "Unchanged",
-    "percentagePoints": "{value1} percentage points",
-    "month": "Month {value1}"
+    "percentagePoints": "{value1} percentage points"
   },
   "desktopBridge": {
     "thisClientCannotOpenFilesWithTheSystem": "This client cannot open files with the system",
@@ -6597,7 +6595,6 @@
     "agents": "Agents",
     "agentsNeed": "Missing an address for {value1}.",
     "agentAddress": "{value1} ({value2})",
-    "listSeparator": ", ",
     "or": " or ",
     "agentsOther": "{count} other agents keep their own accounts",
     "agentsUnservable": "{value1} cannot use this provider's endpoints and keep their own accounts.",
@@ -8070,7 +8067,6 @@
     "declaredHeading": "Declared by the plugin, not restricted by Antumi",
     "declaredNone": "declares no network, file or program access",
     "declaredSome": "declares {parts}",
-    "listSeparator": ", ",
     "antumiCount": "Uses {count} {count, plural, one {kind} other {kinds}} of Antumi data",
     "siteCount": "{count} {count, plural, one {site} other {sites}}",
     "fileCount": "{count} {count, plural, one {folder} other {folders}}",
@@ -8188,7 +8184,6 @@
   },
   "PluginEvents": {
     "heading": "When it runs",
-    "separator": ", ",
     "taskCreated": "when a task is created",
     "taskDeleted": "when a task is deleted",
     "taskStatusChanged": "when a task changes status",

@@ -456,11 +456,9 @@ export interface MessageValues {
   "labels.commitWasKeptLocallyButPushFailed": NoValues
   "labels.gitOperationFailed": NoValues
   "labels.invalidProjectConfigurationAntumiProjectJson": NoValues
-  "labels._2502": { value2: unknown; year: unknown }
   "labels.hoursAgo": { value1: number | string }
   "labels.yesterday": NoValues
   "labels.weeksAgo": { value1: number | string }
-  "labels.dateAndTime": { value1: unknown; value2: unknown; value3: unknown }
   "labels.branchDivergedSwitchToUpdate": NoValues
   "labels.notPushed": NoValues
   "labels.pushRejected": NoValues
@@ -501,6 +499,7 @@ export interface MessageValues {
   "labels.codingRuleProjectRequired": NoValues
   "labels.codingRuleNativeNotFound": NoValues
   "labels.codingRuleNativeTooLarge": NoValues
+  "labels.listSeparator": NoValues
   "AgentCoordinator.workMode": NoValues
   "AgentCoordinator.hands": NoValues
   "AgentCoordinator.coordinates": NoValues
@@ -5711,7 +5710,6 @@ export interface MessageValues {
   "coreStore.notConnectedToAntumiCore": NoValues
   "dashboardModel.unchanged": NoValues
   "dashboardModel.percentagePoints": { value1: unknown }
-  "dashboardModel.month": { value1: unknown }
   "desktopBridge.thisClientCannotOpenFilesWithTheSystem": NoValues
   "desktopBridge.thisClientCannotOpenFilesWithOtherApps": NoValues
   "desktopBridge.putDroppedFailed": NoValues
@@ -6024,7 +6022,6 @@ export interface MessageValues {
   "ModelProviderSettings.agents": NoValues
   "ModelProviderSettings.agentsNeed": { value1: unknown }
   "ModelProviderSettings.agentAddress": { value1: unknown; value2: unknown }
-  "ModelProviderSettings.listSeparator": NoValues
   "ModelProviderSettings.or": NoValues
   "ModelProviderSettings.agentsOther": { count: unknown }
   "ModelProviderSettings.agentsUnservable": { value1: unknown }
@@ -7419,7 +7416,6 @@ export interface MessageValues {
   "PluginAccess.declaredHeading": NoValues
   "PluginAccess.declaredNone": NoValues
   "PluginAccess.declaredSome": { parts: unknown }
-  "PluginAccess.listSeparator": NoValues
   "PluginAccess.antumiCount": { count: number | string }
   "PluginAccess.siteCount": { count: number | string }
   "PluginAccess.fileCount": { count: number | string }
@@ -7529,7 +7525,6 @@ export interface MessageValues {
   "PluginSettingsForm.undo": NoValues
   "PluginSettingsForm.missingMark": NoValues
   "PluginEvents.heading": NoValues
-  "PluginEvents.separator": NoValues
   "PluginEvents.taskCreated": NoValues
   "PluginEvents.taskDeleted": NoValues
   "PluginEvents.taskStatusChanged": NoValues

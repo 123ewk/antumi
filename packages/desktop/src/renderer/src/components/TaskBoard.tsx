@@ -1,5 +1,5 @@
 import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
-import { getLanguage, getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type MouseEvent } from 'react'
 import { create } from 'zustand'
 import { AGENT_KINDS, type AgentKind, manualMoves, type Task, type TaskStatus } from '@antumi/protocol'
@@ -307,7 +307,7 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
       ) : (
         <button type="button" className="task-card-title" title={task.title}>
           {task.title}
-          {dependencies.length > 0 && <span className="visually-hidden">{t('TaskBoard.dependencies', { titles: dependencies.map((dependency) => dependency.title).join(getLocale() === 'en' ? ', ' : '、') })}</span>}
+          {dependencies.length > 0 && <span className="visually-hidden">{t('TaskBoard.dependencies', { titles: dependencies.map((dependency) => dependency.title).join(t('labels.listSeparator')) })}</span>}
         </button>
       )}
       {(planning || task.source || pullRequests.length > 0 || waitingOn(task, tasks) > 0 || hasBadges) && (

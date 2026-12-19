@@ -465,11 +465,9 @@
     "commitWasKeptLocallyButPushFailed": "提交已经保留在本地，但推送失败",
     "gitOperationFailed": "Git 操作失败",
     "invalidProjectConfigurationAntumiProjectJson": "项目配置 .antumi/project.json 有误",
-    "_2502": "{year}年{value2}",
     "hoursAgo": "{value1} 小时前",
     "yesterday": "昨天",
     "weeksAgo": "{value1} 周前",
-    "dateAndTime": "{value1}月{value2}日 {value3}",
     "branchDivergedSwitchToUpdate": "这个分支和远端已分叉，切换到这个分支后再更新。",
     "notPushed": "没有推送",
     "pushRejected": "推送被拒",
@@ -509,7 +507,8 @@
     "codingRuleNotFound": "这条编码规则已经被删除了",
     "codingRuleProjectRequired": "项目级编码规则需要指定有效的项目目录",
     "codingRuleNativeNotFound": "找不到该原生规则文件或无权读取",
-    "codingRuleNativeTooLarge": "原生规则文件超过 512 KB 上限，无法直接导入"
+    "codingRuleNativeTooLarge": "原生规则文件超过 512 KB 上限，无法直接导入",
+    "listSeparator": "、"
   },
   "AgentCoordinator": {
     "workMode": "工作方式",
@@ -6231,8 +6230,7 @@
   },
   "dashboardModel": {
     "unchanged": "持平",
-    "percentagePoints": "{value1} 个百分点",
-    "month": "{value1}月"
+    "percentagePoints": "{value1} 个百分点"
   },
   "desktopBridge": {
     "thisClientCannotOpenFilesWithTheSystem": "当前客户端不支持系统打开",
@@ -6597,7 +6595,6 @@
     "agents": "适用 Agent",
     "agentsNeed": "还缺地址：{value1}。",
     "agentAddress": "{value1}（{value2}）",
-    "listSeparator": "、",
     "or": "或",
     "agentsOther": "其余 {count} 个 Agent 只能用自己的账号",
     "agentsUnservable": "{value1} 用不了这个服务商的接口，只能用自己的账号。",
@@ -8070,7 +8067,6 @@
     "declaredHeading": "插件自述，Antumi 不做限制",
     "declaredNone": "自述没有访问网络、文件或其他程序",
     "declaredSome": "自述：{parts}",
-    "listSeparator": "、",
     "antumiCount": "使用 {count} 项 Antumi 数据",
     "siteCount": "{count} 个站点",
     "fileCount": "{count} 个目录",
@@ -8188,7 +8184,6 @@
   },
   "PluginEvents": {
     "heading": "何时运行",
-    "separator": "、",
     "taskCreated": "任务创建时",
     "taskDeleted": "任务删除时",
     "taskStatusChanged": "任务状态变化时",
