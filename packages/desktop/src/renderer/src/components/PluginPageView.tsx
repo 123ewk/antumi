@@ -61,11 +61,14 @@ export function PluginPageView({ plugin, page, visible = true, target = null, em
   const leave = useRef(embedded?.onLeave ?? leavePluginPage)
   leave.current = embedded?.onLeave ?? leavePluginPage
   const [generation, setGeneration] = useState(0)
-  const [src, setSrc] = useState<string | null>(null)
+  // The address belongs to the frame it was made for: a new token shows no frame, not one on the old
+  // page's address, until its own address is in.
+  const [frameSrc, setFrameSrc] = useState<{ token: string; url: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Fresh for every frame: what the frame says is believed only with it. A page hears the language
   // only in init, so a language change is a new frame too; what it kept with setState comes back.
   const token = useMemo(() => crypto.randomUUID(), [plugin, page, version, generation, targetQuery, language])
+  const src = frameSrc?.token === token ? frameSrc.url : null
   const supported = Boolean(window.antumi?.pluginPageCreate)
 
   useEffect(() => {
@@ -78,14 +81,14 @@ export function PluginPageView({ plugin, page, visible = true, target = null, em
     let opened = 0
     let keyed = 0
     let unsubscribeEvents = () => {}
-    setSrc(null); setError(null)
+    setFrameSrc(null); setError(null)
     void pluginPageFiles(rpc, ref, version).then(async (files) => {
       if (canceled) return
       const url = await window.antumi?.pluginPageCreate?.(files)
       if (typeof url !== 'string' || !url.startsWith(`${PLUGIN_PAGE_SCHEME}://`)) throw new Error('Plugin page host unavailable')
       if (canceled) { void window.antumi?.pluginPageRemove?.(url); return }
       pageUrl = url
-      setSrc(url)
+      setFrameSrc({ token, url })
     }).catch((failure: unknown) => { if (!canceled) setError(reason(failure)) })
 
     const post = (message: Outgoing) => frame.current?.contentWindow?.postMessage({ antumiPluginPage: token, ...message }, '*')
