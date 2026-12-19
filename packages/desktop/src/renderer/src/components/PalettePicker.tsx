@@ -4,6 +4,7 @@ import { PALETTES, PALETTE_LABEL, type Palette } from '../palettes'
 import { paletteStyle, type PluginPalette } from '../plugin-palettes'
 import { refusalText, usePluginLooks } from '../plugin-looks'
 import { usePreferences } from '../preferences'
+import { labelValue } from '../text-punctuation'
 
 // A palette as a card split down the middle, its light side and its dark side: the canvas, a
 // surface on it, the accent and a line of text, drawn in that palette's own tokens. A plugin's
@@ -44,7 +45,7 @@ export function PalettePicker({ labelId }: { labelId: string }) {
           role="radio"
           aria-checked={wearing === null && each === palette}
           className="palette-option"
-          aria-label={`${PALETTE_LABEL[each].name}：${PALETTE_LABEL[each].origin}`}
+          aria-label={labelValue(PALETTE_LABEL[each].name, PALETTE_LABEL[each].origin)}
           title={PALETTE_LABEL[each].origin}
           onClick={() => choose(each, null)}
         >
@@ -61,7 +62,7 @@ export function PalettePicker({ labelId }: { labelId: string }) {
             role="radio"
             aria-checked={wearing === each.selection}
             className="palette-option"
-            aria-label={`${pluginPaletteName(each)}：${from}`}
+            aria-label={labelValue(pluginPaletteName(each), from)}
             title={from}
             onClick={() => choose(null, each.selection)}
           >

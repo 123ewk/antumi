@@ -78,6 +78,7 @@ import { activityOf } from '../chat-activity'
 import { ChatActivityStep } from './ChatActivityStep'
 import { StartReportButton } from './StartReportButton'
 import { PluginChatCard } from './PluginChatCard'
+import { colon } from '../text-punctuation'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 const NO_ITEMS: ChatItem[] = []
@@ -110,8 +111,8 @@ function turnText(item: Extract<ChatItem, { kind: 'turn' }>, terse = false): str
   // What opened a turn of the agent's own; an older core, or an agent that does not say, leaves it unnamed.
   const why = !item.resumed ? '' : item.resumedBy === 'command' ? t('ConversationChat.resumedAfterBackgroundCommand') : item.resumedBy === 'subagent' ? t('ConversationChat.resumedAfterSubAgentReturned') : t('ConversationChat.autoResumed')
   if (item.state === 'completed') return terse && !why ? took.replace(/^ · /, '') : t('ConversationChat.completed', { why: why, took: took })
-  if (item.state === 'interrupted') return t('ConversationChat.interrupted', { why: why, took: took, value3: item.error ? `：${readableNotice(item.error)}` : '' })
-  return t('ConversationChat.failed', { why: why, took: took, value3: item.error ? `：${readableNotice(item.error)}` : '' })
+  if (item.state === 'interrupted') return t('ConversationChat.interrupted', { why: why, took: took, value3: item.error ? `${colon()}${readableNotice(item.error)}` : '' })
+  return t('ConversationChat.failed', { why: why, took: took, value3: item.error ? `${colon()}${readableNotice(item.error)}` : '' })
 }
 
 function MessageTime({ at }: { at: number }) {

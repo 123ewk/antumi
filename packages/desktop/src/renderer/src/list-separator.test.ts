@@ -45,3 +45,43 @@ describe('hard-coded enumeration comma', () => {
     expect(offenders).toEqual([])
   })
 })
+
+// Full-width punctuation glued to a value or a catalog text reads wrong in English: it belongs
+// in the catalog (see text-punctuation.ts). Comment lines and the catalog itself are not read.
+const FULL_WIDTH = '：，；（）。！？'
+const GLUED = new RegExp(
+  [
+    `\\}[${FULL_WIDTH}]`,
+    `[${FULL_WIDTH}]\\$?\\{`,
+    `join\\(\\s*['"\`][${FULL_WIDTH}]['"\`]\\s*\\)`,
+    `[${FULL_WIDTH}]['"\`]\\s*\\+`,
+    `\\+\\s*['"\`][${FULL_WIDTH}]`
+  ].join('|')
+)
+
+// Chinese by design: prompts and templates for agents, danmaku lines, a page of the pet playground
+// and the browser host's errors, which go to the agent.
+const CHINESE_BY_DESIGN = new Set([
+  'renderer/src/agent-patrol.ts',
+  'renderer/src/danmaku-local.ts',
+  'renderer/src/discussion-requirements.ts',
+  'renderer/src/routine-templates.ts',
+  'renderer/src/support-report.ts',
+  'renderer/src/components/PetPlayground.tsx',
+  'main/browser/element-failure.ts',
+  'main/browser/actions.ts',
+  'main/browser/action-deadline.ts'
+])
+
+describe('full-width punctuation in interface text', () => {
+  it('is not glued to values or catalog texts', () => {
+    const offenders = sources(SRC)
+      .filter((file) => !CHINESE_BY_DESIGN.has(relative(SRC, file)) && !ALLOWED.has(relative(SRC, file)))
+      .flatMap((file) =>
+        readFileSync(file, 'utf8')
+          .split('\n')
+          .flatMap((line, index) => (/^\s*(\/\/|\*|\/\*)/.test(line) || !GLUED.test(line) ? [] : [`${relative(SRC, file)}:${index + 1}`]))
+      )
+    expect(offenders).toEqual([])
+  })
+})

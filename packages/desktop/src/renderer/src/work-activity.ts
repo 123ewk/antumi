@@ -5,6 +5,7 @@ import { useCore } from './core-store'
 import { agentLabel } from './labels'
 import { delegationNeedsInput } from './conversation-state'
 import { doingText, memberProgress } from './squad-progress'
+import { labelValue } from './text-punctuation'
 
 // Who is at work on something right now, said one way on the board, in a task's header and in
 // the inspector: waiting on the user outranks working, as it is what the user can act on.
@@ -51,7 +52,7 @@ export function taskActivity(task: Task, conversations: Readonly<Record<string, 
   return {
     state: asking.length ? 'awaiting' : 'running',
     workers: shown.map(({ member }) => ({ agent: member.agent, name: member.name })),
-    detail: first ? `${first.member.name}：${first.detail}` : null
+    detail: first ? labelValue(first.member.name, first.detail ?? '') : null
   }
 }
 

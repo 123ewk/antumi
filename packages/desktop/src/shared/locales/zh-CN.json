@@ -508,7 +508,12 @@
     "codingRuleNativeNotFound": "找不到该原生规则文件或无权读取",
     "codingRuleNativeTooLarge": "原生规则文件超过 512 KB 上限，无法直接导入",
     "listSeparator": "、",
-    "quoted": "「{text}」"
+    "quoted": "「{text}」",
+    "colon": "：",
+    "labelValue": "{label}：{value}",
+    "clauseSeparator": "，",
+    "semicolonSeparator": "；",
+    "parenthesized": "（{text}）"
   },
   "AgentCoordinator": {
     "workMode": "工作方式",

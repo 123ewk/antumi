@@ -500,6 +500,11 @@ export interface MessageValues {
   "labels.codingRuleNativeTooLarge": NoValues
   "labels.listSeparator": NoValues
   "labels.quoted": { text: unknown }
+  "labels.colon": NoValues
+  "labels.labelValue": { label: unknown; value: unknown }
+  "labels.clauseSeparator": NoValues
+  "labels.semicolonSeparator": NoValues
+  "labels.parenthesized": { text: unknown }
   "AgentCoordinator.workMode": NoValues
   "AgentCoordinator.hands": NoValues
   "AgentCoordinator.coordinates": NoValues

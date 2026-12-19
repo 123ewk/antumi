@@ -13,6 +13,7 @@ import { Spinner } from './Spinner'
 import { projectName } from './ProjectPicker'
 import type { WorktreeBranchResult } from '@antumi/protocol'
 import { askConfirm, askConfirmWithOption } from '../confirm-dialog'
+import { joinSemicolons } from '../text-punctuation'
 
 const GROUP_TEXT: Record<WorktreeGroupId, { title: string; note: string }> = localized(() => ({
   cleanable: { title: t('WorktreeManager.cleanable'), note: t('WorktreeManager.taskCompletedOrCancelledWithNoUncommittedChanges') },
@@ -39,7 +40,7 @@ export async function cleanWithConfirm(paths: readonly string[], subject: string
   const progress = await cleanOneByOne(paths, (path) => cleanWorktrees([path], choice.option), onProgress)
   if (progress.failed.size > 0) {
     const reasons = [...new Set([...progress.failed.values()].map((reason) => reasonText(reason, reason)))]
-    showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: progress.failed.size, value2: reasons.join('；') }))
+    showError(t('WorktreeManager.worktreesWereNotCleaned', { value1: progress.failed.size, value2: joinSemicolons(reasons) }))
   }
   return progress
 }

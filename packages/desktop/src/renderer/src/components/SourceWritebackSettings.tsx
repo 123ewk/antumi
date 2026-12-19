@@ -5,6 +5,7 @@ import { getLocale, t } from '../i18n'
 import { ChatPicker } from './ChatPicker'
 import { rebaseWritebackDraft, type WritebackDraft } from '../source-writeback-draft'
 import { ChevronRightIcon, CloseIcon, ListIcon } from './icons'
+import { joinSemicolons } from '../text-punctuation'
 
 const CUSTOM = '\u0000custom'
 
@@ -122,7 +123,7 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
       const rule = rules[stage]
       return [rule.status ? `${t(`SourceWriteback.trigger.${stage}`)} → ${rule.status}` : '', 'comment' in rule && rule.comment ? `${t(`SourceWriteback.trigger.${stage}`)} · ${t('SourceWriteback.planComment')}` : ''].filter(Boolean)
     })
-    return details.join('；') || t('SourceWriteback.noActions')
+    return joinSemicolons(details) || t('SourceWriteback.noActions')
   }
   return <section className="auto-investigation-settings source-writeback-settings">
     <h3 className="source-settings-title"><ListIcon />{t('SourceWriteback.rules')}</h3>

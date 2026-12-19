@@ -2,6 +2,7 @@ import { getLanguage, localized, t } from './i18n'
 import { useEffect, useState } from 'react'
 import { tightestWindow, type AgentUsage, type GlobalResets, type ResetCreditOutcome, type UsageSubscription, type UsageWallet, type UsageWindow } from '@antumi/protocol'
 import type { Preferences } from './preferences'
+import { labelValue } from './text-punctuation'
 
 // How usage numbers read wherever they show: the status bar, and next to an agent being picked.
 
@@ -142,7 +143,7 @@ export function globalResetText(resets: GlobalResets, now: number): { upcoming: 
         : upcoming.resetType === 'reset' ? 'usageFormat.serviceWideResetAnnouncedPosted' : 'usageFormat.resetTypeUnknownAnnouncedPosted',
       { value1: upcoming.scheduledFor !== null && upcoming.scheduledFor > now ? t('usageFormat.expected', { value1: formatClock(upcoming.scheduledFor, now) }) : '', value2: ago(upcoming.at) })
       : null,
-    latest: latest ? `${latest.kind === 'banked' ? t('usageFormat.latestResetCardDistributionToAllPaidAccounts') : t('usageFormat.latestServiceWideReset')}：${ago(latest.at)}` : null,
+    latest: latest ? labelValue(latest.kind === 'banked' ? t('usageFormat.latestResetCardDistributionToAllPaidAccounts') : t('usageFormat.latestServiceWideReset'), ago(latest.at)) : null,
     chance: !upcoming && chance48h !== null ? t('usageFormat.aboutChanceOfAnotherResetWithin48Hours', { value1: Math.round(chance48h * 100) }) : null
   }
 }

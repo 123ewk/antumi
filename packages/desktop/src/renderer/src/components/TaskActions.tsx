@@ -58,6 +58,7 @@ import { useOpenTodoCount, useTodosShown } from '../conversation-todos'
 import { askConfirm } from '../confirm-dialog'
 import { Spinner } from './Spinner'
 import { useSourceUpdateSummary } from '../source-updates'
+import { labelValue } from '../text-punctuation'
 
 function blockerText(blocker: string, waitingOn: readonly Task[]): string {
   if (blocker === 'blocked' && waitingOn.length > 0) {
@@ -470,7 +471,7 @@ function StartSplitButton({ task, dependencies, launch }: { task: Task; dependen
           reason={starting ? t('SettingsPage.starting') : blocker && blockerText(blocker, unfinished(dependencies))}
           launch={() => startNow(task, launch)}
           labelled
-          tooltip={described?.description ? `${modeLabel(agent, launch.mode)}：${described.description}` : undefined}
+          tooltip={described?.description ? labelValue(modeLabel(agent, launch.mode), described.description) : undefined}
         />
         <span className="menu-anchor">
           <button

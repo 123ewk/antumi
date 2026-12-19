@@ -1,5 +1,6 @@
 import { getLanguage, getLocale, localized, t } from './i18n'
 import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type ChannelProfileBlocker, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestHostKind, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
+import { labelValue, parenthesized } from './text-punctuation'
 
 export const STATUS_LABEL: Record<TaskStatus, string> = localized(() => ({
   pending: t('labels.pending'),
@@ -47,7 +48,7 @@ const SOURCE_FAILURES_WITH_DETAIL: readonly SourceFailure[] = ['invalid-settings
 
 export function sourceProblemText(problem: SourceProblem): string {
   const text = SOURCE_FAILURE_TEXT[problem.code]
-  return SOURCE_FAILURES_WITH_DETAIL.includes(problem.code) ? `${text}（${problem.message}）` : text
+  return SOURCE_FAILURES_WITH_DETAIL.includes(problem.code) ? `${text}${parenthesized(problem.message)}` : text
 }
 
 const PULL_REQUEST_FAILURE_TEXT: Record<PullRequestFailure, string> = localized(() => ({
@@ -77,7 +78,7 @@ const CNB_FAILURE_TEXT: Record<PullRequestFailure, string> = localized(() => ({
 // The host's own words say what it refused; what the network did stands on its own.
 export function pullRequestProblemText(problem: PullRequestProblem, host?: PullRequestHostKind): string {
   const text = (host === 'cnb' ? CNB_FAILURE_TEXT : host === 'gitlab' ? GITLAB_FAILURE_TEXT : PULL_REQUEST_FAILURE_TEXT)[problem.code]
-  return problem.code === 'forbidden' || problem.code === 'request-failed' ? `${text}（${problem.message}）` : text
+  return problem.code === 'forbidden' || problem.code === 'request-failed' ? `${text}${parenthesized(problem.message)}` : text
 }
 
 const PULL_REQUEST_BLOCKER_TEXT: Record<Exclude<PullRequestBlocker, 'base-missing'>, string> = localized(() => ({
@@ -434,7 +435,7 @@ const REASON_WITH_DETAIL: Record<string, string> = localized(() => ({
 
 export function reasonText(reason: string, fallback: string): string {
   const summary = REASON_WITH_DETAIL[reason]
-  if (summary) return fallback && fallback !== reason ? `${summary}：${fallback}` : summary
+  if (summary) return fallback && fallback !== reason ? labelValue(summary, fallback) : summary
   return REASON_TEXT[reason] ?? fallback
 }
 

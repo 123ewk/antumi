@@ -21,6 +21,7 @@ import { InfoTip } from './InfoTip'
 import { Toggle } from './SettingsControls'
 import { executorValue, pickedExecutor, profileOptions, useTaskProfiles } from './TaskExecutorPicker'
 import './agent-channels.css'
+import { parenthesized } from '../text-punctuation'
 
 // The whole chat, loaded when a question's conversation is opened: the agent page does without it.
 const ChannelConversationDialog = lazy(() => import('./ChannelConversationDialog').then((module) => ({ default: module.ChannelConversationDialog })))
@@ -483,7 +484,7 @@ export function ChannelRequests({ channel }: { channel: Channel }) {
         <button type="button" className="agent-channel-request" aria-expanded={opened === request.id} onClick={() => setOpened(opened === request.id ? null : request.id)}>
           <span className="agent-channel-request-heading"><span className="agent-channel-request-text">{request.text || t('AgentChannels.imagesOnly')}</span><span className="agent-channel-request-toggle">{t(opened === request.id ? 'AgentChannels.collapseDetail' : 'AgentChannels.viewDetail')}</span></span>
           <span className="agent-channel-request-meta">
-            <span data-state={request.state}>{t(`AgentChannels.request.${request.state}`)}{request.refusal ? `（${refusalText(request.refusal)}）` : ''}</span>
+            <span data-state={request.state}>{t(`AgentChannels.request.${request.state}`)}{request.refusal ? parenthesized(refusalText(request.refusal)) : ''}</span>
             <span>{request.asker}{request.direct ? ` · ${t('AgentChannels.direct')}` : ` · ${request.place}`}</span>
             <span>{timeAgo(request.createdAt, now)}</span>
             {request.images > 0 && <span>{t('AgentChannels.images', { count: request.images })}</span>}

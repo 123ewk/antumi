@@ -28,6 +28,7 @@ import { SponsorDialog } from './SponsorDialog'
 import type { SshStartupProgress } from '../../../shared/backend-location'
 import { watchSshStartup } from '../desktop-bridge'
 import { SshConnectionStatus } from './SshConnectionStatus'
+import { joinClauses } from '../text-punctuation'
 
 type ConnectionIssue = Exclude<ConnectionState, 'connected'>
 
@@ -372,11 +373,12 @@ function AwakeButton() {
   const reasons = [
     status.workingAgents > 0 && t('StatusBar.agentsWorking', { value1: status.workingAgents }),
     (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns ?? 0 })
-  ].filter(Boolean).join('，')
+  ].filter(Boolean)
+  const reasonsText = joinClauses(reasons.filter((reason) => typeof reason === 'string'))
   // Lit while there is work the computer should stay up for, even with keeping awake off; the dot
   // says whether it actually is.
   const busy = status.active || status.workingAgents + (status.scheduledRuns ?? 0) > 0
-  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasons ? ` · ${reasons}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
+  const detail = status.problem ?? (status.active ? t('StatusBar.keepingAwake', { value1: reasonsText ? ` · ${reasonsText}` : '' }) : t('StatusBar.keepAwake', { value1: AWAKE_LABEL[status.mode] }))
   return (
     <span className="menu-anchor statusbar-awake-anchor">
       <button
