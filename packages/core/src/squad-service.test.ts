@@ -1121,6 +1121,33 @@ describe('squad execution', () => {
     expect(userFrames(workSession(current().works[1]!))).toHaveLength(1)
   })
 
+  it('keeps the leader available for consecutive messages while queued work is blocked', async () => {
+    await start()
+    const first = await dispatch(id(2))
+    const second = await dispatch(id(2))
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === first.id)?.state === 'running')
+    expect(current().works.find((work) => work.id === second.id)?.state).toBe('queued')
+    await service.resumeChat(taskId)
+    await chats.send(leaderId(), 'Please keep the API stable')
+    const leaderSession = chats.get(leaderId()).sessionId!
+    complete(leaderSession, 'noted')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(chats.get(leaderId()).sessionId).toBe(leaderSession)
+    expect(daemon.killed.some((entry) => entry.sessionId === leaderSession)).toBe(false)
+    await chats.send(leaderId(), 'One more change')
+    expect(chats.get(leaderId()).chat?.turn).toBe('running')
+    complete(leaderSession, 'done')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    complete(workSession(current().works.find((work) => work.id === first.id)!), 'first done')
+    await waitFor(() => current().works.find((work) => work.id === first.id)?.delivered === true)
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === second.id)?.state === 'running')
+    expect(current().works.filter((work) => work.id === second.id)).toHaveLength(1)
+    expect(current().works.filter((work) => work.state === 'running')).toHaveLength(1)
+  })
+
   it('serializes developers, runs analysis in parallel and reports each result once', async () => {
     await start()
     const first = await dispatch(id(2)); const second = await dispatch(id(3)); const review = await dispatch(id(4), 'readOnly')
