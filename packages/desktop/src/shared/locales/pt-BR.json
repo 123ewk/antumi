@@ -22,6 +22,7 @@
     "confirm": "Excluir o webhook “{name}” e suas credenciais?",
     "save": "Salvar",
     "cancel": "Cancelar",
+    "open": "Abrir Notificações → Webhook",
     "test": "Enviar teste",
     "queued": "Na fila…",
     "resume": "Retomar",

@@ -7575,6 +7575,7 @@ export interface MessageValues {
   "Webhook.confirm": { name: unknown }
   "Webhook.save": NoValues
   "Webhook.cancel": NoValues
+  "Webhook.open": NoValues
   "Webhook.test": NoValues
   "Webhook.queued": NoValues
   "Webhook.resume": NoValues

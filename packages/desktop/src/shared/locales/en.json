@@ -8250,6 +8250,7 @@
     "confirm": "Delete the webhook “{name}” and its credentials?",
     "save": "Save",
     "cancel": "Cancel",
+    "open": "Open Notifications → Webhook",
     "test": "Send a test",
     "queued": "Queued…",
     "resume": "Resume",

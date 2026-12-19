@@ -5,6 +5,7 @@ import type { StateCreator } from 'zustand'
 import { createRpcClient, type RpcConnection, type SourceDescriptor } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { setLocale } from '../i18n'
+import { AntumiMobileSettings, PushRow } from './MobileSettings'
 import { SettingsPage } from './SettingsPage'
 import { SkillsSettingsSection } from './SkillsSettingsSection'
 
@@ -102,4 +103,18 @@ it('offers the Webhook tab only on a supporting core, including on a direct sett
   useCore.setState({ rpc: { ...rpc, features: ['mobile', 'webhook-notices'] } })
   expect(render()).toContain('添加 Webhook')
   expect(render()).toContain('平台管理员')
+})
+
+it('links the phone page to notifications only when the push URL editor is available there', () => {
+  const props = {
+    status: { enabled: false, port: 3939, state: 'off' as const, error: null, addresses: [], pairing: null, devices: [], pushUrl: 'https://ntfy.sh/demo' },
+    onStatus() {}
+  }
+  const phone = () => renderToStaticMarkup(createElement(AntumiMobileSettings, props))
+  useCore.setState({ rpc: { ...rpc, features: ['mobile'] } })
+  expect(phone()).toContain('https://ntfy.sh/demo')
+  useCore.setState({ rpc: { ...rpc, features: ['mobile', 'webhook-notices'] } })
+  expect(phone()).toContain('前往「通知 → Webhook」')
+  expect(phone()).not.toContain('https://ntfy.sh/demo')
+  expect(renderToStaticMarkup(createElement(PushRow, props))).toContain('https://ntfy.sh/demo')
 })

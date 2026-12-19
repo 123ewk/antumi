@@ -5,13 +5,15 @@ import { askConfirm } from '../confirm-dialog'
 import { perform, useCore } from '../core-store'
 import { t } from '../i18n'
 import { dayAndTime } from '../labels'
+import { PushRow, useMobileStatus } from './MobileSettings'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
-import { CloseIcon, PlusIcon } from './icons'
+import { BellIcon, CloseIcon, PlusIcon } from './icons'
 
 export function WebhookSettings() {
   const rpc = useCore((s) => s.rpc)
   const [list, setList] = useState<Webhook[]>([])
   const [editing, setEditing] = useState<Webhook | 'new' | null>(null)
+  const [status, setStatus] = useMobileStatus(!!rpc?.features.includes('mobile'))
   useEffect(() => {
     if (!rpc) return
     let initial = true
@@ -28,6 +30,9 @@ export function WebhookSettings() {
         </button>} />
       {list.map((hook) => <WebhookRow key={hook.id} hook={hook} edit={() => setEditing(hook)} />)}
     </SettingsGroup>
+    {status && <SettingsGroup title={t('MobileSettings.push')} icon={<BellIcon />}>
+      <PushRow status={status} onStatus={(next) => next && setStatus(next)} />
+    </SettingsGroup>}
     {editing && <WebhookDialog hook={editing === 'new' ? undefined : editing} close={() => setEditing(null)} />}
   </>
 }

@@ -1365,7 +1365,7 @@ export function SettingsPage() {
   useEffect(() => { setQuery('') }, [requestedId])
   const needle = query.trim().toLowerCase()
   const danmakuMatches = needle !== '' && matchesTerms(DANMAKU_SEARCH_TERMS, needle)
-  const webhookMatches = webhooks && needle !== '' && matchesTerms([t('Webhook.tab'),
+  const webhookMatches = webhooks && needle !== '' && matchesTerms([t('Webhook.tab'), t('MobileSettings.pushUrl'), 'ntfy',
     t('Webhook.platform.dingtalk'), t('Webhook.platform.feishu'), t('Webhook.platform.wecom'), 'Slack', 'Lark'], needle)
   const visible = needle ? sections.filter((section) => matches(section, needle)
     || searchPanel(section, needle) || (section.id === 'notifications' && (danmakuMatches || webhookMatches))) : sections

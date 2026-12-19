@@ -8250,6 +8250,7 @@
     "confirm": "删除 Webhook「{name}」及其凭据？",
     "save": "保存",
     "cancel": "取消",
+    "open": "前往「通知 → Webhook」",
     "test": "发一条试试",
     "queued": "排队中…",
     "resume": "恢复",
