@@ -1891,6 +1891,7 @@ export interface MessageValues {
   "antumiTools.workList": NoValues
   "antumiTools.squadRoster": NoValues
   "antumiTools.squadDispatch": NoValues
+  "antumiTools.squadSteer": NoValues
   "antumiTools.squadFinish": NoValues
   "antumiTools.resultCount": { count: number | string }
   "antumiTools.pullRequestStatus": NoValues
