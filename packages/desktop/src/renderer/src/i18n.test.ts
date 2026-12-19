@@ -63,10 +63,10 @@ describe('message catalog', () => {
   })
 })
 
-describe('a language that is not bundled', () => {
+describe('a language loaded on demand', () => {
   afterEach(() => setLocale('zh-CN'))
 
-  it('loads on demand, switches only once loaded, and falls back to English for what it lacks', async () => {
+  it('loads on demand, switches only once loaded, and uses the complete Portuguese catalog', async () => {
     setLocale('en')
     const seen: string[] = []
     const stop = useLocale.subscribe((state) => seen.push(state.language))
@@ -77,14 +77,14 @@ describe('a language that is not bundled', () => {
     expect(seen).toEqual(['pt-BR'])
     expect(getLocale()).toBe('en')
     expect(t('labels.pending')).toBe('Pendente')
-    expect(t('labels.profileNotFound')).toBe('This agent no longer exists')
+    expect(t('labels.profileNotFound')).toBe('Este agente não existe mais')
     expect(t('chatTools.readFiles', { count: 1 })).toBe('Leu 1 arquivo')
     // Portuguese plural rules, not English ones: 0 takes the singular, 2 the plural.
     expect(t('chatTools.readFiles', { count: 0 })).toBe('Leu 0 arquivo')
     expect(t('chatTools.readFiles', { count: 2 })).toBe('Leu 2 arquivos')
-    // A million takes Portuguese's "many" form, which the text leaves to "other"; # groups digits as Portuguese does.
-    expect(t('RequestPopup.newReplies', { count: 1_000_000 })).toBe('1.000.000 novas respostas')
-    expect(t('ConversationActions.actionsForConversation', { value1: 'x' })).toBe('Actions for conversation “x”')
+    // The catalog keeps the count as a direct value, while the plural branch uses Portuguese text.
+    expect(t('RequestPopup.newReplies', { count: 1_000_000 })).toBe('1000000 novas respostas')
+    expect(t('ConversationActions.actionsForConversation', { value1: 'x' })).toBe('Ações para conversa “x”')
     expect(contentText({ zh: '中文', en: 'English' })).toBe('English')
     expect(messageSearchText('Pending')).toBe('Pendente Pending')
   })

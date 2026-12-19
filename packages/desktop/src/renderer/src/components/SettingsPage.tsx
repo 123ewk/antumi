@@ -172,7 +172,7 @@ function GeneralSettings() {
       <SettingsGroup>
         <SettingsRow label={t('language.interfaceLanguage')} description={t('language.description')}
           control={(labelId) => <Segmented labelId={labelId} value={language} onChange={(value) => setPreference('language', value)}
-            options={[{ value: 'system', label: t('SettingsPage.system') }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }]} />} />
+            options={[{ value: 'system', label: t('SettingsPage.system') }, { value: 'zh-CN', label: '简体中文' }, { value: 'en', label: 'English' }, { value: 'pt-BR', label: 'Português (Brasil)' }]} />} />
         {canManageLoginItem() && <StartupSettings />}
         {closeBehavior && <WindowTraySettings />}
         <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
@@ -984,7 +984,7 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
     title: t('SettingsPage.general'),
     description: t('SettingsPage.generalDescription'),
     keywords: [
-      'language', 'locale', 'English', '简体中文', '语言', t('language.interfaceLanguage'),
+      'language', 'locale', 'English', '简体中文', 'Português (Brasil)', '语言', t('language.interfaceLanguage'),
       'performance', 'battery', '性能', '省电', t('SettingsPage.pauseBackgroundAnimations'), t('SettingsPage.pauseBackgroundAnimationsDescription'),
       ...(loginItem ? [
         'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',

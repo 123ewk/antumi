@@ -19,6 +19,7 @@ describe('interface locale', () => {
   it('honors a manual language and accepts old or invalid preference values through the default', () => {
     expect(resolveUiLocale('en', ['zh-CN'])).toBe('en')
     expect(resolveUiLocale('zh-CN', ['en-US'])).toBe('zh-CN')
+    expect(resolveUiLocale('pt-BR', ['pt-BR'])).toBe('en')
     expect(LanguagePreference.catch('system').parse(undefined)).toBe('system')
     expect(LanguagePreference.catch('system').parse('fr')).toBe('system')
   })

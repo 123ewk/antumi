@@ -3,7 +3,7 @@ import { translationChain } from './translation-chain'
 
 export const UiLocale = z.enum(['zh-CN', 'en'])
 export type UiLocale = z.infer<typeof UiLocale>
-export const LanguagePreference = z.enum(['system', 'zh-CN', 'en'])
+export const LanguagePreference = z.enum(['system', 'zh-CN', 'en', 'pt-BR'])
 export type LanguagePreference = z.infer<typeof LanguagePreference>
 
 export function isCanonicalLanguage(tag: string): boolean {
@@ -53,6 +53,6 @@ export function translatedText<T extends { translations?: Readonly<Record<string
 }
 
 export function resolveUiLocale(preference: LanguagePreference, languages: readonly string[] = []): UiLocale {
-  if (preference !== 'system') return preference
+  if (preference === 'zh-CN' || preference === 'en') return preference
   return /^zh(?:-|$)/i.test(languages[0] ?? '') ? 'zh-CN' : 'en'
 }

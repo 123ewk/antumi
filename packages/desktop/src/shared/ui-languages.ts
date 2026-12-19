@@ -3,7 +3,7 @@ import type { UiLocale } from '@antumi/protocol'
 // The languages the interface offers, in the order the language setting lists them. A file in
 // locales/ that is not here is a translation in progress: it may be partial, is never offered, and
 // tests check only the keys it has.
-export const OFFERED_LANGUAGES = ['zh-CN', 'en'] as const
+export const OFFERED_LANGUAGES = ['zh-CN', 'en', 'pt-BR'] as const
 
 const base = (tag: string) => tag.split('-')[0]?.toLowerCase()
 

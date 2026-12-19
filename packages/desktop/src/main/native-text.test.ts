@@ -10,7 +10,7 @@ describe('native text', () => {
     expect(nativeText('pt-BR', 'Native.file')).toBe('File')
     await loadNativeText('pt-BR')
     const menu = applicationMenu('pt-BR', 'win32')
-    expect(menu.map((item) => item.label).slice(0, 2)).toEqual(['Arquivo', 'Edit'])
+    expect(menu.map((item) => item.label).slice(0, 2)).toEqual(['Arquivo', 'Editar'])
     expect(trayMenuTemplate('pt-BR', { onShow: () => {}, onQuit: () => {} }).map((item) => 'label' in item ? item.label : null)).toEqual(['Mostrar o Antumi', null, 'Sair do Antumi'])
   })
 })

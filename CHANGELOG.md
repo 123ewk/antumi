@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- 支持 Português (Brasil) 作为桌面界面语言（感谢 @ferreiratechnology2025-max 贡献）。
 - 「设置 → 通知 → Webhook」可把会话提醒发到钉钉、飞书、Lark、企业微信或 Slack 群，选择是否附上标题和摘要，也可在这里修改推送地址。
 - 团队队长可以向正在工作的成员补充指令，及时传达需求变更（感谢 @kyalpha313 贡献）。
 - 支持 PenguinHarness：通过它本机的 Agent API 聊天、审批命令和停止运行，需在该 Agent 的「API」标签页开启访问（感谢 @shanghao1 贡献）。

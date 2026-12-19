@@ -25,8 +25,8 @@ const LOADERS = new Map(Object.entries(import.meta.glob<MessageCatalog>(
   { import: 'default' }
 )).map(([path, load]) => [path.slice(path.lastIndexOf('/') + 1, -'.json'.length), load]))
 
-// `language` is the interface language (any catalog, e.g. pt-BR); `locale` is what text from outside
-// the catalog is shown in, which has only Chinese and English. Node-based tests and headless
+// `language` is the interface language (any catalog, e.g. pt-BR); `locale` is the content locale for
+// text from outside the catalog, which remains only Chinese and English. Node-based tests and headless
 // imports do not have a desktop language preference.
 export const useLocale = create<{ language: string; locale: UiLocale }>()(() => ({ language: 'zh-CN', locale: 'zh-CN' }))
 export const getLocale = (): UiLocale => useLocale.getState().locale
