@@ -1,5 +1,5 @@
 import { UsageSettings } from './UsageSettings'
-import { getLocale, localized, t, tr, useLocale } from '../i18n'
+import { getLanguage, localized, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { providerOptions } from './ProviderPicker'
@@ -68,8 +68,8 @@ import { ArchivedConversationSettings } from './ArchivedConversationSettings'
 import { ModelProviderSettings } from './ModelProviderSettings'
 import { AgentAccountSettings } from './AgentAccountSettings'
 import { AgentProxySettings } from './AgentProxySettings'
-import { CopyButton } from './CopyButton'
-import { checkStatusText, GIT_INSTALL_HINT } from '../environment-text'
+import { GitInstallHint } from './GitInstallHint'
+import { checkStatusText } from '../environment-text'
 import { settingsSectionOf, sourceSearchTerms, SOURCES_SECTION } from '../source-settings-route'
 import { matches, matchesTerms, matchesTitle, searchPanel, sectionPanels } from '../settings-search'
 import { SourceSettingsList } from './SourceSettingsList'
@@ -446,7 +446,7 @@ function PermissionSettings() {
       {chatSettings?.unattendedMode && !allowed && (
         <SettingsRow
           label={t('SettingsPage.scheduledRunPermissions')}
-          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(careful) }) : '' })}
+          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(careful) }) : '' })}
           control={(labelId) => (
             <Segmented
               labelId={labelId}
@@ -542,7 +542,7 @@ function AntumiToolSettings() {
           label={t('AntumiToolSettings.management')}
           description={withCount(managementCount, managing.length === 0
             ? t('AntumiToolSettings.managementAllOff')
-            : t('AntumiToolSettings.managementOn', { value1: managing.map((group) => TOOL_GROUP_TEXT[group]().label).join('、') }))}
+            : t('AntumiToolSettings.managementOn', { value1: managing.map((group) => TOOL_GROUP_TEXT[group]().label).join(t('labels.listSeparator')) }))}
           control={() => (
             <button type="button" className="button ghost" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)}>
               {t(managementOpen ? 'ChatPlan.collapse' : 'SettingsPage.adjust')}
@@ -765,8 +765,7 @@ function GitRow() {
           <span className="environment-pill" data-level={missing ? 'danger' : 'ok'}>{checkStatusText(git)}</span>
           {missing && (
             <span className="environment-fix">
-              <code>{GIT_INSTALL_HINT()}</code>
-              <CopyButton text={GIT_INSTALL_HINT()} label={t('InstalledAgentsSettings.copyCommand')} />
+              <GitInstallHint />
             </span>
           )}
         </span>
@@ -1263,7 +1262,7 @@ function sourcesSection(sources: readonly SourceDescriptor[]): Section[] {
 
 export function SettingsPage() {
   useOccludesBrowser()
-  const locale = useLocale((state) => state.locale)
+  const language = useLocale((state) => state.language)
   const sidebarWidth = usePreferences((p) => p.sidebarWidth)
   const content = useRef<HTMLElement>(null)
   const sources = useCore((s) => s.sources)
@@ -1347,7 +1346,7 @@ export function SettingsPage() {
         return [section]
       })
     return [...own, ...(plugins ? [PLUGINS_SECTION] : []), ...sourcesSection(sources ?? []), ...(knowledge ? [KNOWLEDGE_SECTION] : []), ...(browser ? [BROWSER_SECTION] : []), ...(phones ? [MOBILE_SECTION] : []), ...(skills ? [SKILLS_SECTION] : []), ...(mcp ? [MCP_SECTION] : []), ...(configTransfer ? [CONFIG_TRANSFER_SECTION] : []), ...update, ...support, ...(wireLog ? [DEBUG_SECTION] : [])]
-  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, locale])
+  }, [sources, browser, phones, storage, knowledge, skills, mcp, configTransfer, sessionImport, archive, isolation, accounts, modelProviders, agentProxy, chatCommands, codingRules, wireLog, plugins, run, permissions, antumiTools, backendLocation, loginItem, closeBehavior, language])
   const requestedId = useCore((state) => state.settingsSection)
   let activeId = requestedId ?? SECTIONS[0]?.id ?? ''
   if ((requestedId === 'run' && !run) || (requestedId === 'permissions' && !permissions)) activeId = 'run-permissions'

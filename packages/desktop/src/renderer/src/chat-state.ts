@@ -1,4 +1,4 @@
-import { getLocale, t } from './i18n'
+import { getLanguage, t } from './i18n'
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { isCompaction } from './chat-notices'
@@ -47,7 +47,7 @@ export function usePlans(conversationId: string): PlanItem[] {
   const items = useChat((s) => s[conversationId]?.items)
   return useMemo(
     () => items?.filter((item): item is PlanItem => item.kind === 'approval' && isPlanApproval(item)) ?? NO_PLANS,
-    [items, getLocale()]
+    [items, getLanguage()]
   )
 }
 

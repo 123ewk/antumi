@@ -14,7 +14,7 @@ import { ProjectChoiceLabel, projectChoiceTitle } from './ProjectChoiceLabel'
 export { projectName }
 
 export function projectNames(paths: readonly string[]): string {
-  return paths.length ? paths.map(projectName).join('、') : t('ProjectPicker.noProject')
+  return paths.length ? paths.map(projectName).join(t('labels.listSeparator')) : t('ProjectPicker.noProject')
 }
 
 // A header names the folder the agent works in; the rest are in its tooltip.

@@ -1,4 +1,4 @@
-import { getLocale, localized, t } from './i18n'
+import { getLanguage, localized, t } from './i18n'
 import { useEffect, useState } from 'react'
 import { tightestWindow, type AgentUsage, type GlobalResets, type ResetCreditOutcome, type UsageSubscription, type UsageWallet, type UsageWindow } from '@antumi/protocol'
 import type { Preferences } from './preferences'
@@ -31,11 +31,11 @@ export function formatDuration(ms: number): string {
 
 export function formatClock(at: number, now: number): string {
   const date = new Date(at)
-  const time = date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  const time = date.toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
   if (date.toDateString() === new Date(now).toDateString()) {
     return t('usageFormat.today', { time: time })
   }
-  return `${date.toLocaleDateString(getLocale(), { weekday: 'short' })} ${time}`
+  return `${date.toLocaleDateString(getLanguage(), { weekday: 'short' })} ${time}`
 }
 
 export function windowLabel(window: UsageWindow): string {
@@ -101,7 +101,7 @@ export function subscriptionText(subscription: UsageSubscription): string {
     parts.push(t('AgentAccounts.subscriptionActive'))
   }
   if (subscription.endsAt !== null) {
-    parts.push(t('AgentAccounts.subscriptionEnds', { value1: new Date(subscription.endsAt).toLocaleDateString(getLocale(), { year: 'numeric', month: 'short', day: 'numeric' }) }))
+    parts.push(t('AgentAccounts.subscriptionEnds', { value1: new Date(subscription.endsAt).toLocaleDateString(getLanguage(), { year: 'numeric', month: 'short', day: 'numeric' }) }))
   }
   return parts.join(' · ')
 }

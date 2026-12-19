@@ -61,7 +61,7 @@ import { useSourceUpdateSummary } from '../source-updates'
 
 function blockerText(blocker: string, waitingOn: readonly Task[]): string {
   if (blocker === 'blocked' && waitingOn.length > 0) {
-    return t('TaskActions.waitingFor', { value1: waitingOn.map((dependency) => `「${dependency.title}」${dependency.status === 'review' ? t('TaskActions.acceptReview') : t('ChatSubagents.done')}`).join('、') })
+    return t('TaskActions.waitingFor', { value1: waitingOn.map((dependency) => `「${dependency.title}」${dependency.status === 'review' ? t('TaskActions.acceptReview') : t('ChatSubagents.done')}`).join(t('labels.listSeparator')) })
   }
   return reasonText(blocker, blocker)
 }
@@ -302,7 +302,7 @@ function RedoButton({ task, labelled }: { task: Task; labelled: boolean }) {
           <div className="note-form">
             <p className="note-form-title">{t('TaskActions.redoFromScratch')}</p>
             {inPlace ? (
-              <p className="menu-note">{tr('TaskActions.agentStopsThisAttemptSChangesIncludingUncommitted', { value1: kept.length > 0 ? kept.join('、') : '…-try' })}</p>
+              <p className="menu-note">{tr('TaskActions.agentStopsThisAttemptSChangesIncludingUncommitted', { value1: kept.length > 0 ? kept.join(t('labels.listSeparator')) : '…-try' })}</p>
             ) : (
               <p className="menu-note">{t('TaskActions.createATaskInheritingTheTitleDetailsProjects')}</p>
             )}

@@ -23,7 +23,7 @@ const SCOPE_NOTE: Record<ApprovalScope, string> = localized(() => ({
 const SHOWN = 3
 
 function listed(values: readonly string[]): string {
-  const shown = values.slice(0, SHOWN).join('、')
+  const shown = values.slice(0, SHOWN).join(t('labels.listSeparator'))
   return values.length > SHOWN ? t('approvalChoiceText.andItemsInTotal', { shown: shown, value2: values.length }) : shown
 }
 

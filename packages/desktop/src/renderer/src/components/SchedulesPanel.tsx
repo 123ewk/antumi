@@ -127,7 +127,7 @@ export function SchedulesPanel() {
     <>
       <AgentsPageHeader title={t('OverviewView.schedules')} description={tr('SchedulesPanel.runASpecifiedTaskOrConversationOnceStarts', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })} />
       {awake?.mode === 'off' && open.length > 0 && (
-        <p className="routines-notice" role="note">{tr('SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot', { value1: <button type="button" className="link-button" onClick={() => void setAwakeMode('auto')}>{t('SchedulesPanel.keepAwakeWhenSchedulesArePending')}</button> })}</p>
+        <p className="routines-notice" role="note">{tr('SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot', { link: (children) => <button type="button" className="link-button" onClick={() => void setAwakeMode('auto')}>{children}</button> })}</p>
       )}
       <section className="worktree-group" aria-label={t('SchedulesPanel.waiting')}>
         <h3 className="worktree-group-title">{tr('SchedulesPanel.waiting_1507', { value1: open.length })}</h3>
