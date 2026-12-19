@@ -190,7 +190,7 @@
     "runsOnlyWhenYouClickRunNow": "Runs only when you click “Run once now”, never automatically.",
     "chooseAWeekday": "Choose a weekday.",
     "next": "Next: {value1}",
-    "runsUnattendedInModeNothingRunsWhileThe": "Runs unattended in “{value1}” mode, {value2}. Nothing runs while the computer sleeps; only the latest missed run is made up after waking.",
+    "runsUnattendedInModeNothingRunsWhileThe": "Runs unattended in “{value1}” mode, {settings, select, explained {<link>see Settings</link>} other {<link>change in settings</link>}}. Nothing runs while the computer sleeps; only the latest missed run is made up after waking.",
     "create": "Create"
   },
   "routines": {
@@ -1129,14 +1129,12 @@
     "discussions": "Group chat configs"
   },
   "SchedulePicker": {
-    "explainedInSettings": "see Settings",
     "schedule": "Schedule",
     "waitsIfQuotaOrRunSlotsAreUnavailable": "Waits if quota or run slots are unavailable. Schedules for the same Agent run sequentially. Nothing runs while the computer sleeps.",
-    "changeInSettings": "Change in settings",
     "whenQuotaResets": "When quota resets",
     "atASpecificTime": "At a specific time",
     "notBefore": "Not before",
-    "runsUnattendedInMode": "Runs unattended in “{value1}” mode · {value2}{value3}"
+    "runsUnattendedInMode": "Runs unattended in “{value1}” mode · {settings, select, explained {<link>See Settings</link>} other {<link>Change in settings</link>}}{value3}"
   },
   "ChannelConversation": {
     "readOnly": "This conversation belongs to the asker on the chat platform; you can only read it here.",
@@ -2095,9 +2093,9 @@
     "alreadyUpToDate": "Already up to date.",
     "needsGit": "Adding skills needs Git. Install it first:",
     "installing": "Installing…",
-    "pinnedToTheInstalledCommitPreviewChangesBefore": "Pinned to the installed commit. Preview changes before updating and roll back anytime. Agent configurations stay untouched. Skills are third-party code and may include scripts; install only trusted ones.{value1}.",
-    "supported": "{value1} supported",
-    "notSupportedYet": "{value1} not supported yet",
+    "pinnedToTheInstalledCommitPreviewChangesBefore": "Pinned to the installed commit. Preview changes before updating and roll back anytime. Agent configurations stay untouched. Skills are third-party code and may include scripts; install only trusted ones.",
+    "supported": "{value1} supported.",
+    "notSupportedYet": "{value1} not supported yet.",
     "installed": "Installed · {value1}",
     "installFromAnotherRepository": "Install from another repository",
     "searchTheSkillMarket": "Search the skill market",
@@ -5247,8 +5245,7 @@
     "batchCompletePartialFailure": "Completed {value1}, {value2} failed — you can retry",
     "batchCompleteUnavailable": "{value1} {value1, plural, one {to-do is} other {to-dos are}} no longer available",
     "batchCompleteSomeUnavailable": "Completed {value1}; {value2} no longer available",
-    "batchCompletePartialFailureAndUnavailable": "Completed {value1}; {value2} failed — you can retry; {value3} no longer available",
-    "todayDate": "{value1}/{value2} {value3}"
+    "batchCompletePartialFailureAndUnavailable": "Completed {value1}; {value2} failed — you can retry; {value3} no longer available"
   },
   "PanelSeparator": {
     "resize": "Resize {panelName}",
@@ -5426,7 +5423,7 @@
     "schedulesFailedToStart": "{failed} {failed, plural, one {schedule} other {schedules}} failed to start"
   },
   "RoutinesView": {
-    "scheduledPermissions": "Routines run on a schedule with “{value1}” permissions; those given to an agent use its own permission mode. {value2}",
+    "scheduledPermissions": "Routines run on a schedule with “{value1}” permissions; those given to an agent use its own permission mode. {settings, select, explained {<link>See Settings</link>} other {<link>Change in settings</link>}}",
     "nothingRunsWhileTheComputerSleepsOnlyThe": "Nothing runs while the computer sleeps; only the latest missed run is made up after waking.<link>Switch to always awake</link>",
     "newRoutine": "New routine"
   },
@@ -5436,7 +5433,7 @@
     "moveLater": "Move later",
     "startNow": "Start now",
     "startNowIgnoringTimeAndQuota": "Start now, ignoring time and quota",
-    "runASpecifiedTaskOrConversationOnceStarts": "A task or conversation runs once when due and its agent has quota, one agent's in the order below, unattended in “{value1}” mode ({value2}).",
+    "runASpecifiedTaskOrConversationOnceStarts": "A task or conversation runs once when due and its agent has quota, one agent's in the order below, unattended in “{value1}” mode ({settings, select, explained {<link>see Settings</link>} other {<link>change in settings</link>}}).",
     "keepComputerAwakeIsOffSchedulesWillNot": "“Keep computer awake” is off. Schedules will not run while it sleeps.<link>Keep awake when schedules are pending</link>",
     "waiting": "Waiting",
     "waiting_1507": "Waiting · {value1}",
@@ -5696,8 +5693,8 @@
     "acceptReview": "Accept review",
     "accept": "Accept",
     "markDone": "Mark done",
-    "cannotYet": "Cannot {label} yet: {reason}",
-    "cannotYet_1957": "Cannot {label} yet",
+    "cannotYet": "“{label}” isn’t available yet: {reason}",
+    "cannotYet_1957": "“{label}” isn’t available yet",
     "viewPlanning": "View planning",
     "startExecution": "Start execution",
     "answer": "Answer",
@@ -5791,7 +5788,6 @@
     "planning": "Planning",
     "waitingForDependencies": "Waiting for dependencies",
     "dependencies": ", depends on: {titles}",
-    "cannotYet": "Cannot {value1} yet: {value2}",
     "filterByProject": "Filter by project",
     "allProjects": "All projects",
     "filterByAgent": "Filter by Agent",

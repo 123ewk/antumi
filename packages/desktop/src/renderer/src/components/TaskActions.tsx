@@ -140,7 +140,7 @@ function LaunchButton({
       </button>
       {explaining && reason && (
         <Popover label={t('TaskActions.cannotYet_1957', { label: label })} onClose={close}>
-          <p className="menu-note">{tr('TaskActions.cannotYet', { label: label, reason: reason })}</p>
+          <p className="menu-note">{t('TaskActions.cannotYet', { label: label, reason: reason })}</p>
         </Popover>
       )}
     </span>

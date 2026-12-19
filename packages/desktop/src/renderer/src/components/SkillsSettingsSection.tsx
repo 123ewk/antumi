@@ -1,4 +1,4 @@
-import { getLanguage, t, tr } from '../i18n'
+import { getLanguage, t } from '../i18n'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, agentDescriptor, knowledgeBaseSkillRefs, skillRepositoryUrl, type RecommendedSkillRepo, type SkillRepo, type SkillSearchResult } from '@antumi/protocol'
 import { useEffect } from 'react'
@@ -253,7 +253,11 @@ export function SkillsSettingsSection() {
       </SettingsGroup>
       </div>
       <details className="settings-disclosure"><summary>{t('SkillsSettingsSection.activationHelp')}</summary>
-        <p className="settings-note">{tr('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore', { value1: [takers.length > 0 && t('SkillsSettingsSection.supported', { value1: takers.join(t('labels.listSeparator')) }), others.length > 0 && t('SkillsSettingsSection.notSupportedYet', { value1: others.join(t('labels.listSeparator')) })].filter(Boolean).join('；') })}</p>
+        <p className="settings-note">
+          {t('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore')}
+          {takers.length > 0 && <><br />{t('SkillsSettingsSection.supported', { value1: takers.join(t('labels.listSeparator')) })}</>}
+          {others.length > 0 && <><br />{t('SkillsSettingsSection.notSupportedYet', { value1: others.join(t('labels.listSeparator')) })}</>}
+        </p>
       </details>
       {managed && current && <SkillActivationDialog key={current.id} repo={current} repos={repos} fallback={fallback} onClose={() => setManaging(null)} onManage={setManaging} />}
     </div>

@@ -190,7 +190,7 @@
     "runsOnlyWhenYouClickRunNow": "只在你点「立即运行一次」时运行，不会自动执行。",
     "chooseAWeekday": "选一个星期几。",
     "next": "下次：{value1}",
-    "runsUnattendedInModeNothingRunsWhileThe": "以「{value1}」无人值守运行，{value2}。电脑睡着时到点不会运行，醒来后只补最近错过的一次。",
+    "runsUnattendedInModeNothingRunsWhileThe": "以「{value1}」无人值守运行，{settings, select, explained {<link>设置里有说明</link>} other {<link>在设置里改</link>}}。电脑睡着时到点不会运行，醒来后只补最近错过的一次。",
     "create": "创建"
   },
   "routines": {
@@ -1129,14 +1129,12 @@
     "discussions": "群聊配置"
   },
   "SchedulePicker": {
-    "explainedInSettings": "设置里有说明",
     "schedule": "预约",
     "waitsIfQuotaOrRunSlotsAreUnavailable": "额度不足或运行位置已满时会等待；同一个 Agent 的预约一个接一个运行；电脑睡着时不会运行。",
-    "changeInSettings": "在设置里改",
     "whenQuotaResets": "额度恢复后",
     "atASpecificTime": "指定时间",
     "notBefore": "不早于",
-    "runsUnattendedInMode": "以「{value1}」无人值守运行 · {value2}{value3}"
+    "runsUnattendedInMode": "以「{value1}」无人值守运行 · {settings, select, explained {<link>设置里有说明</link>} other {<link>在设置里改</link>}}{value3}"
   },
   "ChannelConversation": {
     "readOnly": "这条对话属于聊天平台上的提问人，这里只能查看。",
@@ -2095,9 +2093,9 @@
     "alreadyUpToDate": "已是最新。",
     "needsGit": "添加技能需要 Git，请先安装：",
     "installing": "安装中…",
-    "pinnedToTheInstalledCommitPreviewChangesBefore": "固定在安装时的提交，更新前可预览变化，也能回退；不改 Agent 自己的配置。技能是第三方代码，可能带脚本，只装你信任的。{value1}。",
-    "supported": "{value1} 支持",
-    "notSupportedYet": "{value1} 暂不支持",
+    "pinnedToTheInstalledCommitPreviewChangesBefore": "固定在安装时的提交，更新前可预览变化，也能回退；不改 Agent 自己的配置。技能是第三方代码，可能带脚本，只装你信任的。",
+    "supported": "{value1} 支持。",
+    "notSupportedYet": "{value1} 暂不支持。",
     "installed": "已安装 · {value1}",
     "installFromAnotherRepository": "从其他仓库安装",
     "searchTheSkillMarket": "搜索技能市场",
@@ -5247,8 +5245,7 @@
     "batchCompletePartialFailure": "已完成 {value1} 项，仍有 {value2} 项未完成，可重试",
     "batchCompleteUnavailable": "{value1} 项待办已不可用",
     "batchCompleteSomeUnavailable": "已完成 {value1} 项，另有 {value2} 项已不可用",
-    "batchCompletePartialFailureAndUnavailable": "已完成 {value1} 项，仍有 {value2} 项未完成可重试，另有 {value3} 项已不可用",
-    "todayDate": "{value1}月{value2}日 周{value3}"
+    "batchCompletePartialFailureAndUnavailable": "已完成 {value1} 项，仍有 {value2} 项未完成可重试，另有 {value3} 项已不可用"
   },
   "PanelSeparator": {
     "resize": "调整{panelName}宽度",
@@ -5426,7 +5423,7 @@
     "schedulesFailedToStart": "{failed} 个预约没能开始"
   },
   "RoutinesView": {
-    "scheduledPermissions": "定时任务按计划运行，采用「{value1}」权限；交给智能体的按它自己的权限模式。{value2}",
+    "scheduledPermissions": "定时任务按计划运行，采用「{value1}」权限；交给智能体的按它自己的权限模式。{settings, select, explained {<link>设置里有说明</link>} other {<link>在设置里改</link>}}",
     "nothingRunsWhileTheComputerSleepsOnlyThe": "电脑睡着时到点不会运行，醒来后只补最近错过的一次。<link>改为始终保持唤醒</link>",
     "newRoutine": "新建定时"
   },
@@ -5436,7 +5433,7 @@
     "moveLater": "推后",
     "startNow": "现在开始",
     "startNowIgnoringTimeAndQuota": "现在开始，不等时间和额度",
-    "runASpecifiedTaskOrConversationOnceStarts": "任务或会话到点、额度够时跑一次，同一个 agent 的按下面的顺序一个接一个运行，以「{value1}」无人值守（{value2}）。",
+    "runASpecifiedTaskOrConversationOnceStarts": "任务或会话到点、额度够时跑一次，同一个 agent 的按下面的顺序一个接一个运行，以「{value1}」无人值守（{settings, select, explained {<link>设置里有说明</link>} other {<link>在设置里改</link>}}）。",
     "keepComputerAwakeIsOffSchedulesWillNot": "「保持电脑唤醒」已关闭，电脑睡着时预约不会运行。<link>改为有预约时保持唤醒</link>",
     "waiting": "等待中",
     "waiting_1507": "等待中 · {value1}",
@@ -5696,8 +5693,8 @@
     "acceptReview": "验收通过",
     "accept": "接受",
     "markDone": "标记完成",
-    "cannotYet": "还不能{label}：{reason}",
-    "cannotYet_1957": "还不能{label}",
+    "cannotYet": "「{label}」暂时不能用：{reason}",
+    "cannotYet_1957": "「{label}」暂时不能用",
     "viewPlanning": "查看规划",
     "startExecution": "开始执行",
     "answer": "回答",
@@ -5791,7 +5788,6 @@
     "planning": "规划中",
     "waitingForDependencies": "等待依赖",
     "dependencies": "，依赖：{titles}",
-    "cannotYet": "还不能{value1}：{value2}",
     "filterByProject": "按项目筛选",
     "allProjects": "全部项目",
     "filterByAgent": "按 Agent 筛选",

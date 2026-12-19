@@ -12,7 +12,7 @@ import type { ReactNode } from 'react'
 import { AgentsPageHeader } from './AgentsPageHeader'
 import { ContextMenu, MenuItem, type MenuPoint } from './ContextMenu'
 import { RoutineEditor } from './RoutineEditor'
-import { SettingsLink } from './SchedulePicker'
+import { useSettingsLink } from './SchedulePicker'
 import { Segmented } from './SettingsControls'
 import { ROUTINE_TEMPLATES, type RoutineTemplate } from '../routine-templates'
 import { routineCopySeed } from '../configuration-copy'
@@ -209,6 +209,7 @@ const TABS: readonly { value: Tab; label: string }[] = localized(() => ([{ value
 export function RoutinesSection() {
   const routines = useCore((s) => s.routines)
   const mode = useCore((s) => s.chatSettings?.unattendedMode ?? 'acceptEdits')
+  const settingsLink = useSettingsLink()
   const awake = useCore((s) => s.awake)
   const now = useNow(60_000)
   const tabsId = useId()
@@ -221,7 +222,7 @@ export function RoutinesSection() {
     <>
       <AgentsPageHeader
         title={t('RoutinesEntry.scheduled')}
-        description={tr('RoutinesView.scheduledPermissions', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}
+        description={tr('RoutinesView.scheduledPermissions', { value1: UNATTENDED_LABEL[mode], ...settingsLink })}
         actions={<button type="button" className="button primary" onClick={create}><PlusIcon />{t('RoutinesView.newRoutine')}</button>}
       />
       {awake && awake.mode !== 'on' && scheduled && (

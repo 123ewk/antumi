@@ -19,7 +19,7 @@ import { modeLabel } from './ChatOptionsBar'
 import { ChatPicker } from './ChatPicker'
 import { HandoffTargetPicker, handoffIsTeam, handoffValueOf, HANDOFF_START_OPTIONS, PROFILE, SQUAD } from './HandoffTargetPicker'
 import { ProjectPicker } from './ProjectPicker'
-import { SettingsLink } from './SchedulePicker'
+import { useSettingsLink } from './SchedulePicker'
 import { Segmented } from './SettingsControls'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { useAgentHomeSupported } from '../agent-home'
@@ -69,6 +69,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const error = useCore((s) => s.error)
   const connected = useCore((s) => s.connection === 'connected')
   const mode = useCore((s) => s.chatSettings?.unattendedMode ?? 'acceptEdits')
+  const settingsLink = useSettingsLink()
   const rpc = useCore((s) => s.rpc)
   const optionsSupported = useChatOptionsSupported()
   const providersSupported = rpc?.features.includes('provider-selection-v2') ?? false
@@ -456,7 +457,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
 
         {profile && routineReads(profile, { readOnly: reads }) && <p className="muted routine-editor-mode">{t('RoutineEditor.runsReading')}</p>}
         {run?.kind === 'waits' && profile ? <p className="muted routine-editor-mode">{t('RoutineEditor.runsWaiting', { name: profile.name, mode: modeLabel(profile.agent, run.mode) })}</p>
-          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], value2: <SettingsLink /> })}</p>}
+          : <p className="muted routine-editor-mode">{tr('RoutineEditor.runsUnattendedInModeNothingRunsWhileThe', { value1: UNATTENDED_LABEL[mode], ...settingsLink })}</p>}
 
         {error && <p className="modal-error" role="alert">{error}<SupportActions error={error} /></p>}
 

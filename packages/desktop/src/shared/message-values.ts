@@ -10,7 +10,7 @@ export type MessageTag = typeof tag
 export type NoValues = Record<string, never>
 
 // Rich text only tr() can show.
-export type TaggedKey = "ChatFind.failedToLoadEarlierMessages" | "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe" | "SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot" | "SourceInboxView.syncFailed_1794" | "SourceInboxView.importedAsTaskChooseItsProjectsNext" | "SquadLaunchDialog.recommended" | "TaskDetail.cancelledReopen" | "TaskDetail.cancelledBecauseReopen"
+export type TaggedKey = "RoutineEditor.runsUnattendedInModeNothingRunsWhileThe" | "SchedulePicker.runsUnattendedInMode" | "ChatFind.failedToLoadEarlierMessages" | "RoutinesView.scheduledPermissions" | "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe" | "SchedulesPanel.runASpecifiedTaskOrConversationOnceStarts" | "SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot" | "SourceInboxView.syncFailed_1794" | "SourceInboxView.importedAsTaskChooseItsProjectsNext" | "SquadLaunchDialog.recommended" | "TaskDetail.cancelledReopen" | "TaskDetail.cancelledBecauseReopen"
 
 export interface MessageValues {
   "ModelRoutePicker.label": NoValues
@@ -185,7 +185,7 @@ export interface MessageValues {
   "RoutineEditor.runsOnlyWhenYouClickRunNow": NoValues
   "RoutineEditor.chooseAWeekday": NoValues
   "RoutineEditor.next": { value1: unknown }
-  "RoutineEditor.runsUnattendedInModeNothingRunsWhileThe": { value1: unknown; value2: unknown }
+  "RoutineEditor.runsUnattendedInModeNothingRunsWhileThe": { value1: unknown; settings: string; link: MessageTag }
   "RoutineEditor.create": NoValues
   "routines.agentGone": NoValues
   "routines.skippedPreviousRunAwaiting": NoValues
@@ -1088,14 +1088,12 @@ export interface MessageValues {
   "AgentProfiles.audienceLocked": NoValues
   "AgentProfiles.channelsRunHint": NoValues
   "AgentProfiles.discussions": NoValues
-  "SchedulePicker.explainedInSettings": NoValues
   "SchedulePicker.schedule": NoValues
   "SchedulePicker.waitsIfQuotaOrRunSlotsAreUnavailable": NoValues
-  "SchedulePicker.changeInSettings": NoValues
   "SchedulePicker.whenQuotaResets": NoValues
   "SchedulePicker.atASpecificTime": NoValues
   "SchedulePicker.notBefore": NoValues
-  "SchedulePicker.runsUnattendedInMode": { value1: unknown; value2: unknown; value3: unknown }
+  "SchedulePicker.runsUnattendedInMode": { value1: unknown; settings: string; link: MessageTag; value3: unknown }
   "ChannelConversation.readOnly": NoValues
   "ChannelConversation.viewFull": NoValues
   "ChannelConversation.full": NoValues
@@ -1982,7 +1980,7 @@ export interface MessageValues {
   "SkillsSettingsSection.alreadyUpToDate": NoValues
   "SkillsSettingsSection.needsGit": NoValues
   "SkillsSettingsSection.installing": NoValues
-  "SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore": { value1: unknown }
+  "SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore": NoValues
   "SkillsSettingsSection.supported": { value1: unknown }
   "SkillsSettingsSection.notSupportedYet": { value1: unknown }
   "SkillsSettingsSection.installed": { value1: unknown }
@@ -4845,7 +4843,6 @@ export interface MessageValues {
   "OverviewView.batchCompleteUnavailable": { value1: number | string }
   "OverviewView.batchCompleteSomeUnavailable": { value1: unknown; value2: unknown }
   "OverviewView.batchCompletePartialFailureAndUnavailable": { value1: unknown; value2: unknown; value3: unknown }
-  "OverviewView.todayDate": { value1: unknown; value2: unknown; value3: unknown }
   "PanelSeparator.resize": { panelName: unknown }
   "PanelSeparator.uses": { panelName: unknown; value2: unknown }
   "PlanComments.commentOnThisPlanPassage": NoValues
@@ -5001,7 +4998,7 @@ export interface MessageValues {
   "RoutinesEntry.scheduled": NoValues
   "RoutinesEntry.unreadRuns": { unread: unknown }
   "RoutinesEntry.schedulesFailedToStart": { failed: number | string }
-  "RoutinesView.scheduledPermissions": { value1: unknown; value2: unknown }
+  "RoutinesView.scheduledPermissions": { value1: unknown; settings: string; link: MessageTag }
   "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe": { link: MessageTag }
   "RoutinesView.newRoutine": NoValues
   "SchedulesPanel.changeTime": NoValues
@@ -5009,7 +5006,7 @@ export interface MessageValues {
   "SchedulesPanel.moveLater": NoValues
   "SchedulesPanel.startNow": NoValues
   "SchedulesPanel.startNowIgnoringTimeAndQuota": NoValues
-  "SchedulesPanel.runASpecifiedTaskOrConversationOnceStarts": { value1: unknown; value2: unknown }
+  "SchedulesPanel.runASpecifiedTaskOrConversationOnceStarts": { value1: unknown; settings: string; link: MessageTag }
   "SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot": { link: MessageTag }
   "SchedulesPanel.waiting": NoValues
   "SchedulesPanel.waiting_1507": { value1: unknown }
@@ -5320,7 +5317,6 @@ export interface MessageValues {
   "TaskBoard.planning": NoValues
   "TaskBoard.waitingForDependencies": NoValues
   "TaskBoard.dependencies": { titles: unknown }
-  "TaskBoard.cannotYet": { value1: unknown; value2: unknown }
   "TaskBoard.filterByProject": NoValues
   "TaskBoard.allProjects": NoValues
   "TaskBoard.filterByAgent": NoValues

@@ -17,7 +17,7 @@ import {
   pruneTodoSelection, selectableTodoTargets, selectedConversationCount, todoKey,
   type TodoCheckOutcome, type TodoEntry, type TodoGrouping, type TodoLine, type TodoOwnerFilter, type TodoProjectGroup
 } from '../overview-todos'
-import { agentLabel, agoText, chatDayAndTime, timeOfDay } from '../labels'
+import { agentLabel, agoText, chatDayAndTime, dayWithWeekday, timeOfDay } from '../labels'
 import { laterByDay, waitBreakdown, type OverviewRow } from '../overview'
 import { markRoutineAllSeen, runRoutineNow } from '../routines'
 import { rescheduleRun, runScheduleNow, scheduleTime } from '../schedules'
@@ -461,7 +461,6 @@ function ResumablePanel() {
   )
 }
 
-const WEEKDAY = localized(() => [t('ActivityHeatmap.sun'), t('ActivityHeatmap.mon'), t('routines.tue'), t('ActivityHeatmap.wed'), t('routines.thu'), t('ActivityHeatmap.fri'), t('routines.sat')])
 const PANES = localized(() => ([{ value: 'now', label: t('OverviewView.now') }, { value: 'stats', label: t('OverviewView.statistics') }] as const))
 const TODO_GROUPINGS = localized(() => ([
   { value: 'conversation' as const, label: t('OverviewView.groupByConversation') },
@@ -793,7 +792,7 @@ export function OverviewView() {
       <header className="worktrees-header">
         <div className="worktrees-heading">
           <h2>{t('OverviewEntry.overview_1276')}</h2>
-          <p className="muted">{tr('OverviewView.todayDate', { value1: today.getMonth() + 1, value2: today.getDate(), value3: WEEKDAY[today.getDay()] })}</p>
+          <p className="muted">{dayWithWeekday(today)}</p>
         </div>
         {statsSupported && <>
           <Segmented labelId="overview-pane" value={pane} options={PANES} onChange={(next) => {
