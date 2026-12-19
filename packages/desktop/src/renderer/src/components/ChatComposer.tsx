@@ -2,7 +2,7 @@ import { appendComposerInsertion, useComposerInsertions } from '../composer-inse
 import { beginQueuedEdit, queueEditConnection, recoverQueuedEdit, recoverQueuedEdits } from '../queued-message-edits'
 import { useComposerCommandRuns } from '../composer-command-runs'
 import { mergeComposerImages } from '../browser-context'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { HelperStartOptions } from './HelperModelPicker'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { EditorView } from '@codemirror/view'
@@ -510,7 +510,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
   const commands = (stopped && discoverable ? discoveredCommands.commands : null) ?? state?.commands ?? builtInCommands
   const commandEntries = useMemo(
     () => [...antumiEntries(chatCommands, conversation.projectPaths), ...agentEntries(commands ?? [], builtInCommands)],
-    [chatCommands, conversation.projectPaths, commands, builtInCommands, getLocale()]
+    [chatCommands, conversation.projectPaths, commands, builtInCommands, getLanguage()]
   )
   // Look at the written offsets: a short label can spell a command once written as a path.
   const writtenMessage = writeMentionedText(value, handingOff ?? conversation.agent)

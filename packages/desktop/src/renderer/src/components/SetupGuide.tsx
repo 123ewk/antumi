@@ -19,7 +19,7 @@ import { AgentIcon } from './icons'
 import './setup-guide.css'
 
 export function SetupGuide() {
-  useLocale((state) => state.locale)
+  useLocale((state) => state.language)
   const progress = usePreferences((state) => state.setup)
   const disabled = usePreferences((state) => state.disabledAgents)
   const petMode = usePreferences((state) => state.petMode)

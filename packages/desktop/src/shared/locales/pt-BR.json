@@ -1,0 +1,16 @@
+{
+  "labels": {
+    "pending": "Pendente"
+  },
+  "chatTools": {
+    "readFiles": "Leu {count} {count, plural, one {arquivo} other {arquivos}}"
+  },
+  "RequestPopup": {
+    "newReplies": "{count, plural, one {# nova resposta} other {# novas respostas}}"
+  },
+  "Native": {
+    "file": "Arquivo",
+    "show": "Mostrar o Antumi",
+    "quitAntumi": "Sair do Antumi"
+  }
+}

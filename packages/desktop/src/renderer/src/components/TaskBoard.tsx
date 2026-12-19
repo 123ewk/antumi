@@ -1,5 +1,5 @@
 import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, getLocale, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type MouseEvent } from 'react'
 import { create } from 'zustand'
 import { AGENT_KINDS, type AgentKind, manualMoves, type Task, type TaskStatus } from '@antumi/protocol'
@@ -53,10 +53,10 @@ export function TaskBoard() {
   const view = usePreferences((p) => p.taskBoardView)
   const sort = usePreferences((p) => p.taskSort)
   const abandoned = usePreferences((p) => p.showAbandonedTasks)
-  const list = useMemo(() => Object.values(tasks), [tasks, getLocale()])
+  const list = useMemo(() => Object.values(tasks), [tasks, getLanguage()])
   const { columns, rows, hidden } = useMemo(
     () => boardTasks(list, filter, sort, { abandoned, allDone: filter.allDone }),
-    [list, filter, sort, abandoned, getLocale()]
+    [list, filter, sort, abandoned, getLanguage()]
   )
   const [menu, setMenu] = useState<{ id: string; at: MenuPoint } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -383,7 +383,7 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
 
 // The board's filters and sort are the app's pickers, as wide as what they say and opening below.
 function ProjectFilter({ tasks, value }: { tasks: readonly Task[]; value: string | null }) {
-  const projects = useMemo(() => boardProjects(tasks), [tasks, getLocale()])
+  const projects = useMemo(() => boardProjects(tasks), [tasks, getLanguage()])
   if (projects.length < 2 && value === null) return null
   return (
     <ChatPicker

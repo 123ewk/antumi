@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { RpcError, type ChatDecision } from '@antumi/protocol'
 import { quickApproval, type ActionableItem } from '../attention'
@@ -129,7 +129,7 @@ function useRowActivity(row: OverviewRow): WorkActivity | null {
   const conversations = useCore((s) => s.conversations)
   const runs = useCore((s) => s.squadRuns)
   return useMemo(() => task ? taskActivity(task, conversations, runs)
-    : conversation ? conversationActivity(conversation, conversation.agent) : null, [task, conversation, conversations, runs, getLocale()])
+    : conversation ? conversationActivity(conversation, conversation.agent) : null, [task, conversation, conversations, runs, getLanguage()])
 }
 
 // A squad shows its members' agents, one of each; anything else the agent it runs on, or what it is.
@@ -522,7 +522,7 @@ export function OverviewView() {
     const conversation = row.conversationId ? conversations[row.conversationId] : undefined
     const activity = task ? taskActivity(task, conversations, runs) : conversation ? conversationActivity(conversation, conversation.agent) : null
     return activity?.workers ?? []
-  }), [data.running, tasks, conversations, runs, getLocale()])
+  }), [data.running, tasks, conversations, runs, getLanguage()])
   // What is left to do across conversations: not waiting on anyone, so apart from 等我.
   const todos = overviewTodos(allTodos, conversations, tasks, now, withArchived, kept)
   const filteredTodoEntries = filterOverviewTodos(todos.entries, todoOwner)
