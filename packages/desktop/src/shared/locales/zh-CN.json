@@ -5983,6 +5983,8 @@
     "retryTranslation": "重试翻译"
   },
   "UsageBar": {
+    "toppedUpBalance": "充值余额",
+    "grantedBalance": "赠金余额",
     "signInCredentialsExpiredRunToRefresh": "登录凭据已过期，运行一次 {value1} 即可刷新",
     "providerKeyRejected": "Key 无效或已过期，请在服务商里更新",
     "failedToLoadRetriesAutomatically": "读取失败，稍后自动重试",
