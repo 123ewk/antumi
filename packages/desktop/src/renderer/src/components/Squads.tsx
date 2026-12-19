@@ -137,6 +137,8 @@ function SquadList() {
 
 // The most members drawn under the leader; the rest are counted, the card stays one size.
 const ORG_SEATS = 4
+// Seats a chart row held when a team had at most eight; more wrap under one bar instead of squeezing.
+const CHART_ROW_SEATS = 7
 
 function OrgSeat({ member, lead }: { member: SquadMember; lead?: boolean }) {
   return (
@@ -216,7 +218,7 @@ function SquadOverview({ squad }: { squad: Squad }) {
         <div className="squad-org squad-chart">
           {leader && seat(leader, true)}
           {leader && others.length > 0 && <span className="squad-org-stem" aria-hidden="true" />}
-          <div className="squad-org-row">{others.map((member) => seat(member))}</div>
+          <div className="squad-org-row" data-wrap={others.length > CHART_ROW_SEATS || undefined}>{others.map((member) => seat(member))}</div>
         </div>
       </section>
       <section className="squad-block" aria-label={t('Squads.instructionsForTheLeader')}>
@@ -457,7 +459,7 @@ function SquadEditor({ squad, seed, onDone }: { squad: Squad | null; seed?: Squa
         <div className="squad-org squad-chart">
           {leader && <ChartSeat member={leader} lead selected={opened === leader.id} flagged={seatIssues.some((issue) => issue.memberId === leader.id)} onSelect={() => setOpened(opened === leader.id ? null : leader.id)} />}
           <span className="squad-org-stem" aria-hidden="true" />
-          <div className="squad-org-row">
+          <div className="squad-org-row" data-wrap={others.length + 1 > CHART_ROW_SEATS || undefined}>
             {others.map((member) => <ChartSeat key={member.id} member={member} selected={opened === member.id} flagged={seatIssues.some((issue) => issue.memberId === member.id)} onSelect={() => setOpened(opened === member.id ? null : member.id)} />)}
             <span className="squad-org-slot">
               <button type="button" className="squad-org-seat squad-chart-add" disabled={busy} onClick={add}>
