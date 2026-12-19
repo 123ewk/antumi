@@ -1095,6 +1095,32 @@ describe('squad execution', () => {
     expect(service.get(taskId).status).toBe('running')
   })
 
+  it.each([
+    { member: 2, capability: 'readOnly' },
+    { member: 3, capability: 'develop' }
+  ] as const)('keeps the leader reachable while member $member waits for $capability work', async ({ member, capability }) => {
+    await start()
+    await dispatch(id(2))
+    await dispatch(id(member), capability)
+    await releaseLeader()
+    const first = workSession(current().works[0]!)
+    await service.resumeChat(taskId)
+    await squads.reconcile()
+    await Promise.all([squads.reconcile(), chats.send(leaderId(), 'Any progress?', [], false, false, 'progress', undefined, true)])
+    const session = chats.get(leaderId()).sessionId!
+    expect(JSON.stringify(userFrames(session))).toContain('Any progress?')
+    expect(workSession(current().works[0]!)).toBe(first)
+    expect(current().works[1]?.state).toBe('queued')
+
+    complete(session, 'Still working')
+    complete(first)
+    await waitFor(() => current().works[0]?.delivered === true)
+    await releaseLeader()
+    await squads.reconcile()
+    expect(current().works[1]?.state).toBe('running')
+    expect(userFrames(workSession(current().works[1]!))).toHaveLength(1)
+  })
+
   it('serializes developers, runs analysis in parallel and reports each result once', async () => {
     await start()
     const first = await dispatch(id(2)); const second = await dispatch(id(3)); const review = await dispatch(id(4), 'readOnly')
