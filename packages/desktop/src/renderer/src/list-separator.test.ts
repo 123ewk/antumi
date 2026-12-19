@@ -33,7 +33,6 @@ const ALLOWED = new Set([
   'renderer/src/markdown-syntax.ts', // regex over Chinese punctuation
   'renderer/src/voice/voice-text-merger.ts', // transcript punctuation cleanup
   'renderer/src/components/MobileSettings.tsx', // splits what the user typed
-  'renderer/src/components/ProjectConfigDialog.tsx', // placeholder examples, fixed Chinese text
   'renderer/src/components/ResumableSessions.tsx', // Chinese-only branch ahead of Intl.ListFormat
 ])
 
