@@ -247,8 +247,8 @@ function ServerRow({ server, probe, onProbe, onEdit }: { server: McpServer; prob
           </div>
           <p className="settings-row-description mono mcp-summary" title={summary(server)}>{summary(server)}</p>
           <p className="settings-row-description">
-            {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join('、') }) : t('McpSettingsSection.notSharedWithAnyAgent')}
-            {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join('、')}`}
+            {server.agents.length ? t('McpSettingsSection.sharedWith', { value1: server.agents.map(agentLabel).join(t('labels.listSeparator')) }) : t('McpSettingsSection.notSharedWithAnyAgent')}
+            {keys.length > 0 && ` · ${server.transport.type === 'stdio' ? t('McpSettingsSection.environmentVariables') : t('McpSettingsSection.requestHeaders')} ${keys.join(t('labels.listSeparator'))}`}
           </p>
         </div>
         <Toggle labelId={labelId} checked={server.enabled} disabled={busy} onChange={(enabled) => void run(() => perform((rpc) => rpc.call('mcpServers.setEnabled', { name: server.name, enabled })))} />

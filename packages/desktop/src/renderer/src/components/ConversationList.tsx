@@ -145,7 +145,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 export function metaProjects(paths: readonly string[], underProject: boolean): string | null {
   if (!underProject) return projectNames(paths)
   const others = paths.slice(1)
-  return others.length > 0 ? `+${others.map(projectName).join('、')}` : null
+  return others.length > 0 ? `+${others.map(projectName).join(t('labels.listSeparator'))}` : null
 }
 
 // A saved agent's name stays beside the topic, including when a source mark leads the row.

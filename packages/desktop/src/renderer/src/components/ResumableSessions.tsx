@@ -11,7 +11,7 @@ import './resumable-sessions.css'
 export function resumableSummary(count: number, agents: readonly AgentKind[]): string {
   const labels = agents.map((agent) => agentLabel(agent))
   // Chinese puts spaces around 和 between Latin names; Intl.ListFormat does not.
-  const names = getLanguage().startsWith('zh') && labels.length > 1 ? `${labels.slice(0, -1).join('、')} 和 ${labels.at(-1)}` : new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(labels)
+  const names = getLanguage().startsWith('zh') && labels.length > 1 ? `${labels.slice(0, -1).join(t('labels.listSeparator'))} 和 ${labels.at(-1)}` : new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(labels)
   return t('ResumableSessions.found', { count, agents: names })
 }
 

@@ -60,7 +60,7 @@ function SwitchList({ option, onPick, onLeave }: { option: ProjectBranches; onPi
   return (
     <div className="branch-action">
       {option.sharedWith.length > 0 && (
-        <p className="branch-action-note" data-warn>{tr('ConversationBranches.alsoUseThisDirectoryAndWillSeeDifferent', { value1: option.sharedWith.map((title) => t('ConversationBranches.conversation', { title: title })).join('、') })}</p>
+        <p className="branch-action-note" data-warn>{tr('ConversationBranches.alsoUseThisDirectoryAndWillSeeDifferent', { value1: option.sharedWith.map((title) => t('ConversationBranches.conversation', { title: title })).join(t('labels.listSeparator')) })}</p>
       )}
       <input className="input menu-search" autoFocus value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKey} placeholder={t('ConversationBranches.searchBranchesEnterToSwitchToTheFirst')} aria-label={t('ConversationBranches.searchBranches')} />
       <ul className="menu-list branch-action-list">

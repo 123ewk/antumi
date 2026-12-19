@@ -255,7 +255,7 @@ export function SkillsSettingsSection() {
       </SettingsGroup>
       </div>
       <details className="settings-disclosure"><summary>{t('SkillsSettingsSection.activationHelp')}</summary>
-        <p className="settings-note">{tr('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore', { value1: [takers.length > 0 && t('SkillsSettingsSection.supported', { value1: takers.join('、') }), others.length > 0 && t('SkillsSettingsSection.notSupportedYet', { value1: others.join('、') })].filter(Boolean).join('；') })}</p>
+        <p className="settings-note">{tr('SkillsSettingsSection.pinnedToTheInstalledCommitPreviewChangesBefore', { value1: [takers.length > 0 && t('SkillsSettingsSection.supported', { value1: takers.join(t('labels.listSeparator')) }), others.length > 0 && t('SkillsSettingsSection.notSupportedYet', { value1: others.join(t('labels.listSeparator')) })].filter(Boolean).join('；') })}</p>
       </details>
       {managed && current && <SkillActivationDialog key={current.id} repo={current} repos={repos} fallback={fallback} onClose={() => setManaging(null)} onManage={setManaging} />}
     </div>

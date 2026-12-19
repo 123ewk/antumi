@@ -1,5 +1,5 @@
 import type { PluginInfo, PluginInspection } from '@antumi/protocol'
-import { contentText, getLocale } from './i18n'
+import { contentText, getLocale, t } from './i18n'
 import { isSettingsPage, pluginPageLabel } from './plugin-pages'
 
 type Named = Pick<PluginInfo | PluginInspection, 'id' | 'name' | 'translations' | 'sources' | 'pages'>
@@ -10,7 +10,7 @@ export function pluginName(plugin: Named): string {
   const own = contentText({ zh: undefined, en: plugin.translations?.en.name }) ?? plugin.name
   if (own) return own
   const names = plugin.sources.length > 0 ? plugin.sources.map((source) => source.name) : plugin.pages.filter((page) => !isSettingsPage(page)).map((page) => pluginPageLabel(page, getLocale()))
-  return names.join('、') || plugin.id
+  return names.join(t('labels.listSeparator')) || plugin.id
 }
 
 export function pluginDescription(plugin: Pick<PluginInfo, 'description' | 'translations'>): string | undefined {

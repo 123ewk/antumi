@@ -542,7 +542,7 @@ function AntumiToolSettings() {
           label={t('AntumiToolSettings.management')}
           description={withCount(managementCount, managing.length === 0
             ? t('AntumiToolSettings.managementAllOff')
-            : t('AntumiToolSettings.managementOn', { value1: managing.map((group) => TOOL_GROUP_TEXT[group]().label).join('、') }))}
+            : t('AntumiToolSettings.managementOn', { value1: managing.map((group) => TOOL_GROUP_TEXT[group]().label).join(t('labels.listSeparator')) }))}
           control={() => (
             <button type="button" className="button ghost" aria-expanded={managementOpen} onClick={() => setManagementOpen(!managementOpen)}>
               {t(managementOpen ? 'ChatPlan.collapse' : 'SettingsPage.adjust')}

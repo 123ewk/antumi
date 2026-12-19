@@ -105,7 +105,7 @@ export function SetupGuide() {
                 {(sources?.length ?? 0) > 0 && <ChatPicker label={t('SetupGuide.selectSource')} value={source?.provider ?? null} placeholder={t('SetupGuide.selectSource')}
                   options={(sources ?? []).map((entry) => ({ value: entry.provider, label: entry.name }))} onChange={setSourceId} size="large" placement="above" />}
               </>}
-              {step === 'done' && <p>{configured.length > 0 ? t('SetupGuide.sourceConfigured', { names: configured.map((entry) => entry.name).join('、') }) : t('SetupGuide.sourceSkipped')}</p>}
+              {step === 'done' && <p>{configured.length > 0 ? t('SetupGuide.sourceConfigured', { names: configured.map((entry) => entry.name).join(t('labels.listSeparator')) }) : t('SetupGuide.sourceSkipped')}</p>}
               {step === 'done' && problem && <p>{t('SetupGuide.sourceProblem', { reason: sourceProblemText(problem) })}</p>}
             </div>
             <div className="setup-guide-actions">

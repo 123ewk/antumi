@@ -256,7 +256,7 @@ function UnservableHint({ servable, custom, canGemini }: { servable: readonly Ag
       {never.length > 0 && (
         <details className="provider-agents-other">
           <summary>{t('ModelProviderSettings.agentsOther', { count: never.length })}<ChevronDownIcon /></summary>
-          <span className="chat-command-hint">{t('ModelProviderSettings.agentsUnservable', { value1: never.map(agentLabel).join('、') })}</span>
+          <span className="chat-command-hint">{t('ModelProviderSettings.agentsUnservable', { value1: never.map(agentLabel).join(t('labels.listSeparator')) })}</span>
         </details>
       )}
     </>
@@ -530,7 +530,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
         )}
         {unknownAntigravityModels.length > 0 && (
           <span className="chat-command-hint warning">
-            {t('ModelProviderSettings.antigravityModelHint', { value1: unknownAntigravityModels.slice(0, 4).join('、') + (unknownAntigravityModels.length > 4 ? '…' : '') })}
+            {t('ModelProviderSettings.antigravityModelHint', { value1: unknownAntigravityModels.slice(0, 4).join(t('labels.listSeparator')) + (unknownAntigravityModels.length > 4 ? '…' : '') })}
           </span>
         )}
         <div className="provider-model-pickers">
@@ -603,7 +603,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
                   <InfoTip text={t('ModelProviderSettings.headersHint')} />
                 </div>
                 <textarea id={`${keyId}-headers`} className="input mono mcp-args" rows={3} value={draft.headers} onChange={(event) => set({ headers: event.target.value })} spellCheck={false} placeholder="User-Agent: my-client/1.0" aria-invalid={badHeaders.length > 0} />
-                {badHeaders.length > 0 && <span className="chat-command-hint"><span className="warning">{t('ModelProviderSettings.headersInvalid', { value1: badHeaders.map((each) => each.line).join('、') })}</span></span>}
+                {badHeaders.length > 0 && <span className="chat-command-hint"><span className="warning">{t('ModelProviderSettings.headersInvalid', { value1: badHeaders.map((each) => each.line).join(t('labels.listSeparator')) })}</span></span>}
               </div>
             </>
           )}

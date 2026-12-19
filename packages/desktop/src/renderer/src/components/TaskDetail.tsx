@@ -69,7 +69,7 @@ function Lineage({ task, tasks }: { task: Task; tasks: Record<string, Task> }) {
   if (last) {
     const branches = task.attempts.flatMap((attempt) => attempt.branches.map((kept) => kept.branch))
     return (
-      <p className="lineage">{tr('TaskDetail.redoneTimes', { value1: task.attempts.length, value2: last.reason ? t('TaskDetail.lastReason', { value1: last.reason }) : '', value3: branches.length > 0 && <>{tr('TaskDetail.previousChangesAreOnBranch', { value1: <span className="mono">{branches.join('、')}</span> })}</> })}</p>
+      <p className="lineage">{tr('TaskDetail.redoneTimes', { value1: task.attempts.length, value2: last.reason ? t('TaskDetail.lastReason', { value1: last.reason }) : '', value3: branches.length > 0 && <>{tr('TaskDetail.previousChangesAreOnBranch', { value1: <span className="mono">{branches.join(t('labels.listSeparator'))}</span> })}</> })}</p>
     )
   }
   const predecessor = task.derivedFrom ? tasks[task.derivedFrom] : undefined

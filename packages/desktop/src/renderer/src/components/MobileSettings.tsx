@@ -126,7 +126,7 @@ function AntumiMobileSettings({ status, onStatus }: { status: MobileStatus; onSt
         {status.enabled && (
           <SettingsRow
             label={t('MobileSettings.state')}
-            description={status.addresses.length > 0 ? t('MobileSettings.addresses', { addresses: status.addresses.join('、') }) : t('MobileSettings.noAddresses')}
+            description={status.addresses.length > 0 ? t('MobileSettings.addresses', { addresses: status.addresses.join(t('labels.listSeparator')) }) : t('MobileSettings.noAddresses')}
             control={() => <span className={status.state === 'failed' ? 'mobile-state-failed' : 'muted'} role="status">{stateText(status)}</span>}
           />
         )}
@@ -217,7 +217,7 @@ function WifiRow({ status }: { status: MobileStatus }) {
     <SettingsRow
       label={t('MobileSettings.wifi')}
       description={t('MobileSettings.wifiDescription')}
-      control={() => <span className="muted">{local.length > 0 ? local.join('、') : t('MobileSettings.wifiNone')}</span>}
+      control={() => <span className="muted">{local.length > 0 ? local.join(t('labels.listSeparator')) : t('MobileSettings.wifiNone')}</span>}
     />
   )
 }
