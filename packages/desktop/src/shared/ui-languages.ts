@@ -16,7 +16,7 @@ export function offeredLanguage(tag: string | undefined): string {
     ?? 'en'
 }
 
-// Text outside the catalog (plugin manifests, pets, agent descriptors) comes in Chinese and English
+// Text outside the catalog (pets, agent descriptors) comes in Chinese and English
 // only: a Chinese interface reads the Chinese, every other language the English.
 export function contentLocale(language: string): UiLocale {
   return base(language) === 'zh' ? 'zh-CN' : 'en'

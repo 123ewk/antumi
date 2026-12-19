@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react'
-import { applicableWriteback, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, translatedText, WRITEBACK_STAGES, type SourceWritebackConfig, type WritebackLane, type WritebackOptions, type WritebackPerson, type WritebackRuleHints, type WritebackStage, type WritebackType } from '@antumi/protocol'
+import { applicableWriteback, EMPTY_WRITEBACK, NO_WRITEBACK_OPTIONS, WRITEBACK_STAGES, type SourceWritebackConfig, type WritebackLane, type WritebackOptions, type WritebackPerson, type WritebackRuleHints, type WritebackStage, type WritebackType } from '@antumi/protocol'
 import { perform, useCore } from '../core-store'
-import { getLocale, t } from '../i18n'
+import { t, translated } from '../i18n'
 import { ChatPicker } from './ChatPicker'
 import { rebaseWritebackDraft, type WritebackDraft } from '../source-writeback-draft'
 import { ChevronRightIcon, CloseIcon, ListIcon } from './icons'
@@ -27,8 +27,8 @@ function StageFields({ rules, hints, comments, onChange }: { rules: Rules; hints
   const statusField = (stage: WritebackStage, label: string) => {
     const hint = hints?.[stage]
     if (hint === false) return null
-    const stageHint = hint ? translatedText(hint, getLocale()) : undefined
-    const presets = (hint?.presets ?? []).map((preset) => ({ value: preset.value, label: translatedText(preset, getLocale()).label }))
+    const stageHint = hint ? translated(hint) : undefined
+    const presets = (hint?.presets ?? []).map((preset) => ({ value: preset.value, label: translated(preset).label }))
     const custom = hint?.custom ?? true
     const value = rules[stage].status
     const known = presets.some((preset) => preset.value === value)
@@ -107,7 +107,7 @@ export function SourceWritebackSettings({ provider, instance, config, hints, com
   const typeOf = (typeId: string) => types.find((type) => type.id === typeId)
   const typeLabel = (lane: Pick<WritebackLane, 'typeId' | 'scopeId' | 'name'>) => {
     const type = typeOf(lane.typeId)
-    const name = type ? translatedText(type, getLocale()).label : lane.name || lane.typeId
+    const name = type ? translated(type).label : lane.name || lane.typeId
     return lane.scopeId ? `${name} · ${lane.scopeId}` : name
   }
   const entries: Pick<WritebackLane, 'typeId' | 'scopeId' | 'name'>[] = types.map((type) => ({ typeId: type.id, name: type.label }))

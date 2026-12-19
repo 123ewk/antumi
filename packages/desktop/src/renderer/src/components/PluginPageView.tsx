@@ -2,7 +2,7 @@ import { SupportActions } from './ContactAuthor'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_PLUGIN_PAGE_PARAMS, PLUGIN_PAGE_SCHEME, PluginPageFrameMessage, pluginPageState, type PluginPageHostMessage, type PluginViewTarget } from '@antumi/protocol'
 import { leavePluginPage, useCore } from '../core-store'
-import { getLocale, t, useLocale } from '../i18n'
+import { getLanguage, getLocale, t, useLocale } from '../i18n'
 import { usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { findFramedSurface, pluginPageStateKey, type PluginPageRef } from '../plugin-pages'
@@ -43,9 +43,9 @@ const MAX_FRAME_MESSAGE = MAX_PLUGIN_PAGE_PARAMS + 1024
 // sized by it; the page's leave() closes that surface rather than leaving a sidebar page.
 export function PluginPageView({ plugin, page, visible = true, target = null, embedded = null }: PluginPageRef & { visible?: boolean; target?: PluginViewTarget | null; embedded?: { onLeave: () => void } | null }) {
   const rpc = useCore((s) => s.rpc)
-  const locale = useLocale((s) => s.locale)
-  const version = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.version ?? null)
-  const label = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, locale)?.label ?? page)
+  const language = useLocale((s) => s.language)
+  const version = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, language)?.version ?? null)
+  const label = useCore((s) => findFramedSurface(s.plugins, { plugin, page }, language)?.label ?? page)
   const targetQuery = target ? `?${new URLSearchParams({ targetKind: target.kind, targetId: target.id })}` : ''
   const typeface = useChatTypeface()
   const width = usePreferences((s) => s.chatWidth)
@@ -100,7 +100,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null, em
       // The page shows its own failures; the app's error toast stays out of it.
       const connection = useCore.getState().rpc
       if (!connection) { post({ kind: 'response', id: message.id, error: t('coreStore.notConnectedToAntumiCore') }); return }
-      connection.call('plugins.pageCall', { id: plugin, page, method: message.method, params: message.params, locale: getLocale() }).then(
+      connection.call('plugins.pageCall', { id: plugin, page, method: message.method, params: message.params, locale: getLocale(), language: getLanguage() }).then(
         (answer) => { if (!canceled) post({ kind: 'response', id: message.id, result: answer.result }) },
         (failure: unknown) => { if (!canceled) post({ kind: 'response', id: message.id, error: reason(failure) }) }
       )
@@ -140,7 +140,7 @@ export function PluginPageView({ plugin, page, visible = true, target = null, em
         const current = theme()
         if (!current) return
         ready = true
-        post({ kind: 'init', theme: current, state: restored(stateKey), locale: getLocale() })
+        post({ kind: 'init', theme: current, state: restored(stateKey), locale: getLocale(), language: getLanguage() })
         if (!shown.current) post({ kind: 'visibility', visible: false })
       } else if (message.kind === 'call') {
         if (shown.current) call(message)
