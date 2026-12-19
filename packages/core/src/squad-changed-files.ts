@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { realpath } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import type { ChatItem, SquadWork, Task } from '@antumi/protocol'
 import type { ConversationService } from './conversation-service'
@@ -42,7 +43,7 @@ async function* conversationEdits(chats: Pick<ConversationService, 'chatPage'>, 
   } while (before)
 }
 
-export async function squadChangedFiles(work: SquadWork, task: Task, chats: Pick<ConversationService, 'chatPage'>) {
+export async function squadChangedFiles(work: Pick<SquadWork, 'scope' | 'worktree' | 'conversationId'>, task: { repos: readonly Pick<Task['repos'][number], 'path' | 'worktreePath' | 'reference'>[] }, chats: Pick<ConversationService, 'chatPage'>) {
   const changedFiles: string[] = []
   const lines: string[] = []
   let chars = 0
@@ -69,7 +70,9 @@ export async function squadChangedFiles(work: SquadWork, task: Task, chats: Pick
     let label = work.scope ? '负责目录里未提交的改动' : '工作区里未提交的改动'
     try {
       if (root) {
-        const specs = allowed.map((scope) => path.relative(root, scope) || '.')
+        // Git names its top level by real path; the scope may sit under a link to it (macOS /tmp).
+        const real = await realpath(dir)
+        const specs = allowed.map((scope) => path.relative(root, path.join(real, path.relative(dir, scope))) || '.')
         for (const file of await statusPaths(root, specs)) if (!add(file)) break
       } else if (work.worktree) {
         lines.push(`读不到独立工作区的 Git 状态：${dir}`)
