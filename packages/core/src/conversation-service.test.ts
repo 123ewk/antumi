@@ -3192,7 +3192,7 @@ describe('ConversationService', () => {
   })
 
   it('shows a Claude chat\'s suggested next message while it is idle, as long as the settings want one', async () => {
-    service.setPromptSuggestions(true)
+    service.setPromptSuggestions({ claude: true, codex: false })
     const echo = daemon.reply
     daemon.reply = (sessionId, text) => {
       echo(sessionId, text)
@@ -3205,7 +3205,11 @@ describe('ConversationService', () => {
     await settle()
     expect(service.get(created.id).chat).toEqual({ turn: 'idle', suggestion: 'run the tests' })
 
-    service.setPromptSuggestions(false)
+    // Another agent's switch is not this one's.
+    service.setPromptSuggestions({ claude: true, codex: true })
+    expect(service.get(created.id).chat).toEqual({ turn: 'idle', suggestion: 'run the tests' })
+
+    service.setPromptSuggestions({ claude: false, codex: true })
     expect(service.get(created.id).chat).toEqual({ turn: 'idle' })
     expect(daemon.writes.map((write) => write.frame)).toContainEqual(expect.objectContaining({ request: { subtype: 'set_prompt_suggestions_paused', paused: true } }))
   })

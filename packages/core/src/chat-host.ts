@@ -416,10 +416,10 @@ export class ChatHost {
       : { requestId: first.requestId, kind: 'question', tool: null, title: first.questions[0]?.question ?? '', decisions: [], open: open.length, ...(first.async ? { async: true } : {}) }
   }
 
-  // For every running stage at once: the setting is the machine's, not one conversation's.
-  pauseSuggestions(paused: boolean): void {
+  // For every running stage of the agent at once: the setting is the agent's, not one conversation's.
+  pauseSuggestions(agent: AgentKind, paused: boolean): void {
     for (const live of this.lives.values()) {
-      if (!live.attached) continue
+      if (!live.attached || live.agent !== agent) continue
       const frames = live.driver.pauseSuggestions?.(paused) ?? []
       frames.forEach((frame) => void this.write(live, frame).catch(ignore))
       this.flush(live)

@@ -600,15 +600,6 @@ function ConversationGeneralSettings() {
   const installed = useInstalledAgents()
   return (
     <>
-      {chatSettings && (
-        <SettingsRow
-          label={t('SettingsPage.suggestNextStepsAfterEachTurn')}
-          description={t('SettingsPage.predictYourNextMessageInGrayAfterEach')}
-          control={(labelId) => (
-            <Toggle labelId={labelId} checked={chatSettings.promptSuggestions} onChange={(next) => void setChatSettings({ promptSuggestions: next })} />
-          )}
-        />
-      )}
       <TitleNamingSettings />
       <AutoArchiveSettings />
       <WorktreeRootSettings />
@@ -945,7 +936,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('AgentProfiles.title'),
     title: t('SettingsPage.localAgents'),
     description: t('SettingsPage.installationSignInAndDefaultsForAgentExecution'),
-    keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), t('ClaudeAutoCompactSettings.window'), 'auto-compaction', 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), ...AGENT_KINDS],
+    keywords: ['agent', '本机 Agent', 'Local Agents', '编程智能体', 'coding agents', t('ConversationList.agent'), t('SettingsPage.local'), t('InstalledAgentsSettings.installed'), t('AgentPicker.notInstalled'), t('SettingsPage.install'), t('SettingsPage.signIn'), t('SettingsPage.version'), t('SettingsPage.scan'), t('SettingsPage.environment'), t('SettingsPage.check'), 'path', t('SettingsPage.notFound'), t('RoutinesSection.enable'), t('SettingsPage.disable'), t('ClaudeAutoCompactSettings.window'), 'auto-compaction', 'chrome', t('SettingsPage.letClaudeCodeUseYourChrome'), t('SettingsPage.promptSuggestions'), t('SettingsPage.showPredictions'), ...AGENT_KINDS],
     Icon: RobotIcon,
     Body: AgentSettings,
     grouped: true
@@ -1050,7 +1041,7 @@ const CONVERSATION_SECTION: Section = localized(() => ({
   title: t('sidebar.conversations'),
   description: t('SettingsPage.conversationDescription'),
   keywords: [
-    t('SettingsPage.chat'), t('BrowserPanel.conversation'), t('SettingsPage.suggestNextStepsAfterEachTurn'),
+    t('SettingsPage.chat'), t('BrowserPanel.conversation'),
     t('ConversationList.title'), t('SettingsPage.naming'),
     t('ConversationActions.rename'), t('SettingsPage.firstTurn'), t('SettingsPage.everyTurn'),
     t('ConversationActions.archive'), t('SettingsPage.autoArchive'), t('SettingsPage.inactive'),

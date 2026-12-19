@@ -2210,8 +2210,9 @@ export interface MessageValues {
   "SettingsPage.defaultPermissionBypass": NoValues
   "SettingsPage.defaultPermissionBypassDescription": NoValues
   "SettingsPage.confirmDefaultPermissionBypass": NoValues
-  "SettingsPage.suggestNextStepsAfterEachTurn": NoValues
-  "SettingsPage.predictYourNextMessageInGrayAfterEach": NoValues
+  "SettingsPage.promptSuggestions": NoValues
+  "SettingsPage.showPredictions": NoValues
+  "SettingsPage.predictYourNextMessageInGrayAfterEach": { startsLater: string }
   "SettingsPage.modelForQuickTasks_1609": NoValues
   "SettingsPage.useThisAgentSModelForTranslationCommit": NoValues
   "SettingsPage.access": NoValues

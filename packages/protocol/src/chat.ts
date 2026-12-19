@@ -62,7 +62,8 @@ export const AgentConcurrency = z.record(z.string(), z.unknown())
 // computer with agents added later never makes its chat defaults unreadable.
 export const DisabledAgents = z.array(z.string()).transform((agents) => agents.filter(isAgentKind))
 
-// promptSuggestions: after each turn the agent predicts the user's next message (Claude Code only).
+// promptSuggestionsByAgent: after each turn the agent predicts the user's next message (Claude Code and
+// Codex); promptSuggestions mirrors Claude Code's, for clients released before it was per agent.
 // unattendedMode: see UnattendedMode; always bypass from a core that no longer keeps runs careful,
 // and left out by older cores.
 export const CLAUDE_AUTO_COMPACT_MIN = 100_000
@@ -107,6 +108,7 @@ export const ChatSettings = z.object({
   // The original Codex setting, mirrored for clients released before per-agent settings.
   isolatedHistory: z.boolean().optional(),
   isolatedHistoryByAgent: z.record(z.string(), z.boolean()).optional(),
+  promptSuggestionsByAgent: z.record(z.string(), z.boolean()).optional(),
   // Whether agents note down what is left for the user as the conversation's to-dos (TODO_TOOLS),
   // from their next start, and clients show them. Older cores omit it.
   userTodos: z.boolean().optional(),

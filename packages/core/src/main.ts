@@ -1009,7 +1009,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
     for (const agent of AGENT_KINDS) conversations.invalidateCli(agent)
   }
   chooseBackends(settings)
-  conversations.setPromptSuggestions(settings.promptSuggestions)
+  conversations.setPromptSuggestions(settings.promptSuggestionsByAgent ?? {})
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
@@ -1184,7 +1184,7 @@ conversations.setSkillsProvider(async (agent, selected) => {
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
   return bundle ? { dir: bundle.dir, skipped: bundle.skipped } : null
 })
-conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
+conversations.setPromptSuggestions(initialChatSettings.promptSuggestionsByAgent)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)
