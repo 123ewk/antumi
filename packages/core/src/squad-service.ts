@@ -6,7 +6,8 @@ import type { ConversationService } from './conversation-service'
 import { midTurn } from './delegation-delivery-service'
 import type { TaskService } from './task-service'
 import { Rejection } from './rejection'
-import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief } from './squad-prompt'
+import { overlapping, resolveDelegationScope } from './delegation-scope'
+import { squadLeaderPrompt, squadMemberPrompt, squadPlanBrief, type SquadNeighbour } from './squad-prompt'
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
@@ -14,6 +15,8 @@ type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'send' | 
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
 const openingRef = (runId: string) => `squad-opening:${runId}`
+// Two develop works may edit at once only where each claimed directories and the claims do not overlap.
+const clashes = (left: SquadWork, right: SquadWork) => left.capability === 'develop' && right.capability === 'develop' && (!left.scope || !right.scope || overlapping(left.scope, right.scope))
 
 type Member = Squad['members'][number]
 // Before manual switches were tracked, only members with a conversation could have switched.
@@ -331,8 +334,11 @@ export class SquadService {
     await this.chats.steer(work.conversationId, `队长补充：${text}`)
   }
 
-  async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string): Promise<SquadWork> {
+  async dispatch(conversationId: string, memberId: string, instruction: string, capability: SquadWork['capability'], retryOf?: string, claimed?: readonly string[]): Promise<SquadWork> {
     const current = this.forLeader(conversationId)
+    if (claimed && capability !== 'develop') throw new Rejection('invalid-params', '只有开发工作可以指定 scope')
+    const repos = this.tasks.get(current.taskId).repos
+    const scope = claimed ? await resolveDelegationScope(claimed, repos.flatMap((repo) => repo.reference ? [] : [repo.worktreePath ?? repo.path]), repos.flatMap((repo) => repo.reference ? [repo.path] : [])) : null
     return this.serially(current.id, async () => {
       const run = this.forLeader(conversationId)
       if (run.summary) throw new Rejection('squad-finishing')
@@ -344,7 +350,7 @@ export class SquadService {
       }
       if (retryOf) this.retireRetry(run, retryOf)
       const at = Date.now()
-      const work: SquadWork = { id: randomUUID(), memberId, instruction, capability, retryOf, conversationId: null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at }
+      const work: SquadWork = { id: randomUUID(), memberId, instruction, capability, retryOf, scope, conversationId: null, state: 'queued', result: null, error: null, delivered: false, createdAt: at, updatedAt: at }
       this.announce(this.store.patchRun(run.id, { works: [...this.store.run(run.id).works, work] }))
       this.tick()
       return work
@@ -758,7 +764,7 @@ export class SquadService {
       if (!sent && conversation.sessionId) {
         const context = await this.tasks.squadContext(run.taskId)
         const member = run.squad.members.find((each) => each.id === work.memberId)!
-        await this.chats.send(conversation.id, squadMemberPrompt(this.tasks.get(run.taskId), member, work, context.text), [], false, false, refOf(work))
+        await this.chats.send(conversation.id, squadMemberPrompt(this.tasks.get(run.taskId), member, work, context.text, this.neighbours(run, work)), [], false, false, refOf(work))
         continue
       }
       const ended = items.findLast((item) => item.kind === 'turn')
@@ -833,17 +839,23 @@ export class SquadService {
       return
     }
     let releaseLeader = leader?.sessionId ? leader.id : null
+    // A develop work held back keeps later ones that clash with it waiting too, so a claim on the
+    // whole worktree is not passed over for ever.
+    const held: SquadWork[] = []
     for (const work of run.works.filter((each) => each.state === 'queued')) {
       run = this.store.run(id)
-      if (run.works.some((each) => squadWorkActive(each) && (each.memberId === work.memberId || (work.capability === 'develop' && each.capability === 'develop')))) continue
+      if (run.works.some((each) => squadWorkActive(each) && (each.memberId === work.memberId || clashes(work, each))) || held.some((each) => clashes(work, each))) {
+        if (work.capability === 'develop') held.push(work)
+        continue
+      }
       const member = run.squad.members.find((each) => each.id === work.memberId)!
       // Keep the leader reachable until a member can actually take its slot.
       if (releaseLeader) {
-        if (!this.chats.capacityAvailable(member.agent, releaseLeader)) continue
+        if (!this.chats.capacityAvailable(member.agent, releaseLeader)) { held.push(work); continue }
         await this.chats.stop(releaseLeader)
         releaseLeader = null
       }
-      if (!this.chats.capacityAvailable(member.agent)) continue
+      if (!this.chats.capacityAvailable(member.agent)) { held.push(work); continue }
       const conversationId = randomUUID()
       this.announce(this.store.patchWork(id, work.id, { conversationId, state: 'starting' }))
       try {
@@ -854,7 +866,7 @@ export class SquadService {
           { permissionMode: squadWorkMode(run, member, work.capability), model: member.model ?? undefined, effort: member.effort ?? undefined, modelProvider: providerOf(member), profile: member.profile, deferStart: true },
           null, conversationId, null, { runId: id, readOnly: work.capability === 'readOnly', referencePaths: task.repos.flatMap((repo) => repo.reference ? [repo.path] : []) })
         await this.chats.continue(conversationId, run.allowBypass, context.readable)
-        await this.chats.send(conversationId, squadMemberPrompt(task, member, work, context.text), [], false, false, refOf(work))
+        await this.chats.send(conversationId, squadMemberPrompt(task, member, work, context.text, this.neighbours(run, work)), [], false, false, refOf(work))
         const conversation = this.chats.get(conversationId)
         this.announce(this.store.patchWork(id, work.id, { state: conversation.chat?.turn === 'awaiting' || conversation.chat?.request?.async ? 'awaiting' : 'running' }))
       } catch (error) {
@@ -866,6 +878,11 @@ export class SquadService {
       }
     }
     this.tasks.setSquadWaiting(run.taskId, this.awaiting(run.taskId))
+  }
+  // The other developers editing the worktree while this work runs.
+  private neighbours(run: SquadRun, work: SquadWork): SquadNeighbour[] {
+    return run.works.filter((each) => each.id !== work.id && each.capability === 'develop' && squadWorkActive(each))
+      .map((each) => ({ name: run.squad.members.find((member) => member.id === each.memberId)?.name ?? each.memberId, scope: each.scope ?? null }))
   }
   private failWork(run: SquadRun, work: SquadWork, error: string, result: string | null = null, cancelled = false, reason?: WorkFailureReason): void {
     this.announce(this.store.patchWork(run.id, work.id, { state: 'failed', error, result }))

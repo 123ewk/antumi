@@ -1294,6 +1294,35 @@ describe('squad execution', () => {
     expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('成员工作结果'))).toHaveLength(1)
   })
 
+  it('runs developers on directories that do not overlap at once, telling each who else is editing where', async () => {
+    await start()
+    const api = await squads.dispatch(leaderId(), id(2), 'Build the API', 'develop', undefined, ['src/api'])
+    const web = await squads.dispatch(leaderId(), id(3), 'Build the page', 'develop', undefined, ['src/web'])
+    expect(api.scope).toEqual([path.join(service.get(taskId).repos[0]!.path, 'src', 'api')])
+    await releaseLeader()
+    await waitFor(() => current().works.filter((work) => work.state === 'running').length === 2)
+    const brief = JSON.stringify(userFrames(workSession(current().works.find((work) => work.id === web.id)!)))
+    expect(brief).toContain('你只能修改这些目录里的文件：src/web')
+    expect(brief).toContain('正同时在这个工作区改文件的成员：Build（src/api）')
+  })
+
+  it('queues a developer whose directories overlap one at work, or that claims none', async () => {
+    await start()
+    const api = await squads.dispatch(leaderId(), id(2), 'Build the API', 'develop', undefined, ['src/api'])
+    const wide = await squads.dispatch(leaderId(), id(3), 'Tidy all of src', 'develop', undefined, ['src'])
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === api.id)?.state === 'running')
+    expect(current().works.find((work) => work.id === wide.id)?.state).toBe('queued')
+    complete(workSession(current().works.find((work) => work.id === api.id)!))
+    await waitFor(() => current().works.find((work) => work.id === api.id)?.delivered === true)
+    await releaseLeader()
+    await waitFor(() => current().works.find((work) => work.id === wide.id)?.state === 'running')
+    const whole = await squads.dispatch(leaderId(), id(2), 'Commit the work', 'develop')
+    expect(whole.scope).toBeNull()
+    await expect(squads.dispatch(leaderId(), id(4), 'Review', 'readOnly', undefined, ['src'])).rejects.toMatchObject({ reason: 'invalid-params' })
+    await expect(squads.dispatch(leaderId(), id(2), 'Outside', 'develop', undefined, ['../elsewhere'])).rejects.toMatchObject({ reason: 'invalid-params' })
+  })
+
   it('lets only the leader steer its running work without dispatching another turn', async () => {
     await start()
     const work = await dispatch(id(2))

@@ -86,6 +86,9 @@ export const SquadWork = z.object({
   error: z.string().nullable(),
   delivered: z.boolean(),
   retryOf: z.string().uuid().nullable().optional(),
+  // Where a develop work may edit, as the leader claimed it (feature squad-parallel-develop): works
+  // whose claims do not overlap run at once; none (or absent, from before) holds the whole worktree.
+  scope: z.array(z.string()).nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

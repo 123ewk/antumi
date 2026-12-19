@@ -32,4 +32,16 @@ describe('squad MCP', () => {
     const dispatch = tools.find((tool) => tool.spec.name === 'antumi_squad_dispatch')!
     expect((await dispatch.run({ memberId: 'not-an-id' })).isError).toBe(true)
   })
+
+  it('offers scope on dispatch only against a core that runs scoped developers side by side', async () => {
+    const client = createRpcClient(() => {})
+    const rpc: RpcConnection = { ...client, features: ['squads', 'squad-parallel-develop'], close: () => {}, closed: new Promise(() => {}) }
+    const call = vi.spyOn(rpc, 'call').mockResolvedValue({ ok: true })
+    const dispatchOf = (features: readonly string[]) => squadToolsOverCore(async (action) => action(rpc), id(6), run, features).find((tool) => tool.spec.name === 'antumi_squad_dispatch')!
+    expect(JSON.stringify(dispatchOf(['squads']).spec.inputSchema)).not.toContain('scope')
+    const dispatch = dispatchOf(rpc.features)
+    expect(JSON.stringify(dispatch.spec.inputSchema)).toContain('scope')
+    expect((await dispatch.run({ memberId: id(2), instruction: 'API', capability: 'develop', scope: ['src/api'] })).isError).toBe(false)
+    expect(call).toHaveBeenCalledWith('squads.dispatch', { id: id(6), memberId: id(2), instruction: 'API', capability: 'develop', scope: ['src/api'] })
+  })
 })

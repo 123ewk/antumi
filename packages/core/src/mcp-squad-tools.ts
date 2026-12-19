@@ -5,6 +5,11 @@ import { mcpInputSchema } from './mcp-schema'
 const argumentsFor = {
   roster: z.object({}),
   dispatch: z.object({ memberId: z.string().uuid(), instruction: z.string().trim().min(1).max(20000), capability: z.enum(['readOnly', 'develop']), retryOf: z.string().uuid().optional() }),
+  // Only against a core that runs scoped develop works side by side (squad-parallel-develop).
+  scopedDispatch: z.object({
+    memberId: z.string().uuid(), instruction: z.string().trim().min(1).max(20000), capability: z.enum(['readOnly', 'develop']), retryOf: z.string().uuid().optional(),
+    scope: z.array(z.string().trim().min(1).max(1000)).min(1).max(20).optional().describe('开发工作能改的目录，相对第一个仓库或绝对路径。互不重叠的开发工作同时进行；不传则独占工作区。')
+  }),
   steer: z.object({ workId: z.string().uuid(), text: z.string().trim().min(1).max(4000) }),
   finish: z.object({ summary: z.string().trim().min(1).max(20000) })
 }
@@ -17,18 +22,20 @@ const descriptions = {
 export type SquadTools = ReturnType<typeof squadToolsOverCore>
 export function squadToolsOverCore(withCore: <T>(action: (rpc: RpcConnection) => Promise<T>) => Promise<T>, conversationId: string, run: SquadRun, features: readonly string[]) {
   const kinds = run.leaderConversationId === conversationId ? ['roster', 'dispatch', 'steer', 'finish'] as const : ['roster'] as const
+  const scoped = features.includes('squad-parallel-develop')
+  const schemaOf = (kind: (typeof kinds)[number]) => kind === 'dispatch' && scoped ? argumentsFor.scopedDispatch : argumentsFor[kind]
   return kinds.filter((kind) => kind !== 'steer' || features.includes('squad-steer')).map((kind) => ({
     spec: {
       name: SQUAD_TOOL_NAMES[kind],
       description: descriptions[kind],
-      inputSchema: mcpInputSchema(argumentsFor[kind]),
+      inputSchema: mcpInputSchema(schemaOf(kind)),
       annotations: { readOnlyHint: kind === 'roster', destructiveHint: false, idempotentHint: kind === 'roster', openWorldHint: false }
     },
     run: async (raw: Record<string, unknown>) => {
       try {
         let result: unknown
         if (kind === 'roster') result = await withCore((rpc) => rpc.call('squads.roster', { id: conversationId }))
-        else if (kind === 'dispatch') result = await withCore((rpc) => rpc.call('squads.dispatch', { id: conversationId, ...argumentsFor.dispatch.parse(raw) }))
+        else if (kind === 'dispatch') result = await withCore((rpc) => rpc.call('squads.dispatch', { id: conversationId, ...(scoped ? argumentsFor.scopedDispatch : argumentsFor.dispatch).parse(raw) }))
         else if (kind === 'steer') result = await withCore((rpc) => rpc.call('squads.steer', { id: conversationId, ...argumentsFor.steer.parse(raw) }))
         else result = await withCore((rpc) => rpc.call('squads.finish', { id: conversationId, ...argumentsFor.finish.parse(raw) }))
         return { content: [{ type: 'text' as const, text: JSON.stringify(result) }], isError: false }
