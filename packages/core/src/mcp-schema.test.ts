@@ -197,7 +197,7 @@ describe('the tools an agent is handed', () => {
     const schema = (name: string) => JSON.stringify(tools.find((tool) => tool.name === name))
     expect(schema(MANAGEMENT_TOOLS.routineCreate)).toContain('"pattern":"^([01]\\\\d|2[0-3]):[0-5]\\\\d$"')
     expect(schema(MANAGEMENT_TOOLS.routineCreate)).toContain('"minute":{"type":"integer","minimum":0,"maximum":59}')
-    expect(schema(MANAGEMENT_TOOLS.squadCreate)).toContain('"minItems":2,"maxItems":8')
+    expect(schema(MANAGEMENT_TOOLS.squadCreate)).toContain('"members":{"minItems":2,"type":"array"')
   })
 
   it('name the conversation\'s preview directory in the tool, and on a call without a file', async () => {

@@ -537,7 +537,7 @@ export interface MessageValues {
   "Squads.edit": { value1: unknown }
   "Squads.member": { value1: unknown }
   "Squads.teamMembers": NoValues
-  "Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis": NoValues
+  "Squads.whoRunsAtOnce": NoValues
   "Squads.instructionsForTheLeader": NoValues
   "Squads.noneTheLeaderAssignsWorkBasedOnThe": NoValues
   "Squads.runningTasksKeepTheirStartupConfigurationChangesHere": NoValues
@@ -570,7 +570,6 @@ export interface MessageValues {
   "Squads.autosaved": NoValues
   "Squads.notSaved": { message: unknown }
   "Squads.pickSeatToEdit": NoValues
-  "Squads.upToMembersIncludingTheLeader": { MAX_MEMBERS: number | string }
   "Squads.addMember": NoValues
   "Squads.optional": NoValues
   "Squads.assignmentRulesCollaborationAndAcceptanceCriteriaReadBy": NoValues
