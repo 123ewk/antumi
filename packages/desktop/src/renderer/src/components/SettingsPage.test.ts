@@ -95,3 +95,11 @@ describe('Git installation hints', () => {
     })
   }
 })
+
+it('offers the Webhook tab only on a supporting core, including on a direct settings link', () => {
+  useCore.setState({ settingsSection: 'webhooks' })
+  expect(render()).not.toContain('添加 Webhook')
+  useCore.setState({ rpc: { ...rpc, features: ['mobile', 'webhook-notices'] } })
+  expect(render()).toContain('添加 Webhook')
+  expect(render()).toContain('平台管理员')
+})

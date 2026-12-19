@@ -107,6 +107,13 @@ export function pullRequestBlockerText(eligibility: Pick<PullRequestEligibility,
 }
 
 const REASON_TEXT: Record<string, string> = localized(() => ({
+  'webhook-limit': t('Webhook.limit'),
+  'webhook-storage': t('Webhook.storage'),
+  'webhook-url': t('Webhook.invalid'),
+  'webhook-secret': t('Webhook.invalidSecret'),
+  'webhook-paused': t('Webhook.paused'),
+  'webhook-missing': t('Webhook.missing'),
+  'webhook-unavailable': t('Webhook.missing'),
   'markdown-url-invalid': t('AgentMarkdown.urlInvalid'),
   'markdown-url-not-file': t('AgentMarkdown.urlNotFile'),
   'markdown-url-too-large': t('AgentMarkdown.tooLarge'),
