@@ -21,7 +21,7 @@ export function checkStatusText(check: EnvironmentCheck): string {
   const outdated = isAgentKind(check.tool) ? agentDescriptor(check.tool, getLocale()).environment.outdated : undefined
   if (check.status === 'unknown') {
     if (check.problem === 'incompatible-version') {
-      const status = outdated?.status ?? t('Readiness.incompatible-version')
+      const status = outdated?.status ?? t('Readiness.state.incompatible-version')
       return check.version ? t('environmentText.incompatibleVersion', { status, version: check.version }) : status
     }
     return t('environmentText.foundVersionUnknown')

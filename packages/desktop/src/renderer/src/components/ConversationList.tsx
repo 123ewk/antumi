@@ -283,7 +283,7 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
       <MenuSubmenu
         label={t('ProjectColor.label')}
         icon={swatch(activeColor)}
-        value={chosen ? t(`ProjectColor.${chosen}`) : t('ProjectColor.default')}
+        value={chosen ? t(`ProjectColor.color.${chosen}`) : t('ProjectColor.default')}
         open={colorOpen}
         onOpen={() => setColorOpen(true)}
         onClose={() => setColorOpen(false)}
@@ -300,7 +300,7 @@ export function ProjectContextMenu({ path, at, conversations, onRename, onClose 
         {PROJECT_COLORS.map((color) => (
           <MenuRadioItem
             key={color}
-            label={t(`ProjectColor.${color}`)}
+            label={t(`ProjectColor.color.${color}`)}
             icon={swatch(color)}
             checked={chosen === color}
             onSelect={() => {

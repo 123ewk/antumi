@@ -38,7 +38,7 @@ export function autoInvestigationReason(reason: string | null, message: string |
 }
 // A run waiting on a reply on its issue says so, not that it needs the user.
 export const autoInvestigationStatus = (status: AutoInvestigationRun['status'], reason: string | null = null) =>
-  status === 'waiting-user' && reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.awaitingReply') : t(`AutoInvestigation.${status}`)
+  status === 'waiting-user' && reason === SOURCE_RUN_AWAITING_REPLY ? t('AutoInvestigation.awaitingReply') : t(`AutoInvestigation.status.${status}`)
 
 export function AutoInvestigationSummary({ info }: { info: AutoInvestigationInfo }) {
   const { config, summary } = info

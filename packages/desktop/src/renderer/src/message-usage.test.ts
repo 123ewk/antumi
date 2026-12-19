@@ -14,16 +14,16 @@ const DYNAMIC_KEYS = [
   'AgentChannels.*.tokens',
   'AgentChannels.delivery.*',
   'AgentChannels.request.*',
-  'AgentProfiles.*',
+  'AgentProfiles.callState.*',
   'AgentProfiles.deleteBlocker.*',
-  'AutoInvestigation.*',
-  'CcSwitchImport.*',
+  'AutoInvestigation.status.*',
+  'CcSwitchImport.busy.*',
   'CcSwitchImport.issue.*',
-  'ProjectColor.*',
-  'Readiness.*',
+  'ProjectColor.color.*',
+  'Readiness.state.*',
   'SourceAutomation.group.*',
   'SourceFix.state.*',
-  'SourceUpdates.*',
+  'SourceUpdates.delivery.*',
   'SourceWriteback.outcome.*',
   'SourceWriteback.ownership.*',
   'SourceWriteback.planTitle.*',
@@ -38,9 +38,6 @@ const DYNAMIC_KEYS = [
   'WechatRemote.notification.*',
   'WechatRemote.state.*'
 ]
-
-// Unused today, before any clean-up: this may only go down.
-const KNOWN_UNUSED = 93
 
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const shared = new URL('../../shared/', import.meta.url)
@@ -78,9 +75,11 @@ describe('message keys in use', () => {
   it('declares every key built from a template, and each declared template still matches keys', () => {
     expect([...templates].sort()).toEqual([...DYNAMIC_KEYS].sort())
     for (const template of DYNAMIC_KEYS) expect(KEYS.some((key) => pattern(template).test(key)), template).toBe(true)
+    // `Readiness.${state}` would cover the whole namespace and hide its dead keys: give it a segment.
+    expect(DYNAMIC_KEYS.filter((template) => /^[^.]+\.\*$/.test(template))).toEqual([])
   })
 
-  it('has no key that no code reads, beyond those known today', () => {
-    expect(unused.length, unused.join('\n')).toBeLessThanOrEqual(KNOWN_UNUSED)
+  it('has no key that no code reads', () => {
+    expect(unused).toEqual([])
   })
 })
