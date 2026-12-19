@@ -10507,6 +10507,9 @@ export const MESSAGES = {
     "zh": "{value1} 个待处理",
     "en": "{value1} pending"
   },
+  "SourceInboxView.typeFilter": { "zh": "按类型筛选", "en": "Filter by type" },
+  "SourceInboxView.allTypes": { "zh": "全部", "en": "All" },
+  "SourceInboxView.otherType": { "zh": "其他", "en": "Other" },
   "SourceInboxView.syncing": {
     "zh": "同步中…",
     "en": "Syncing…"
