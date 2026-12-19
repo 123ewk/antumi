@@ -122,7 +122,7 @@ import { SkillsLibrary } from './skills-library'
 import { PluginPets } from './plugin-pets'
 import { PluginSkills } from './plugin-skills'
 import { McpServerStore } from './mcp-servers'
-import { ModelProviderStore } from './model-providers'
+import { ModelProviderStore, modelProvidersFor } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
@@ -1166,7 +1166,7 @@ plugins.addContributor(new PluginMcpServers(mcpServers))
 // is read at once.
 const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))
 const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
-  server?.broadcast('modelProviders.changed', { providers })
+  server?.connections.forEach((connection) => connection.notify('modelProviders.changed', { providers: modelProvidersFor(connection, providers) }))
   planUsage.sync()
 }, undefined, (id) => conversations.providerCredentialsChanged(id))
 await modelProviders.load()

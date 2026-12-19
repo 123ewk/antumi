@@ -5487,6 +5487,8 @@ export interface MessageValues {
   "TranslateButton.clickToRetry": { value1: unknown }
   "TranslateButton.translateUsingThisAgentSSmallModel": { what: unknown }
   "TranslateButton.retryTranslation": NoValues
+  "UsageBar.toppedUpBalance": NoValues
+  "UsageBar.grantedBalance": NoValues
   "UsageBar.signInCredentialsExpiredRunToRefresh": { value1: unknown }
   "UsageBar.providerKeyRejected": NoValues
   "UsageBar.failedToLoadRetriesAutomatically": NoValues
