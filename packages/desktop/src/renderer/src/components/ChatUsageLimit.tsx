@@ -92,7 +92,9 @@ export function ChatUsageLimitCard({ conversation, item }: { conversation: Conve
     : retrying
     ? t('ChatUsageLimit.retrying')
     : takenOver
-      ? t('ChatUsageLimit.willResumeAsScheduledUnattendedInMode', { value1: takenOver.notBefore !== null ? t('ChatUsageLimit.at', { value1: scheduleTime(takenOver.notBefore, now) }) : t('ChatUsageLimit.whenQuotaResets'), value2: UNATTENDED_LABEL[mode] })
+      ? takenOver.notBefore !== null
+        ? t('ChatUsageLimit.willResumeAtUnattendedInMode', { time: scheduleTime(takenOver.notBefore, now), value2: UNATTENDED_LABEL[mode] })
+        : t('ChatUsageLimit.willResumeWhenQuotaResetsUnattendedInMode', { value2: UNATTENDED_LABEL[mode] })
     : item.autoContinue && item.continueAt !== null
       ? t('ChatUsageLimit.willAutoResumeAt', { value1: formatClock(item.continueAt, now) })
       : item.resetsAt !== null

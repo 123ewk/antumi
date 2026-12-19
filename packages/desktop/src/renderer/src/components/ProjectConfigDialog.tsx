@@ -36,8 +36,11 @@ export function fillFromSuggestion(draft: Draft, suggestion: { config: ProjectCo
   const next = { ...draft, ...Object.fromEntries(filled.map((name) => [name, suggested[name]])) }
   if (suggestion.from.length === 0 && filled.length === 0) return { draft, note: t('ProjectConfigDialog.projectTypeNotRecognizedUseTheExamplesIn') }
   if (filled.length === 0) return { draft, note: t('ProjectConfigDialog.allFieldsAlreadyHaveValuesNothingChangedClear') }
-  const by = suggestion.from.length > 0 ? t('ProjectConfigDialog.basedOn', { value1: suggestion.from.join(t('labels.listSeparator')) }) : ''
-  return { draft: next, note: t('ProjectConfigDialog.filledReviewTheCommandsBeforeSaving', { by: by, value2: filled.map((name) => FIELD_NAMES[name]).join(t('labels.listSeparator')) }) }
+  const fields = filled.map((name) => FIELD_NAMES[name]).join(t('labels.listSeparator'))
+  const note = suggestion.from.length > 0
+    ? t('ProjectConfigDialog.filledBasedOnReviewTheCommandsBeforeSaving', { sources: suggestion.from.join(t('labels.listSeparator')), value2: fields })
+    : t('ProjectConfigDialog.filledReviewTheCommandsBeforeSaving', { value2: fields })
+  return { draft: next, note }
 }
 
 export function configOf(draft: Draft): ProjectConfig {

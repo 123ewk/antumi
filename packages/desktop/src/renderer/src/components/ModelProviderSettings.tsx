@@ -603,7 +603,7 @@ export function ProviderForm({ initial, choosing = false, onDone }: { initial: D
                   <InfoTip text={t('ModelProviderSettings.headersHint')} />
                 </div>
                 <textarea id={`${keyId}-headers`} className="input mono mcp-args" rows={3} value={draft.headers} onChange={(event) => set({ headers: event.target.value })} spellCheck={false} placeholder="User-Agent: my-client/1.0" aria-invalid={badHeaders.length > 0} />
-                {badHeaders.length > 0 && <span className="chat-command-hint"><span className="warning">{t('ModelProviderSettings.headersInvalid', { value1: badHeaders.map((each) => each.line).join(t('labels.listSeparator')) })}</span></span>}
+                {badHeaders.length > 0 && <span className="chat-command-hint"><span className="warning">{t('ModelProviderSettings.headersInvalid', { count: badHeaders.length, value1: badHeaders.map((each) => each.line).join(t('labels.listSeparator')) })}</span></span>}
               </div>
             </>
           )}

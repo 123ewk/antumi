@@ -1150,8 +1150,7 @@ export interface MessageValues {
   "ChatComposer.handOff": NoValues
   "ChatComposer.handOffTo": { value1: unknown }
   "ChatComposer.cannotHandOffYet": { value1: unknown }
-  "ChatComposer.handOffToEnter": { value1: unknown; value2: unknown; keys: unknown }
-  "ChatComposer.stop": { value1: unknown }
+  "ChatComposer.handOffToEnter": { stops: string; from: unknown; value2: unknown; keys: unknown }
   "ChatComposer.waysToSend": NoValues
   "ChatComposer.send": NoValues
   "ChatComposer.interrupt": NoValues
@@ -1837,12 +1836,11 @@ export interface MessageValues {
   "ConversationView.releaseToOpenInARightSplitPane": NoValues
   "composerPlaceholder.interruptKey": { keys: unknown }
   "composerPlaceholder.workingWithKeys": { interrupt: unknown }
-  "composerPlaceholder.queueWithKeys": { prefix: unknown; send: unknown; steer: unknown; interrupt: unknown }
+  "composerPlaceholder.queueWithKeys": { awaiting: string; send: unknown; steer: unknown; interrupt: unknown }
   "composerPlaceholder.queueKey": { keys: unknown }
   "composerPlaceholder.steerKey": { keys: unknown }
   "composerPlaceholder.interruptSendKey": { keys: unknown }
   "composerPlaceholder.answerTheRequestAboveFirst": NoValues
-  "composerPlaceholder.answerTheRequestAboveFirst_2252": NoValues
   "SearchPalette.label": NoValues
   "SearchPalette.placeholder": NoValues
   "SearchPalette.all": NoValues
@@ -2874,7 +2872,7 @@ export interface MessageValues {
   "InstalledAgentsSettings.installInTerminal": NoValues
   "InstalledAgentsSettings.viewInstallationOutput": NoValues
   "InstalledAgentsSettings.installationFailedExitCodeReviewOutputAndRetry": { value1: unknown }
-  "InstalledAgentsSettings.unknown": NoValues
+  "InstalledAgentsSettings.installationFailedUnknownExitCode": NoValues
   "InstalledAgentsSettings.installationCommandFinishedIfCliIsStillMissing": NoValues
   "InstalledAgentsSettings.appFoundAgentCommandNotFound": NoValues
   "InstalledAgentsSettings.commandResponded": { value1: unknown }
@@ -3334,8 +3332,7 @@ export interface MessageValues {
   "BranchStatus.commitsBehind": { behind: number | string }
   "BranchStatus.upToDate": NoValues
   "BranchStatus.aheadBehindIsBasedOnTheLastFetched": NoValues
-  "BranchStatus.primaryProjectViewGitStatus": { value1: unknown; value2: unknown; value3: unknown }
-  "BranchStatus.withUncommittedChanges": NoValues
+  "BranchStatus.primaryProjectViewGitStatus": { value1: unknown; value2: unknown; dirty: string }
   "BranchStatus.gitStatus": NoValues
   "BrowserActions.page": NoValues
   "BrowserActions.tab": NoValues
@@ -3828,9 +3825,8 @@ export interface MessageValues {
   "ChatUsageLimit.quotaExhausted": NoValues
   "ChatUsageLimit.quotaExhaustedResets": { value1: unknown }
   "ChatUsageLimit.retrying": NoValues
-  "ChatUsageLimit.willResumeAsScheduledUnattendedInMode": { value1: unknown; value2: unknown }
-  "ChatUsageLimit.at": { value1: unknown }
-  "ChatUsageLimit.whenQuotaResets": NoValues
+  "ChatUsageLimit.willResumeAtUnattendedInMode": { time: unknown; value2: unknown }
+  "ChatUsageLimit.willResumeWhenQuotaResetsUnattendedInMode": { value2: unknown }
   "ChatUsageLimit.willAutoResumeAt": { value1: unknown }
   "ChatUsageLimit.quotaResets": { value1: unknown }
   "ChatUsageLimit.quotaResetTimeIsUnknown": NoValues
@@ -4449,7 +4445,7 @@ export interface MessageValues {
   "DraftBranchPicker.hasUncommittedChangesAndCannotSwitchCommitOr": { project: unknown; value2: unknown }
   "DraftBranchPicker.conversationsAlsoUseThisDirectory": { value1: unknown }
   "DraftBranchPicker.sendingSwitchesFromTo": { project: unknown; value2: unknown; value3: unknown; shared: unknown }
-  "DraftBranchPicker.currentCommit": NoValues
+  "DraftBranchPicker.sendingSwitchesFromCurrentCommitTo": { project: unknown; value3: unknown; shared: unknown }
   "EnvironmentNotice.view": NoValues
   "FileEditor.fileDoesNotExistItMayHaveBeen": NoValues
   "FileEditor.thisIsADirectoryAndCannotBeOpened": NoValues
@@ -4465,8 +4461,7 @@ export interface MessageValues {
   "FileEditor.openFileTree": NoValues
   "FileEditor.openFiles": NoValues
   "FileEditor.unsaved": { value1: unknown }
-  "FileEditor.closeFile": { value1: unknown; value2: unknown }
-  "FileEditor.unsaved_948": NoValues
+  "FileEditor.closeFile": { value1: unknown; unsaved: string }
   "FileEditor.searchFileContents": NoValues
   "FileEditor.moreActions": NoValues
   "FileEditor.fileActions": NoValues
@@ -4516,8 +4511,7 @@ export interface MessageValues {
   "GitInspector.notConnectedToCore": NoValues
   "GitInspector.mergeConflictsFoundResolveTheFilesListedBelow": NoValues
   "GitInspector.gitOperationCompleted": NoValues
-  "GitInspector.committed": { value1: unknown; value2: unknown }
-  "GitInspector.andPushed": NoValues
+  "GitInspector.committed": { value1: unknown; pushed: string }
   "GitInspector.viewHistory": NoValues
   "GitInspector.switchToThisBranch": NoValues
   "GitInspector.newBranchFromHere": NoValues
@@ -4927,8 +4921,8 @@ export interface MessageValues {
   "ProjectConfigDialog.filesToCopy": NoValues
   "ProjectConfigDialog.projectTypeNotRecognizedUseTheExamplesIn": NoValues
   "ProjectConfigDialog.allFieldsAlreadyHaveValuesNothingChangedClear": NoValues
-  "ProjectConfigDialog.basedOn": { value1: unknown }
-  "ProjectConfigDialog.filledReviewTheCommandsBeforeSaving": { by: unknown; value2: unknown }
+  "ProjectConfigDialog.filledReviewTheCommandsBeforeSaving": { value2: unknown }
+  "ProjectConfigDialog.filledBasedOnReviewTheCommandsBeforeSaving": { sources: unknown; value2: unknown }
   "ProjectConfigDialog.projectConfiguration": NoValues
   "ProjectConfigDialog.inspectingProject": NoValues
   "ProjectConfigDialog.suggestFromProject": NoValues
@@ -5225,7 +5219,7 @@ export interface MessageValues {
   "StatusBar.filesWithUncommitted": { count: number | string }
   "StatusIcon.waitingForTasksToFinish": { waiting: number | string }
   "TaskActions.waitingFor": { value1: unknown }
-  "TaskActions.acceptReview": NoValues
+  "TaskActions.waitingForTask": { title: unknown; until: string }
   "TaskActions.accept": NoValues
   "TaskActions.markDone": NoValues
   "TaskActions.cannotYet": { label: unknown; reason: unknown }
@@ -5234,8 +5228,8 @@ export interface MessageValues {
   "TaskActions.startExecution": NoValues
   "TaskActions.answer": NoValues
   "TaskActions.submitForReview": NoValues
-  "TaskActions.deleteTaskExistingWorktreesAreKept": { value1: unknown; value2: unknown }
-  "TaskActions.theRunningAgentWillBeStopped": NoValues
+  "TaskActions.deleteTaskExistingWorktreesAreKept": { value1: unknown }
+  "TaskActions.deleteRunningTaskExistingWorktreesAreKept": { value1: unknown }
   "TaskActions.agentWillStop": NoValues
   "TaskActions.cancelTaskChatHistoryAndWorktreesAreKept": { value1: unknown; stops: unknown }
   "TaskActions.reopen": NoValues
@@ -5769,8 +5763,7 @@ export interface MessageValues {
   "usageFormat.reset5hUsage": NoValues
   "usageFormat.resetWeeklyUsage": NoValues
   "usageFormat.quotaRemainsUsingTheCardAfterExhaustionOffers": { value1: unknown }
-  "usageFormat.useOneCardToImmediatelyThisCannotBe": { value1: unknown; room: unknown }
-  "usageFormat.restoreQuota": NoValues
+  "usageFormat.useOneCardToImmediatelyThisCannotBe": { clears: string; room: unknown }
   "usageFormat.usedOneResetCardQuotaRestored": NoValues
   "usageFormat.noUsedQuotaToResetNoCardConsumed": NoValues
   "usageFormat.noResetCardsAvailable": NoValues
@@ -5888,7 +5881,7 @@ export interface MessageValues {
   "ModelProviderSettings.smallJobsHint": NoValues
   "ModelProviderSettings.headers": NoValues
   "ModelProviderSettings.headersHint": NoValues
-  "ModelProviderSettings.headersInvalid": { value1: unknown }
+  "ModelProviderSettings.headersInvalid": { count: number; value1: unknown }
   "ModelProviderSettings.keyAgain": NoValues
   "ModelProviderSettings.getKey": NoValues
   "ModelProviderSettings.changePlan": NoValues
@@ -6114,6 +6107,7 @@ export interface MessageValues {
   "WorkbuddyPlugins.none": NoValues
   "WorkbuddyPlugins.failed": NoValues
   "WorkbuddyPlugins.confirm": { value1: unknown; value2: unknown }
+  "WorkbuddyPlugins.confirmUnknownAuthor": { value1: unknown }
   "AccountPicker.label": NoValues
   "AccountPicker.followActive": NoValues
   "AccountPicker.followActiveDescription": { value1: unknown }

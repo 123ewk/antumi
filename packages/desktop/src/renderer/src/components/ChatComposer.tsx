@@ -875,7 +875,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
             aria-label={t('ChatComposer.handOffTo', { value1: agentLabel(handingOff) })}
             data-tooltip-side="top-end"
             aria-disabled={handoff.blocker !== null}
-            data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { value1: handoff.stopsRunning ? t('ChatComposer.stop', { value1: agentLabel(handoff.from) }) : '', value2: agentLabel(handingOff), keys: sendKey ? ` · ${sendKey}` : '' })}
+            data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { stops: handoff.stopsRunning ? 'yes' : 'no', from: agentLabel(handoff.from), value2: agentLabel(handingOff), keys: sendKey ? ` · ${sendKey}` : '' })}
             disabled={busy || voice.active || starting || switchingPermission || attached.uploading > 0 || files.pasting > 0}
             onClick={() => void handOff()}
           >{t('ChatComposer.handOff')}</button>

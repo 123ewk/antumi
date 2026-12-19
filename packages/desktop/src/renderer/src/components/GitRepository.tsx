@@ -118,7 +118,7 @@ export function GitRepository({ target, updatedAt = 0, refresh = 0 }: { target: 
   // The dialog is gone by then: the agent writes the message, and the commit follows behind it.
   const commitWritten = async (push: boolean) => {
     const done = await commitWithWrittenMessage(target, async (message) => (await run({ kind: 'commit', message, push })) || null)
-    if (done) setNote({ message: t('GitInspector.committed', { value1: commitSubject(done.message), value2: push ? t('GitInspector.andPushed') : '' }) })
+    if (done) setNote({ message: t('GitInspector.committed', { value1: commitSubject(done.message), pushed: push ? 'yes' : 'no' }) })
   }
   const updateSupported = rpc?.features.includes('git-update') ?? false
   // As IntelliJ's Update: the branch checked out asks how once it has diverged; any other just fast-forwards.
