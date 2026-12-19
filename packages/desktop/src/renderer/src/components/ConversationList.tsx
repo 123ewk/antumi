@@ -1,7 +1,7 @@
 import { SourceUpdatesPanel, SourceCommentBadge } from './SourceUpdatesPanel'
 import { PullRequestChip } from './PullRequestChip'
 import { livePullRequests, usePullRequests } from '../pull-requests'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { checkMoveConversationProject, conversationProject, ConversationSort, sourceLabel, type Conversation, type ConversationSearchHit, type Discussion, type ItemOrigin, type LineageNode, type OriginKind, type Task } from '@antumi/protocol'
 import { openBeside, perform, selectConversation, selectDiscussion, selectTask, useCore, useDiscussionsSupported, useSplitPanes, useTaskRowsSupported } from '../core-store'
@@ -99,7 +99,7 @@ function FamilyFold({ place }: { place: RowPlace }) {
 
 // The list's age, short, with the moment itself on hover.
 function Age({ at, now }: { at: number; now: number }) {
-  return <span className="conversation-age" title={new Date(at).toLocaleString(getLocale())}>{shortTimeAgo(at, now)}</span>
+  return <span className="conversation-age" title={new Date(at).toLocaleString(getLanguage())}>{shortTimeAgo(at, now)}</span>
 }
 
 const SEARCH_DELAY_MS = 200

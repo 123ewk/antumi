@@ -1,4 +1,4 @@
-import { t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, agentDescriptor, knowledgeBaseSkillRefs, skillRepositoryUrl, type RecommendedSkillRepo, type SkillRepo, type SkillSearchResult } from '@antumi/protocol'
 import { useEffect } from 'react'
@@ -67,7 +67,7 @@ function SearchRow({ result, installed, canManage, blocked, onManage }: { result
       <div className="settings-project">
         <span className="settings-project-name">{result.source}</span>
         <span className="settings-project-path mono" title={result.url}>{result.url}</span>
-        {result.installs > 0 && <span className="muted">{t('SkillsSettingsSection.installsCount', { value1: result.installs.toLocaleString() })}</span>}
+        {result.installs > 0 && <span className="muted">{t('SkillsSettingsSection.installsCount', { value1: result.installs.toLocaleString(getLanguage()) })}</span>}
         {installed
           ? <><span className="muted">{t('InstalledAgentsSettings.installed')}</span>{canManage && <button type="button" className="button" onClick={() => onManage(installed.id)}>{t('SkillsSettingsSection.configure')}</button>}</>
           : <button type="button" className="button" disabled={busy || blocked} onClick={() => void install()}>{busy ? t('SkillsSettingsSection.installing') : t('SettingsPage.install')}</button>}

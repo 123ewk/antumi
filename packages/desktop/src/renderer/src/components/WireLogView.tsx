@@ -1,4 +1,4 @@
-import { getLanguage, getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { WireEntry, WireStage } from '@antumi/protocol'
 import { useCore } from '../core-store'
@@ -22,7 +22,7 @@ function held(shown: Shown, entries: WireEntry[]): Shown {
 }
 
 function stageText(stage: WireStage): string {
-  const started = new Date(stage.startedAt).toLocaleString(getLocale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+  const started = new Date(stage.startedAt).toLocaleString(getLanguage(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
   const agent = stage.agent ? agentLabel(stage.agent) : t('WireLogView.failedToStart')
   const running = stage.agent && stage.endedAt === null ? t('WireLogView.running') : ''
   return `${agent} · ${started}${running} · ${formatBytes(stage.bytes)}`

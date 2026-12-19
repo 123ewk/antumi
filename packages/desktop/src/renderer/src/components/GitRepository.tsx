@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useRef, useState, type ReactNode, type MouseEvent } from 'react'
 import type { GitAction, GitBranch, GitCommit, GitComparison, GitDetail, GitHistory, GitResult, GitStatus, GitTag, GitTarget } from '@antumi/protocol'
 import { checkGitOperation, gitTargetKey, RpcError, trackedBranch } from '@antumi/protocol'
@@ -336,11 +336,11 @@ function History({ target, gitRef, query, refreshKey, remotes, selected, pick, a
           event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); setMenu({ commit, at: { x: bounds.left, y: bounds.bottom } })
         }
       }}
-      title={`${commit.sha}\n${commit.subject}\n${commit.author} · ${new Date(commit.date).toLocaleString(getLocale())}`}>
+      title={`${commit.sha}\n${commit.subject}\n${commit.author} · ${new Date(commit.date).toLocaleString(getLanguage())}`}>
       {/* Each row as wide as its own lanes, as IDEA's log: a busy stretch does not push every subject right. */}
       <svg className="git-graph" width={Math.max(16, graph[index]?.width ?? 0)} height="32" aria-hidden="true">{graph[index]?.paths.map((path, i) => <path key={i} d={path.d} data-color={path.color} />)}<circle cx={8 + (graph[index]?.lane ?? 0) * 12} cy="16" r="3" data-color={graph[index]?.color} /></svg>
       <span className="git-commit-subject"><GitRefLabel refs={commitRefs(commit.refs, remotes)} />{commit.subject}</span>
-      <span className="git-commit-author muted" title={commit.author}>{commit.author}</span><time className="git-commit-date muted" dateTime={commit.date} title={new Date(commit.date).toLocaleString(getLocale())}>{new Date(commit.date).toLocaleDateString(getLocale())}</time>
+      <span className="git-commit-author muted" title={commit.author}>{commit.author}</span><time className="git-commit-date muted" dateTime={commit.date} title={new Date(commit.date).toLocaleString(getLanguage())}>{new Date(commit.date).toLocaleDateString(getLanguage())}</time>
     </button>)}
     {!busy && history?.commits.length === 0 && <p className="git-message muted">{t('GitInspector.noMatchingCommits')}</p>}
     {busy && <p className="git-message muted">{t('GitInspector.loadingHistory')}</p>}
@@ -401,7 +401,7 @@ function CommitDetail({ target, sha, refreshKey, retry }: { target: GitTarget; s
   const detailNavigation = file ? createDiffFileNavigation(detailFiles, detailFiles.indexOf(file), setFile) : null
   return <ReadState error={result?.error ?? null} retry={retry}>
     {!detail ? <p className="git-message muted">{t('GitInspector.loadingCommit')}</p> : <>
-      <div className="git-detail-meta"><CopyButton text={sha} label={t('GitInspector.copyFullSha')}><span className="mono">{sha.slice(0, 8)}</span></CopyButton><span>{detail.commit.author}</span><time>{new Date(detail.commit.date).toLocaleString(getLocale())}</time></div>
+      <div className="git-detail-meta"><CopyButton text={sha} label={t('GitInspector.copyFullSha')}><span className="mono">{sha.slice(0, 8)}</span></CopyButton><span>{detail.commit.author}</span><time>{new Date(detail.commit.date).toLocaleString(getLanguage())}</time></div>
       <CommitMessage message={detail.message} />
       <CommitBranches target={target} sha={sha} refreshKey={refreshKey} />
       {detail.commit.parents.length > 1 && <div className="git-parent">{tr('GitInspector.compareParentCommit', { value1: <ChatPicker label={t('GitInspector.compareParentCommit_1053')} value={detail.parent ?? ''} placeholder={t('GitInspector.parent1')} placement="below"

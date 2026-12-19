@@ -3,7 +3,7 @@ import { AnalysisQuestion } from './SourceQuestion'
 import { SupportActions } from './ContactAuthor'
 import { AutoInvestigationSummary, AutoInvestigationHistory, autoInvestigationStatus, autoInvestigationReason } from './AutoInvestigationSettings'
 import { SourceCommentBadge } from './SourceUpdatesPanel'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import type { SourceInbox, SourceIssue, Task } from '@antumi/protocol'
 import { openConversationDraft, perform, selectConversation, selectTask, setInboxOpen, setInboxTab, setSettingsOpen, useCore, useSourceInvestigateSupported } from '../core-store'
@@ -16,7 +16,7 @@ import { InboxIssueDetail } from './InboxIssueDetail'
 import { SourceAutomationView } from './SourceAutomationView'
 
 const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  new Date(ms).toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
 
 function updatedOn(ms: number): string {
   const date = new Date(ms)

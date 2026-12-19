@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageFormatter } from '../../shared/message-format'
 import { contentText, getLanguage, getLocale, languageReady, localized, messageSearchText, setLanguage, setLocale, t, tr, useLocale } from './i18n'
 import { STATUS_LABEL, chatDayAndTime, reasonText } from './labels'
-import { compact } from './stat-format'
+import { compact, finePercent } from './stat-format'
 import { mentionedMembers } from './discussions'
 import { ROUTINE_TEMPLATES } from './routine-templates'
 
@@ -103,6 +103,12 @@ describe('a language that is not bundled', () => {
     expect(table.pending).toBe('Pending')
     await setLanguage('pt-BR')
     expect(table.pending).toBe('Pendente')
+  })
+
+  it('formats numbers the way the interface language writes them, not as English', async () => {
+    await setLanguage('pt-BR')
+    expect(compact(12_345)).toBe('12,3\u00a0mil')
+    expect(finePercent(0.987)).toBe('98,7%')
   })
 })
 

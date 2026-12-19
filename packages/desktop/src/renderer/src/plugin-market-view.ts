@@ -1,5 +1,5 @@
 import { isPinnedPluginEntry, type PluginDisplayIcon, type PluginInfo, type PluginMarketEntry } from '@antumi/protocol'
-import { getLocale, t } from './i18n'
+import { getLanguage, getLocale, t } from './i18n'
 
 // Kinds as the index spells them (the manifest's contributes keys). One this version does not know
 // is left out of the list rather than shown as a raw key.
@@ -59,7 +59,7 @@ export function marketRows(entries: readonly PluginMarketEntry[], installedIds: 
     }))
     .filter((row) => !installedOnly || row.installed)
     .filter((row) => !needle || [row.name, row.description, row.author].some((text) => text.toLocaleLowerCase().includes(needle)))
-    .sort((a, b) => a.name.localeCompare(b.name, getLocale()) || a.id.localeCompare(b.id))
+    .sort((a, b) => a.name.localeCompare(b.name, getLanguage()) || a.id.localeCompare(b.id))
 }
 
 // An installed plugin's mark: scanned when it runs the market's scanned release, else unscanned,

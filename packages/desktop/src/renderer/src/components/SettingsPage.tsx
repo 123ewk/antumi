@@ -1,5 +1,5 @@
 import { UsageSettings } from './UsageSettings'
-import { getLocale, localized, t, tr, useLocale } from '../i18n'
+import { getLanguage, localized, t, tr, useLocale } from '../i18n'
 import type { BrowserSite, BrowserStatus, WireUsage } from '@antumi/protocol'
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactElement } from 'react'
 import { providerOptions } from './ProviderPicker'
@@ -446,7 +446,7 @@ function PermissionSettings() {
       {chatSettings?.unattendedMode && !allowed && (
         <SettingsRow
           label={t('SettingsPage.scheduledRunPermissions')}
-          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLocale(), { type: 'conjunction' }).format(careful) }) : '' })}
+          description={t('SettingsPage.scheduledTasksAndConversationsStartUnattendedInThis', { value1: careful.length ? t('SettingsPage.carefulModes', { value1: new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(careful) }) : '' })}
           control={(labelId) => (
             <Segmented
               labelId={labelId}

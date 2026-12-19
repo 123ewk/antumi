@@ -1,5 +1,5 @@
 import { useDiscussionAttachments } from './DiscussionAttachments'
-import { getLocale, t, tr } from '../i18n'
+import { getLanguage, t, tr } from '../i18n'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_DISCUSSION_REQUIREMENTS, MAX_DISCUSSION_MEMBERS, MAX_DISCUSSION_TEXT, MIN_DISCUSSION_MEMBERS, type AgentKind, type Discussion, type DiscussionFormat, type DiscussionPreset } from '@antumi/protocol'
 import { closeConversationDraft, openDiscussionPresets, selectDiscussion, useCore, useDiscussionFormatsSupported, useDiscussionFreeSupported, useDiscussionMemberModesSupported, useDiscussionModelProvidersSupported, useDiscussionPresetsSupported, useDiscussionProfilesSupported, useDiscussionRequirementsSupported, type DraftCarry } from '../core-store'
@@ -451,7 +451,7 @@ export function DiscussionDraft({ from, preset = null }: { from: Discussion | nu
               {topicTooLong && (
                 <div className="discussion-draft-topic-error">
                   <span id="discussion-draft-topic-limit" role="status">
-                    {t(attachments.enabled ? 'DiscussionDraft.topicTooLongWithAttachments' : 'DiscussionDraft.topicTooLong', { max: MAX_DISCUSSION_TEXT.toLocaleString(getLocale()) })}
+                    {t(attachments.enabled ? 'DiscussionDraft.topicTooLongWithAttachments' : 'DiscussionDraft.topicTooLong', { max: MAX_DISCUSSION_TEXT.toLocaleString(getLanguage()) })}
                   </span>
                   {attachments.enabled && (
                     <button type="button" className="link-button" disabled={busy || voice.active || attachments.waiting} onClick={attachTopic}>
