@@ -371,7 +371,7 @@ function AwakeButton() {
   if (!supported || !status) return null
   const reasons = [
     status.workingAgents > 0 && t('StatusBar.agentsWorking', { value1: status.workingAgents }),
-    (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns })
+    (status.scheduledRuns ?? 0) > 0 && t('StatusBar.schedulesPending', { value1: status.scheduledRuns ?? 0 })
   ].filter(Boolean).join('，')
   // Lit while there is work the computer should stay up for, even with keeping awake off; the dot
   // says whether it actually is.

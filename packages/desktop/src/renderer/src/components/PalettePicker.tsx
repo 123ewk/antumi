@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { getLocale, t } from '../i18n'
+import { contentText, t } from '../i18n'
 import { PALETTES, PALETTE_LABEL, type Palette } from '../palettes'
 import { paletteStyle, type PluginPalette } from '../plugin-palettes'
 import { refusalText, usePluginLooks } from '../plugin-looks'
@@ -23,7 +23,7 @@ function Swatch({ attribute, style }: { attribute: string; style?: CSSProperties
   )
 }
 
-export const pluginPaletteName = (palette: Pick<PluginPalette, 'name' | 'nameEn'>) => (getLocale() === 'en' && palette.nameEn) || palette.name
+export const pluginPaletteName = (palette: Pick<PluginPalette, 'name' | 'nameEn'>) => contentText({ zh: undefined, en: palette.nameEn }) || palette.name
 
 function choose(palette: Palette | null, pluginPalette: string | null): void {
   usePreferences.setState({ ...(palette ? { palette } : {}), pluginPalette })

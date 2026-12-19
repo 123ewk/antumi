@@ -1,4 +1,4 @@
-import { getLocale, localized, t } from './i18n'
+import { getLanguage, getLocale, localized, t } from './i18n'
 import { MAX_MEMORY_CHARS, MAX_PENDING_MEMORIES, agentDescriptor, type AgentKind, type ChannelProfileBlocker, type MemoryOrigin, type PullRequestBlocker, type PullRequestEligibility, type PullRequestFailure, type PullRequestHostKind, type PullRequestProblem, type SourceFailure, type SourceProblem, type TaskStatus } from '@antumi/protocol'
 
 export const STATUS_LABEL: Record<TaskStatus, string> = localized(() => ({
@@ -116,9 +116,9 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'chat-catalog-empty': t('labels.chatCatalogEmpty'),
   'dsh-catalog-empty': t('labels.dshCatalogEmpty'),
   'dsh-catalog-no-api-key': t('labels.dshCatalogNoApiKey'),
-  'dsh-cli-missing': t('Readiness.missing'),
+  'dsh-cli-missing': t('Readiness.state.missing'),
   'dsh-standalone-cli-required': t('environmentText.standaloneCliRequired'),
-  'dsh-version-probe-failed': t('Readiness.probe-failed'),
+  'dsh-version-probe-failed': t('Readiness.state.probe-failed'),
   'dsh-pnpm-store-mismatch': t('labels.dshPnpmStoreMismatch'),
   'dsh-runtime-install-failed': t('labels.dshRuntimeInstallFailed'),
   'dsh-runtime-missing': t('labels.dshRuntimeMissing'),
@@ -439,7 +439,7 @@ export function reasonText(reason: string, fallback: string): string {
 }
 
 function clock(date: Date): string {
-  return date.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  return date.toLocaleTimeString(getLanguage(), { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
 export function timeOfDay(ms: number): string {
@@ -449,19 +449,15 @@ export function timeOfDay(ms: number): string {
 // "9月25日 09:28": this app's timestamps are recent enough that the year is noise.
 export function dayAndTime(ms: number): string {
   const date = new Date(ms)
-  if (getLocale() === 'en') return `${date.toLocaleDateString('en', { month: 'short', day: 'numeric' })} ${clock(date)}`
-  return t('labels.dateAndTime', { value1: date.getMonth() + 1, value2: date.getDate(), value3: clock(date) })
+  return `${date.toLocaleDateString(getLanguage(), { month: 'short', day: 'numeric' })} ${clock(date)}`
 }
 
 // A day and time in a chat, with the year once it is not this one: a conversation can go on for
 // longer than the rest of the app's timestamps.
 export function chatDayAndTime(ms: number, now = Date.now()): string {
-  const year = new Date(ms).getFullYear()
-  if (getLocale() === 'en' && year !== new Date(now).getFullYear()) {
-    const date = new Date(ms)
-    return `${date.toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' })} ${clock(date)}`
-  }
-  return year === new Date(now).getFullYear() ? dayAndTime(ms) : t('labels._2502', { year: year, value2: dayAndTime(ms) })
+  const date = new Date(ms)
+  if (date.getFullYear() === new Date(now).getFullYear()) return dayAndTime(ms)
+  return `${date.toLocaleDateString(getLanguage(), { year: 'numeric', month: 'short', day: 'numeric' })} ${clock(date)}`
 }
 
 // A chat message's time: the time alone today, and the day too before that, so a conversation

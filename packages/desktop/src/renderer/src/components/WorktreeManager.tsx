@@ -1,5 +1,5 @@
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useMemo, useState } from 'react'
 import { openTerminal, selectConversation, selectTask, setWorktreesOpen, showError, useCore } from '../core-store'
 import { timeAgo } from '../conversation-state'
@@ -133,7 +133,7 @@ export function WorktreeManager() {
   const list = useWorktrees((s) => s.list)
   const tasks = useCore((s) => s.tasks)
   const conversations = useCore((s) => s.conversations)
-  const live = useMemo(() => (list ? worktreeRows(list, tasks, conversations) : []), [list, tasks, conversations, getLocale()])
+  const live = useMemo(() => (list ? worktreeRows(list, tasks, conversations) : []), [list, tasks, conversations, getLanguage()])
   // While a clean runs the page holds the rows it started from, so each one cleaned can fold away
   // in place even as the list reloads without it.
   const [cleaning, setCleaning] = useState<{ rows: readonly WorktreeRow[]; progress: CleanProgress } | null>(null)

@@ -2,7 +2,7 @@ import { agentDefaultModelChoice, useProviderCatalog } from '../agent-models'
 import { AgentRoutePicker } from './AgentRoutePicker'
 import { usePreferences } from '../preferences'
 import { SupportActions } from './ContactAuthor'
-import { getLocale, localized, t, tr } from '../i18n'
+import { getLanguage, localized, t, tr } from '../i18n'
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { agentDescriptor, agentMode, AgentKind, checkRoutineProfile, HOURLY_EVERY, MAX_CRON_LENGTH, nextOccurrence, routineProfileRun, routineReads, RoutineAgent, type CronPreview, type Routine, type RoutineConversationMode, type RoutineFields, type RoutineHandoff, type RoutineSchedule } from '@antumi/protocol'
 import type { RoutineTemplate } from '../routine-templates'
@@ -170,7 +170,7 @@ export function RoutineEditor({ routine, seed = null, template = null, onClose }
   const next = kind === 'cron' ? null : nextOccurrence(schedule, Date.now())
   const cronPreview = previewResult?.result
   const cronTimes = cronPreview?.times.length
-    ? new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short', timeZone: cronPreview.timeZone })
+    ? new Intl.DateTimeFormat(getLanguage(), { dateStyle: 'medium', timeStyle: 'short', timeZone: cronPreview.timeZone })
     : null
   const agentDefaultModels = useCore((s) => s.chatSettings?.agentDefaultModels)
   const agentDefault = agent !== 'auto' ? agentDefaultModelChoice(agent, modelProvider, agentDefaultModels, catalog) : undefined
