@@ -1121,6 +1121,45 @@ describe('squad execution', () => {
     expect(userFrames(workSession(current().works[1]!))).toHaveLength(1)
   })
 
+  it('keeps the leader available for consecutive messages while queued work is blocked', async () => {
+    await start()
+    const first = await dispatch(id(2))
+    const second = await dispatch(id(2))
+    const findWork = (workId: string) => current().works.find((work) => work.id === workId)!
+    await releaseLeader()
+    expect(findWork(first.id).state).toBe('running')
+    expect(findWork(second.id).state).toBe('queued')
+
+    await service.resumeChat(taskId)
+    const spawnsWithLeader = daemon.spawns.length
+    await chats.send(leaderId(), 'Please keep the API stable')
+    const leaderSession = chats.get(leaderId()).sessionId!
+    complete(leaderSession, 'noted')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await squads.reconcile()
+    expect(chats.get(leaderId()).sessionId).toBe(leaderSession)
+    expect(daemon.killed.some((entry) => entry.sessionId === leaderSession)).toBe(false)
+
+    await chats.send(leaderId(), 'One more change')
+    expect(chats.get(leaderId()).chat?.turn).toBe('running')
+    expect(userFrames(leaderSession)).toHaveLength(2)
+    complete(leaderSession, 'done')
+    await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+    await squads.reconcile()
+    expect(findWork(first.id).state).toBe('running')
+    expect(findWork(second.id)).toMatchObject({ state: 'queued', conversationId: null })
+    expect(daemon.spawns).toHaveLength(spawnsWithLeader)
+
+    complete(workSession(findWork(first.id)), 'first done')
+    await waitFor(() => findWork(first.id).delivered === true)
+    const spawnsBeforeSecond = daemon.spawns.length
+    await releaseLeader()
+    await squads.reconcile()
+    expect(findWork(second.id).state).toBe('running')
+    expect(daemon.spawns).toHaveLength(spawnsBeforeSecond + 1)
+    expect(userFrames(workSession(findWork(second.id)))).toHaveLength(1)
+  })
+
   it('serializes developers, runs analysis in parallel and reports each result once', async () => {
     await start()
     const first = await dispatch(id(2)); const second = await dispatch(id(3)); const review = await dispatch(id(4), 'readOnly')
