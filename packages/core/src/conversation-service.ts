@@ -1888,7 +1888,10 @@ export class ConversationService {
       const end = stage.id === cutStage.id ? cutAt : stage.rewoundAt ?? Infinity
       const copied = records.filter(record => record.at < end)
       const endedAt = copied.at(-1)?.at ?? this.store.stage(copyId)!.startedAt
-      ChatLog.of(this.sessionsRoot, id, copyId).append([...copied, { dir: 'exit', at: endedAt, code: null, stderr: '' }])
+      // Nothing waiting goes along: a message sent at the cut leaves the queue in the same
+      // millisecond, so the copy would still hold it.
+      const queued = copied.some(record => record.dir === 'queue' && record.text !== null)
+      ChatLog.of(this.sessionsRoot, id, copyId).append([...copied, ...(queued ? [{ dir: 'queue' as const, at: endedAt, text: null }] : []), { dir: 'exit', at: endedAt, code: null, stderr: '' }])
       for (const message of messages) {
         if (message.stageId !== stage.id) continue
         this.store.addMessage({ conversationId: id, stageId: copyId, role: message.role, agent: message.agent, text: message.text, eventKey: message.eventKey, complete: true })

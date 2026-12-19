@@ -6430,6 +6430,27 @@ describe('ConversationService', () => {
       expect(store.messages(chat.id).map(m => m.complete)).toEqual([false, true, true])
     })
 
+    it('leaves a message queued before the fork point off the fork', async () => {
+      service = serve()
+      const chat = await service.create('opencode', [])
+      const session = chat.sessionId!
+      await service.send(chat.id, 'first')
+      await service.send(chat.id, 'second', [], true)
+      chunk(session, 'msg_1', 'one')
+      daemon.emit(session, { id: 'opencode-prompt-1', result: { stopReason: 'end_turn' } })
+      await settle()
+      chunk(session, 'msg_2', 'two')
+      daemon.emit(session, { id: 'opencode-prompt-2', result: { stopReason: 'end_turn' } })
+      await settle()
+      const second = service.chatPage(chat.id).items.find(item => item.kind === 'user' && item.text === 'second')!
+      const fork = await service.fork(chat.id, second.stageId, second.id)
+      const queued = (items: ChatItem[]) => items.flatMap(item => item.kind === 'state' ? item.queue.map(entry => entry.text) : [])
+      expect(queued(service.chatPage(fork.id).items)).toEqual([])
+      expect(queued(serve().chatPage(fork.id).items)).toEqual([])
+      const copied = service.stages(fork.id)[0]!.id
+      expect(service.chatPage(fork.id).items.flatMap(item => item.kind === 'user' && item.stageId === copied ? [item.text] : [])).toEqual(['first'])
+    })
+
     it('keeps a queued message that was edited off the queue of its old stage', async () => {
       service = serve()
       const chat = await service.create('opencode', [])
