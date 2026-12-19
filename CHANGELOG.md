@@ -32,6 +32,7 @@
 - WorkBuddy 国际账号的 DeepSeek-V4.1-Flash 等模型会用上更大的上下文窗口，不再停在 300K（感谢 @Tong-bit-art 贡献）。
 - 鸿蒙 PC：终端可以正常打开，不再提示找不到终端组件（感谢 @sxgou 贡献）。
 - DeepSeek Harness 在 pnpm 8、9 下不再因「ERR_PNPM_ADDING_TO_ROOT」准备运行时失败。
+- 英文界面下，顶部灵动岛里的新回复数不再显示成一串原始格式文字。
 
 ## 0.23.3-beta.3 — 2026-12-18
 

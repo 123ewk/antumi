@@ -22,6 +22,21 @@ describe('message catalog', () => {
     }
   })
 
+  it('keeps every plural in the shape the formatter supports', () => {
+    for (const [key, text] of Object.entries(MESSAGES)) {
+      for (const lang of [text.zh, text.en]) {
+        const all = lang.match(/plural,/g)?.length ?? 0
+        expect(lang.match(PLURAL)?.length ?? 0, key).toBe(all)
+      }
+    }
+  })
+
+  it('formats a plural whose count also leads the text', () => {
+    setLocale('en')
+    expect(t('RequestPopup.newReplies', { count: 1 })).toBe('1 new reply')
+    expect(t('RequestPopup.newReplies', { count: 3 })).toBe('3 new replies')
+  })
+
   it('formats English singular and plural forms, including zero', () => {
     setLocale('en')
     expect(t('chatTools.readFiles', { count: 1 })).toBe('Read 1 file')

@@ -9472,7 +9472,7 @@ export const MESSAGES = {
   "SettingsPage.islandWhenNeeded": {"zh": "需要我时弹出", "en": "When needed"},
   "RequestPopup.waitingOnYou": {"zh": "等你 {count}", "en": "{count} waiting"},
   "RequestPopup.agentsWorking": {"zh": "{count} 在跑", "en": "{count} working"},
-  "RequestPopup.newReplies": {"zh": "{count} 条新回复", "en": "{count, plural, one {{count} new reply} other {{count} new replies}}"},
+  "RequestPopup.newReplies": {"zh": "{count} 条新回复", "en": "{count} {count, plural, one {new reply} other {new replies}}"},
   "RequestPopup.replied": {"zh": "已回复", "en": "Replied"},
   "RequestPopup.agentsAtWork": {"zh": "在跑的 Agent", "en": "Agents at work"},
   "SettingsPage.automatic": {
