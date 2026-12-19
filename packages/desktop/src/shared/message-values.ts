@@ -10,7 +10,7 @@ export type MessageTag = typeof tag
 export type NoValues = Record<string, never>
 
 // Rich text only tr() can show.
-export type TaggedKey = "SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot"
+export type TaggedKey = "ChatFind.failedToLoadEarlierMessages" | "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe" | "SchedulesPanel.keepComputerAwakeIsOffSchedulesWillNot" | "SourceInboxView.syncFailed_1794" | "SourceInboxView.importedAsTaskChooseItsProjectsNext" | "SquadLaunchDialog.recommended" | "TaskDetail.cancelledReopen" | "TaskDetail.cancelledBecauseReopen"
 
 export interface MessageValues {
   "ModelRoutePicker.label": NoValues
@@ -499,6 +499,7 @@ export interface MessageValues {
   "labels.codingRuleNativeNotFound": NoValues
   "labels.codingRuleNativeTooLarge": NoValues
   "labels.listSeparator": NoValues
+  "labels.quoted": { text: unknown }
   "AgentCoordinator.workMode": NoValues
   "AgentCoordinator.hands": NoValues
   "AgentCoordinator.coordinates": NoValues
@@ -1115,13 +1116,13 @@ export interface MessageValues {
   "ChatComposer.quotes": { value1: number | string }
   "ChatComposer.imagesOnly": NoValues
   "ChatComposer.images": { value1: number | string }
-  "ChatComposer.quotes_242": { value1: number | string }
   "ChatComposer.scheduleMessage": NoValues
   "ChatComposer.scheduleSendWhenQuotaResetsOrAtA": NoValues
   "ChatComposer.instructionsToSendToAgentWhenDue": NoValues
   "ChatComposer.messageToSendWhenDue": NoValues
   "ChatComposer.instructionsWhenDueLeaveEmptyToImplementThe": NoValues
-  "ChatComposer.attach": { extra: unknown }
+  "ChatComposer.attachImages": { count: number | string }
+  "ChatComposer.attachQuotes": { count: number | string }
   "ChatComposer.sendThisMessage": NoValues
   "ChatComposer.insertIntoTheCurrentTurnImmediately": NoValues
   "ChatComposer.moveUp": NoValues
@@ -2023,11 +2024,11 @@ export interface MessageValues {
   "McpSettingsSection.workingDirectory": NoValues
   "McpSettingsSection.optionalAbsolutePathDefaultsToTheConversationS": NoValues
   "McpSettingsSection.streamableHttpPlainHttpSendsHeadersInTheClear": NoValues
-  "McpSettingsSection.name": { what: unknown }
+  "McpSettingsSection.name": { kind: string }
   "McpSettingsSection.alreadySetLeaveEmptyToKeep": NoValues
   "McpSettingsSection.value": NoValues
   "McpSettingsSection.valueFor": { value1: unknown }
-  "McpSettingsSection.add": { what: unknown }
+  "McpSettingsSection.add": { kind: string }
   "McpSettingsSection.valuesAreStoredOnlyInAntumiSLocal": NoValues
   "McpSettingsSection.shareWithAgents": NoValues
   "McpSettingsSection.saving": NoValues
@@ -3310,7 +3311,7 @@ export interface MessageValues {
   "AgentQuota.stillHasQuotaYouCanSwitchToIt": { value1: unknown; value2: unknown }
   "AgentQuota.youCanAlsoCancelAndUseTheClock": NoValues
   "AgentQuota.hasUsedItsQuotaStartWithAnyway": { value1: unknown; value2: unknown; value3: unknown; suggestion: unknown; later: unknown; value6: unknown }
-  "ArchivedBar.thisIsArchivedAndCanOnlyBeViewed": { what: unknown }
+  "ArchivedBar.thisIsArchivedAndCanOnlyBeViewed": { kind: string }
   "ArchivedBar.unarchive": NoValues
   "AutoArchiveSettings.automaticallyArchiveInactiveConversations": NoValues
   "AutoArchiveSettings.archiveConversationsWithNoRecentMessagesFindThem": NoValues
@@ -3558,7 +3559,7 @@ export interface MessageValues {
   "ChatFind.nextResultEnter": NoValues
   "ChatFind.closeSearch": NoValues
   "ChatFind.closeSearchEsc": NoValues
-  "ChatFind.failedToLoadEarlierMessages": { value1: unknown }
+  "ChatFind.failedToLoadEarlierMessages": { link: MessageTag }
   "ChatFontPicker.cannotReadSystemFontsEnterAFontName": NoValues
   "ChatFontPicker.searchFontsEnterToSelectTheFirst": NoValues
   "ChatFontPicker.searchFonts": NoValues
@@ -3692,9 +3693,8 @@ export interface MessageValues {
   "ChatPlan.version": { version: unknown }
   "ChatPlan.version_427": { value1: unknown; value2: unknown }
   "ChatPlan.confirmBelowTheChat": NoValues
-  "ChatPlan.comments": { comments: number | string; value2: unknown }
-  "ChatPlan.chooseContinuePlanningBelowToSendThemTo": NoValues
-  "ChatPlan.inTheComposerSendThemSoAgentCan": NoValues
+  "ChatPlan.commentsToContinuePlanning": { comments: number | string }
+  "ChatPlan.commentsInComposer": { comments: number | string }
   "ChatPlan.thisPlanIsEmpty": NoValues
   "Schedules.unattendedWidenedTitle": NoValues
   "Schedules.unattendedWidened": NoValues
@@ -3967,9 +3967,8 @@ export interface MessageValues {
   "ConversationBranches.commitMessageTitleOnTheFirstLineBlank": NoValues
   "ConversationBranches.commitMessageTitleOnTheFirstLineBlank_595": NoValues
   "ConversationBranches.commitMessage": NoValues
-  "ConversationBranches.commitAllChangesInThisRepositoryWithoutAn": { value1: unknown }
-  "ConversationBranches.commitPushAlsoPushesTheCurrentBranch": NoValues
-  "ConversationBranches.thenPushTheCurrentBranch": NoValues
+  "ConversationBranches.commitAllThenPush": NoValues
+  "ConversationBranches.commitAllThenCommitPushPushes": NoValues
   "ConversationBranches.pushCommitsOnTo": { value2: number | string; value1: unknown; value3: unknown }
   "ConversationBranches.hasNoUpstreamItWillPushToOrigin": { value1: unknown }
   "ConversationBranches.uncommittedChangesWillNotBePushed": { value1: unknown }
@@ -4582,10 +4581,10 @@ export interface MessageValues {
   "GitInspector.noFileChanges": NoValues
   "GitInspector.compareEndpointsDirectly": { value1: unknown }
   "GitInspector.comparing": NoValues
-  "GitInspector.currentBranchHasUniqueCommitsSelectedHasUnique": { value1: unknown; what: unknown; value3: unknown }
-  "GitInspector.bothEndpoints": NoValues
-  "GitInspector.commonAncestorToSelected": { what: unknown }
-  "GitInspector.selected": { what: unknown }
+  "GitInspector.currentBranchHasUniqueCommitsSelectedHasUnique": { value1: number | string; kind: string; value3: number | string }
+  "GitInspector.bothEndpoints": { range: unknown }
+  "GitInspector.commonAncestorToSelected": { kind: string; range: unknown }
+  "GitInspector.selected": { kind: string }
   "GitInspector.onlyTheFirst100CommitsAreShownOpen": NoValues
   "GitInspector.newTag_1064": NoValues
   "GitInspector.checkOutCommit": NoValues
@@ -4800,9 +4799,8 @@ export interface MessageValues {
   "OverviewView.latest": { value1: unknown }
   "OverviewView.allRead": NoValues
   "OverviewView.needsMe": NoValues
-  "OverviewView.itemsInArchivedConversations": { value1: unknown; value2: number | string }
-  "OverviewView.hide": NoValues
-  "OverviewView.include": NoValues
+  "OverviewView.hideArchivedItems": { count: number | string }
+  "OverviewView.includeArchivedItems": { count: number | string }
   "OverviewView.today": NoValues
   "OverviewView.itemsTomorrowOrLater": { value1: number | string }
   "OverviewView.waitingForConditions_1328": NoValues
@@ -5004,8 +5002,7 @@ export interface MessageValues {
   "RoutinesEntry.unreadRuns": { unread: unknown }
   "RoutinesEntry.schedulesFailedToStart": { failed: number | string }
   "RoutinesView.scheduledPermissions": { value1: unknown; value2: unknown }
-  "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe": { value1: unknown }
-  "RoutinesView.switchToAlwaysAwake": NoValues
+  "RoutinesView.nothingRunsWhileTheComputerSleepsOnlyThe": { link: MessageTag }
   "RoutinesView.newRoutine": NoValues
   "SchedulesPanel.changeTime": NoValues
   "SchedulesPanel.moveEarlier": NoValues
@@ -5112,8 +5109,7 @@ export interface MessageValues {
   "SourceInboxView.sync": { value1: unknown }
   "SourceInboxView.syncNow": NoValues
   "SourceInboxView.settings": { name: unknown }
-  "SourceInboxView.syncFailed_1794": { value1: unknown; value2: unknown }
-  "SourceInboxView.checkSettings": NoValues
+  "SourceInboxView.syncFailed_1794": { reason: unknown; link: MessageTag }
   "SourceInboxView.viewConversation": NoValues
   "SourceInboxView.importTask": NoValues
   "SourceInboxView.investigateInChat": NoValues
@@ -5122,13 +5118,14 @@ export interface MessageValues {
   "SourceInboxView.noNewIssuesAllMatchingIssuesHaveBeen": NoValues
   "SourceInboxView.issuesAppearHereAfterASuccessfulSync": NoValues
   "SourceInboxView.runningFirstSync": NoValues
-  "SourceInboxView.dismissed": { value1: unknown; value2: unknown }
+  "SourceInboxView.viewDismissed": { count: unknown }
+  "SourceInboxView.collapseDismissed": { count: unknown }
   "SourceInboxView.restore": NoValues
   "SourceInboxView.issuesSyncedFromTaskSourcesImportAsTasks": NoValues
   "SourceInboxView.noTaskSourceConnectedConfigureASiteAnd": NoValues
   "SourceInboxView.installASourcePluginFirst": NoValues
   "SourceInboxView.goToSettings": NoValues
-  "SourceInboxView.importedAsTaskChooseItsProjectsNext": { value1: unknown; value2: unknown }
+  "SourceInboxView.importedAsTaskChooseItsProjectsNext": { title: unknown; link: MessageTag }
   "SourceInboxView.openTask": NoValues
   "SourceInboxView.monthAndDay": { value1: unknown; value2: unknown }
   "SourceInboxView.typeFilter": NoValues
@@ -5153,7 +5150,7 @@ export interface MessageValues {
   "SquadLaunchDialog.members": { value1: number | string }
   "SquadLaunchDialog.developmentPermissions": NoValues
   "SquadLaunchDialog.automatic": NoValues
-  "SquadLaunchDialog.recommended": { value1: unknown; value2: unknown }
+  "SquadLaunchDialog.recommended": { strong: MessageTag; detail: unknown }
   "SquadLaunchDialog.planWithTheLeaderFirst": NoValues
   "SquadLaunchDialog.theLeaderReadsCodeAndDiscussesThePlan": NoValues
   "SquadLaunchDialog.leaderPlanUnsupported": NoValues
@@ -5335,12 +5332,16 @@ export interface MessageValues {
   "TaskDetail.autoRunCancelled": NoValues
   "TaskDetail.saved": NoValues
   "TaskDetail.saveFailedRetriesAutomaticallyAfterCoreReconnects": NoValues
-  "TaskDetail.cancelled": { value1: unknown; value2: unknown }
+  "TaskDetail.cancelled": { next: unknown }
+  "TaskDetail.cancelledBecause": { reason: unknown; next: unknown }
+  "TaskDetail.cancelledReopen": { link: MessageTag }
+  "TaskDetail.cancelledBecauseReopen": { reason: unknown; link: MessageTag }
   "TaskDetail.continuedByThisWorktreeRemainsOnDisk": { value1: unknown }
-  "TaskDetail.redoneTimes": { value1: number | string; value2: unknown; value3: unknown }
-  "TaskDetail.lastReason": { value1: unknown }
+  "TaskDetail.redoneTimes": { count: number | string; previous: unknown }
+  "TaskDetail.redoneTimesBecause": { count: number | string; reason: unknown; previous: unknown }
   "TaskDetail.previousChangesAreOnBranch": { value1: unknown }
-  "TaskDetail.redoneFromAbandoned": { value1: unknown; value2: unknown }
+  "TaskDetail.redoneFromAbandoned": { task: unknown }
+  "TaskDetail.redoneFromAbandonedBecause": { task: unknown; reason: unknown }
   "TaskDetail.taskProperties": NoValues
   "TaskDetail.dependencies": NoValues
   "TaskDetail.dependents": NoValues

@@ -136,7 +136,7 @@ function CommitForm({ target, steps, busy, onCommit }: { target: GitTarget; step
         placeholder={writable ? t('ConversationBranches.commitMessageTitleOnTheFirstLineBlank') : t('ConversationBranches.commitMessageTitleOnTheFirstLineBlank_595')}
         aria-label={t('ConversationBranches.commitMessage')}
       />
-      <p className="branch-action-note">{tr('ConversationBranches.commitAllChangesInThisRepositoryWithoutAn', { value1: steps ? t('ConversationBranches.commitPushAlsoPushesTheCurrentBranch') : t('ConversationBranches.thenPushTheCurrentBranch') })}</p>
+      <p className="branch-action-note">{t(steps ? 'ConversationBranches.commitAllThenCommitPushPushes' : 'ConversationBranches.commitAllThenPush')}</p>
       <div className="branch-commit-buttons">
         <CommitMessageButton target={target} disabled={busy} onMessage={setMessage} />
         {steps && <button type="button" className="button" disabled={!ready} onClick={() => submit(false)}>Commit</button>}

@@ -111,7 +111,7 @@ function ScheduleSendButton({ conversationId, text, references, quotes, images, 
     if (!open) setDraft(text)
     setOpen(!open)
   }
-  const extras = [images.length ? t('ChatComposer.images', { value1: images.length }) : null, quotes.length ? t('ChatComposer.quotes_242', { value1: quotes.length }) : null].filter(Boolean)
+  const extras = [images.length ? t('ChatComposer.attachImages', { count: images.length }) : null, quotes.length ? t('ChatComposer.attachQuotes', { count: quotes.length }) : null].filter(Boolean)
   return (
     <span className="menu-anchor chat-schedule-anchor">
       <button
@@ -151,7 +151,7 @@ function ScheduleSendButton({ conversationId, text, references, quotes, images, 
           />
           {extras.length > 0 && (
             <div className="schedule-extras">
-              {extras.map((extra) => <span key={extra} className="schedule-extra">{tr('ChatComposer.attach', { extra: extra })}</span>)}
+              {extras.map((extra) => <span key={extra} className="schedule-extra">{extra}</span>)}
             </div>
           )}
         </SchedulePicker>
