@@ -61,7 +61,7 @@ import { useSourceUpdateSummary } from '../source-updates'
 
 function blockerText(blocker: string, waitingOn: readonly Task[]): string {
   if (blocker === 'blocked' && waitingOn.length > 0) {
-    return t('TaskActions.waitingFor', { value1: waitingOn.map((dependency) => `「${dependency.title}」${dependency.status === 'review' ? t('TaskActions.acceptReview') : t('ChatSubagents.done')}`).join(t('labels.listSeparator')) })
+    return t('TaskActions.waitingFor', { value1: waitingOn.map((dependency) => t('TaskActions.waitingForTask', { title: dependency.title, until: dependency.status === 'review' ? 'review' : 'done' })).join(t('labels.listSeparator')) })
   }
   return reasonText(blocker, blocker)
 }
@@ -140,7 +140,7 @@ function LaunchButton({
       </button>
       {explaining && reason && (
         <Popover label={t('TaskActions.cannotYet_1957', { label: label })} onClose={close}>
-          <p className="menu-note">{tr('TaskActions.cannotYet', { label: label, reason: reason })}</p>
+          <p className="menu-note">{t('TaskActions.cannotYet', { label: label, reason: reason })}</p>
         </Popover>
       )}
     </span>
@@ -225,7 +225,7 @@ export function cardAction(task: Task, dependencies: readonly Task[], turn: Chat
 
 // Deleting stops a live agent, so it asks first. Worktrees stay on disk either way.
 async function deleteTask(task: Task): Promise<void> {
-  if (await askConfirm({ message: t('TaskActions.deleteTaskExistingWorktreesAreKept', { value1: task.title, value2: task.status === 'running' ? t('TaskActions.theRunningAgentWillBeStopped') : '' }), confirm: t('ChatCommandSettings.delete'), danger: true })) {
+  if (await askConfirm({ message: t(task.status === 'running' ? 'TaskActions.deleteRunningTaskExistingWorktreesAreKept' : 'TaskActions.deleteTaskExistingWorktreesAreKept', { value1: task.title }), confirm: t('ChatCommandSettings.delete'), danger: true })) {
     await perform((rpc) => rpc.call('tasks.delete', { id: task.id }))
   }
 }

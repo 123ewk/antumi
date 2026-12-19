@@ -111,7 +111,7 @@ function ScheduleSendButton({ conversationId, text, references, quotes, images, 
     if (!open) setDraft(text)
     setOpen(!open)
   }
-  const extras = [images.length ? t('ChatComposer.images', { value1: images.length }) : null, quotes.length ? t('ChatComposer.quotes_242', { value1: quotes.length }) : null].filter(Boolean)
+  const extras = [images.length ? t('ChatComposer.attachImages', { count: images.length }) : null, quotes.length ? t('ChatComposer.attachQuotes', { count: quotes.length }) : null].filter(Boolean)
   return (
     <span className="menu-anchor chat-schedule-anchor">
       <button
@@ -151,7 +151,7 @@ function ScheduleSendButton({ conversationId, text, references, quotes, images, 
           />
           {extras.length > 0 && (
             <div className="schedule-extras">
-              {extras.map((extra) => <span key={extra} className="schedule-extra">{tr('ChatComposer.attach', { extra: extra })}</span>)}
+              {extras.map((extra) => <span key={extra} className="schedule-extra">{extra}</span>)}
             </div>
           )}
         </SchedulePicker>
@@ -875,7 +875,7 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
             aria-label={t('ChatComposer.handOffTo', { value1: agentLabel(handingOff) })}
             data-tooltip-side="top-end"
             aria-disabled={handoff.blocker !== null}
-            data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { value1: handoff.stopsRunning ? t('ChatComposer.stop', { value1: agentLabel(handoff.from) }) : '', value2: agentLabel(handingOff), keys: sendKey ? ` · ${sendKey}` : '' })}
+            data-tooltip={handoff.blocker ? t('ChatComposer.cannotHandOffYet', { value1: handoff.blocker }) : t('ChatComposer.handOffToEnter', { stops: handoff.stopsRunning ? 'yes' : 'no', from: agentLabel(handoff.from), value2: agentLabel(handingOff), keys: sendKey ? ` · ${sendKey}` : '' })}
             disabled={busy || voice.active || starting || switchingPermission || attached.uploading > 0 || files.pasting > 0}
             onClick={() => void handOff()}
           >{t('ChatComposer.handOff')}</button>

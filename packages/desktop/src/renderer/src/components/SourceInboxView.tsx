@@ -196,7 +196,7 @@ function InboxSection({
           <div className="inbox-section-body" role={tabs ? 'tabpanel' : undefined}>
             {inbox.autoInvestigation?.config.enabled && <div className="inbox-auto-summary"><AutoInvestigationSummary info={inbox.autoInvestigation} /><button type="button" className="link-button" onClick={() => setHistory(true)}>{t('AutoInvestigation.history')}</button></div>}
             {inbox.problem && (
-              <p className="inbox-error" role="alert">{tr('SourceInboxView.syncFailed_1794', { value1: sourceProblemText(inbox.problem), value2: <button type="button" className="link-button" onClick={openSettings}>{t('SourceInboxView.checkSettings')}</button> })}<SupportActions error={sourceProblemText(inbox.problem)} /></p>
+              <p className="inbox-error" role="alert">{tr('SourceInboxView.syncFailed_1794', { reason: sourceProblemText(inbox.problem), link: (children) => <button type="button" className="link-button" onClick={openSettings}>{children}</button> })}<SupportActions error={sourceProblemText(inbox.problem)} /></p>
             )}
 
             {types.length > 1 && <InboxTypeFilter types={types} total={inbox.items.length} selected={typeFilter} onSelect={chooseType} />}
@@ -230,7 +230,7 @@ function InboxSection({
 
             {dismissed.length > 0 && (
               <div className="inbox-dismissed">
-                <button type="button" className="link-button" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>{tr('SourceInboxView.dismissed', { value1: showDismissed ? t('ChatPlan.collapse') : t('EnvironmentNotice.view'), value2: dismissed.length })}</button>
+                <button type="button" className="link-button" aria-expanded={showDismissed} onClick={() => setShowDismissed(!showDismissed)}>{t(showDismissed ? 'SourceInboxView.collapseDismissed' : 'SourceInboxView.viewDismissed', { count: dismissed.length })}</button>
                 {showDismissed && (
                   <ul className="inbox-list">
                     {dismissed.map((issue) => (
@@ -330,7 +330,7 @@ export function SourceInboxView() {
       )}
       {shown === 'automation' && <SourceAutomationView inboxes={active} />}
       {shown === 'issues' && imported && (
-        <p className="restore-bar" role="status">{tr('SourceInboxView.importedAsTaskChooseItsProjectsNext', { value1: imported.title, value2: <button type="button" className="link-button" onClick={() => selectTask(imported.id)}>{t('SourceInboxView.openTask')}</button> })}</p>
+        <p className="restore-bar" role="status">{tr('SourceInboxView.importedAsTaskChooseItsProjectsNext', { title: imported.title, link: (children) => <button type="button" className="link-button" onClick={() => selectTask(imported.id)}>{children}</button> })}</p>
       )}
       {shown === 'issues' && active
         .filter((entry) => !tabbed || entry.key === selected)

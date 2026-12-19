@@ -332,7 +332,7 @@ function TaskCard({ view, task, tasks, now, fresh, renaming, menuOpen, draggable
         type="button"
         className="button"
         aria-disabled={action.reason !== null}
-        data-tooltip={action.reason ? t('TaskBoard.cannotYet', { value1: action.label, value2: action.reason }) : action.hint}
+        data-tooltip={action.reason ? t('TaskActions.cannotYet', { label: action.label, reason: action.reason }) : action.hint}
         onClick={() => {
           if (!action.reason) action.run()
         }}

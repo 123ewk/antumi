@@ -452,6 +452,17 @@ export function dayAndTime(ms: number): string {
   return `${date.toLocaleDateString(getLanguage(), { month: 'short', day: 'numeric' })} ${clock(date)}`
 }
 
+// "12月19日 周六", "Sat, Dec 19": a day with its weekday, set apart by a space where the language
+// would run them together (Chinese writes 12月19日周六).
+export function dayWithWeekday(date: Date): string {
+  const parts = new Intl.DateTimeFormat(getLanguage(), { month: 'short', day: 'numeric', weekday: 'short' }).formatToParts(date)
+  return parts.map((part, index) => {
+    const before = parts[index - 1]
+    const touching = before !== undefined && (part.type === 'weekday' || before.type === 'weekday') && /[\p{L}\p{N}]$/u.test(before.value) && /^[\p{L}\p{N}]/u.test(part.value)
+    return touching ? ` ${part.value}` : part.value
+  }).join('')
+}
+
 // A day and time in a chat, with the year once it is not this one: a conversation can go on for
 // longer than the rest of the app's timestamps.
 export function chatDayAndTime(ms: number, now = Date.now()): string {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MessageFormatter } from '../../shared/message-format'
 import { contentText, getLanguage, getLocale, languageReady, localized, messageSearchText, setLanguage, setLocale, t, tr, useLocale } from './i18n'
-import { STATUS_LABEL, chatDayAndTime, reasonText } from './labels'
+import { STATUS_LABEL, chatDayAndTime, dayWithWeekday, reasonText } from './labels'
 import { compact, finePercent } from './stat-format'
 import { mentionedMembers } from './discussions'
 import { ROUTINE_TEMPLATES } from './routine-templates'
@@ -151,8 +151,10 @@ describe('live language changes', () => {
     const now = new Date(2026, 9, 20, 12).getTime()
     expect(chatDayAndTime(new Date(2025, 9, 19, 9, 5).getTime(), now)).toBe('Oct 19, 2025 09:05')
     expect(compact(10000)).toBe('10K')
+    expect(dayWithWeekday(new Date(2026, 11, 19))).toBe('Sat, Dec 19')
     expect(messageSearchText('Appearance')).toBe('Appearance')
     setLocale('zh-CN')
+    expect(dayWithWeekday(new Date(2026, 11, 19))).toBe('12月19日 周六')
     expect(messageSearchText('Appearance')).toContain('外观')
     expect(messageSearchText('外观')).toContain('Appearance')
   })

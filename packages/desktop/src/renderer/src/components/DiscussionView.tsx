@@ -649,7 +649,7 @@ function DiscussionViewBody({ id }: { id: string }) {
           </div>
           <div className="chat-dock">
             {!archived && <DiscussionRequests discussion={discussion} />}
-            {archived && <ArchivedBar what={t('DiscussionView.groupChat_910')} onRestore={() => archiveDiscussion(id, false)} />}
+            {archived && <ArchivedBar kind="groupChat" onRestore={() => archiveDiscussion(id, false)} />}
             <DiscussionComposer ref={composer} id={id} discussion={discussion} archived={archived} busy={busy} onBeforeSend={onBeforeSend} />
           </div>
         </div>

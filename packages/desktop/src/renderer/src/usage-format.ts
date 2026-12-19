@@ -117,10 +117,11 @@ export function clearsText(clears: readonly UsageWindow['kind'][]): string {
 
 // Said before a reset is spent: it cannot be taken back, and windows with room left waste it.
 export function spendNote(usage: AgentUsage, clearing: readonly UsageWindow['kind'][]): string {
-  const clears = clearsText(clearing)
   const tightest = tightestWindow(usage.windows)
   const room = tightest && tightest.usedPercent < 100 ? t('usageFormat.quotaRemainsUsingTheCardAfterExhaustionOffers', { value1: 100 - Math.round(tightest.usedPercent) }) : ''
-  return t('usageFormat.useOneCardToImmediatelyThisCannotBe', { value1: clears || t('usageFormat.restoreQuota'), room: room })
+  const session = clearing.includes('session')
+  const weekly = clearing.includes('weekly')
+  return t('usageFormat.useOneCardToImmediatelyThisCannotBe', { clears: session && weekly ? 'both' : session ? 'session' : weekly ? 'weekly' : 'quota', room: room })
 }
 
 export const SPEND_OUTCOME_TEXT: Record<ResetCreditOutcome, string> = localized(() => ({
