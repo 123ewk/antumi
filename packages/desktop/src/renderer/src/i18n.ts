@@ -1,12 +1,12 @@
 import { Fragment, createElement, isValidElement, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { translatedText, translationFor, type LanguagePreference, type UiLocale } from '@antumi/protocol'
+import { translatedText, translationFor, type UiLocale } from '@antumi/protocol'
 import en from '../../shared/locales/en.json'
 import zhCN from '../../shared/locales/zh-CN.json'
 import type { FormatXMLElementFn } from 'intl-messageformat'
 import { fallbackChain, MessageFormatter, type MessageCatalog } from '../../shared/message-format'
 import type { MessageTag, MessageValues, NoValues, TaggedKey } from '../../shared/message-values'
-import { contentLocale, offeredLanguage } from '../../shared/ui-languages'
+import { contentLocale, offeredLanguage, type LanguagePreference } from '../../shared/ui-languages'
 
 export type MessageKey = keyof MessageValues
 // Rich text (with <link>…</link> and the like) has no plain-string form: tr() shows it.
