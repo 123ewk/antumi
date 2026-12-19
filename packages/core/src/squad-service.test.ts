@@ -70,6 +70,7 @@ describe('squad execution', () => {
     store = new SquadStore(path.join(root, 'antumi.db'))
     const events = { deferSubmit, squad: () => {}, run: (run: SquadRun) => changed.push(run), workFailed: (notice: typeof failures[number]) => failures.push(notice) }
     squads = new SquadService(store, service, chats, events)
+    squads.setWorkspaces({ root: path.join(root, 'worktrees'), setup: null })
     service.setSquads(squads); chats.setSquadGuard((conversation) => squads.guardMember(conversation))
     chats.setSquadLeader((conversation) => squads.leads(conversation))
     chats.setCapacity({ maxConcurrentAgents: 20, agentConcurrency: { claude: 6 } }, () => squads.tick())
@@ -1292,6 +1293,79 @@ describe('squad execution', () => {
     expect(chats.get(runningFirst.conversationId!).sessionId).toBeNull()
     await squads.reconcile()
     expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('成员工作结果'))).toHaveLength(1)
+  })
+
+  const isolated = (scope?: string[]) => squads.dispatch(leaderId(), id(2), 'Build on your branch', 'develop', undefined, scope, 'worktree')
+  function initProject() {
+    const repo = service.get(taskId).repos[0]!.path
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    commit(repo, 'initial')
+  }
+  function commit(dir: string, message: string) {
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', message])
+  }
+
+  it('runs independent and exclusive shared developers together from the task HEAD and reports the member branch', async () => {
+    initProject()
+    await start()
+    const taskDir = service.get(taskId).repos[0]!.worktreePath!
+    commit(taskDir, 'only on the task branch')
+    const head = execFileSync('git', ['-C', taskDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+    await isolated()
+    await dispatch(id(3))
+    await releaseLeader()
+    await waitFor(() => current().works.every((work) => work.state === 'running'))
+    const work = current().works[0]!
+    const tree = work.worktree!
+    expect(tree.base).toBe(head)
+    expect(tree.dir).not.toBe(taskDir)
+    expect(chats.get(work.conversationId!).workspacePath).toBe(tree.dir)
+    expect(() => squads.confirmWorktreeClosed(work.id)).toThrow()
+    commit(tree.dir, 'member implementation')
+    complete(workSession(work))
+    await waitFor(() => current().works[0]!.delivered)
+    expect(current().works[0]!.result).toContain(tree.branch)
+    expect(current().works[0]!.result).toContain('member implementation')
+    expect(current().works[0]!.worktree?.outcome?.commits).toBe(1)
+    expect(squads.confirmWorktreeClosed(work.id)).toBe(true)
+    expect(execFileSync('git', ['-C', taskDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()).toBe(head)
+  })
+
+  it('runs the trusted setup in the independent checkout while another developer works', async () => {
+    const { trust } = withProjectSetup()
+    await trust()
+    const repo = service.get(taskId).repos[0]!.path
+    const configs = new ProjectConfigStore(path.join(root, 'project-trust.json'))
+    let finishSetup = (_notes: string[]) => {}
+    const pending = new Promise<string[]>((resolve) => { finishSetup = resolve })
+    const setUp = vi.fn(() => pending)
+    squads.setWorkspaces({ root: path.join(root, 'worktrees'), setup: { requireTrusted: (paths) => configs.requireTrusted(paths), setUp } })
+    await start()
+    await isolated()
+    await dispatch(id(3))
+    await releaseLeader()
+    const [member, shared] = current().works
+    expect(member?.worktree?.stage).toBe('setup')
+    expect(shared?.state).toBe('running')
+    expect(setUp).toHaveBeenCalledWith(member?.conversationId, [{ topLevel: repo, dir: member?.worktree?.dir }], expect.any(Array), expect.any(AbortSignal))
+    finishSetup(['setup feedback'])
+    await waitFor(() => current().works[0]!.state === 'running')
+    expect(JSON.stringify(userFrames(workSession(current().works[0]!)))).toContain('setup feedback')
+  })
+
+  it('refuses non-Git, scoped and read-only worktree dispatch', async () => {
+    await start()
+    await expect(isolated()).rejects.toThrow('改用 scope')
+    await expect(isolated(['src'])).rejects.toThrow('不能带 scope')
+    await expect(squads.dispatch(leaderId(), id(4), 'review', 'readOnly', undefined, undefined, 'worktree')).rejects.toThrow('只有开发工作')
+  })
+
+  it('refuses a member branch when the task checkout has an untracked file', async () => {
+    initProject()
+    await start()
+    writeFileSync(path.join(service.get(taskId).repos[0]!.worktreePath!, 'new file'), 'pending')
+    await expect(isolated()).rejects.toThrow('先派一项提交工作或改用 scope')
+    expect(current().works).toHaveLength(0)
   })
 
   it('runs developers on directories that do not overlap at once, telling each who else is editing where', async () => {

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ModelProviderId } from './model-provider-id'
-import { AgentProfile, DelegationMode } from './agent-profile'
+import { AgentProfile, AgentCallWorkspace, AgentCallWorktree, DelegationMode } from './agent-profile'
 import { AgentKind } from './agent'
 import { agentMode, heldMode } from './agent-permissions'
 import { agentDescriptor } from './agents'
@@ -88,6 +88,8 @@ export const SquadWork = z.object({
   retryOf: z.string().uuid().nullable().optional(),
   // Where a develop work may edit, as the leader claimed it (feature squad-parallel-develop): works
   // whose claims do not overlap run at once; none (or absent, from before) holds the whole worktree.
+  workspace: AgentCallWorkspace.optional(),
+  worktree: AgentCallWorktree.optional(),
   scope: z.array(z.string()).nullable().optional(),
   createdAt: z.number(),
   updatedAt: z.number()

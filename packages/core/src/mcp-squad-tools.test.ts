@@ -39,6 +39,14 @@ describe('squad MCP', () => {
     const call = vi.spyOn(rpc, 'call').mockResolvedValue({ ok: true })
     const dispatchOf = (features: readonly string[]) => squadToolsOverCore(async (action) => action(rpc), id(6), run, features).find((tool) => tool.spec.name === 'antumi_squad_dispatch')!
     expect(JSON.stringify(dispatchOf(['squads']).spec.inputSchema)).not.toContain('scope')
+    const args = { memberId: id(2), instruction: 'API', capability: 'develop', workspace: 'worktree' }
+    expect(JSON.stringify(dispatchOf(rpc.features).spec.inputSchema)).not.toContain('workspace')
+    expect((await dispatchOf(rpc.features).run(args)).isError).toBe(true)
+    expect(call).not.toHaveBeenCalled()
+    const independent = dispatchOf(['squad-member-worktree'])
+    expect(JSON.stringify(independent.spec.inputSchema)).toContain('workspace')
+    expect((await independent.run(args)).isError).toBe(false)
+    expect(call).toHaveBeenCalledWith('squads.dispatch', { ...args, id: id(6) })
     const dispatch = dispatchOf(rpc.features)
     expect(JSON.stringify(dispatch.spec.inputSchema)).toContain('scope')
     expect((await dispatch.run({ memberId: id(2), instruction: 'API', capability: 'develop', scope: ['src/api'] })).isError).toBe(false)

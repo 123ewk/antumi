@@ -1190,9 +1190,9 @@ export class TaskService {
     }
   }
 
-  async squadContext(id: string): Promise<{ text: string; readable: string[] }> {
+  async squadContext(id: string, memberTree?: { dir: string; branch: string }): Promise<{ text: string; readable: string[] }> {
     const task = this.get(id)
-    const entries = task.repos.map((repo) => ({ name: path.basename(repo.path), source: repo.path, dir: repo.worktreePath ?? repo.path, branch: repo.branch, base: null, startRef: repo.startRef, start: repo.start, topLevel: null, created: false, reference: Boolean(repo.reference) }))
+    const entries = task.repos.map((repo) => ({ name: path.basename(repo.path), source: repo.path, dir: (!repo.reference && memberTree?.dir) || repo.worktreePath || repo.path, branch: (!repo.reference && memberTree?.branch) || repo.branch, base: null, startRef: repo.startRef, start: repo.start, topLevel: null, created: false, reference: Boolean(repo.reference) }))
     const cwd = entries[0]?.dir
     if (!cwd) throw new Rejection('missing-repo')
     const images = await this.images(task)

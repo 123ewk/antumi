@@ -1068,6 +1068,7 @@ const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
 service.setWorktreeSetup(worktreeSetup)
 conversations.setWorktreeSetup(worktreeSetup)
+squads.setWorkspaces({ root: worktreeRoots, setup: worktreeSetup })
 profiles.setWorkspaces({ root: worktreeRoots, setup: worktreeSetup })
 squadCalls = new SquadCallService(new SquadCallStore(paths.database), service, squads, conversations, profiles, {
   changed: (call) => { server?.broadcast('squadCalls.changed', { call }); conversations.refreshDelegation(call.parentId); delegationDelivery?.tick() },
@@ -1122,9 +1123,9 @@ conversations.setCodingRules(codingRules)
 // Delegated members' conversations are listed too: their worktrees are theirs while the call is open.
 const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broadcast('worktrees.changed', {}), {
   list: () => conversations.list(false, false, true),
-  callWorktrees: () => profiles.worktreeCalls(),
-  confirmCallClosed: (callId) => profiles.confirmCallClosed(callId),
-  worktreeRemoved: (callId) => profiles.worktreeRemoved(callId),
+  callWorktrees: () => [...profiles.worktreeCalls(), ...squads.worktreeCalls()],
+  confirmCallClosed: async (callId) => { if (!squads.confirmWorktreeClosed(callId)) await profiles.confirmCallClosed(callId) },
+  worktreeRemoved: async (callId) => { if (!squads.worktreeRemoved(callId)) await profiles.worktreeRemoved(callId) },
   all: () => conversations.listAll(),
   // An archived conversation lays its cleaned worktree out again on its branch when taken out.
   archivedWorktrees: (repo, branch) => conversationsStore.archivedCleanedWorktrees().some((entry) =>
