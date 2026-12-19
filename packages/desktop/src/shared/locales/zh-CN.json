@@ -1998,6 +1998,7 @@
     "workList": "查看手上的活",
     "squadRoster": "查看团队成员",
     "squadDispatch": "分派团队工作",
+    "squadSteer": "转达给团队成员",
     "squadFinish": "提交团队成果",
     "resultCount": "{count} 项",
     "pullRequestStatus": "查看 PR 状态",

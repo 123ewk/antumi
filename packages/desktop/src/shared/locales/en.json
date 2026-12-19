@@ -1998,6 +1998,7 @@
     "workList": "Check work on hand",
     "squadRoster": "View team roster",
     "squadDispatch": "Assign team work",
+    "squadSteer": "Pass on to team member",
     "squadFinish": "Submit team result",
     "resultCount": "{count} {count, plural, one {result} other {results}}",
     "pullRequestStatus": "Check PR status",

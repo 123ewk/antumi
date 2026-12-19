@@ -1143,6 +1143,25 @@ describe('squad execution', () => {
     expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('成员工作结果'))).toHaveLength(1)
   })
 
+  it('lets only the leader steer its running work without dispatching another turn', async () => {
+    await start()
+    const work = await dispatch(id(2))
+    const steer = (workId = work.id) => squads.steer(leaderId(), workId, 'Keep the API')
+    await expect(steer()).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    await releaseLeader()
+    const running = current().works[0]!
+    const member = running.conversationId!
+    await expect(squads.steer(member, work.id, 'wrong caller')).rejects.toMatchObject({ reason: 'squad-not-leader' })
+    await expect(steer(id(99))).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    await steer()
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'user' && item.steer)).toMatchObject([{ text: 'Keep the API' }])
+    complete(workSession(running))
+    await waitFor(() => current().works[0]?.state === 'completed')
+    await expect(steer()).rejects.toMatchObject({ reason: 'chat-no-steer' })
+    expect(chats.chatPage(member).items.filter((item) => item.kind === 'turn')).toHaveLength(1)
+    expect(current().works).toHaveLength(1)
+  })
+
   it('takes the user\'s message into a member\'s running turn, and nothing else from them', async () => {
     const timing = { ...STEER_TIMING }
     STEER_TIMING.settleMs = 50
