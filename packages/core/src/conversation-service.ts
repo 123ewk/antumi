@@ -112,9 +112,12 @@ export type ChatStageRef = { conversationId: string; taskId: string | null; stag
 export type ModelChoice = Pick<TaskLaunchOptions, 'model' | 'effort'>
 // What an agent takes over with on a handoff; each left out stays as the chat last had it.
 // modelProvider: the provider it runs on from here, null its own account.
-export type HandoffChoice = Pick<TaskLaunchOptions, 'permissionMode' | 'model' | 'effort'> & { references?: ChatReference[]; images?: readonly string[]; modelProvider?: string | null }
+// serviceTier and account: the speed tier and the agent's own account it starts on, null its default.
+export type HandoffChoice = Pick<TaskLaunchOptions, 'permissionMode' | 'model' | 'effort'> & { references?: ChatReference[]; images?: readonly string[]; modelProvider?: string | null } & StageRoute
+// What a stage starts on besides its model and effort; each left out stays as the chat last had it.
+type StageRoute = { serviceTier?: string | null; account?: string | null }
 
-export type TaskChatLaunch = TaskLaunchOptions & {
+export type TaskChatLaunch = TaskLaunchOptions & StageRoute & {
   profile?: AgentProfile
   cwd: string
   extraDirs: readonly string[]
@@ -1632,7 +1635,9 @@ export class ConversationService {
     if (current.squadRunId || current.parentConversationId) throw new Rejection('squad-managed')
     if (current.discussionId) throw new Rejection('discussion-member', 'a group chat member keeps its agent')
     if (agent === current.agent) throw new Rejection('conversation-same-agent')
-    await this.validateStartOptions(agent, choice, this.handoffProvider(current, agent, choice.modelProvider), this.keptAccount(id, agent))
+    const provider = this.handoffProvider(current, agent, choice.modelProvider)
+    if (choice.account) this.requireAccount(agent, choice.account, provider ?? null)
+    await this.validateStartOptions(agent, choice, provider, choice.account === undefined ? this.keptAccount(id, agent) : choice.account ?? undefined)
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId && !stopRunning && !this.chats.idle(id)) throw new Rejection('conversation-running')
@@ -1677,17 +1682,20 @@ export class ConversationService {
     return picked
   }
 
-  // The model and effort an agent starts in: each as picked, null back to the default, absent as it
-  // last ran here. A new model drops an effort it was not picked with, which it may not take.
-  private pickModel(id: string, agent: AgentKind, choice: ModelChoice): void {
-    if (choice.model === undefined && choice.effort === undefined) return
+  // The model, effort, speed tier and own account an agent starts in: each as picked, null back to
+  // the default, absent as it last ran here. A new model drops an effort it was not picked with,
+  // which it may not take.
+  private pickModel(id: string, agent: AgentKind, choice: ModelChoice & StageRoute): void {
+    if (choice.model === undefined && choice.effort === undefined && choice.serviceTier === undefined && choice.account === undefined) return
     const previous = this.store.chatOptions(id)[agent] ?? {}
     this.store.setChatOptions(id, { [agent]: {
       ...previous,
       model: choice.model === undefined ? previous.model : choice.model ?? undefined,
       effort: choice.effort === undefined
         ? (choice.model !== undefined && choice.model !== previous.model ? undefined : previous.effort)
-        : choice.effort ?? undefined
+        : choice.effort ?? undefined,
+      serviceTier: choice.serviceTier === undefined ? previous.serviceTier : choice.serviceTier ?? undefined,
+      account: choice.account === undefined ? previous.account : choice.account ?? undefined
     } })
   }
 
@@ -3158,7 +3166,7 @@ export class ConversationService {
     return account && this.accounts?.exists(agent, account) ? account : undefined
   }
 
-  private requireAccount(agent: AgentKind, account: string, modelProvider: string | null): void {
+  requireAccount(agent: AgentKind, account: string, modelProvider: string | null): void {
     if (modelProvider) throw new Rejection('account-on-provider', '使用模型服务商的会话不用 Agent 账号')
     if (!this.accounts?.exists(agent, account)) throw new Rejection('account-unknown', '没有这个账号')
   }
