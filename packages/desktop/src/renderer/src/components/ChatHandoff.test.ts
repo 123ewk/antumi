@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { AgentAccounts, AgentProfile, Conversation, ModelProvider, Task, RpcRequest, createRpcClient, type ChatImage, type RpcConnection } from '@antumi/protocol'
 import { useCore } from '../core-store'
 import { chooseHandoffAccount, chooseHandoffModel, chooseHandoffProvider, proposeHandoff, useHandoffs } from '../chat-handoff'
-import { handoffModelChoice, handoffTier, pickedTier, useComposerHandoff, type ComposerHandoff } from './ChatHandoff'
+import { handoffKept, handoffModelChoice, handoffTier, pickedTier, useComposerHandoff, type ComposerHandoff } from './ChatHandoff'
 
 vi.mock('zustand', async (load) => {
   const zustand = await load<typeof import('zustand')>()
@@ -140,6 +140,34 @@ it('sends the speed and own account picked for the agent taking over only where 
   expect(older?.options).not.toHaveProperty('account')
 })
 
+it('shows the account core keeps for the agent taking over and leaves it to core until another is picked', () => {
+  const account = (id: string) => ({ id, agent: 'codex', label: null, email: `${id}@example.com`, plan: null, signedIn: true, createdAt: 0 })
+  const accounts = AgentAccounts.parse({ accounts: [account('default'), account('work')], active: { codex: 'default' }, autoSwitch: false })
+  const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['handoff-model', 'chat-service-tier', 'conversation-accounts', 'handoff-route'], close() {}, closed: new Promise(() => {}) }
+  useCore.setState({ rpc, accounts })
+  const keeping = Conversation.parse({ ...chat, agentChoices: { codex: { account: 'work', serviceTier: 'priority' } } })
+  proposeHandoff(chat.id, 'codex')
+  const target = readHandoff(keeping, []).target
+  expect(target?.route.account).toBe('work')
+  expect(target?.options).not.toHaveProperty('account')
+  target?.route.onAccount('')
+  expect(readHandoff(keeping, []).target?.options).toMatchObject({ account: null })
+})
+
+it('sends only what differs from what core keeps for the agent, and the default to an older core', () => {
+  const same = (value: string | null) => value
+  // Kept: shown, and left to core.
+  expect(handoffKept(undefined, 'priority', true, same)).toEqual({ shown: 'priority' })
+  expect(handoffKept(undefined, undefined, true, same)).toEqual({ shown: null })
+  // Kept but no longer taken, by the model or the accounts: shown and sent as the default.
+  expect(handoffKept(undefined, 'priority', true, () => null)).toEqual({ shown: null, send: null })
+  // Picked, the default too: sent.
+  expect(handoffKept('default', 'priority', true, same)).toEqual({ shown: 'default', send: 'default' })
+  expect(handoffKept(null, 'priority', true, same)).toEqual({ shown: null, send: null })
+  // An older core reports nothing kept: the default, sent so the agent starts as shown.
+  expect(handoffKept(undefined, undefined, false, same)).toEqual({ shown: null, send: null })
+})
+
 it('keeps the account through a model pick and drops the model with another account', () => {
   proposeHandoff(chat.id, 'codex')
   chooseHandoffAccount(chat.id, 'work')
@@ -154,7 +182,7 @@ it('drops an effort or speed the next model does not take, as a new conversation
   const fast = { id: 'fast', efforts: ['high'], serviceTiers: tiers }
   const plain = { id: 'plain', efforts: ['low'] }
   expect(handoffModelChoice(fast, { effort: 'high' }, 'priority')).toEqual({ model: 'fast', effort: 'high', serviceTier: 'priority' })
-  expect(handoffModelChoice(plain, { effort: 'high' }, 'priority')).toEqual({ model: 'plain' })
+  expect(handoffModelChoice(plain, { effort: 'high' }, 'priority')).toEqual({ model: 'plain', serviceTier: null })
   expect(handoffTier(fast, 'priority')).toBe('priority')
   expect(handoffTier({ serviceTiers: [] }, 'priority')).toBeNull()
   // Off on its own account is its own speed again; on a provider, Standard is a pick of its own.

@@ -3161,8 +3161,8 @@ export class ConversationService {
     return this.keptAccount(id, agent) ?? this.accounts?.activeOf(agent) ?? DEFAULT_ACCOUNT
   }
 
-  private keptAccount(id: string, agent: AgentKind): string | undefined {
-    const account = this.store.chatOptions(id)[agent]?.account
+  private keptAccount(id: string, agent: AgentKind, chosen = this.store.chatOptions(id)): string | undefined {
+    const account = chosen[agent]?.account
     return account && this.accounts?.exists(agent, account) ? account : undefined
   }
 
@@ -4833,6 +4833,14 @@ export class ConversationService {
       account: chosen[conversation.agent]?.account ?? null,
       ...(chosen[conversation.agent]?.serviceTier ? { serviceTier: chosen[conversation.agent]?.serviceTier } : {})
     }
+    // So a handoff menu shows what another agent would take over on, and leaves it be.
+    const agentChoices: Record<string, { account?: string; serviceTier?: string }> = {}
+    for (const agent of Object.keys(chosen)) {
+      if (!isAgentKind(agent) || agent === conversation.agent) continue
+      const account = this.keptAccount(conversation.id, agent, chosen)
+      const serviceTier = chosen[agent]?.serviceTier
+      if (account || serviceTier) agentChoices[agent] = { ...(account ? { account } : {}), ...(serviceTier ? { serviceTier } : {}) }
+    }
     // A suggestion is for the idle composer; one the settings turned off since is not shown.
     const suggestion = turn === 'idle' && this.promptSuggestions[conversation.agent] ? this.chats.suggestion(conversation.id) : null
     const request = turn ? this.chats.request(conversation.id) : null
@@ -4862,7 +4870,7 @@ export class ConversationService {
         ...(suggestion ? { suggestion } : {}),
         ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {})
       } : null,
-      chatOptions, route
+      chatOptions, agentChoices, route
     }
   }
 

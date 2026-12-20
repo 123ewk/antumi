@@ -81,8 +81,17 @@ export function handoffProvider(providers: readonly ModelProvider[], conversatio
 
 // The speed a handoff starts at, as the new conversation page keeps it: one the model offers, else
 // none; off on the agent's own account is its own speed again, not Standard picked on purpose.
-export function handoffTier(model: Pick<ChatModel, 'serviceTiers'> | undefined, picked: string | undefined): string | null {
+export function handoffTier(model: Pick<ChatModel, 'serviceTiers'> | undefined, picked: string | null | undefined): string | null {
   return picked && offersServiceTier(model, picked) ? picked : null
+}
+
+// What the menu shows of a choice core keeps per agent (Conversation.agentChoices), fitted to what
+// the agent takes now, and what the handoff sends for it: the pick; else, where core reports what it
+// keeps, that, sending nothing so core keeps it; else, from an older core, the default, sent as null.
+// Whatever is shown other than what core keeps goes, so the agent starts as the menu says.
+export function handoffKept(picked: string | null | undefined, kept: string | null | undefined, reported: boolean, fit: (value: string | null) => string | null): { shown: string | null; send?: string | null } {
+  const shown = fit(picked !== undefined ? picked : reported ? kept ?? null : null)
+  return picked === undefined && reported && shown === (kept ?? null) ? { shown } : { shown, send: shown }
 }
 
 export function pickedTier(value: string, onProvider: boolean): string | undefined {
@@ -90,11 +99,12 @@ export function pickedTier(value: string, onProvider: boolean): string | undefin
 }
 
 // Another model drops an effort or a speed it does not take, as on the new conversation page.
-export function handoffModelChoice(next: Pick<ChatModel, 'id' | 'efforts' | 'serviceTiers'>, pending: Pick<PendingHandoff, 'effort'>, tier: string | null): { model: string; effort?: string; serviceTier?: string } {
+// The speed goes as picked from then on, its default too, so a speed kept for the agent is not shown again.
+export function handoffModelChoice(next: Pick<ChatModel, 'id' | 'efforts' | 'serviceTiers'>, pending: Pick<PendingHandoff, 'effort'>, tier: string | null): { model: string; effort?: string; serviceTier: string | null } {
   return {
     model: next.id,
     ...(pending.effort && next.efforts.includes(pending.effort) ? { effort: pending.effort } : {}),
-    ...(tier && offersServiceTier(next, tier) ? { serviceTier: tier } : {})
+    serviceTier: tier && offersServiceTier(next, tier) ? tier : null
   }
 }
 
@@ -112,14 +122,19 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const targetProvider = handoffProvider(providers, conversation.modelProvider, picked)
   const providerId = picked?.modelProvider !== undefined ? picked.modelProvider : targetProvider?.id ?? null
   const agent = picked?.agent ?? null
-  const accountChoice = agent && supported.route && accountsOn && accounts && accountsSupported(agent) && !providerId
-    ? accountPickerOptions(accounts, agent, picked?.account ?? null) : null
-  const { catalog, refreshing, refreshFailed, refresh } = useAgentCatalogState(agent, supported.models, targetProvider, providerId, picked?.account)
+  const reported = conversation.agentChoices !== undefined
+  const kept = agent ? conversation.agentChoices?.[agent] : undefined
+  const ownAccounts = agent && supported.route && accountsOn && accounts && accountsSupported(agent) && !providerId
+    ? (value: string | null) => accountPickerOptions(accounts, agent, value) : null
+  const account = handoffKept(picked?.account, kept?.account, reported, (value) => ownAccounts?.(value)?.picked ?? null)
+  const accountChoice = ownAccounts?.(account.shown) ?? null
+  const { catalog, refreshing, refreshFailed, refresh } = useAgentCatalogState(agent, supported.models, targetProvider, providerId, reported ? account.shown : picked?.account)
   const agentDefault = agentDefaultModelChoice(agent, providerId, agentDefaultModels, catalog)
   const resolved = resolveModel(catalog, resolveEffectiveModelChoice(picked ?? {}, agentDefault))
   const { modelId } = resolveModel(catalog, picked ?? {})
   const onProvider = Boolean(targetProvider)
-  const tier = handoffTier(resolved.model, picked?.serviceTier)
+  const speed = handoffKept(picked?.serviceTier, kept?.serviceTier, reported, (value) => handoffTier(resolved.model, value))
+  const tier = speed.shown
   const takesTiers = Boolean(agent && supported.route && tiersSupported && agentDescriptor(agent).capabilities.serviceTiers)
   if (!picked) return null
   const listed = catalog?.models ?? []
@@ -152,11 +167,8 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
       const next = listed.find((each) => each.id === value)
       if (next) chooseHandoffModel(id, handoffModelChoice(next, picked, tier))
     },
-    onEffort: (value) => chooseHandoffModel(id, { ...keep, effort: value, ...(tier ? { serviceTier: tier } : {}) }),
-    onTier: (value) => {
-      const serviceTier = pickedTier(value, onProvider)
-      chooseHandoffModel(id, { ...keep, ...(serviceTier ? { serviceTier } : {}) })
-    },
+    onEffort: (value) => chooseHandoffModel(id, { ...keep, effort: value, serviceTier: tier }),
+    onTier: (value) => chooseHandoffModel(id, { ...keep, serviceTier: pickedTier(value, onProvider) ?? null }),
     onRefresh: refresh,
     refreshing,
     refreshFailed
@@ -167,8 +179,9 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
     // One the conversation's provider does not serve is left to core, which keeps that provider
     // for the agents it does serve.
     ...(supported.provider && (picked.modelProvider !== undefined || targetProvider) ? { modelProvider: providerId } : {}),
-    ...(takesTiers ? { serviceTier: tier } : {}),
-    ...(accountChoice ? { account: accountChoice.picked } : {})
+    // Left out, as core keeps it for the agent.
+    ...(takesTiers && speed.send !== undefined ? { serviceTier: speed.send } : {}),
+    ...(accountChoice && account.send !== undefined ? { account: account.send } : {})
   }
   return { model: resolved.model, onProvider, route, options }
 }
@@ -228,7 +241,7 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const send = async (note: string, references?: ChatReference[]) => {
     if (!target || blocker) return false
     if (stopsRunning && !await askConfirm({ message: t('ChatHandoff.stopTheCurrentAndHandOffTo', { value1: agentLabel(from), value2: agentLabel(target.agent) }), confirm: t('ConfirmDialog.stopAndHandOff') })) return false
-    if (!target.options.modelProvider && !handing?.onProvider && !await confirmQuota(target.agent, modelText(target.model), target.options.account)) return false
+    if (!target.options.modelProvider && !handing?.onProvider && !await confirmQuota(target.agent, modelText(target.model), target.route.account || null)) return false
     const attachments = images.length ? { images: images.map((image) => image.id) } : {}
     const result = task
       ? await perform((rpc) => rpc.call('tasks.handoff', { id: task.id, agent: target.agent, note, ...attachments, ...(rpc.features.includes('chat-references') ? { references } : {}), ...startOptions(), ...target.options }))
