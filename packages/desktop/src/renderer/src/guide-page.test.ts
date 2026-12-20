@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guideFor, guideImage, guidePage, guideSettingsSection } from './guide-page'
+import { chatSettingsSection, guideFor, guideImage, guidePage, guideSettingsSection } from './guide-page'
 
 describe('guidePage', () => {
   it("takes the guide's heading for the page's title and leaves the rest as its body", () => {
@@ -19,6 +19,12 @@ describe('guidePage', () => {
       expect(sources.length).toBeGreaterThan(0)
       for (const src of sources) expect(guideImage(src), src).toBeTruthy()
     }
+  })
+
+  it('only allows documented settings destinations from chat replies', () => {
+    expect(chatSettingsSection('antumi:settings/accounts')).toBe('accounts')
+    expect(chatSettingsSection('antumi:settings/not-a-section')).toBeNull()
+    expect(chatSettingsSection('antumi:settings/accounts?next=about')).toBeNull()
   })
 
   it('links configuration topics to its place in Settings, and only to sections that exist', () => {

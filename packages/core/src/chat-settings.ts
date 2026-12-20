@@ -17,6 +17,7 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 const DEFAULTS = {
   agentProxy: DEFAULT_AGENT_PROXY_SETTINGS,
   promptSuggestions: true,
+  productHelpEnabled: true,
   titleNaming: 'first',
   titleModels: {},
   unattendedMode: 'bypass',
@@ -54,6 +55,7 @@ const Earlier = z.object({ unattendedMode: z.unknown().optional(), unattendedWid
 const Saved = z.object({
   agentProxy: AgentProxySettings.refine((settings) => validateAgentProxySettings(settings).ok).catch(DEFAULTS.agentProxy),
   promptSuggestions: z.boolean().catch(DEFAULTS.promptSuggestions),
+  productHelpEnabled: z.boolean().catch(DEFAULTS.productHelpEnabled),
   titleNaming: TitleNaming.catch(DEFAULTS.titleNaming),
   titleModels: ChatSettings.shape.titleModels.unwrap().catch(DEFAULTS.titleModels),
   unattendedMode: UnattendedMode.catch(DEFAULTS.unattendedMode),
@@ -183,6 +185,7 @@ export class ChatSettingsStore {
     const next: Required<ChatSettings> = {
       agentProxy: patch.agentProxy === undefined ? this.settings.agentProxy : AgentProxySettings.parse(patch.agentProxy),
       promptSuggestions: patch.promptSuggestions ?? this.settings.promptSuggestions,
+      productHelpEnabled: patch.productHelpEnabled ?? this.settings.productHelpEnabled,
       titleNaming: patch.titleNaming ?? this.settings.titleNaming,
       titleModels: patch.titleModels ?? this.settings.titleModels,
       // A client from before may still ask for the careful mode; it is answered with this one.

@@ -4372,6 +4372,18 @@
     "details": "群聊详情",
     "chair": "主持"
   },
+  "ProductHelp": {
+    "ask": "问 AI 怎么用 Antumi",
+    "setting": "Antumi 使用帮助",
+    "settingDescription": "让支持的智能体使用内置帮助技能。更改在智能体下次启动时生效。",
+    "disabled": "内置帮助技能已在「设置 → 技能」中关闭。",
+    "builtin": "Antumi",
+    "command": "询问 Antumi 的用法、设置和常见问题",
+    "question": "[问题]",
+    "placeholder": "问问 Antumi 的设置或功能怎么用…",
+    "instruction": "使用内置的 {skill} 技能回答这个 Antumi 使用问题，只做只读解答。若无法使用这个技能，请说明情况，并指向「帮助 → 使用指南」。",
+    "introduction": "简单介绍一下我可以问哪些 Antumi 使用问题。"
+  },
   "GuideView": {
     "guide": "使用指南",
     "backToOverview": "回到总览"
