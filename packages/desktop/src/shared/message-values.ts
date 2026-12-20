@@ -1404,6 +1404,7 @@ export interface MessageValues {
   "ConversationChat.completed": { why: unknown; took: unknown }
   "ConversationChat.interrupted": { why: unknown; took: unknown; value3: unknown }
   "ConversationChat.failed": { why: unknown; took: unknown; value3: unknown }
+  "ConversationChat.errorDetails": NoValues
   "ConversationChat.restarting": NoValues
   "ConversationChat.dismissExitNotice": NoValues
   "ConversationChat.ttfb": { value: unknown }

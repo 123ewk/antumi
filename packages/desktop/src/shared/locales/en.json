@@ -1477,6 +1477,7 @@
     "completed": "{why}completed{took}",
     "interrupted": "{why}interrupted{took}{value3}",
     "failed": "{why}failed{took}{value3}",
+    "errorDetails": "Error details",
     "restarting": "Restarting…",
     "dismissExitNotice": "Dismiss",
     "ttfb": "TTFB {value}",
