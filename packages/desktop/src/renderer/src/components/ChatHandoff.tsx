@@ -133,7 +133,8 @@ function useHandoffRoute(conversation: Conversation, picked: PendingHandoff | nu
   const resolved = resolveModel(catalog, resolveEffectiveModelChoice(picked ?? {}, agentDefault))
   const { modelId } = resolveModel(catalog, picked ?? {})
   const onProvider = Boolean(targetProvider)
-  const speed = handoffKept(picked?.serviceTier, kept?.serviceTier, reported, (value) => handoffTier(resolved.model, value))
+  // While the catalog loads nothing proves the kept speed gone: keep it rather than clear it.
+  const speed = handoffKept(picked?.serviceTier, kept?.serviceTier, reported, (value) => catalog === undefined ? value : handoffTier(resolved.model, value))
   const tier = speed.shown
   const takesTiers = Boolean(agent && supported.route && tiersSupported && agentDescriptor(agent).capabilities.serviceTiers)
   if (!picked) return null
