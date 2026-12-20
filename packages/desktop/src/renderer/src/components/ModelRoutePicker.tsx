@@ -36,7 +36,7 @@ function RouteSettings({ efforts, effort, tiers, tier, disabled, onEffort, onTie
       {efforts.length > 0 && (
         <div className="model-route-setting">
           <span id={`${id}-effort`} className="model-route-setting-icon" role="img" aria-label={t('ChatPicker.reasoningEffort_373')} title={t('ChatPicker.reasoningEffort_373')}><BrainIcon /></span>
-          <Segmented labelId={`${id}-effort`} value={effort ?? ''} options={efforts} disabled={disabled} onChange={onEffort} />
+          <Segmented labelId={`${id}-effort`} value={effort ?? ''} options={efforts} disabled={disabled} onChange={onEffort} slide />
         </div>
       )}
       {single && (

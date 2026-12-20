@@ -22,6 +22,12 @@ export function agentLabel(kind: AgentKind): string {
   return agentDescriptor(kind, getLocale()).label
 }
 
+// For a card with room for a few letters; the full label goes in its tooltip.
+export function agentShortLabel(kind: AgentKind): string {
+  const descriptor = agentDescriptor(kind, getLocale())
+  return descriptor.shortLabel ?? descriptor.label
+}
+
 // Who wrote an entry of an agent's memory: the agent, the user, or the conversation that called it.
 export const MEMORY_ORIGIN_LABEL: Record<MemoryOrigin, string> = localized(() => ({
   agent: t('labels.memoryOriginAgent'),

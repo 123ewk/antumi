@@ -1,12 +1,12 @@
 import { Fragment, createElement, isValidElement, type ReactNode } from 'react'
 import { create } from 'zustand'
-import { translatedText, translationFor, type LanguagePreference, type UiLocale } from '@antumi/protocol'
+import { translatedText, translationFor, type UiLocale } from '@antumi/protocol'
 import en from '../../shared/locales/en.json'
 import zhCN from '../../shared/locales/zh-CN.json'
 import type { FormatXMLElementFn } from 'intl-messageformat'
 import { fallbackChain, MessageFormatter, type MessageCatalog } from '../../shared/message-format'
 import type { MessageTag, MessageValues, NoValues, TaggedKey } from '../../shared/message-values'
-import { contentLocale, offeredLanguage } from '../../shared/ui-languages'
+import { contentLocale, offeredLanguage, type LanguagePreference } from '../../shared/ui-languages'
 
 export type MessageKey = keyof MessageValues
 // Rich text (with <link>…</link> and the like) has no plain-string form: tr() shows it.
@@ -25,8 +25,14 @@ const LOADERS = new Map(Object.entries(import.meta.glob<MessageCatalog>(
   { import: 'default' }
 )).map(([path, load]) => [path.slice(path.lastIndexOf('/') + 1, -'.json'.length), load]))
 
-// `language` is the interface language (any catalog, e.g. pt-BR); `locale` is the content locale for
-// text from outside the catalog, which remains only Chinese and English. Node-based tests and headless
+// A catalog that does not ship, loaded the way a shipped one is: tests use it for a fixture, so they
+// never depend on a real translation's wording. It replaces a shipped file of the same language.
+export function addCatalog(language: string, load: () => Promise<MessageCatalog>): void {
+  LOADERS.set(language, load)
+}
+
+// `language` is the interface language (any catalog, e.g. pt-BR); `locale` is what text from outside
+// the catalog is shown in, which has only Chinese and English. Node-based tests and headless
 // imports do not have a desktop language preference.
 export const useLocale = create<{ language: string; locale: UiLocale }>()(() => ({ language: 'zh-CN', locale: 'zh-CN' }))
 export const getLocale = (): UiLocale => useLocale.getState().locale

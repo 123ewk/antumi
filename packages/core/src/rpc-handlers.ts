@@ -94,7 +94,7 @@ import { inspectKnowledgeFolder, readObsidianVaults } from './obsidian-vaults'
 import type { SkillsLibrary } from './skills-library'
 import { searchSkills } from './skills-search'
 import type { McpServerStore } from './mcp-servers'
-import type { ModelProviderStore } from './model-providers'
+import { modelProvidersFor, type ModelProviderStore } from './model-providers'
 import type { AgentAccountStore } from './agent-accounts'
 import type { SessionImports } from './session-imports'
 import type { UsageAnalytics } from './usage-analytics'
@@ -344,6 +344,7 @@ export function createRpcHandlers(
   service.setGitGuard((dirs) => git.guardAgent(dirs))
   conversations.setGitPreparation((dirs, run, options) => options.requireIdle ? git.withRepositories(dirs, run, options) : git.withRepositoryLock(dirs, run))
   worktrees.setGitRemoval((dirs, run) => git.withRepositoryLock(dirs, run))
+  squads?.setGitLock((dirs, run) => git.withRepositoryLock(dirs, run))
   profiles?.setGitLock((dirs, run) => git.withRepositoryLock(dirs, run))
   const files = new ConversationFiles((id) => conversations.get(id))
   const previewProjects = (id: string) => {
@@ -798,7 +799,7 @@ export function createRpcHandlers(
     'squads.setMemberModel': ({ id, memberId, model, effort }) => squadService().setMemberModel(id, memberId, { model, effort }),
     'squads.retry': ({ id, workId }) => squadService().retry(id, workId),
     'squads.roster': ({ id }) => squadService().roster(id),
-    'squads.dispatch': ({ id, memberId, instruction, capability, retryOf }) => squadService().dispatch(id, memberId, instruction, capability, retryOf),
+    'squads.dispatch': ({ id, memberId, instruction, capability, retryOf, scope, workspace }) => squadService().dispatch(id, memberId, instruction, capability, retryOf, scope, workspace),
     'squads.steer': async ({ id, workId, text }) => { await squadService().steer(id, workId, text); return OK },
     'squads.finish': async ({ id, summary }) => { await squadService().finish(id, summary); return OK },
     'git.openProject': async ({ path }) => {
@@ -975,7 +976,7 @@ export function createRpcHandlers(
     'sessionImports.import': async ({ sessions }) => ({ conversations: await imports().import(sessions) }),
     'modelProviders.previewCcSwitch': ({ directory }) => ccSwitchImporter().preview(directory),
     'modelProviders.importCcSwitch': ({ token, ids }) => ccSwitchImporter().import(token, ids),
-    'modelProviders.list': () => modelProviderStore().list(),
+    'modelProviders.list': (_, connection) => modelProvidersFor(connection, modelProviderStore().list()),
     'modelProviders.save': (input) => modelProviderStore().save(input),
     'modelProviders.remove': async ({ id }) => { await modelProviderStore().remove(id); return OK },
     'modelProviders.probe': ({ id }) => modelProviderStore().probe(id),

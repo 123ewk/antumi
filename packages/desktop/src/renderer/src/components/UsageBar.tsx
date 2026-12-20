@@ -22,6 +22,7 @@ import {
   type ModelProvider,
   type ProviderPlanUsage,
   type QuotaAdvice,
+  type QuotaReading,
   type ResetCredit,
   type ResetCreditOutcome,
   type ResetCredits,
@@ -472,9 +473,18 @@ function UsageCardFrame({ label, title, timed, frame, footer, children }: {
   )
 }
 
-function footerText(usage: Pick<AgentUsage, 'status' | 'windows' | 'updatedAt'>, error: string, now: number): string {
+function UsageFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="usage-card-fact">
+      <span className="usage-card-label">{label}</span>
+      <span className="usage-card-value">{value}</span>
+    </div>
+  )
+}
+
+function footerText(usage: QuotaReading, error: string, now: number): string {
   return usage.status === 'error'
-    ? `${error}${usage.windows.length > 0 ? t('UsageBar.dataAsOf', { value1: formatClock(usage.updatedAt, now) }) : ''}`
+    ? `${error}${usagePresentable(usage) ? t('UsageBar.dataAsOf', { value1: formatClock(usage.updatedAt, now) }) : ''}`
     : t('UsageBar.updatedAgo', { value1: formatDuration(now - usage.updatedAt) })
 }
 
@@ -508,18 +518,8 @@ function UsageCard({ usage, accounts, accountLabel, now, advice, alternative, sh
   return (
     <UsageCardFrame label={t('UsageBar.usageQuota', { value1: agentLabel(usage.agent) })} title={title} timed={timedWindows(usage.windows, now)} frame={frame} footer={footerText(usage, errorText(usage), now)}>
       {/* What the service reports beside its windows. Neither is a meter, since neither came with a period. */}
-      {usage.wallet && (
-        <div className="usage-card-fact">
-          <span className="usage-card-label">{t('AgentAccounts.wallet')}</span>
-          <span className="usage-card-value">{walletText(usage.wallet)}</span>
-        </div>
-      )}
-      {usage.subscription && (
-        <div className="usage-card-fact">
-          <span className="usage-card-label">{t('AgentAccounts.subscription')}</span>
-          <span className="usage-card-value">{subscriptionText(usage.subscription)}</span>
-        </div>
-      )}
+      {usage.wallet && <UsageFact label={t('AgentAccounts.wallet')} value={walletText(usage.wallet)} />}
+      {usage.subscription && <UsageFact label={t('AgentAccounts.subscription')} value={subscriptionText(usage.subscription)} />}
       {usage.windows.map((window) => (
         <UsageWindowRow
           key={`${window.kind}-${window.model}`}
@@ -671,6 +671,7 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
           <ProviderMark preset={provider.preset} />
         </span>
         <SegmentWindows windows={inlineWindows(usage.windows)} />
+        {usage.wallet && <span className="usage-window">{walletText(usage.wallet)}</span>}
         {usage.status === 'error' && (
           <span className="usage-stale" role="img" aria-label={error}>
             ⚠
@@ -685,6 +686,9 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
           frame={{ anchor, id: cardId, cardRef: card, onEnter: keepOpen, onLeave: hide, onRefresh: refresh, refreshing }}
           footer={footerText(usage, error, now)}
         >
+          {usage.wallet && <UsageFact label={t('AgentAccounts.wallet')} value={walletText(usage.wallet)} />}
+          {usage.wallet?.toppedUp && <UsageFact label={t('UsageBar.toppedUpBalance')} value={usage.wallet.toppedUp} />}
+          {usage.wallet?.granted && <UsageFact label={t('UsageBar.grantedBalance')} value={usage.wallet.granted} />}
           {usage.windows.map((window) => (
             <UsageWindowRow key={`${window.kind}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
           ))}

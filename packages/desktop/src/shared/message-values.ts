@@ -537,7 +537,7 @@ export interface MessageValues {
   "Squads.edit": { value1: unknown }
   "Squads.member": { value1: unknown }
   "Squads.teamMembers": NoValues
-  "Squads.developmentAndTestingRunSequentiallyReadOnlyAnalysis": NoValues
+  "Squads.whoRunsAtOnce": NoValues
   "Squads.instructionsForTheLeader": NoValues
   "Squads.noneTheLeaderAssignsWorkBasedOnThe": NoValues
   "Squads.runningTasksKeepTheirStartupConfigurationChangesHere": NoValues
@@ -570,7 +570,6 @@ export interface MessageValues {
   "Squads.autosaved": NoValues
   "Squads.notSaved": { message: unknown }
   "Squads.pickSeatToEdit": NoValues
-  "Squads.upToMembersIncludingTheLeader": { MAX_MEMBERS: number | string }
   "Squads.addMember": NoValues
   "Squads.optional": NoValues
   "Squads.assignmentRulesCollaborationAndAcceptanceCriteriaReadBy": NoValues
@@ -2210,8 +2209,9 @@ export interface MessageValues {
   "SettingsPage.defaultPermissionBypass": NoValues
   "SettingsPage.defaultPermissionBypassDescription": NoValues
   "SettingsPage.confirmDefaultPermissionBypass": NoValues
-  "SettingsPage.suggestNextStepsAfterEachTurn": NoValues
-  "SettingsPage.predictYourNextMessageInGrayAfterEach": NoValues
+  "SettingsPage.promptSuggestions": NoValues
+  "SettingsPage.showPredictions": NoValues
+  "SettingsPage.predictYourNextMessageInGrayAfterEach": { startsLater: string }
   "SettingsPage.modelForQuickTasks_1609": NoValues
   "SettingsPage.useThisAgentSModelForTranslationCommit": NoValues
   "SettingsPage.access": NoValues
@@ -3310,6 +3310,7 @@ export interface MessageValues {
   "AgentQuota.limitReached": { value1: unknown; reset: unknown; stale: unknown }
   "AgentQuota.remaining": { value1: unknown }
   "AgentQuota.used": { used: unknown }
+  "AgentQuota.usedUp": NoValues
   "AgentQuota.stillHasQuotaYouCanSwitchToIt": { value1: unknown; value2: unknown }
   "AgentQuota.youCanAlsoCancelAndUseTheClock": NoValues
   "AgentQuota.hasUsedItsQuotaStartWithAnyway": { value1: unknown; value2: unknown; value3: unknown; suggestion: unknown; later: unknown; value6: unknown }
@@ -4004,7 +4005,8 @@ export interface MessageValues {
   "ConversationDraft.openIn": { value1: unknown }
   "ConversationDraft.stopInvestigatingThisIssue": NoValues
   "ConversationDraft.switchToRegularConversation": NoValues
-  "ConversationDraft.startANewConversation": NoValues
+  "ConversationDraft.greeting": { part: string }
+  "ConversationDraft.askAgent": { agent: unknown }
   "ConversationDraft.chooseAnAgent": NoValues
   "ConversationDraft.agentReadsTheOriginalIssueAndInvestigatesIn": NoValues
   "ConversationDraft.usingTheConfigurationOfWithAFreshConversation": { value1: unknown }
@@ -5484,6 +5486,8 @@ export interface MessageValues {
   "TranslateButton.clickToRetry": { value1: unknown }
   "TranslateButton.translateUsingThisAgentSSmallModel": { what: unknown }
   "TranslateButton.retryTranslation": NoValues
+  "UsageBar.toppedUpBalance": NoValues
+  "UsageBar.grantedBalance": NoValues
   "UsageBar.signInCredentialsExpiredRunToRefresh": { value1: unknown }
   "UsageBar.providerKeyRejected": NoValues
   "UsageBar.failedToLoadRetriesAutomatically": NoValues

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LanguagePreference, MAX_TRANSLATION_LANGUAGES, TextTranslations, resolveUiLocale, translatedText, translationFor } from './localization'
+import { MAX_TRANSLATION_LANGUAGES, TextTranslations, resolveUiLocale, translatedText, translationFor } from './localization'
 import { pickText, translationChain } from './translation-chain'
 import { PluginManifest } from './plugin'
 import { PluginCallContext } from './plugin-host'
@@ -16,12 +16,9 @@ describe('interface locale', () => {
     expect(resolveUiLocale('system', ['en-US', 'zh-CN'])).toBe('en')
   })
 
-  it('honors a manual language and accepts old or invalid preference values through the default', () => {
+  it('honors a manual language', () => {
     expect(resolveUiLocale('en', ['zh-CN'])).toBe('en')
     expect(resolveUiLocale('zh-CN', ['en-US'])).toBe('zh-CN')
-    expect(resolveUiLocale('pt-BR', ['pt-BR'])).toBe('en')
-    expect(LanguagePreference.catch('system').parse(undefined)).toBe('system')
-    expect(LanguagePreference.catch('system').parse('fr')).toBe('system')
   })
 })
 

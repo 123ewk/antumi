@@ -11,10 +11,11 @@ import { OtherProjectsHint } from './OtherProjectsHint'
 import { ConversationTip } from './ConversationTip'
 import { defaultAgent } from '../default-agent'
 import { useInstalledAgents } from '../installed-agents'
-import { agentLabel } from '../labels'
+import { agentLabel, agentShortLabel } from '../labels'
 import { agentEntries, antumiEntries, commandQuery } from '../chat-commands'
 import { useAgentCommands } from '../agent-command-catalog'
-import { confirmQuota, modelText, quotaLevel, quotaText, useRecommendation } from './AgentQuota'
+import { confirmQuota, modelText, quotaLevel, quotaTag, quotaText, useRecommendation } from './AgentQuota'
+import { DraftAgentCards, type DraftAgentCard } from './DraftAgentCards'
 import { setPreference, usePreferences } from '../preferences'
 import { useChatTypeface } from '../chat-typeface'
 import { openWithFirstMessage, startOptions } from './ConversationActions'
@@ -26,7 +27,7 @@ import { MentionField, useMentionedText } from './ChatMentionField'
 import { useVoiceInput } from '../voice/use-voice-input'
 import { VoiceErrorNotice, VoiceInputButton, VoicePreviewBar } from './VoiceInputButton'
 import { messageReferences, writeMentionedText } from '../chat-mentions'
-import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
+import { defaultStartMode, effortLabel, effortOption, globalPermissionModeLabel, modeDescription, modeIcon, modeLabel, modeOptions, modeTone, serviceTierOptions, startModes, useAgentBackend } from './ChatOptionsBar'
 import { ChatPicker, modelMeta } from './ChatPicker'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { AgentIcon, CloseIcon, EnterIcon, ExternalIcon, ShieldCheckIcon } from './icons'
@@ -172,6 +173,9 @@ export function ConversationDraft() {
   // Back from a group chat draft: its topic, projects and first member come along.
   const [carry] = useState(() => useCore.getState().conversationDraftCarry)
   // Unset when nothing settles it, for each start to pick.
+  // The title greets by the time of day until the user picks an agent, then names it.
+  const [agentPicked, setAgentPicked] = useState(false)
+  const [hour] = useState(() => new Date().getHours())
   const [agent, setAgent] = useState<AgentKind | null>(() => draftProfile?.agent ?? initial?.agent ?? carry?.agent ?? defaultAgent(useCore.getState().tasks, useCore.getState().conversations))
   const profile = draftProfile?.agent === agent ? draftProfile : null
   // Asked for again while the page is open (another project's ＋), it takes the new ones.
@@ -534,6 +538,7 @@ export function ConversationDraft() {
   }
   // The agent, its account or provider, model, effort and speed: one picker at the composer's start.
   const pickAgent = (kind: AgentKind) => {
+    setAgentPicked(true)
     setAgent(kind)
     setProviderId(usePreferences.getState().defaultProviders[kind] ?? null)
     setPicks({})
@@ -543,6 +548,20 @@ export function ConversationDraft() {
     quotaText(quotaVerdict(usage?.[kind], now, modelFor(kind)), usageDisplay, now)
   ].filter(Boolean).join(' · ') || null)
   const agentChoices = profile ? [profile.agent] : agent && !installed.includes(agent) ? [agent, ...installed] : installed
+  const agentCards = (): DraftAgentCard[] => agentChoices.map((kind) => {
+    const provider = providerOf(kind)
+    const verdict = quotaVerdict(usage?.[kind], now, modelFor(kind))
+    return {
+      kind,
+      name: agentShortLabel(kind),
+      fullName: agentLabel(kind),
+      icon: <AgentIcon agent={kind} />,
+      recommended: !provider && recommendation?.agent === kind,
+      tag: provider ? provider.name : quotaTag(verdict, usageDisplay),
+      level: provider ? 'normal' : quotaLevel(verdict),
+      note: provider ? provider.name : quotaText(verdict, usageDisplay, now)
+    }
+  })
   const accountChoice = agent && !providerId && rpc?.features.includes('conversation-accounts') && accounts && accountsSupported(agent)
     ? accountPickerOptions(accounts, agent, pickedAccount) : null
   const served = agent ? servingProviders(providers, agent) : []
@@ -651,7 +670,8 @@ export function ConversationDraft() {
                   <h2 className="chat-draft-title">{profile.name}</h2>
                   {profile.description && <p className="chat-draft-profile-description muted">{profile.description}</p>}
                 </div>
-              ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : t('ConversationDraft.startANewConversation')}</h2>}
+              ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : agent && agentPicked ? t('ConversationDraft.askAgent', { agent: agentLabel(agent) }) : t('ConversationDraft.greeting', { part: hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening' })}</h2>}
+              {!profile && agentChoices.length > 1 && <DraftAgentCards cards={agentCards()} agent={agent} disabled={busy} onPick={pickAgent} />}
               {(issue || from) && (
                 <p className="chat-draft-hint muted">
                   {issue
@@ -736,7 +756,7 @@ export function ConversationDraft() {
                 {agent && optionsSupported && (
                   <ChatPicker
                     label={t('ChatHandoff.permissionMode')}
-                    buttonIcon={<ShieldCheckIcon />}
+                    buttonIcon={modeIcon(mode) ?? <ShieldCheckIcon />}
                     value={mode}
                     placeholder={t('ChatHandoff.permissionMode')}
                     options={modeOptions(agent, offeredModes)}

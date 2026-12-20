@@ -122,7 +122,7 @@ import { SkillsLibrary } from './skills-library'
 import { PluginPets } from './plugin-pets'
 import { PluginSkills } from './plugin-skills'
 import { McpServerStore } from './mcp-servers'
-import { ModelProviderStore } from './model-providers'
+import { ModelProviderStore, modelProvidersFor } from './model-providers'
 import { PLAN_USAGE_READERS, PlanUsageService } from './plan-usage'
 import { AgentAccountStore } from './agent-accounts'
 import { workbuddyServices } from './agents/workbuddy/workbuddy-services'
@@ -1009,7 +1009,7 @@ const chatSettings = new ChatSettingsStore(paths.chatSettings, (settings) => {
     for (const agent of AGENT_KINDS) conversations.invalidateCli(agent)
   }
   chooseBackends(settings)
-  conversations.setPromptSuggestions(settings.promptSuggestions)
+  conversations.setPromptSuggestions(settings.promptSuggestionsByAgent ?? {})
   conversations.setTitleNaming(settings.titleNaming ?? 'off')
   conversations.setUserBrowser(settings.userBrowser ?? true)
   conversations.setUserTodos(settings.userTodos ?? true)
@@ -1068,6 +1068,7 @@ const projectConfigs = new ProjectConfigStore(paths.projectTrust)
 const worktreeSetup = new WorktreeSetup(projectConfigs, terminals)
 service.setWorktreeSetup(worktreeSetup)
 conversations.setWorktreeSetup(worktreeSetup)
+squads.setWorkspaces({ root: worktreeRoots, setup: worktreeSetup })
 profiles.setWorkspaces({ root: worktreeRoots, setup: worktreeSetup })
 squadCalls = new SquadCallService(new SquadCallStore(paths.database), service, squads, conversations, profiles, {
   changed: (call) => { server?.broadcast('squadCalls.changed', { call }); conversations.refreshDelegation(call.parentId); delegationDelivery?.tick() },
@@ -1122,9 +1123,9 @@ conversations.setCodingRules(codingRules)
 // Delegated members' conversations are listed too: their worktrees are theirs while the call is open.
 const worktrees = new WorktreeService(worktreeRoots, service, () => server?.broadcast('worktrees.changed', {}), {
   list: () => conversations.list(false, false, true),
-  callWorktrees: () => profiles.worktreeCalls(),
-  confirmCallClosed: (callId) => profiles.confirmCallClosed(callId),
-  worktreeRemoved: (callId) => profiles.worktreeRemoved(callId),
+  callWorktrees: () => [...profiles.worktreeCalls(), ...squads.worktreeCalls()],
+  confirmCallClosed: async (callId) => { if (!squads.confirmWorktreeClosed(callId)) await profiles.confirmCallClosed(callId) },
+  worktreeRemoved: async (callId) => { if (!squads.worktreeRemoved(callId)) await profiles.worktreeRemoved(callId) },
   all: () => conversations.listAll(),
   // An archived conversation lays its cleaned worktree out again on its branch when taken out.
   archivedWorktrees: (repo, branch) => conversationsStore.archivedCleanedWorktrees().some((entry) =>
@@ -1166,7 +1167,7 @@ plugins.addContributor(new PluginMcpServers(mcpServers))
 // is read at once.
 const planUsage = new PlanUsageService(PLAN_USAGE_READERS, () => modelProviders.planUsageTargets(), (id, identity, reading) => modelProviders.setPlanUsage(id, identity, reading))
 const modelProviders = new ModelProviderStore(paths.modelProviders, credentials, (providers) => {
-  server?.broadcast('modelProviders.changed', { providers })
+  server?.connections.forEach((connection) => connection.notify('modelProviders.changed', { providers: modelProvidersFor(connection, providers) }))
   planUsage.sync()
 }, undefined, (id) => conversations.providerCredentialsChanged(id))
 await modelProviders.load()
@@ -1184,7 +1185,7 @@ conversations.setSkillsProvider(async (agent, selected) => {
   const bundle = await (selected == null ? skills.bundleForAgent(agent) : skills.bundleFor(selected))
   return bundle ? { dir: bundle.dir, skipped: bundle.skipped } : null
 })
-conversations.setPromptSuggestions(initialChatSettings.promptSuggestions)
+conversations.setPromptSuggestions(initialChatSettings.promptSuggestionsByAgent)
 conversations.setTitleNaming(initialChatSettings.titleNaming)
 conversations.setUserBrowser(initialChatSettings.userBrowser)
 conversations.setUserTodos(initialChatSettings.userTodos)

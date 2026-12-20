@@ -3,8 +3,6 @@ import { translationChain } from './translation-chain'
 
 export const UiLocale = z.enum(['zh-CN', 'en'])
 export type UiLocale = z.infer<typeof UiLocale>
-export const LanguagePreference = z.enum(['system', 'zh-CN', 'en', 'pt-BR'])
-export type LanguagePreference = z.infer<typeof LanguagePreference>
 
 export function isCanonicalLanguage(tag: string): boolean {
   try {
@@ -52,7 +50,8 @@ export function translatedText<T extends { translations?: Readonly<Record<string
   return own ? { ...value, ...own } : value
 }
 
-export function resolveUiLocale(preference: LanguagePreference, languages: readonly string[] = []): UiLocale {
-  if (preference === 'zh-CN' || preference === 'en') return preference
+// Antumi's own content (Chinese or English) for a client: its choice, else its first system language.
+export function resolveUiLocale(preference: UiLocale | 'system', languages: readonly string[] = []): UiLocale {
+  if (preference !== 'system') return preference
   return /^zh(?:-|$)/i.test(languages[0] ?? '') ? 'zh-CN' : 'en'
 }

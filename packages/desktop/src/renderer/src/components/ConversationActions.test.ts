@@ -167,7 +167,8 @@ describe('new conversation from current settings', () => {
     const html = renderToStaticMarkup(createElement(ConversationDraft))
     expect(html).toContain('aria-label="权限模式：规划"')
     expect(html).toContain('Original')
-    expect(html).toContain('开始新的会话')
+    // The greeting changes with the time of day.
+    expect(html).toMatch(/class="chat-draft-title">[^<]*想做点什么/)
     expect(html).not.toContain('ordinary draft')
     expect(html).not.toContain('source input')
   })

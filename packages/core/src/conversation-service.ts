@@ -290,7 +290,8 @@ export class ConversationService {
   setSquadGuard(guard: (conversation: Conversation, byUser: boolean) => string[] | null | void): void { this.squadGuard = guard }
 
   // Core's chat settings say; main hands them over before any stage starts.
-  private promptSuggestions = false
+  // By agent: only those the user turned on.
+  private promptSuggestions: Readonly<Record<string, boolean>> = {}
   private userBrowser: boolean | undefined
   private userTodos = true
   private claudeAutoCompactWindow: number | null = null
@@ -480,11 +481,13 @@ export class ConversationService {
 
   // Takes effect in running chats at once: off pauses their suggestions and takes away the one
   // showing; on resumes them in an agent started with them, and the rest have them from their next start.
-  setPromptSuggestions(enabled: boolean): void {
-    if (enabled === this.promptSuggestions) return
-    this.promptSuggestions = enabled
-    const showing = this.store.list().filter((conversation) => this.chats.suggestion(conversation.id) !== null)
-    this.chats.pauseSuggestions(!enabled)
+  setPromptSuggestions(byAgent: Readonly<Record<string, boolean>>): void {
+    const before = this.promptSuggestions
+    this.promptSuggestions = byAgent
+    const turned = [...new Set([...Object.keys(before), ...Object.keys(byAgent)])].filter(isAgentKind).filter((agent) => (byAgent[agent] ?? false) !== (before[agent] ?? false))
+    if (turned.length === 0) return
+    const showing = this.store.list().filter((conversation) => turned.includes(conversation.agent) && this.chats.suggestion(conversation.id) !== null)
+    for (const agent of turned) this.chats.pauseSuggestions(agent, !(byAgent[agent] ?? false))
     showing.forEach((conversation) => this.changed(conversation))
   }
 
@@ -2876,7 +2879,7 @@ export class ConversationService {
         planOnly: Boolean(stage.planOnly),
         readOnly: !stage.planOnly && fenced,
         allowBypass,
-        promptSuggestions: this.promptSuggestions,
+        promptSuggestions: this.promptSuggestions[stage.agent] ?? false,
         preferred: { permissionMode, ...remembered.preferred },
         keepImage: (data) => this.keepImage(data),
         todos: this.userTodos && !conversation.discussionId && !conversation.parentConversationId && !locked,
@@ -4823,7 +4826,7 @@ export class ConversationService {
       ...(chosen[conversation.agent]?.serviceTier ? { serviceTier: chosen[conversation.agent]?.serviceTier } : {})
     }
     // A suggestion is for the idle composer; one the settings turned off since is not shown.
-    const suggestion = turn === 'idle' && this.promptSuggestions ? this.chats.suggestion(conversation.id) : null
+    const suggestion = turn === 'idle' && this.promptSuggestions[conversation.agent] ? this.chats.suggestion(conversation.id) : null
     const request = turn ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
     // Also while it awaits: a background subagent may ask after the turn that sent it has ended.
