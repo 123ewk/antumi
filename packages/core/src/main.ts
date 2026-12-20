@@ -1438,7 +1438,7 @@ async function validateSourceTaskProposal(proposal: SourceTaskProposal, run: Inv
 
 sourceFixes = new SourceFixService(new SourceFixStore(paths.database), {
   candidates: () => sourceInvestigations?.fixCandidates() ?? [],
-  allowed: (run) => sourceInvestigations?.fixAllowed(run) ?? false,
+  allowed: sourceInvestigations.fixAllowed.bind(sourceInvestigations),
   taskReport: (task) => writeback.view({ kind: 'task', id: task.id }).report,
   task: (id) => { try { return service.get(id) } catch { return null } },
   conversation: (task) => { try { return task.conversationId ? conversations.get(task.conversationId) : null } catch { return null } },
