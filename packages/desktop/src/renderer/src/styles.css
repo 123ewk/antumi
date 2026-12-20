@@ -7199,6 +7199,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   gap: 8px;
   align-items: center;
 }
+.source-repair-permission { flex-basis: 100%; font-size: 12px; }
+.source-repair-permission .link-button { margin-inline-start: 6px; }
 .source-repair-plan {
   flex: 1 0 100%;
   min-width: 0;
@@ -8780,6 +8782,14 @@ div.inspector-empty > p { margin: 0 0 8px; }
 }
 
 .chat-changes:hover { background: var(--fill-2); }
+
+/* In the header the step chip gives way to the buttons at the end: the step under way narrows to an
+   ellipsis, so those keep the input's right edge however long the text runs. The anchor is a flex
+   container so its button can shrink: an inline-flex button would keep its full text width. */
+.chat-dock-header .chat-todos-anchor { display: flex; min-width: 0; }
+.chat-dock-header .chat-todos-anchor .chat-changes { min-width: 0; }
+.chat-dock-header .chat-todos-anchor .chat-changes > span { flex-shrink: 0; }
+.chat-dock-header .chat-todos-anchor .chat-changes > .muted { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* Where the conversation works: quiet like the composer's pickers, ahead of the activity chips. */
 .chat-projects {
@@ -11540,7 +11550,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .pr-chip-checks[data-checks='success'] { color: var(--status-done); }
 .pr-chip-checks[data-checks='failure'] { color: var(--danger); font-weight: 600; }
 .pr-chip-checks[data-checks='running'] { color: var(--warning); }
-.task-row-meta .pr-chip { line-height: 16px; vertical-align: middle; }
+.conversation-task-status[data-state='running'], .conversation-task-status[data-status='review'] { color: var(--status-color); }
+.conversation-task-status[data-state='failed'] { color: var(--danger); }
 /* The inspector's PR tab: each pull request with its checks and reviews, picked to hand over. */
 .pr-panel { display: flex; flex-direction: column; gap: 20px; padding: 12px; }
 .pr-panel-link { display: flex; flex-direction: column; gap: 6px; }

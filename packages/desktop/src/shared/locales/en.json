@@ -1316,6 +1316,9 @@
     "group.handed": "Handed over"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "Manual start uses {current}. Automatic start uses {automatic}. Individual member restrictions still apply.",
+    "teamMode": "Start with {current}. Individual member restrictions still apply.",
+    "useAutomaticMode": "Use automatic start permissions",
     "start": "Start work",
     "executionPermission": "Execution permissions",
     "executionPermissionHint": "Permission mode used when you click Start work",
@@ -4191,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "Also clean their {count} {count, plural, one {worktree} other {worktrees}}"
   },
   "ConversationList": {
+    "teamApproval": "Needs approval",
+    "teamReply": "Needs reply",
+    "teamInput": "Needs input",
+    "teamWorking": "Team working",
+    "teamQueued": "Queued",
+    "teamIdle": "Team idle",
     "renameProject": "Rename project",
     "projectName": "Project name",
     "moveToProject": "Move",
@@ -5270,6 +5279,10 @@
     "commentOnThisPlanPassage": "Comment on this plan passage"
   },
   "PluginSettings": {
+    "manifestMissing": "The installed files differ from the saved manifest. Verify them against the same release in the marketplace and review any new access.",
+    "verifyPackage": "Verify and restore",
+    "manifestRestored": "Plugin manifest restored",
+    "reinstallPackage": "The plugin manifest could not be verified. Reinstall from a trusted source. Task source settings are preserved.",
     "installNamedPlugin": "Install {name} plugin",
     "openOnGitHub": "View on GitHub",
     "recommended": "Recommended plugins",
@@ -8011,6 +8024,9 @@
     "installNewBody": "The installed version does not have these; it is installed only if you confirm.\nNot scanned: you are responsible for it",
     "installConfirm": "Install",
     "installConfirmAccess": "Allow and install",
+    "restoreTitle": "Restore “{name}” {version}?",
+    "restoreBody": "The installed files match the verified release. Review the access missing from the old installation record before restoring this version.",
+    "restoreConfirm": "Allow and restore",
     "updateTitle": "Update “{name}” to {version}?",
     "updateBody": "The new version also asks for the access below; it is updated only if you confirm.",
     "updateConfirm": "Allow and update",
