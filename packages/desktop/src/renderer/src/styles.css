@@ -11550,7 +11550,8 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .pr-chip-checks[data-checks='success'] { color: var(--status-done); }
 .pr-chip-checks[data-checks='failure'] { color: var(--danger); font-weight: 600; }
 .pr-chip-checks[data-checks='running'] { color: var(--warning); }
-.task-row-meta .pr-chip { line-height: 16px; vertical-align: middle; }
+.conversation-task-status[data-state='running'], .conversation-task-status[data-status='review'] { color: var(--status-color); }
+.conversation-task-status[data-state='failed'] { color: var(--danger); }
 /* The inspector's PR tab: each pull request with its checks and reviews, picked to hand over. */
 .pr-panel { display: flex; flex-direction: column; gap: 20px; padding: 12px; }
 .pr-panel-link { display: flex; flex-direction: column; gap: 6px; }

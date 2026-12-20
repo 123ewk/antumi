@@ -4194,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "同时清理它们的 {count} 个 worktree"
   },
   "ConversationList": {
+    "teamApproval": "等你审批",
+    "teamReply": "等你回复",
+    "teamInput": "等你处理",
+    "teamWorking": "团队工作中",
+    "teamQueued": "排队中",
+    "teamIdle": "团队空闲",
     "renameProject": "重命名项目",
     "projectName": "项目名称",
     "moveToProject": "移动",

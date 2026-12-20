@@ -4194,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "Also clean their {count} {count, plural, one {worktree} other {worktrees}}"
   },
   "ConversationList": {
+    "teamApproval": "Needs approval",
+    "teamReply": "Needs reply",
+    "teamInput": "Needs input",
+    "teamWorking": "Team working",
+    "teamQueued": "Queued",
+    "teamIdle": "Team idle",
     "renameProject": "Rename project",
     "projectName": "Project name",
     "moveToProject": "Move",

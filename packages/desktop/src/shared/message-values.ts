@@ -3897,6 +3897,12 @@ export interface MessageValues {
   "ConversationActions.archiveConversations": { count: number | string }
   "ConversationActions.deleteConversations": { count: number | string }
   "ConversationActions.alsoCleanTheirWorktrees": { count: number | string }
+  "ConversationList.teamApproval": NoValues
+  "ConversationList.teamReply": NoValues
+  "ConversationList.teamInput": NoValues
+  "ConversationList.teamWorking": NoValues
+  "ConversationList.teamQueued": NoValues
+  "ConversationList.teamIdle": NoValues
   "ConversationList.renameProject": NoValues
   "ConversationList.projectName": NoValues
   "ConversationList.moveToProject": NoValues

@@ -4194,6 +4194,12 @@
     "alsoCleanTheirWorktrees": "Limpar também {count} {count, plural, one {worktree} other {worktrees}}"
   },
   "ConversationList": {
+    "teamApproval": "Aguarda aprovação",
+    "teamReply": "Aguarda resposta",
+    "teamInput": "Aguarda sua ação",
+    "teamWorking": "Equipe trabalhando",
+    "teamQueued": "Na fila",
+    "teamIdle": "Equipe ociosa",
     "renameProject": "Renomear projeto",
     "projectName": "Nome do projeto",
     "moveToProject": "Mover",
