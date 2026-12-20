@@ -4063,6 +4063,16 @@ export interface MessageValues {
   "ConversationPeek.createdUpdated": { created: unknown; updated: unknown }
   "DiscussionPeek.details": NoValues
   "DiscussionPeek.chair": NoValues
+  "ProductHelp.ask": NoValues
+  "ProductHelp.setting": NoValues
+  "ProductHelp.settingDescription": NoValues
+  "ProductHelp.disabled": NoValues
+  "ProductHelp.builtin": NoValues
+  "ProductHelp.command": NoValues
+  "ProductHelp.question": NoValues
+  "ProductHelp.placeholder": NoValues
+  "ProductHelp.instruction": { skill: unknown }
+  "ProductHelp.introduction": NoValues
   "GuideView.guide": NoValues
   "GuideView.backToOverview": NoValues
   "ConversationSplit.rightPane": NoValues

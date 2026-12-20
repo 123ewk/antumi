@@ -4375,6 +4375,18 @@
     "details": "Detalhes do bate-papo em grupo",
     "chair": "Cadeira"
   },
+  "ProductHelp": {
+    "ask": "Perguntar à IA sobre o Antumi",
+    "setting": "Habilidade de ajuda do Antumi",
+    "settingDescription": "Disponibiliza a habilidade de ajuda integrada para os agentes compatíveis. A alteração vale a partir da próxima vez que o agente iniciar.",
+    "disabled": "A habilidade de ajuda do Antumi está desativada em Configurações → Habilidades.",
+    "builtin": "Antumi",
+    "command": "Pergunte como usar ou configurar o Antumi",
+    "question": "[pergunta]",
+    "placeholder": "Pergunte sobre as configurações do Antumi ou como usar um recurso…",
+    "instruction": "Use a habilidade integrada {skill} para responder a esta pergunta sobre o Antumi. Trabalhe somente em modo de leitura. Se a habilidade estiver indisponível, informe isso e indique Ajuda → Guia do usuário.",
+    "introduction": "Diga brevemente que tipos de perguntas posso fazer sobre o Antumi."
+  },
   "GuideView": {
     "guide": "Guia do usuário",
     "backToOverview": "Voltar à visão geral"

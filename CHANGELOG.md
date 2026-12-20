@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- 在会话中用 `/help` 询问 Antumi 的用法和设置，也可以从「帮助」菜单单独开聊。在「设置 → 技能」中可关闭。
 - 支持 Português (Brasil) 作为桌面界面语言（感谢 @ferreiratechnology2025-max 贡献）。
 
 ### 改进

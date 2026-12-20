@@ -4375,6 +4375,18 @@
     "details": "Group chat details",
     "chair": "Chair"
   },
+  "ProductHelp": {
+    "ask": "Ask AI about Antumi",
+    "setting": "Antumi help skill",
+    "settingDescription": "Make the built-in help skill available to supported agents. Changes apply the next time an agent starts.",
+    "disabled": "The Antumi help skill is off in Settings → Skills.",
+    "builtin": "Antumi",
+    "command": "Ask about using or configuring Antumi",
+    "question": "[question]",
+    "placeholder": "Ask about Antumi settings or how to use a feature…",
+    "instruction": "Use the built-in {skill} skill to answer this Antumi product question. Keep it read-only. If the skill is unavailable, say so and point to Help → User guide.",
+    "introduction": "Briefly tell me what I can ask about Antumi."
+  },
   "GuideView": {
     "guide": "User guide",
     "backToOverview": "Back to Overview"

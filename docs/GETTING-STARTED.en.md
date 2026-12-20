@@ -47,11 +47,9 @@ Using Claude, Gemini or other subscription accounts through a proxy may break th
 
 ## Multiple accounts
 
-**Optional,** for Claude Code, Codex, Antigravity and CodeBuddy.
-
 ![Settings → Accounts: switching when an account runs out, and adding one](assets/guide/accounts.en.png)
 
-In [**Settings → Accounts**](antumi:settings/accounts), click **Add Claude Code account** (or Codex or Antigravity), then **Add and sign in**, finish in the terminal below and click **Make active**. When an account runs out, the conversation moves on to the next one by default.
+In [**Settings → Accounts**](antumi:settings/accounts), find the agent you want, follow the sign-in instructions, then make the account active. The page shows which agents can add accounts on this installation. When an account runs out, the conversation moves on to the next one by default.
 
 Antigravity authorizes your Google account in the browser, with progress in the terminal. Quota is shown separately for each account; a turn is not automatically retried when the server reports a limit as ordinary reply text.
 
@@ -172,6 +170,13 @@ The steps are the same; click **Add 钉钉**. What differs:
 - A DingTalk robot can neither answer in a thread nor add 👀: its answer is a new message in the group that mentions the asker, and each mention is a new question that does not remember the last. In a direct message it remembers what came before.
 
 ## Features
+
+### Ask AI about Antumi
+
+In a desktop conversation whose agent supports Antumi skill bundles, type `/help` with an optional question, such as `/help How do I add another account?`. **Help → Ask AI about Antumi** opens a new conversation for your question. Answers use the selected agent account or model provider, count toward its usage, and become part of the conversation. Turn off **Antumi help skill** in **Settings → Skills** to remove it from future agent starts.
+
+You can also open **Help → User guide** or consult the [extended online guide in Chinese](https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e).
+
 
 Look up these features when the relevant situation comes up.
 
