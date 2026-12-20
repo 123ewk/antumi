@@ -528,7 +528,8 @@ export class ChatHost {
       return read
     }
     const summary = summarize(this.driverOf(stage))
-    snapshot.write(log, summary)
+    // A log that could not be read replays to nothing; kept, that would outlast the error.
+    if (summary.items.length) snapshot.write(log, summary)
     return summary
   }
 

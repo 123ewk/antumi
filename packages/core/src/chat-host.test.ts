@@ -300,6 +300,25 @@ describe('ChatHost', () => {
       expect(older?.read(log)).toBeNull()
       expect(ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId)?.read(log)?.items).toHaveLength(before.length)
     })
+
+    it('keeps no snapshot of a log it could not read', async () => {
+      const { host, sessionId } = await started()
+      await host.send(STAGE.conversationId, 'hello')
+      await flushMicrotasks()
+      host.handleExit(sessionId, 0)
+      const ended = { ...STAGE, ended: true }
+      const before = host.items(ended)
+      const snapshot = ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId)
+      rmSync(snapshot?.file ?? '')
+
+      // A failed read (out of file handles, say) gives no records.
+      const failed = vi.spyOn(ChatLog.prototype, 'read').mockReturnValueOnce({ records: [], end: 0 })
+      expect(new ChatHost(daemon, root, attachments, recordingSink().sink).items(ended)).toEqual([])
+      expect(failed).toHaveBeenCalledTimes(1)
+      expect(snapshot?.read(ChatLog.of(root, STAGE.conversationId, STAGE.stageId).file)).toBeNull()
+
+      expect(new ChatHost(daemon, root, attachments, recordingSink().sink).items(ended)).toEqual(before)
+    })
   })
 
   it('keeps no snapshot when core runs from source', async () => {
