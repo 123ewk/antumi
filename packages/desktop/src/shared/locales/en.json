@@ -1316,6 +1316,9 @@
     "group.handed": "Handed over"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "Manual start uses {current}. Automatic start uses {automatic}. Individual member restrictions still apply.",
+    "teamMode": "Start with {current}. Individual member restrictions still apply.",
+    "useAutomaticMode": "Use automatic start permissions",
     "start": "Start work",
     "executionPermission": "Execution permissions",
     "executionPermissionHint": "Permission mode used when you click Start work",

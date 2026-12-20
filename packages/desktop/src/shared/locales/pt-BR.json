@@ -1316,6 +1316,9 @@
     "group.handed": "Entregue"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "Início manual com {current}. Início automático com {automatic}. As restrições de cada membro continuam valendo.",
+    "teamMode": "Iniciar com {current}. As restrições de cada membro continuam valendo.",
+    "useAutomaticMode": "Usar permissões do início automático",
     "start": "Iniciar trabalho",
     "executionPermission": "Permissões de execução",
     "executionPermissionHint": "Modo de permissão usado quando você clica em Iniciar trabalho",

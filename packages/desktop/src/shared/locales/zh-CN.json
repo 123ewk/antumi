@@ -1316,6 +1316,9 @@
     "group.handed": "已交接"
   },
   "SourceTaskDraft": {
+    "teamModeDifference": "本次手动启动使用「{current}」，自动启动使用「{automatic}」。成员各自的权限限制仍然有效。",
+    "teamMode": "本次启动使用「{current}」。成员各自的权限限制仍然有效。",
+    "useAutomaticMode": "沿用自动启动权限",
     "start": "开始执行",
     "executionPermission": "执行权限",
     "executionPermissionHint": "点击「开始执行」时使用的权限模式",

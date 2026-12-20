@@ -1257,6 +1257,9 @@ export interface MessageValues {
   "SourceAutomation.group.awaiting": NoValues
   "SourceAutomation.group.attention": NoValues
   "SourceAutomation.group.handed": NoValues
+  "SourceTaskDraft.teamModeDifference": { current: unknown; automatic: unknown }
+  "SourceTaskDraft.teamMode": { current: unknown }
+  "SourceTaskDraft.useAutomaticMode": NoValues
   "SourceTaskDraft.start": NoValues
   "SourceTaskDraft.executionPermission": NoValues
   "SourceTaskDraft.executionPermissionHint": NoValues

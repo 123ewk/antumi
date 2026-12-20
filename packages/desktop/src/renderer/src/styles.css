@@ -7199,6 +7199,8 @@ div.inspector-empty > p { margin: 0 0 8px; }
   gap: 8px;
   align-items: center;
 }
+.source-repair-permission { flex-basis: 100%; font-size: 12px; }
+.source-repair-permission .link-button { margin-inline-start: 6px; }
 .source-repair-plan {
   flex: 1 0 100%;
   min-width: 0;
