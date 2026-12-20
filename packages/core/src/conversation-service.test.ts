@@ -1254,6 +1254,7 @@ describe('ConversationService', () => {
   })
 
   it('backfills a stage snapshot on first read and skips replay afterwards', () => {
+    vi.stubGlobal('__ANTUMI_BUILD_ID__', 'build-1')
     const id = randomUUID()
     store.create('claude', root, [root], id)
     const stage = store.startStage(id, 'claude', null, 0)
@@ -1272,7 +1273,7 @@ describe('ConversationService', () => {
       expect(service.chatPage(id).items).toEqual(first.items)
       expect(reads).not.toHaveBeenCalled()
     } finally {
-      reads.mockRestore()
+      vi.unstubAllGlobals()
     }
   })
 

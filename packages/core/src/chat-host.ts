@@ -510,7 +510,7 @@ export class ChatHost {
   }
 
   // An ended stage as its snapshot keeps it, while no replay of it is in memory. A stage without a
-  // valid snapshot (one from before snapshots, or an older replay) is replayed once and written.
+  // valid snapshot (one from before snapshots, or another build's) is replayed once and written.
   private summaryOf(stage: ChatStage): StageSummary | null {
     if (!stage.ended || this.history.has(stage.stageId) || [...this.lives.values()].some((each) => each.stageId === stage.stageId)) return null
     const kept = this.summaries.get(stage.stageId)
@@ -518,8 +518,9 @@ export class ChatHost {
       this.keepSummary(stage.stageId, kept)
       return kept
     }
-    const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).file
     const snapshot = ChatStageSnapshot.of(this.sessionsRoot, stage.conversationId, stage.stageId)
+    if (!snapshot) return null
+    const log = ChatLog.of(this.sessionsRoot, stage.conversationId, stage.stageId).file
     const read = snapshot.read(log)
     if (read) {
       this.keepSummary(stage.stageId, read)
@@ -1297,7 +1298,7 @@ export class ChatHost {
     live.started = null
     this.flush(live)
     // The stage is all in its log now: keep what a restart would otherwise replay it for.
-    ChatStageSnapshot.of(this.sessionsRoot, live.conversationId, live.stageId).write(live.log.file, summarize(live.driver))
+    ChatStageSnapshot.of(this.sessionsRoot, live.conversationId, live.stageId)?.write(live.log.file, summarize(live.driver))
     this.lives.delete(live.sessionId)
     this.clearSilence(live)
     this.remember(live.stageId, live.driver)

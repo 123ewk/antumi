@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import type { UsageReport } from './usage-source'
 import { ChatHost, STEER_TIMING, type ChatSink, type ChatStage } from './chat-host'
 import { AttachmentStore } from './attachment-store'
 import { ChatLog } from './chat-log'
-import { CHAT_REPLAY_VERSION, ChatStageSnapshot } from './chat-stage-snapshot'
+import { ChatStageSnapshot } from './chat-stage-snapshot'
 import { fakeChatDaemon } from './fake-chat-agent'
 import { pngBytes } from './image-fixtures'
 import { WireLog } from './wire-log'
@@ -255,18 +255,24 @@ describe('ChatHost', () => {
     expect(restarted.items(STAGE).find((item) => item.kind === 'approval')).toMatchObject({ resolution: 'allowed' })
   })
 
-  it('opens an ended stage from its snapshot without replaying the log', async () => {
-    const { host, sessionId } = await started()
-    await host.send(STAGE.conversationId, 'hello')
-    await flushMicrotasks()
-    host.handleExit(sessionId, 0)
-    const ended = { ...STAGE, ended: true }
-    const before = host.items(ended)
+  describe('in a build', () => {
+    beforeEach(() => { vi.stubGlobal('__ANTUMI_BUILD_ID__', 'build-1') })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    })
 
-    const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
-    const replays = vi.spyOn(ChatLog.prototype, 'read')
-    const snapshots = vi.spyOn(ChatStageSnapshot.prototype, 'read')
-    try {
+    it('opens an ended stage from its snapshot without replaying the log', async () => {
+      const { host, sessionId } = await started()
+      await host.send(STAGE.conversationId, 'hello')
+      await flushMicrotasks()
+      host.handleExit(sessionId, 0)
+      const ended = { ...STAGE, ended: true }
+      const before = host.items(ended)
+
+      const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
+      const replays = vi.spyOn(ChatLog.prototype, 'read')
+      const snapshots = vi.spyOn(ChatStageSnapshot.prototype, 'read')
       expect(restarted.items(ended)).toEqual(before)
       expect(restarted.items(ended)).toEqual(before)
       expect(restarted.endedWithUnfinishedTurn(ended)).toBe(false)
@@ -274,34 +280,36 @@ describe('ChatHost', () => {
       expect(replays).not.toHaveBeenCalled()
       // Read from disk once, then kept in memory.
       expect(snapshots).toHaveBeenCalledTimes(1)
-    } finally {
-      replays.mockRestore()
-      snapshots.mockRestore()
-    }
+    })
+
+    it('replays a stage whose snapshot another build wrote, and writes it again', async () => {
+      const { host, sessionId } = await started()
+      await host.send(STAGE.conversationId, 'hello')
+      await flushMicrotasks()
+      host.handleExit(sessionId, 0)
+      const ended = { ...STAGE, ended: true }
+      const before = host.items(ended)
+      const log = ChatLog.of(root, STAGE.conversationId, STAGE.stageId).file
+      const older = ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId, 'build-0')
+      older?.write(log, { items: [], messageIds: new Set(), unfinishedTurn: true })
+
+      const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
+      const replays = vi.spyOn(ChatLog.prototype, 'read')
+      expect(restarted.items(ended)).toEqual(before)
+      expect(replays).toHaveBeenCalledTimes(1)
+      expect(older?.read(log)).toBeNull()
+      expect(ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId)?.read(log)?.items).toHaveLength(before.length)
+    })
   })
 
-  it('replays a stage whose snapshot an older replay wrote, and writes it again', async () => {
+  it('keeps no snapshot when core runs from source', async () => {
     const { host, sessionId } = await started()
     await host.send(STAGE.conversationId, 'hello')
     await flushMicrotasks()
     host.handleExit(sessionId, 0)
     const ended = { ...STAGE, ended: true }
-    const before = host.items(ended)
-    const log = ChatLog.of(root, STAGE.conversationId, STAGE.stageId).file
-    const file = ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId).file
-    const older = new ChatStageSnapshot(file, CHAT_REPLAY_VERSION - 1)
-    older.write(log, { items: [], messageIds: new Set(), unfinishedTurn: true })
-
-    const restarted = new ChatHost(daemon, root, attachments, recordingSink().sink)
-    const replays = vi.spyOn(ChatLog.prototype, 'read')
-    try {
-      expect(restarted.items(ended)).toEqual(before)
-      expect(replays).toHaveBeenCalledTimes(1)
-    } finally {
-      replays.mockRestore()
-    }
-    expect(older.read(log)).toBeNull()
-    expect(ChatStageSnapshot.of(root, STAGE.conversationId, STAGE.stageId).read(log)?.items).toHaveLength(before.length)
+    expect(new ChatHost(daemon, root, attachments, recordingSink().sink).items(ended)).toEqual(host.items(ended))
+    expect(readdirSync(path.join(root, STAGE.conversationId, 'stages')).filter((name) => !name.endsWith('.jsonl'))).toEqual([])
   })
 
   it('tells of a stage it picks up after a restart even when it is idle as it was', async () => {
