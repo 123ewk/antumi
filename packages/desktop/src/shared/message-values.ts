@@ -4849,6 +4849,10 @@ export interface MessageValues {
   "PanelSeparator.resize": { panelName: unknown }
   "PanelSeparator.uses": { panelName: unknown; value2: unknown }
   "PlanComments.commentOnThisPlanPassage": NoValues
+  "PluginSettings.manifestMissing": NoValues
+  "PluginSettings.verifyPackage": NoValues
+  "PluginSettings.manifestRestored": NoValues
+  "PluginSettings.reinstallPackage": NoValues
   "PluginSettings.installNamedPlugin": { name: unknown }
   "PluginSettings.openOnGitHub": NoValues
   "PluginSettings.recommended": NoValues
@@ -7348,6 +7352,9 @@ export interface MessageValues {
   "PluginAccess.installNewBody": NoValues
   "PluginAccess.installConfirm": NoValues
   "PluginAccess.installConfirmAccess": NoValues
+  "PluginAccess.restoreTitle": { name: unknown; version: unknown }
+  "PluginAccess.restoreBody": NoValues
+  "PluginAccess.restoreConfirm": NoValues
   "PluginAccess.updateTitle": { name: unknown; version: unknown }
   "PluginAccess.updateBody": NoValues
   "PluginAccess.updateConfirm": NoValues

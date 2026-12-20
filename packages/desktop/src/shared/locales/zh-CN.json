@@ -5258,6 +5258,10 @@
     "commentOnThisPlanPassage": "评论这段计划"
   },
   "PluginSettings": {
+    "manifestMissing": "安装记录与插件清单不一致，可能是旧版未保存完整信息。可与市场同版本安装包核对，再确认新增的访问范围。",
+    "verifyPackage": "核验并恢复",
+    "manifestRestored": "已恢复插件清单",
+    "reinstallPackage": "无法核验插件清单，请从可信来源重新安装。任务来源设置会保留。",
     "installNamedPlugin": "安装 {name} 插件",
     "openOnGitHub": "在 GitHub 上查看",
     "recommended": "推荐插件",
@@ -7999,6 +8003,9 @@
     "installNewBody": "已安装的版本没有这些，确认后才会安装。\n未经扫描，由你自行负责",
     "installConfirm": "安装",
     "installConfirmAccess": "允许并安装",
+    "restoreTitle": "恢复「{name}」{version}？",
+    "restoreBody": "已安装的文件与市场同版本安装包一致。旧安装记录缺少以下访问范围，请确认后恢复。",
+    "restoreConfirm": "允许并恢复",
     "updateTitle": "更新「{name}」到 {version}？",
     "updateBody": "新版本还会要求这些访问，确认后才会更新。",
     "updateConfirm": "允许并更新",
