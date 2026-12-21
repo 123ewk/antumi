@@ -1130,7 +1130,11 @@
     "audienceChannelsDetail": "O canal executa apenas projetos selecionados e nunca usa habilidades locais, servidores MCP ou delegação. O uso local também pode ser ativado.",
     "audienceLocked": "Remova os canais conectados abaixo antes de desativar a entrada na plataforma de chat.",
     "channelsRunHint": "Em uma plataforma de chat é sempre somente leitura, sem linha de comando e sem configurações, habilidades ou servidores MCP próprios do agente externo.",
-    "discussions": "Configurações de bate-papo em grupo"
+    "discussions": "Configurações de bate-papo em grupo",
+    "deleteSelected": "Excluir",
+    "deleteSelectedQuestion": "Excluir permanentemente {count, plural, one {# agente} other {# agentes}}?",
+    "deleteSelectedDescription": "As configurações e as memórias serão excluídas permanentemente e os nomes estarão disponíveis novamente. Bate-papos, histórico de tarefas e arquivos de trabalho serão mantidos. Arquive-os se puder precisar deles de volta.",
+    "deleteSelectedBlocked": "{count, plural, one {# agente não foi excluído} other {# agentes não foram excluídos}} porque ainda há trabalho ou configurações que {count, plural, one {o usam} other {os usam}}:"
   },
   "SchedulePicker": {
     "schedule": "Agendar",

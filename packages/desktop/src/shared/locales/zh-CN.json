@@ -1130,7 +1130,11 @@
     "audienceChannelsDetail": "渠道运行只读指定项目，不使用本地技能、MCP 或委派能力。可同时开启本地使用。",
     "audienceLocked": "关闭聊天平台入口前，请先移除下面的接入。",
     "channelsRunHint": "在聊天平台上它始终只读，没有命令行，也不加载外部智能体自己的设置、技能和 MCP。",
-    "discussions": "群聊配置"
+    "discussions": "群聊配置",
+    "deleteSelected": "删除",
+    "deleteSelectedQuestion": "永久删除 {count} 个智能体？",
+    "deleteSelectedDescription": "它们的配置和记忆将永久删除，名称可以重新使用。聊天、任务记录和工作文件会保留。以后可能还要用的话，建议改为归档。",
+    "deleteSelectedBlocked": "有 {count} 个智能体没有删除，因为还有工作或设置在用它："
   },
   "SchedulePicker": {
     "schedule": "预约",

@@ -1092,6 +1092,10 @@ export interface MessageValues {
   "AgentProfiles.audienceLocked": NoValues
   "AgentProfiles.channelsRunHint": NoValues
   "AgentProfiles.discussions": NoValues
+  "AgentProfiles.deleteSelected": NoValues
+  "AgentProfiles.deleteSelectedQuestion": { count: number }
+  "AgentProfiles.deleteSelectedDescription": NoValues
+  "AgentProfiles.deleteSelectedBlocked": { count: number }
   "SchedulePicker.schedule": NoValues
   "SchedulePicker.waitsIfQuotaOrRunSlotsAreUnavailable": NoValues
   "SchedulePicker.whenQuotaResets": NoValues

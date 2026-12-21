@@ -1130,7 +1130,11 @@
     "audienceChannelsDetail": "Channel runs read only selected projects and never use local skills, MCP servers or delegation. Local use can be enabled too.",
     "audienceLocked": "Remove connected channels below before disabling the chat platform entry.",
     "channelsRunHint": "On a chat platform it is always read-only, with no command line and none of the external agent's own settings, skills or MCP servers.",
-    "discussions": "Group chat configs"
+    "discussions": "Group chat configs",
+    "deleteSelected": "Delete",
+    "deleteSelectedQuestion": "Permanently delete {count, plural, one {# agent} other {# agents}}?",
+    "deleteSelectedDescription": "Their configurations and memories will be permanently deleted, and the names will be available again. Chats, task history, and working files will be kept. Archive them instead if you may need them back.",
+    "deleteSelectedBlocked": "{count, plural, one {# agent was} other {# agents were}} not deleted because work or settings still use {count, plural, one {it} other {them}}:"
   },
   "SchedulePicker": {
     "schedule": "Schedule",
