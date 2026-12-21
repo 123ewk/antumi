@@ -392,9 +392,11 @@ Going further, “item automation” can hand each new item to an agent you pick
 
 ## On your phone
 
-**Optional,** with Android and native HarmonyOS apps. Away from the computer, read conversations, answer requests, send messages and files, and create and start tasks to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them. There is no iOS app released yet.
+**Optional,** with Android, iOS and native HarmonyOS apps. Away from the computer, read conversations, answer requests, send messages and files, and create and start tasks to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them. The Android and HarmonyOS apps are installed from GitHub Releases; the iOS app is in a public TestFlight beta.
 
 1. Download `Antumi-…-android-arm64-v8a.apk` from [GitHub Releases](https://github.com/flyhero/antumi/releases) and install it; nearly every phone takes this one. If a very old 32-bit phone will not install it, get `Antumi-…-android-armeabi-v7a.apk` instead. The first time, allow installing apps from unknown sources; if the phone warns you, check the source and continue.
+
+   On an iPhone, install TestFlight from the App Store first, then open the [beta link](https://testflight.apple.com/join/dgFaHhws) to join and install.
 
    On a HarmonyOS (HarmonyOS NEXT) phone, download `Antumi-…-harmony-unsigned.hap`. It is unsigned: with developer mode on, sign it with your own Huawei developer account (real-name verification required) and install it. See “HarmonyOS phones: sign and install” below.
 2. In [**Settings → Phone**](antumi:settings/mobile), turn on **Allow phones to connect** and click **Add a phone**; a QR code appears on the computer.
@@ -810,7 +812,7 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 
 **How do I use it when not on the same Wi‑Fi?** One of four: Tailscale, an Antumi bridge on your own server, WireGuard, or the author's shared bridge via WeChat. Everything is encrypted end to end, and a relay only passes on data it cannot read. See the “Away from home” sections.
 
-**Is there an iOS app? Can the phone app create tasks?** The released apps are Android and HarmonyOS; an iOS app has not been released yet, so watch the Releases page. The phone can read conversations, answer requests, send messages and files, and create and start tasks; on Android it can also handle work delegated from the Agents page. The agents always run on the computer.
+**Is there an iOS app? Can the phone app create tasks?** Yes. The iOS app is in a public TestFlight beta: install TestFlight from the App Store, then open the [beta link](https://testflight.apple.com/join/dgFaHhws) to join. The phone can read conversations, answer requests, send messages and files, and create and start tasks; on Android it can also handle work delegated from the Agents page. The agents always run on the computer.
 
 **I lost my phone.** Click **Revoke** in the device list under Settings → Phone on the computer; in the phone app's settings you can also ask for fingerprint or face when it opens.
 

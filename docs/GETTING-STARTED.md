@@ -392,9 +392,11 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ## 在手机上使用
 
-**可选，** 有 Android 版和鸿蒙原生版。离开电脑时，在手机上看会话、回答确认、发消息和文件、新建和开始任务，让 Agent 接着做。Agent 仍在电脑上运行，手机断开不影响它们。目前发布的是 Android 和鸿蒙版，iOS 版尚未发布。
+**可选，** 有 Android 版、iOS 版和鸿蒙原生版。离开电脑时，在手机上看会话、回答确认、发消息和文件、新建和开始任务，让 Agent 接着做。Agent 仍在电脑上运行，手机断开不影响它们。Android 和鸿蒙版在 GitHub Releases 提供安装包，iOS 版通过 TestFlight 公测。
 
 1. 在 [GitHub Releases](https://github.com/flyhero/antumi/releases) 下载 `Antumi-…-android-arm64-v8a.apk` 并安装，绝大多数手机都用这个；很老的 32 位手机装不上时，改下 `Antumi-…-android-armeabi-v7a.apk`。第一次要允许「安装未知来源应用」；手机提示有风险时，确认来源后选继续安装。
+
+   iOS 手机先在 App Store 安装 TestFlight，再打开[公测链接](https://testflight.apple.com/join/dgFaHhws)加入并安装。
 
    鸿蒙（HarmonyOS NEXT）手机下载 `Antumi-…-harmony-unsigned.hap`：它没有签名，要手机开着开发者模式，用自己的华为开发者账号（要实名认证）签名后安装。步骤见下面的「鸿蒙手机：签名安装」。
 2. 在 [**设置 → 手机**](antumi:settings/mobile) 打开 **允许手机连接**，点 **添加手机**，电脑上出现二维码。
@@ -810,7 +812,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 **不在同一个 Wi‑Fi 时怎么用？** 四选一：Tailscale、自己服务器上的 Antumi 中转、WireGuard，或加作者微信申请共用中转。内容都是端到端加密，中转只转发它看不懂的数据。见「在外面用」各节。
 
-**有 iOS 版吗？手机 App 能新建任务吗？** 目前发布的是 Android 和鸿蒙版，iOS 版尚未发布，关注 Releases 页。手机端可以看会话、回答确认、发消息和文件、新建和开始任务，Android 还能在「智能体」页处理派出去的活；Agent 始终在电脑上运行。
+**有 iOS 版吗？手机 App 能新建任务吗？** 有，iOS 版目前通过 TestFlight 公测：先在 App Store 安装 TestFlight，再打开[公测链接](https://testflight.apple.com/join/dgFaHhws)加入。手机端可以看会话、回答确认、发消息和文件、新建和开始任务，Android 还能在「智能体」页处理派出去的活；Agent 始终在电脑上运行。
 
 **手机丢了怎么办？** 在电脑的 设置 → 手机 设备列表里点「撤销」即可；手机端设置里还可以打开「打开时验证指纹或面容」。
 
