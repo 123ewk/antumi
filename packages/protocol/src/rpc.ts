@@ -675,6 +675,12 @@ export const rpcMethods = {
   'mcpServers.remove': { params: z.object({ name: McpServerName }), result: Ok },
   // Connects to a saved server as an agent would and lists its tools.
   'mcpServers.probe': { params: z.object({ name: McpServerName }), result: McpProbe },
+  // Signs in to a remote server that requires it, as MCP's authorization does it: the page for the user to sign in at is returned at
+  // once, and the sign-in waits in core for the browser to come back (up to five minutes); mcpServers.signInState says how it stands.
+  'mcpServers.signIn': { params: z.object({ name: McpServerName }), result: z.object({ url: z.string() }) },
+  'mcpServers.signInState': { params: z.object({ name: McpServerName }), result: BrowserSignInState },
+  // Forgets a remote server's sign-in (mcpServers.signIn).
+  'mcpServers.signOut': { params: z.object({ name: McpServerName }), result: Ok },
   // The servers Claude, Codex and Cursor have in their own configuration, and taking some in.
   'mcpServers.importable': { params: z.object({}), result: z.array(McpImportCandidate) },
   'mcpServers.import': { params: z.object({ items: z.array(McpImportItem).min(1).max(64), agents: z.array(AgentKind) }), result: z.array(McpServer) },
