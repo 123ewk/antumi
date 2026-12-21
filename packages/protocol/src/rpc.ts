@@ -576,7 +576,8 @@ export const rpcMethods = {
   'squads.retry': { params: z.object({ id: z.string().uuid(), workId: z.string().uuid() }), result: SquadRun },
   // id: the member's conversation. Its latest work, failed or cancelled, goes on there on the agent
   // named, from a handoff of the chat; the run's member takes that agent, the saved team stays as it
-  // is. modelProvider: null its own account, absent the member's where that serves the agent.
+  // is; a saved agent's member stays that agent, on the new one. modelProvider: null its own
+  // account, absent the member's where that serves the agent.
   // permissionMode: absent, core settles it as at the run's start. Needs squad-member-handoff.
   'squads.handoffMember': { params: ConversationRef.extend({ agent: AgentKind, note: z.string().max(10000).optional() }).extend(TaskLaunchOptions.pick({ permissionMode: true, model: true, effort: true, modelProvider: true }).shape), result: SquadRun },
   'squads.roster': { params: ConversationRef, result: SquadRun.nullable() },

@@ -1718,16 +1718,94 @@ describe('squad execution', () => {
       expect(current().squad.members[1]?.agent).toBe('claude')
     })
 
-    it('keeps a saved agent on its agent and refuses a finished or stopped run', async () => {
+    it('refuses a finished or stopped run', async () => {
       const { member } = await failedBuild()
       const run = current()
-      const profile = AgentProfile.parse({ id: id(5), name: 'Developer', agent: 'claude', capability: 'develop', createdAt: 0, updatedAt: 0, archivedAt: null })
-      store.saveRun({ ...run, squad: { ...run.squad, members: run.squad.members.map((each) => each.id === id(2) ? { ...each, profile, profileId: profile.id } : each) } })
-      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'profile-managed' })
       store.saveRun({ ...run, summary: 'Done' })
       await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-finishing' })
       store.saveRun({ ...run, state: 'review' })
       await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-work-not-retryable', message: expect.stringContaining('已经结束') })
+    })
+
+    describe('a member that is a saved agent', () => {
+      const servers = { claude: ['docs', 'search'], codex: ['docs'] } as Record<string, string[] | undefined>
+      async function savedBuild(mode: 'ask' | 'acceptEdits' = 'acceptEdits') {
+        const saved = AgentProfile.parse({ id: id(5), name: 'Careful builder', agent: 'claude', capability: 'develop', instructions: 'Always add a regression test.', skills: [{ repo: 'local', skill: 'review' }], mcpServers: ['docs', 'search'], permissions: { mode }, createdAt: 0, updatedAt: 0, archivedAt: null })
+        squads.setProfiles(() => saved)
+        chats.setUserMcpProvider((agent, _readOnly, selected) => (servers[agent] ?? []).filter((name) => selected == null || selected.includes(name)).map((name) => ({ name, type: 'http' as const, url: `http://127.0.0.1:9/${name}` })))
+        const template = await squads.update(squad.id, { ...squad, members: squad.members.map((member) => member.id === id(2) ? { ...member, profileId: saved.id } : member) })
+        const built = await failedBuild()
+        return { ...built, saved, template }
+      }
+
+      it('goes on as the same saved agent on the new one, leaving out what it cannot take, and the next run is on its own again', async () => {
+        const { member, saved, template } = await savedBuild()
+        expect(chats.get(member).profile).toEqual(saved)
+        complete(chats.get(leaderId()).sessionId!, 'waiting')
+        await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+        const handed = await squads.handoffMember(member, 'codex', {}, 'Claude is rate-limited')
+        expect(handed.works[1]?.handoff).toEqual({ from: 'claude', note: 'Claude is rate-limited', skippedMcpServers: ['search'] })
+        expect(handed.squad.members[1]).toMatchObject({ agent: 'codex', model: null, effort: null, modelProvider: null, profileId: saved.id,
+          profile: { ...saved, agent: 'codex', model: null, effort: null, modelProvider: null } })
+        expect(handed.memberModes?.[id(2)]).toBe('acceptEdits')
+        // The saved agent and the saved team are as they were; only this run's copy moved.
+        expect(squads.list()).toEqual([template])
+        expect(chats.get(member).profile).toEqual({ ...saved, agent: 'codex', model: null, effort: null, modelProvider: null })
+        await waitFor(() => JSON.stringify(userFrames(chats.get(leaderId()).sessionId!)).includes('handedOff'))
+        expect(JSON.stringify(userFrames(chats.get(leaderId()).sessionId!))).toContain('智能体「Careful builder」的 MCP 服务 search 在 Codex 上用不了')
+        complete(chats.get(leaderId()).sessionId!, 'noted')
+        const memberSession = 'pipe-' + (daemon.spawns.length + 1)
+        await openCodex(memberSession)
+        await waitFor(() => Boolean(frameSent(memberSession, 'turn/start')))
+        expect(chats.get(member)).toMatchObject({ agent: 'codex', profile: { id: saved.id, agent: 'codex', instructions: saved.instructions, skills: saved.skills, mcpServers: saved.mcpServers, permissions: saved.permissions } })
+        const launched = JSON.stringify([daemon.spawns.at(-1), daemon.written(memberSession)])
+        expect(launched).toContain('Always add a regression test.')
+        expect(launched).toContain('127.0.0.1:9/docs')
+        expect(launched).not.toContain('127.0.0.1:9/search')
+        expect(chats.chatPage(member).items).toContainEqual(expect.objectContaining({ kind: 'notice', level: 'warning', text: expect.stringContaining('MCP 服务 search') }))
+        codexTurn(memberSession, 'member-turn').finish('completed')
+        await waitFor(() => current().works[1]?.state === 'completed')
+
+        // Later work in the run, after a restart, starts on the new agent as the same saved agent.
+        await restartSquads()
+        squads.setProfiles(() => saved)
+        expect(current().squad.members[1]?.agent).toBe('codex')
+        const later = await squads.dispatch(leaderId(), id(2), 'One more part', 'develop')
+        const laterSession = 'pipe-' + (daemon.spawns.length + 1)
+        complete(chats.get(leaderId()).sessionId!, 'delegated')
+        await openCodex(laterSession)
+        await waitFor(() => current().works.find((work) => work.id === later.id)?.state === 'running')
+        expect(JSON.stringify(daemon.spawns.at(-1))).toContain('127.0.0.1:9/docs')
+        const laterConversation = chats.get(current().works.find((work) => work.id === later.id)!.conversationId!)
+        expect(laterConversation).toMatchObject({ agent: 'codex', profile: { id: saved.id, agent: 'codex', instructions: saved.instructions }, chatOptions: { permissionMode: 'acceptEdits' } })
+        codexTurn(laterSession, 'later-turn').finish('completed')
+        await waitFor(() => current().works.find((work) => work.id === later.id)?.state === 'completed')
+
+        // The next run takes the saved agent as it is saved.
+        expect(squads.resolved(squad.id).members[1]).toMatchObject({ agent: 'claude', profile: saved })
+      })
+
+      it('carries skills only to an agent that takes them', () => {
+        chats.setUserMcpProvider((agent, _readOnly, selected) => (servers[agent] ?? []).filter((name) => selected == null || selected.includes(name)).map((name) => ({ name, type: 'http' as const, url: `http://127.0.0.1:9/${name}` })))
+        const saved = AgentProfile.parse({ id: id(5), name: 'Careful builder', agent: 'claude', capability: 'develop', skills: [{ repo: 'local', skill: 'review' }], mcpServers: ['docs', 'search'], createdAt: 0, updatedAt: 0, archivedAt: null })
+        expect(chats.profileCarryOver(saved, 'codex')).toEqual({ skippedSkills: [], skippedMcpServers: ['search'] })
+        expect(chats.profileCarryOver(saved, 'gemini')).toEqual({ skippedSkills: ['review'], skippedMcpServers: ['docs', 'search'] })
+        // Left to the agent's own (no names), nothing is the saved agent's to lose.
+        expect(chats.profileCarryOver({ ...saved, skills: null, mcpServers: null }, 'gemini')).toEqual({ skippedSkills: [], skippedMcpServers: [] })
+      })
+
+      it('holds the mode to what the saved agent is set to, and refuses an agent with nothing that narrow', async () => {
+        const { member, saved } = await savedBuild('ask')
+        await squads.control(current().id, 'stop')
+        await expect(squads.handoffMember(member, 'codex', { permissionMode: 'acceptEdits' })).rejects.toMatchObject({ reason: 'chat-option-invalid', message: expect.stringContaining('比它设定的宽') })
+        // Trae has no mode that asks.
+        await expect(squads.handoffMember(member, 'trae')).rejects.toMatchObject({ reason: 'chat-option-invalid', message: expect.stringContaining(`${agentDescriptor('trae').label} 没有`) })
+        expect(current().squad.members[1]).toMatchObject({ agent: 'claude', profile: saved })
+        expect(chats.get(member)).toMatchObject({ agent: 'claude', profile: saved })
+        const handed = await squads.handoffMember(member, 'codex')
+        expect(handed.memberModes?.[id(2)]).toBe('ask')
+        expect(chats.get(member).chatOptions?.permissionMode).toBe('ask')
+      })
     })
 
     it('takes the mode the user picks for the rest of the run, else settles one for the new agent', async () => {

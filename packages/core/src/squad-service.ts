@@ -1,6 +1,6 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
-import { squadReaderMode, agentBypassMode, agentDescriptor, SQUAD_TOOL_NAMES, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
+import { squadReaderMode, agentBypassMode, agentDescriptor, agentMode, narrowerThanCaller, SQUAD_TOOL_NAMES, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
 import { backgroundWork } from './background-work'
 import type { ConversationService } from './conversation-service'
 import { midTurn } from './delegation-delivery-service'
@@ -17,7 +17,7 @@ import { squadChangedFiles } from './squad-changed-files'
 import { SquadStore } from './squad-store'
 
 type Events = { squad: (squad: Squad) => void; run: (run: SquadRun) => void; deferSubmit?: (taskId: string) => boolean; workFailed?: (notice: WorkFailureNotice) => void }
-type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'routeSquadHandoff' | 'takeOverSquadMember' | 'pickedProvider' | 'send' | 'stop' | 'cancelStart' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
+type Chats = Pick<ConversationService, 'get' | 'create' | 'continue' | 'routeSquadHandoff' | 'takeOverSquadMember' | 'profileCarryOver' | 'pickedProvider' | 'send' | 'stop' | 'cancelStart' | 'interrupt' | 'delete' | 'chatPage' | 'endedWithUnfinishedTurn' | 'messages' | 'planForTransfer' | 'validateStartOptions' | 'startModesFor' | 'capacityAvailable' | 'followSquadLeaderModel' | 'turnOver' | 'steer' | 'steerUnsettled' | 'followSquadMode' | 'sentRef' | 'setOption' | 'allowsBypass'>
 const failure = (error: unknown) => error instanceof Rejection ? error.reason : error instanceof Error ? error.message : String(error)
 const refOf = (work: SquadWork) => `squad:${work.id}`
 const openingRef = (runId: string) => `squad-opening:${runId}`
@@ -34,6 +34,13 @@ const providerOf = (member: Member) => member.modelProvider ?? member.profile?.m
 const squadWorkMode = (run: SquadRun, member: Member | undefined, capability = member?.capability): ChatPermissionMode => {
   const own = member && (capability === 'develop' || member.capability === 'readOnly') ? run.memberModes?.[member.id] : undefined
   return own ?? (capability === 'readOnly' && member ? squadReaderMode(member.agent, run.permissionMode, run.allowBypass) : run.permissionMode)
+}
+
+// What a saved agent's member taken over by another agent goes without this run, said once (in its
+// conversation and to the leader); null when it keeps all of it.
+const skippedNote = (member: Member, handoff: NonNullable<SquadWork['handoff']>): string | null => {
+  const parts = [handoff.skippedSkills?.length ? `技能 ${handoff.skippedSkills.join('、')}` : '', handoff.skippedMcpServers?.length ? `MCP 服务 ${handoff.skippedMcpServers.join('、')}` : ''].filter(Boolean)
+  return parts.length ? `智能体「${member.profile?.name ?? member.name}」的 ${parts.join(' 和 ')} 在 ${agentDescriptor(member.agent).label} 上用不了，这次运行没有带上；它的指令和其余设置照常。` : null
 }
 
 type SquadRunPolicy = {
@@ -444,7 +451,8 @@ export class SquadService {
   // The user hands a member's failed or cancelled work to another agent (its own ran out, say), which
   // goes on with it in the same conversation and checkout from a handoff of the chat so far. Only this
   // run's member changes, never the saved team. The leader is told with the next results (advance),
-  // even if it already dispatched the work again: which of the two to keep is its call.
+  // even if it already dispatched the work again: which of the two to keep is its call. A saved
+  // agent's member stays that agent on the new one, for this run; the saved agent is never changed.
   async handoffMember(conversationId: string, agent: AgentKind, choice: { model?: string | null; effort?: string | null; permissionMode?: ChatPermissionMode; modelProvider?: string | null } = {}, note = ''): Promise<SquadRun> {
     const runId = this.chats.get(conversationId).squadRunId
     if (!runId) throw new Rejection('squad-managed')
@@ -462,18 +470,24 @@ export class SquadService {
       if (work.worktree?.stage === 'setup') throw new Rejection('squad-work-not-retryable', '成员的独立工作区还没准备好，请在团队面板重试这项工作')
       const member = run.squad.members.find((each) => each.id === work.memberId)
       if (!member) throw new Rejection('squad-member-invalid')
-      // A saved agent is an identity on its agent: its model, mode, skills and servers are set for that one.
-      if (member.profile) throw new Rejection('profile-managed', `成员「${member.name}」是智能体「${member.profile.name}」，沿用它指定的 Agent，不能移交；可以在团队面板重试这项工作`)
       const from = this.chats.get(conversationId).agent
       if (agent === from) throw new Rejection('conversation-same-agent')
       // One picked must serve the agent; the member's own goes along only where it does.
       const provider = choice.modelProvider !== undefined ? this.chats.pickedProvider(agent, choice.modelProvider) : this.serving(agent, providerOf(member))
-      const next: Member = { ...member, agent, model: choice.model ?? null, effort: choice.effort ?? null, modelProvider: provider ?? null }
+      const route = { agent, model: choice.model ?? null, effort: choice.effort ?? null, modelProvider: provider ?? null }
+      // A saved agent's member stays that agent, on the new one for this run: its route is replaced,
+      // the rest (instructions, skills, servers, permissions) goes along. The saved agent is left as it is.
+      const profile = member.profile && { ...member.profile, ...route }
+      const next: Member = { ...member, ...route, ...(profile ? { profile } : {}) }
       this.memberAllowed(next)
       const memberModes = { ...run.memberModes }
       const manual = manualMembers(run).filter((id) => id !== member.id)
+      // Never wider than the saved agent is held to (as at the run's start, a developer's mode).
+      const held = member.profile && work.capability === 'develop' ? agentMode(member.profile) : null
+      const savedName = member.profile?.name ?? member.name
       if (choice.permissionMode) {
         if (!squadTeamModes(this.chats.allowsBypass(conversationId)).includes(choice.permissionMode)) throw new Rejection('chat-option-invalid', '团队成员不能用此权限模式')
+        if (held && narrowerThanCaller(held, choice.permissionMode)) throw new Rejection('chat-option-invalid', `成员「${member.name}」是智能体「${savedName}」，所选权限比它设定的宽，不能用此权限模式`)
         memberModes[member.id] = choice.permissionMode
         manual.push(member.id)
       } else if (member.capability === 'develop') {
@@ -482,14 +496,17 @@ export class SquadService {
       } else delete memberModes[member.id]
       const squad = { ...run.squad, members: run.squad.members.map((each) => each.id === member.id ? next : each) }
       const permissionMode = squadWorkMode({ ...run, squad, memberModes }, next, work.capability)
+      if (held && narrowerThanCaller(held, permissionMode)) throw new Rejection('chat-option-invalid', `成员「${member.name}」是智能体「${savedName}」，${agentDescriptor(agent).label} 没有不比它设定的权限宽的模式，不能移交给它`)
       await this.chats.validateStartOptions(agent, { model: next.model, effort: next.effort, permissionMode, requirePermissionMode: true }, provider)
       // The catalog read may have let the run move on.
       const live = this.store.run(runId)
       if ((live.state !== 'running' && live.state !== 'paused') || live.summary || !this.retryableWork(live, work.id)) throw new Rejection('squad-work-not-retryable')
-      await this.chats.routeSquadHandoff(conversationId, agent, { model: next.model, effort: next.effort, permissionMode, modelProvider: provider ?? null })
+      await this.chats.routeSquadHandoff(conversationId, agent, { ...route, permissionMode, ...(profile ? { profile } : {}) })
+      const skipped = member.profile ? this.chats.profileCarryOver(member.profile, agent) : null
       const at = Date.now()
       const handed: SquadWork = { ...work, id: randomUUID(), retryOf: work.id, state: 'queued', result: null, error: null, delivered: false,
-        changedFiles: undefined, changedFilesTruncated: undefined, handoff: { from, note: note.trim() }, createdAt: at, updatedAt: at }
+        changedFiles: undefined, changedFilesTruncated: undefined, createdAt: at, updatedAt: at,
+        handoff: { from, note: note.trim(), ...(skipped?.skippedSkills.length ? { skippedSkills: skipped.skippedSkills } : {}), ...(skipped?.skippedMcpServers.length ? { skippedMcpServers: skipped.skippedMcpServers } : {}) } }
       // The old work goes undelivered again, so the leader hears of the handoff; its checkout is the new one's now.
       const works = live.works.map((each) => each.id === work.id ? { ...each, state: 'cancelled' as const, delivered: false, worktree: undefined, updatedAt: at } : each)
       const delivery = live.delivery ? { ...live.delivery, workIds: live.delivery.workIds.filter((id) => id !== work.id) } : live.delivery
@@ -1036,7 +1053,7 @@ export class SquadService {
           }
         }
         const context = await this.tasks.squadContext(task.id, prepared.worktree)
-        if (work.handoff) await this.chats.takeOverSquadMember(conversationId, member.agent, work.handoff.note, run.allowBypass, context.readable)
+        if (work.handoff) await this.chats.takeOverSquadMember(conversationId, member.agent, work.handoff.note, run.allowBypass, context.readable, skippedNote(member, work.handoff) ?? undefined)
         else await this.chats.continue(conversationId, run.allowBypass, context.readable)
         await this.chats.send(conversationId, squadMemberPrompt(task, member, prepared, context.text, this.neighbours(run, work)), [], false, false, refOf(work))
         const conversation = this.chats.get(conversationId)
@@ -1073,7 +1090,7 @@ export class SquadService {
     const member = run.squad.members.find((each) => each.id === work.memberId)
     const next = run.works.find((each) => each.retryOf === work.id && each.handoff)
     if (next && member) return { member: member.name, workId: work.id, state: 'handedOff', newWorkId: next.id,
-      note: `用户已把成员「${member.name}」的这项工作移交给 ${agentDescriptor(member.agent).label} 继续，结果稍后交回（新工作 ID ${next.id}），不用重试它。如果你已经把这项工作重新派了出去，由你决定那一项还要不要；不要的话用 ${SQUAD_TOOL_NAMES.steer} 让它停下。` }
+      note: `用户已把成员「${member.name}」的这项工作移交给 ${agentDescriptor(member.agent).label} 继续，结果稍后交回（新工作 ID ${next.id}），不用重试它。如果你已经把这项工作重新派了出去，由你决定那一项还要不要；不要的话用 ${SQUAD_TOOL_NAMES.steer} 让它停下。${next.handoff ? skippedNote(member, next.handoff) ?? '' : ''}` }
     return { member: member?.name, workId: work.id, state: work.state, result: work.result?.slice(0, 20000), error: work.error }
   }
   // The other developers editing the worktree while this work runs.

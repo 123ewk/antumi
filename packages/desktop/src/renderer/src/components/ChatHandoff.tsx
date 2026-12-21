@@ -209,8 +209,8 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const now = useNow(60_000)
   const from = task?.agent ?? conversation.agent
   // Saved agents, group chat and team members keep the agent they were configured with; a team
-  // member's work can go to another through its team.
-  const locked = Boolean(conversation.profile || conversation.discussionId || conversation.helperOf || (conversation.squadRunId && !member) || conversation.parentConversationId)
+  // member's work can go to another through its team, a saved agent's too (for that run).
+  const locked = Boolean((conversation.profile && !member) || conversation.discussionId || conversation.helperOf || (conversation.squadRunId && !member) || conversation.parentConversationId)
   const targets = (!task || taskSupported) && !locked ? installed.filter((agent) => agent !== from) : []
   const picked = pending && targets.includes(pending.agent) ? pending : null
   // A team member's handoff takes no speed tier or own account (squads.handoffMember).

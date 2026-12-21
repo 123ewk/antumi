@@ -151,7 +151,7 @@ export type TaskChatLaunch = TaskLaunchOptions & StageRoute & {
 // somewhere else than its last stage did.
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
 // handoffWithNext: a handoff whose file goes with the next message rather than in a turn of its own.
-type StageLaunch = { byUser?: boolean; handoffWithNext?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
+type StageLaunch = { byUser?: boolean; handoffWithNext?: boolean; notice?: string; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
 // What a chat start had got to when it failed: the command built, the environment set, and when
 // the process was asked for.
 type StartAttempt = { command: { command: string; args: readonly string[] }; env: Record<string, string> | null; unsetEnv: readonly string[]; spawnedAt: number | null; preferred: ChatStageOptions['preferred']; backend: string | null }
@@ -1670,29 +1670,43 @@ export class ConversationService {
   // A team member's conversation readied for another agent to take its work over (SquadService.handoffMember),
   // which checked the route: the model, effort, mode and provider it starts on are set now, its start
   // comes with the work (takeOverSquadMember). The old agent is stopped, should it still be up.
-  async routeSquadHandoff(id: string, agent: AgentKind, choice: { model: string | null; effort: string | null; permissionMode: ChatPermissionMode; modelProvider: string | null }): Promise<void> {
+  // profile: a saved agent's member goes on as it, on the new agent for this run (the saved one is
+  // left as it is): its instructions, skills and servers are read from this copy at each start.
+  async routeSquadHandoff(id: string, agent: AgentKind, choice: { model: string | null; effort: string | null; permissionMode: ChatPermissionMode; modelProvider: string | null; profile?: AgentProfile }): Promise<void> {
     const current = this.writable(id)
     if (!current.squadRunId) throw new Rejection('squad-managed')
-    if (current.profile) throw new Rejection('profile-managed', '智能体会话沿用指定的 Agent，不能移交')
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (current.sessionId) await this.stop(id)
     this.pickModel(id, agent, { model: choice.model, effort: choice.effort })
     this.store.setChatOptions(id, { permissionMode: choice.permissionMode })
     this.store.setModelProvider(id, choice.modelProvider)
+    if (choice.profile && current.profile) this.store.setProfile(id, choice.profile, current.parentConversationId ?? null, current.agentCallId ?? null)
     this.changed(this.get(id))
   }
 
+  // What of a saved agent's skills and MCP servers, picked by name, another agent cannot take that
+  // its own did: its agent has no skills or servers from Antumi, or a server is not turned on for it.
+  profileCarryOver(profile: Pick<AgentProfile, 'agent' | 'skills' | 'mcpServers' | 'capability'>, agent: AgentKind): { skippedSkills: string[]; skippedMcpServers: string[] } {
+    const skills = profile.skills ?? []
+    const skippedSkills = agentDescriptor(profile.agent).capabilities.skills && !agentDescriptor(agent).capabilities.skills ? skills.map((each) => each.skill) : []
+    const named = profile.mcpServers ?? []
+    const given = (kind: AgentKind) => named.length ? new Set((this.userMcpFor?.(kind, profile.capability === 'readOnly', named) ?? []).map((server) => server.name)) : new Set<string>()
+    const before = given(profile.agent)
+    const after = given(agent)
+    return { skippedSkills, skippedMcpServers: named.filter((name) => before.has(name) && !after.has(name)) }
+  }
+
   // Starts the agent a team member's work was handed to, from a handoff of the chat so far; the work
-  // the team sends next carries the handoff (handoffWithNext).
-  async takeOverSquadMember(id: string, agent: AgentKind, note: string, allowBypass?: boolean, readable?: readonly string[]): Promise<Conversation> {
+  // the team sends next carries the handoff (handoffWithNext). notice: shown in the conversation as it starts.
+  async takeOverSquadMember(id: string, agent: AgentKind, note: string, allowBypass?: boolean, readable?: readonly string[], notice?: string): Promise<Conversation> {
     const current = this.writable(id)
     if (!current.squadRunId) throw new Rejection('squad-managed')
     if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
     if (this.launching.has(id)) throw new Rejection('conversation-running')
     if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
     if (current.sessionId) await this.stop(id)
-    return this.ready(await this.start(id, agent, note, true, { readable, handoffWithNext: true }))
+    return this.ready(await this.start(id, agent, note, true, { readable, handoffWithNext: true, ...(notice ? { notice } : {}) }))
   }
 
   // The provider an agent taking the conversation over runs on: the one picked for it, which must
@@ -2349,6 +2363,8 @@ export class ConversationService {
     const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening || leaderWaits || memberWaits }
     const started = await this.startChat(current, stage, saved !== null, transfer, launch.readable ?? [], null, provider, account, launch.beforeStart)
     if ((leaderWaits || memberWaits) && transfer) this.renewalHandoffs.set(id, handoffMessage.bind(null, transfer.path))
+    const live = launch.notice ? this.store.activeStage(id) : null
+    if (live && launch.notice) this.chats.updateNotice(this.chatStage(this.get(id), live), { dir: 'note', at: Date.now(), level: 'warning', id: `handoff:${live.id}`, text: launch.notice })
     if (transfer?.deferred && launch.opening) {
       this.deferredOpenings.set(id, { text: handoffMessage(transfer.path, note), imageIds: [...launch.opening.imageIds], handoffPath: transfer.path })
     }
