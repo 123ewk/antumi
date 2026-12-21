@@ -197,7 +197,7 @@ it('hands a team member’s work over through its team, and only once it has sto
   const leader = { ...member, id: '55555555-5555-4555-8555-555555555555', name: 'Lead' }
   const conversation = Conversation.parse({ id: '22222222-2222-4222-8222-222222222222', title: 'Build', titleLocked: false, agent: 'claude', squadRunId: runId, workspacePath: '/project', projectPaths: ['/project'], managedWorkspace: false, sessionId: null, createdAt: 1, updatedAt: 1 })
   const work = { id: '66666666-6666-4666-8666-666666666666', memberId: member.id, conversationId: conversation.id, instruction: 'Build it', capability: 'develop' as const, state: 'running' as const, result: null, error: null, delivered: false, createdAt: 1, updatedAt: 1 }
-  const run = (state: 'running' | 'failed') => SquadRun.parse({ id: runId, taskId: 'task', squad: { id: '77777777-7777-4777-8777-777777777777', name: 'Team', leaderId: leader.id, members: [leader, member], archivedAt: null, createdAt: 1, updatedAt: 1 },
+  const run = (state: 'running' | 'failed' | 'completed') => SquadRun.parse({ id: runId, taskId: 'task', squad: { id: '77777777-7777-4777-8777-777777777777', name: 'Team', leaderId: leader.id, members: [leader, member], archivedAt: null, createdAt: 1, updatedAt: 1 },
     leaderConversationId: null, state: 'running', permissionMode: 'ask', allowBypass: false, summary: null, works: [{ ...work, state }], createdAt: 1, updatedAt: 1 })
   const sent: ReturnType<typeof RpcRequest.parse>[] = []
   const client = createRpcClient((wire) => sent.push(RpcRequest.parse(JSON.parse(wire))))
@@ -208,6 +208,8 @@ it('hands a team member’s work over through its team, and only once it has sto
   expect(readHandoff(conversation, []).targets).toEqual([])
   useCore.setState({ rpc: connect(['handoff-model', 'handoff-mode', 'squad-member-handoff']), squadRuns: { [runId]: run('running') } })
   expect(readHandoff(conversation, []).blocker).toBe('成员正在工作，先停止它再移交')
+  useCore.setState({ squadRuns: { [runId]: run('completed') } })
+  expect(readHandoff(conversation, []).blocker).toBe('这项工作已经完成，不用移交')
   useCore.setState({ squadRuns: { [runId]: run('failed') } })
   const handoff = readHandoff(conversation, [])
   expect(handoff).toMatchObject({ blocker: null, stopsRunning: false, target: { agent: 'codex', modes: [] } })

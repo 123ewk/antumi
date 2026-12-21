@@ -213,12 +213,17 @@ export function useComposerHandoff(conversation: Conversation, images: readonly 
   const locked = Boolean(conversation.profile || conversation.discussionId || conversation.helperOf || (conversation.squadRunId && !member) || conversation.parentConversationId)
   const targets = (!task || taskSupported) && !locked ? installed.filter((agent) => agent !== from) : []
   const picked = pending && targets.includes(pending.agent) ? pending : null
-  const handing = useHandoffRoute(conversation, picked, { models: modelsSupported, provider: providerSupported, route: routeSupported })
+  // A team member's handoff takes no speed tier or own account (squads.handoffMember).
+  const handing = useHandoffRoute(conversation, picked, { models: modelsSupported, provider: providerSupported, route: routeSupported && !member })
   const turn = conversation.sessionId ? (conversation.chat?.turn ?? null) : null
   const dependencies = task ? task.dependsOn.map((other) => tasks[other]).filter((dependency) => dependency !== undefined) : []
   const found = task ? checkTaskHandoff(task, dependencies, turn) : null
   // Whether the member's work may go is core's to say; one at work is told what to do first.
-  const memberBlocker = !member ? null : memberWork && squadWorkActive(memberWork) ? t('ChatHandoff.memberWorking') : images.length > 0 ? t('ChatHandoff.memberImages') : null
+  const memberBlocker = !member ? null
+    : memberWork && squadWorkActive(memberWork) ? t('ChatHandoff.memberWorking')
+    : memberWork?.state === 'queued' ? t('ChatHandoff.memberQueued')
+    : memberWork?.state === 'completed' ? t('ChatHandoff.memberDone')
+    : images.length > 0 ? t('ChatHandoff.memberImages') : null
   const blocker = found ? reasonText(found, found) : memberBlocker ?? (images.length > 0 && !imagesSupported ? t('ChatHandoff.thisCoreCannotHandOffImagesYet') : null)
   const stopsRunning = !task && !member && conversation.sessionId !== null && turn !== 'idle'
   const targetBackend = useAgentBackend(picked?.agent ?? null, Boolean(handing?.onProvider))

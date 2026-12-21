@@ -3601,6 +3601,8 @@ export interface MessageValues {
   "ChatHandoff.thisCoreCannotHandOffImagesYet": NoValues
   "ChatHandoff.memberWorking": NoValues
   "ChatHandoff.memberImages": NoValues
+  "ChatHandoff.memberQueued": NoValues
+  "ChatHandoff.memberDone": NoValues
   "ChatHandoff.keepsProvider": { value1: unknown }
   "ChatHandoff.ownAccountInstead": { value1: unknown }
   "ChatImages.upToImagesPerMessage": { MAX_CHAT_IMAGES: number | string }

@@ -3844,6 +3844,8 @@
     "thisCoreCannotHandOffImagesYet": "Este núcleo ainda não pode entregar imagens. Atualize o núcleo primeiro.",
     "memberWorking": "O membro está trabalhando. Pare-o primeiro e depois entregue o trabalho.",
     "memberImages": "O trabalho de um membro da equipe é entregue sem imagens. Remova-as primeiro.",
+    "memberQueued": "Este trabalho está na fila. Entregue-o depois que começar.",
+    "memberDone": "Este trabalho já foi concluído; não há o que entregar.",
     "keepsProvider": "Mantém {value1}",
     "ownAccountInstead": "Sua própria conta: {value1} não serve"
   },
