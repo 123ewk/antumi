@@ -189,7 +189,7 @@ Agent 可通过自己的账号或兼容的模型服务商使用；具体需求�
 - 发行版要是 WSL 2、x64，里面装好 Node 24 以上，并且是登录 shell 默认的那个版本。不满足时设置页会说缺什么、怎么补，这次先用本机的后端。
 - 两边的任务、会话和设置各是一份，互不相通；切回本机时，原来的都还在。
 - 后端在 WSL 里时暂时没有：手机在局域网里直连，以及保持电脑唤醒。
-- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
+- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器或 Mac 上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
 
 ## 模型服务商
 
@@ -672,7 +672,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 | 把常用的指令存成聊天命令 | 设置 → 会话 →「聊天命令」 |
 | 把终端里聊到一半的会话导进来 | 设置 → 会话页右上「导入会话」 |
 | 在聊天里用麦克风口述：选本地离线模型或 OpenAI 兼容接口、按住说话还是点按切换、麦克风设备 | [设置 → 语音输入](antumi:settings/voice) |
-| Windows 上让后端跑在 WSL 里，或放到一台 Linux 服务器上 | [设置 → 运行位置](antumi:settings/backend-location) |
+| Windows 上让后端跑在 WSL 里，或放到一台 Linux 服务器或 Mac 上 | [设置 → 运行位置](antumi:settings/backend-location) |
 
 ### 集成与扩展
 

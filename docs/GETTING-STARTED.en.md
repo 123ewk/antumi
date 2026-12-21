@@ -189,7 +189,7 @@ If you work inside WSL and your agents are installed only in the distro, run Ant
 - The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says what and how to fix it, and this machine's backend is used for the time being.
 - Each place has its own tasks, conversations and settings, separate from the other's; switching back brings the earlier ones back.
 - Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake.
-- The same Runtime location page (on every system) can also put the backend on a Linux server reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
+- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
 
 ## Model providers
 
@@ -672,7 +672,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Save frequently used prompts as chat commands | Settings → Chats → “Chat commands” |
 | Bring in a half-finished terminal session | “Import sessions” at the top right of the Chats page |
 | Dictate with the microphone: local offline model or an OpenAI-compatible API, hold to talk or toggle, which microphone | [Settings → Voice input](antumi:settings/voice) |
-| On Windows, run the backend inside WSL, or on a Linux server | [Settings → Runtime location](antumi:settings/backend-location) |
+| On Windows, run the backend inside WSL, or on a Linux server or a Mac | [Settings → Runtime location](antumi:settings/backend-location) |
 
 ### Integrations and extensions
 
