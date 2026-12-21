@@ -74,7 +74,7 @@ WorkBuddy 的对话里还有 `workbuddy_video`：不带参数先列出这个账�
 
 WorkBuddy 的专家是「人设 + 方法论 + 工具链」，技能是工具能力，在命令行里都以**插件**的形式存在。WorkBuddy 桌面应用自带两个插件市场（它的 `product.json` 里的 `builtInMarketplaces`），都是公开下载、不用登录：团队市场 `cb_teams_marketplace`（29 个，如 document-skills、ppt-implement、data、finance、sheetagent）和官方市场 `codebuddy-plugins-official`（209 个可装）。
 
-- **在哪装：** 设置 → 账号，WorkBuddy 账号下面有「WorkBuddy 插件」。点「浏览插件市场」才下载两个市场（团队市场约 4 MB，官方市场约 16 MB），之后可以搜索、只看已安装、一个个安装或卸载；安装前会确认，写明作者。
+- **在哪装：** 设置 → 技能，在「WorkBuddy 插件」页签里（装了 WorkBuddy 的命令行后出现，不需要先登录账号；「设置 → 账号」的 WorkBuddy 分组里也有「管理插件」）。点「浏览插件市场」才下载两个市场（团队市场约 4 MB，官方市场约 16 MB），之后可以搜索、只看已安装、一个个安装或卸载；安装前会确认，写明作者。
 - **装在哪：** `~/.antumi/workbuddy-plugins/`，用 CodeBuddy 命令行自己的 `plugin marketplace add` / `plugin install` / `plugin uninstall`，配置目录指向这里。所有 WorkBuddy 账号共用这一份，不和 CodeBuddy 的插件混。
 - **怎么生效：** 每次 WorkBuddy 对话启动时，把已安装插件的目录用 `--plugin-dir` 交给命令行，新开的对话才会用上。锁定的对话不加载任何插件。只加载在这个目录里、确实存在的插件目录，经链接指到外面的会被忽略。
 - **命令行的退出码不可信：** 它安装或卸载失败时也返回 0，所以 Antumi 是读它留下的文件来判断成没成功，失败时把它的原话显示出来。

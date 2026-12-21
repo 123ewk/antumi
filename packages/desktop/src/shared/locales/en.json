@@ -6714,8 +6714,7 @@
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy plugins",
-    "intro": "WorkBuddy's own skills and expert tools, from its two plugin marketplaces. Installed in a place of WorkBuddy's own that every WorkBuddy account shares, apart from CodeBuddy. A new WorkBuddy chat picks them up.",
-    "warning": "Plugins are third-party code that WorkBuddy chats run. Install only plugins from authors you trust.",
+    "intro": "WorkBuddy's skills and expert tools, shared by every account. New chats pick them up.",
     "load": "Browse the marketplaces",
     "loading": "Downloading the marketplaces…",
     "search": "Search plugins",
@@ -6726,6 +6725,9 @@
     "unknownAuthor": "Author not given",
     "none": "No plugins match",
     "failed": "Could not read the marketplaces; try again later",
+    "manage": "Manage plugins",
+    "signIn": "Sign in",
+    "signInHint": "Not signed in to WorkBuddy; sign in to use them in chats.",
     "confirm": "Install {value1}? It is third-party code by {value2} that WorkBuddy chats run.",
     "confirmUnknownAuthor": "Install {value1}? It is third-party code that WorkBuddy chats run; its author is not given."
   },

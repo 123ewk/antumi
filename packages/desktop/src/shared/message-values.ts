@@ -6132,7 +6132,6 @@ export interface MessageValues {
   "AgentAccounts.onAccount": { value1: unknown }
   "WorkbuddyPlugins.title": NoValues
   "WorkbuddyPlugins.intro": NoValues
-  "WorkbuddyPlugins.warning": NoValues
   "WorkbuddyPlugins.load": NoValues
   "WorkbuddyPlugins.loading": NoValues
   "WorkbuddyPlugins.search": NoValues
@@ -6143,6 +6142,9 @@ export interface MessageValues {
   "WorkbuddyPlugins.unknownAuthor": NoValues
   "WorkbuddyPlugins.none": NoValues
   "WorkbuddyPlugins.failed": NoValues
+  "WorkbuddyPlugins.manage": NoValues
+  "WorkbuddyPlugins.signIn": NoValues
+  "WorkbuddyPlugins.signInHint": NoValues
   "WorkbuddyPlugins.confirm": { value1: unknown; value2: unknown }
   "WorkbuddyPlugins.confirmUnknownAuthor": { value1: unknown }
   "AccountPicker.label": NoValues

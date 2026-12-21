@@ -6714,8 +6714,7 @@
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy 插件",
-    "intro": "WorkBuddy 自己的技能和专家工具，来自它的两个插件市场。装在 WorkBuddy 专用的地方，所有 WorkBuddy 账号共用，不影响 CodeBuddy。新开的 WorkBuddy 对话才会用上。",
-    "warning": "插件是第三方代码，WorkBuddy 的对话会运行它。只装你信任的作者的插件。",
+    "intro": "WorkBuddy 的技能和专家工具，所有账号共用，新开的对话才生效。",
     "load": "浏览插件市场",
     "loading": "正在下载插件市场…",
     "search": "搜索插件",
@@ -6726,6 +6725,9 @@
     "unknownAuthor": "作者未写明",
     "none": "没有符合的插件",
     "failed": "读不到插件市场，稍后再试",
+    "manage": "管理插件",
+    "signIn": "去登录",
+    "signInHint": "未登录 WorkBuddy，登录后才能在对话里用上。",
     "confirm": "安装「{value1}」？它是{value2}写的第三方代码，WorkBuddy 的对话会运行它。",
     "confirmUnknownAuthor": "安装「{value1}」？它是第三方代码（作者未写明），WorkBuddy 的对话会运行它。"
   },
