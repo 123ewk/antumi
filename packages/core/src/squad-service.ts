@@ -1,7 +1,7 @@
 import type { AgentProfile, WorkFailureNotice, WorkFailureReason } from '@antumi/protocol'
 import { randomUUID } from 'node:crypto'
 import { squadReaderMode, agentBypassMode, agentDescriptor, agentMode, narrowerThanCaller, SQUAD_TOOL_NAMES, takesWork, agentSupportsSquadPlanning, checkSquadStart, ChatPermissionMode, SquadFields, squadMemberMode, squadMemberOwnMode, squadTeamMode, squadTeamModes, squadWorkOpen, squadWorkActive, type AgentKind, type ChatItem, type Conversation, type Squad, type SquadPlanRef, type SquadRun, type SquadWork, type Task, type TaskLaunchOptions } from '@antumi/protocol'
-import { backgroundWork } from './background-work'
+import { BACKGROUND_WAIT_MS, BackgroundWaits } from './background-work'
 import type { ConversationService } from './conversation-service'
 import { midTurn } from './delegation-delivery-service'
 import type { TaskService } from './task-service'
@@ -86,6 +86,7 @@ export class SquadService {
   private readonly pendingRuns = new Map<string, SquadRun>()
   private tickScheduled = false
   private closed = false
+  private readonly backgroundWaits = new BackgroundWaits(() => this.tick())
   constructor(private readonly store: SquadStore, private readonly tasks: TaskService, private readonly chats: Chats, private readonly events: Events, private readonly stopTerminals: (conversationId: string) => Promise<void> = async () => {}) {}
   private profileFor: ((id: string) => AgentProfile) | null = null
   setProfiles(resolve: (id: string) => AgentProfile): void { this.profileFor = resolve }
@@ -111,6 +112,7 @@ export class SquadService {
   private memberAllowed(member: Squad['members'][number]): void { for (const policy of this.runPolicies) policy.memberAllowed(member) }
   async close(): Promise<void> {
     this.closed = true
+    this.backgroundWaits.close()
     for (const timer of this.wakeTimers.values()) clearTimeout(timer)
     this.wakeTimers.clear()
     await Promise.allSettled([...this.chains.values()])
@@ -936,12 +938,18 @@ export class SquadService {
       // A conversation taken over holds the turns of the work before it: only one after this work's message ends it.
       const ended = items.findLast((item, index) => item.kind === 'turn' && index > start && (start >= 0 || !work.handoff))
       if (ended?.kind === 'turn') {
+        // Background work it waits on: the turn that work wakes is the one its result is read from.
+        const verdict = this.backgroundWaits.judge(conversation, items, ended.id)
+        if (verdict.wait) continue
         const recorded = this.chats.messages(work.conversationId).findLast((message) => message.role === 'assistant' && message.complete)
         const result = (recorded?.text ?? items.slice(start + 1, items.indexOf(ended)).flatMap((item) => item.kind === 'assistant' ? [item.text] : []).join('\n\n')).trim()
-        const left = backgroundWork(items)
+        const { left, timedOut, userStopped } = verdict
         await this.stopConversation(work.conversationId)
-        const stopped = left.length ? `（成员会话结束时，已停止后台工作：${left.join('；')}）` : null
-        const text = [stopped, result].filter(Boolean).join('\n\n') || null
+        const stopped = timedOut ? `（等后台工作超过 ${BACKGROUND_WAIT_MS / 60_000} 分钟，已停止成员会话${left.length ? `和后台工作：${left.join('；')}` : ''}）`
+          : left.length ? `（成员会话结束时，已停止后台工作：${left.join('；')}）` : null
+        // Its result may still say it waits on these: they will not finish.
+        const halted = userStopped.length ? `（用户停止了成员的后台命令，它不会再跑完：${userStopped.join('；')}）` : null
+        const text = [stopped, halted, result].filter(Boolean).join('\n\n') || null
         if (ended.state === 'completed' && result) {
           this.announce(this.store.patchWork(id, work.id, { state: 'completed', ...await this.memberResult(work, text), error: null }))
         } else {

@@ -21,6 +21,7 @@ import { ProjectConfigStore } from './project-config'
 import { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { SquadService } from './squad-service'
+import { BACKGROUND_WAIT_MS } from './background-work'
 import { SquadStore } from './squad-store'
 import { TaskService } from './task-service'
 import { TaskStore } from './task-store'
@@ -2161,10 +2162,58 @@ describe('squad execution', () => {
     background(memberSession, 'member-preview', 'pnpm dev')
     complete(memberSession, 'Preview verified')
     expect(chats.get(memberId).chat?.turn).toBe('running')
+    // Its agent would wake when the command ends: the work waits for that, until the cap runs out.
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
+    expect(chats.get(memberId).sessionId).toBe(memberSession)
+    const now = Date.now()
+    vi.spyOn(Date, 'now').mockReturnValue(now + BACKGROUND_WAIT_MS)
+    await squads.reconcile()
+    vi.restoreAllMocks()
     await waitFor(() => current().works[0]?.delivered === true)
     expect(chats.chatPage(memberId).items).toContainEqual(expect.objectContaining({ id: 't:member-preview', status: 'interrupted', background: true }))
-    expect(current().works[0]).toMatchObject({ state: 'completed', result: expect.stringContaining('已停止后台工作：pnpm dev') })
-    expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('已停止后台工作：pnpm dev') && message.text.includes('Preview verified'))).toHaveLength(1)
+    expect(current().works[0]).toMatchObject({ state: 'completed', result: expect.stringContaining('等后台工作超过 30 分钟，已停止成员会话和后台工作：pnpm dev') })
+    expect(chats.messages(leaderId()).filter((message) => message.role === 'user' && message.text.includes('pnpm dev') && message.text.includes('Preview verified'))).toHaveLength(1)
+  })
+
+  it('reads a member\'s result from the turn its background work wakes, not the one that started it', async () => {
+    await start()
+    await dispatch(id(2))
+    await releaseLeader()
+    await waitFor(() => current().works[0]?.state === 'running')
+    const memberId = current().works[0]!.conversationId!
+    const memberSession = workSession(current().works[0]!)
+    background(memberSession, 'member-build', 'sleep 60 && touch done.txt')
+    complete(memberSession, 'Waiting on the background build')
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
+    // The command reports just before the turn it wakes begins: still nothing to read in between.
+    daemon.emit(memberSession, { type: 'system', subtype: 'task_notification', task_id: 'task-member-build', tool_use_id: 'member-build', status: 'completed', summary: 'done' })
+    await squads.reconcile()
+    expect(current().works[0]).toMatchObject({ state: 'running', delivered: false })
+    expect(chats.get(memberId).sessionId).toBe(memberSession)
+    daemon.emit(memberSession, { type: 'system', subtype: 'init', session_id: memberSession })
+    complete(memberSession, 'done.txt exists, build passed')
+    await waitFor(() => current().works[0]?.delivered === true)
+    expect(current().works[0]).toMatchObject({ state: 'completed', result: 'done.txt exists, build passed' })
+    expect(chats.get(memberId).sessionId).toBeNull()
+  })
+
+  it('stops a member waiting on its background work at once when the team is stopped', async () => {
+    await start()
+    await dispatch(id(2))
+    await releaseLeader()
+    await waitFor(() => current().works[0]?.state === 'running')
+    const memberId = current().works[0]!.conversationId!
+    const memberSession = workSession(current().works[0]!)
+    background(memberSession, 'member-build', 'pnpm test')
+    complete(memberSession, 'Tests running in the background')
+    await squads.reconcile()
+    expect(current().works[0]?.state).toBe('running')
+    await squads.cancel(taskId)
+    expect(current().works[0]?.state).toBe('cancelled')
+    expect(chats.get(memberId).sessionId).toBeNull()
+    expect(daemon.killed.some((entry) => entry.sessionId === memberSession)).toBe(true)
   })
 
   it('delivers to a leader with a background command and can submit after its next turn', async () => {

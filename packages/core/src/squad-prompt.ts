@@ -3,6 +3,7 @@ import { worktreeMemberNote } from './delegation-worktree'
 import path from 'node:path'
 import type { PlanBrief } from './agent-prompt'
 import { within } from './delegation-scope'
+import { backgroundWorkNote } from './background-work'
 
 const rosterLines = (squad: Squad) => squad.members.map((member) => `${member.id} · ${member.name} · ${member.agent} · ${member.id === squad.leaderId ? '队长' : member.capability} · ${member.role}`)
 
@@ -61,7 +62,7 @@ export function squadMemberPrompt(task: Task, member: SquadMember, work: SquadWo
     work.capability === 'develop' && work.scope ? squadScopeNote(work.scope, base && (base.worktreePath ?? base.path), neighbours) : '',
     work.worktree ? worktreeMemberNote(work.worktree, work.worktree.setupFailures) : '',
     '先阅读附加项目的 AGENTS.md、CLAUDE.md 等指令，在对应目录执行 Git、构建和测试。',
-    '先拿到验证结果再结束回合。回合结束后系统会收尾成员会话，仍在运行的后台命令会随会话停止。',
+    `先拿到验证结果再结束回合。${backgroundWorkNote(member.agent)}`,
     '完成后在最终回复中说明改动、验证结果和阻碍，系统会交给队长。需要权限或信息时使用正常的审批与提问机制。',
     `工作指令：\n${work.instruction}`, `任务上下文：\n${context}`
   ].filter(Boolean).join('\n\n')
