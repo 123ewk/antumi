@@ -7,6 +7,7 @@
 ### 修复
 
 - Linux 的 deb 安装包在 /opt 与 /usr 分开挂载的系统（如 Deepin 25）上不再安装失败。
+- 鸿蒙 PC 上的 WorkBuddy 和 CodeBuddy 不再因读不到系统用户信息而报内部错误。（感谢 @sxgou 贡献）
 
 ## 0.23.4-beta.1 — 2026-12-21
 
