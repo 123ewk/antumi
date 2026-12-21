@@ -92,6 +92,9 @@ export const SquadWork = z.object({
   changedFiles: z.array(z.string()).optional(),
   changedFilesTruncated: z.boolean().optional(),
   scope: z.array(z.string()).nullable().optional(),
+  // The user handed the failed work it retries to another agent in the same conversation (feature
+  // squad-member-handoff): its start hands the chat over from `from`, with the user's note.
+  handoff: z.object({ from: AgentKind, note: z.string().max(10000) }).optional(),
   createdAt: z.number(),
   updatedAt: z.number()
 })

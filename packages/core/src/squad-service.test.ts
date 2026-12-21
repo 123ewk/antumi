@@ -1655,6 +1655,91 @@ describe('squad execution', () => {
     expect(retry.works[0]?.id).not.toBe(retry.works[1]?.id)
   })
 
+  describe('handing a member’s work to another agent', () => {
+    async function failedBuild() {
+      await start(); const work = await dispatch(id(2)); await releaseLeader()
+      const member = current().works[0]!.conversationId!
+      complete(workSession(current().works[0]!), 'Half of it done, then: Limit reached', true)
+      await waitFor(() => current().works[0]?.delivered === true)
+      return { work, member }
+    }
+
+    it('goes on in the same conversation and checkout on the new agent, from a handoff, and tells the leader', async () => {
+      const { work, member } = await failedBuild()
+      const checkout = chats.get(member).workspacePath
+      const leaderSession = chats.get(leaderId()).sessionId!
+      complete(leaderSession, 'waiting')
+      await waitFor(() => chats.get(leaderId()).chat?.turn === 'idle')
+      const handed = await squads.handoffMember(member, 'codex', {}, 'Claude ran out of credits')
+      const next = handed.works[1]!
+      expect(handed.works[0]).toMatchObject({ id: work.id, state: 'cancelled', delivered: false })
+      expect(next).toMatchObject({ retryOf: work.id, conversationId: member, state: 'queued', capability: 'develop', instruction: work.instruction, handoff: { from: 'claude', note: 'Claude ran out of credits' } })
+      expect(handed.squad.members[1]).toMatchObject({ agent: 'codex', model: null, effort: null })
+      expect(handed.memberModes?.[id(2)]).toBeDefined()
+      expect(squads.list()[0]!.members[1]?.agent).toBe('claude')
+      // The leader hears of it first, as a batch of results.
+      await waitFor(() => JSON.stringify(userFrames(chats.get(leaderId()).sessionId!)).includes('handedOff'))
+      const told = JSON.stringify(userFrames(chats.get(leaderId()).sessionId!))
+      expect(told).toContain('用户已把成员「Build」的这项工作移交给 Codex 继续，结果稍后交回')
+      expect(told).toContain('重新派了出去')
+      expect(current().works[0]?.delivered).toBe(true)
+      complete(chats.get(leaderId()).sessionId!, 'noted')
+      const memberSession = 'pipe-' + (daemon.spawns.length + 1)
+      await openCodex(memberSession)
+      await waitFor(() => Boolean(frameSent(memberSession, 'turn/start')))
+      expect(daemon.written(memberSession).filter((frame) => Reflect.get(Object(frame), 'method') === 'turn/start')).toHaveLength(1)
+      const prompt = JSON.stringify(frameSent(memberSession, 'turn/start'))
+      expect(prompt).toContain('移交文件')
+      expect(prompt).toContain('现在由你接手')
+      expect(prompt).toContain('Do this part and report validation')
+      const handoff = readFileSync(/移交文件 (\S+?)，/.exec(JSON.parse(prompt).params.input[0].text)![1]!, 'utf8')
+      expect(handoff).toContain('Claude ran out of credits')
+      expect(handoff).toContain('Half of it done')
+      expect(handoff).toContain('claude → codex')
+      expect(chats.get(member)).toMatchObject({ agent: 'codex', workspacePath: checkout, squadRunId: handed.id })
+      const turn = codexTurn(memberSession, 'member-turn')
+      turn.finish('completed')
+      await waitFor(() => current().works[1]?.state === 'completed')
+      expect(current().works[1]?.result).toBe('implemented')
+      expect(current().works[0]?.state).toBe('cancelled')
+    })
+
+    it('refuses a member at work, a work already retried and the same agent, and never touches the saved team', async () => {
+      await start(); await dispatch(id(2)); await releaseLeader()
+      const member = current().works[0]!.conversationId!
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'chat-busy', message: expect.stringContaining('先停止它再移交') })
+      complete(workSession(current().works[0]!), 'Limit reached', true)
+      await waitFor(() => current().works[0]?.state === 'failed')
+      await expect(squads.handoffMember(member, 'claude')).rejects.toMatchObject({ reason: 'conversation-same-agent' })
+      await expect(squads.handoffMember(member, 'codex', { permissionMode: 'bypass' })).rejects.toMatchObject({ reason: 'chat-option-invalid' })
+      await squads.retry(current().id, current().works[0]!.id)
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-work-not-retryable' })
+      await expect(squads.handoffMember(leaderId(), 'codex')).rejects.toMatchObject({ reason: 'squad-managed' })
+      expect(current().squad.members[1]?.agent).toBe('claude')
+    })
+
+    it('keeps a saved agent on its agent and refuses a finished or stopped run', async () => {
+      const { member } = await failedBuild()
+      const run = current()
+      const profile = AgentProfile.parse({ id: id(5), name: 'Developer', agent: 'claude', capability: 'develop', createdAt: 0, updatedAt: 0, archivedAt: null })
+      store.saveRun({ ...run, squad: { ...run.squad, members: run.squad.members.map((each) => each.id === id(2) ? { ...each, profile, profileId: profile.id } : each) } })
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'profile-managed' })
+      store.saveRun({ ...run, summary: 'Done' })
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-finishing' })
+      store.saveRun({ ...run, state: 'review' })
+      await expect(squads.handoffMember(member, 'codex')).rejects.toMatchObject({ reason: 'squad-work-not-retryable', message: expect.stringContaining('已经结束') })
+    })
+
+    it('takes the mode the user picks for the rest of the run, else settles one for the new agent', async () => {
+      const { member } = await failedBuild()
+      await squads.control(current().id, 'stop')
+      const picked = await squads.handoffMember(member, 'codex', { permissionMode: 'ask' })
+      expect(picked.memberModes?.[id(2)]).toBe('ask')
+      expect(picked.manualMemberIds).toContain(id(2))
+      expect(chats.get(member).chatOptions?.permissionMode).toBe('ask')
+    })
+  })
+
   it('tells the leader to dispatch new work without retryOf', async () => {
     await start()
     await expect(squads.dispatch(leaderId(), id(2), 'Do this part', 'develop', '00000000-0000-0000-0000-000000000000')).rejects.toMatchObject({ reason: 'squad-work-not-retryable' })

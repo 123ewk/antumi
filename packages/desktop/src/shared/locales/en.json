@@ -3842,6 +3842,8 @@
     "stopTheCurrentAndHandOffTo": "Stop the current {value1} and hand off to {value2}?",
     "permissionMode": "Permission mode",
     "thisCoreCannotHandOffImagesYet": "This core cannot hand off images yet. Update core first.",
+    "memberWorking": "The member is working. Stop it first, then hand its work over.",
+    "memberImages": "A team member's work is handed over without images. Remove them first.",
     "keepsProvider": "Keeps {value1}",
     "ownAccountInstead": "Its own account: {value1} does not serve it"
   },

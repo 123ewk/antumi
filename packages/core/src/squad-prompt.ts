@@ -1,4 +1,4 @@
-import { SQUAD_TOOL_NAMES, type Squad, type SquadMember, type SquadWork, type Task } from '@antumi/protocol'
+import { agentDescriptor, SQUAD_TOOL_NAMES, type Squad, type SquadMember, type SquadWork, type Task } from '@antumi/protocol'
 import { worktreeMemberNote } from './delegation-worktree'
 import path from 'node:path'
 import type { PlanBrief } from './agent-prompt'
@@ -54,6 +54,8 @@ export function squadMemberPrompt(task: Task, member: SquadMember, work: SquadWo
   const base = task.repos.find((repo) => !repo.reference)
   return [
     `你是团队成员「${member.name}」。职责：${member.role || member.name}。`,
+    // Taken over from another agent, which stopped part-way: the work goes on, not over.
+    work.handoff ? `这项工作原先由 ${agentDescriptor(work.handoff.from).label} 在做，没做完就停下了，现在由你接手。先读移交文件，弄清已经做了什么、工作区现在是什么状态，再接着做下去；已经做好的不要推倒重来。` : '',
     `这次工作能力：${work.capability === 'develop' ? '开发，可以按用户设定的权限修改代码和运行验证' : '只读，只分析和审查，不能修改文件或运行会写入文件的命令'}。`,
     '只完成队长分配的工作，不自行启动其他开发 Agent，不做超出工作指令的改动。',
     work.capability === 'develop' && work.scope ? squadScopeNote(work.scope, base && (base.worktreePath ?? base.path), neighbours) : '',

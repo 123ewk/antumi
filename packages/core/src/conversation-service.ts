@@ -150,7 +150,8 @@ export type TaskChatLaunch = TaskLaunchOptions & StageRoute & {
 // What a stage's start takes beyond the agent: see TaskChatLaunch; moved says the agent works
 // somewhere else than its last stage did.
 // brief: a file written for the first stage to read before anything else, sent as a handoff is.
-type StageLaunch = { byUser?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
+// handoffWithNext: a handoff whose file goes with the next message rather than in a turn of its own.
+type StageLaunch = { byUser?: boolean; handoffWithNext?: boolean; beforeStart?: () => void; providerSwitch?: boolean; skipProjectSetup?: boolean; ref?: string; fresh?: boolean; moved?: boolean; rerouted?: boolean; planOnly?: boolean; backend?: string | null; account?: string | null; readable?: readonly string[]; fork?: ForkPoint; opening?: TaskChatLaunch['opening']; deferOpening?: boolean; brief?: string; references?: ChatReference[]; images?: readonly ChatImage[]; profile?: AgentProfile }
 // What a chat start had got to when it failed: the command built, the environment set, and when
 // the process was asked for.
 type StartAttempt = { command: { command: string; args: readonly string[] }; env: Record<string, string> | null; unsetEnv: readonly string[]; spawnedAt: number | null; preferred: ChatStageOptions['preferred']; backend: string | null }
@@ -1666,6 +1667,34 @@ export class ConversationService {
     }
   }
 
+  // A team member's conversation readied for another agent to take its work over (SquadService.handoffMember),
+  // which checked the route: the model, effort, mode and provider it starts on are set now, its start
+  // comes with the work (takeOverSquadMember). The old agent is stopped, should it still be up.
+  async routeSquadHandoff(id: string, agent: AgentKind, choice: { model: string | null; effort: string | null; permissionMode: ChatPermissionMode; modelProvider: string | null }): Promise<void> {
+    const current = this.writable(id)
+    if (!current.squadRunId) throw new Rejection('squad-managed')
+    if (current.profile) throw new Rejection('profile-managed', '智能体会话沿用指定的 Agent，不能移交')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
+    if (this.launching.has(id)) throw new Rejection('conversation-running')
+    if (current.sessionId) await this.stop(id)
+    this.pickModel(id, agent, { model: choice.model, effort: choice.effort })
+    this.store.setChatOptions(id, { permissionMode: choice.permissionMode })
+    this.store.setModelProvider(id, choice.modelProvider)
+    this.changed(this.get(id))
+  }
+
+  // Starts the agent a team member's work was handed to, from a handoff of the chat so far; the work
+  // the team sends next carries the handoff (handoffWithNext).
+  async takeOverSquadMember(id: string, agent: AgentKind, note: string, allowBypass?: boolean, readable?: readonly string[]): Promise<Conversation> {
+    const current = this.writable(id)
+    if (!current.squadRunId) throw new Rejection('squad-managed')
+    if (this.configurationChanges.has(id)) throw new Rejection('chat-busy')
+    if (this.launching.has(id)) throw new Rejection('conversation-running')
+    if (allowBypass !== undefined) this.store.setChatOptions(id, { allowBypass })
+    if (current.sessionId) await this.stop(id)
+    return this.ready(await this.start(id, agent, note, true, { readable, handoffWithNext: true }))
+  }
+
   // The provider an agent taking the conversation over runs on: the one picked for it, which must
   // serve it, else the conversation's, where that serves it. undefined: its own account.
   private handoffProvider(conversation: Pick<Conversation, 'id' | 'modelProvider'>, agent: AgentKind, picked: string | null | undefined): string | undefined {
@@ -2295,6 +2324,9 @@ export class ConversationService {
     // A leader without native resume (e.g. Gemini) wakes for a result or a user message.
     // Sending the handoff as a separate turn would leave it busy when that message arrives.
     const leaderWaits = needsHandoff && !handoff && !launch.opening && !launch.deferOpening && current.readOnlyByInstruction && this.squadLeader?.(current)
+    // A team member taking a work over reads the handoff with the work, as one turn: a turn of its own
+    // would end before the work is sent, and read as the work's end.
+    const memberWaits = handoff && launch.handoffWithNext === true
     const stageId = randomUUID()
     let handoffPath: string | null = null
     this.openedInHandoff.delete(id)
@@ -2305,7 +2337,7 @@ export class ConversationService {
     if (needsHandoff) {
       const directory = path.join(this.sessionsRoot, id, 'handoffs')
       await mkdir(directory, { recursive: true, mode: 0o700 })
-      handoffPath = path.join(directory, `${leaderWaits ? stageId : randomUUID()}.md`)
+      handoffPath = path.join(directory, `${leaderWaits || memberWaits ? stageId : randomUUID()}.md`)
       const workspaceNote = movedWorkspace ? `这条会话的项目目录已更改，请在当前项目目录继续工作。旧文件仍在原工作目录：${previous.workspacePath}` : ''
       await writeFile(handoffPath, buildHandoff(current, messages, [workspaceNote, note].filter(Boolean).join('\n\n'), current.agent, agent), { mode: 0o600 })
     }
@@ -2314,9 +2346,9 @@ export class ConversationService {
     const stage = this.store.startStage(id, agent, providerSessionId, this.store.maxSequence(id), stageId, launch.planOnly ?? false, route, account?.id ?? null, backend, null, isolatedHistory)
     if (saved) await this.importHooks?.before(id, agent, saved)
     const provider = decision.kind === 'provider' ? providerLaunch(decision.route, decision.apiKey) : undefined
-    const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening || leaderWaits }
+    const transfer = handoffPath === null || renewalWaits ? null : { path: handoffPath, note, references: launch.references, images: launch.images, ref: launch.ref, deferred: launch.deferOpening || leaderWaits || memberWaits }
     const started = await this.startChat(current, stage, saved !== null, transfer, launch.readable ?? [], null, provider, account, launch.beforeStart)
-    if (leaderWaits && transfer) this.renewalHandoffs.set(id, handoffMessage.bind(null, transfer.path))
+    if ((leaderWaits || memberWaits) && transfer) this.renewalHandoffs.set(id, handoffMessage.bind(null, transfer.path))
     if (transfer?.deferred && launch.opening) {
       this.deferredOpenings.set(id, { text: handoffMessage(transfer.path, note), imageIds: [...launch.opening.imageIds], handoffPath: transfer.path })
     }
@@ -4689,8 +4721,8 @@ export class ConversationService {
           const launched = { sessionsRoot: this.sessionsRoot, conversationId: conversation.id, stageId: stage.id }
           if (info.exited) await removeLaunch(launched).catch((error: unknown) => console.error(`[antumi-core] removing launch files of stage ${stage.id} failed`, error))
           else this.launches.set(info.sessionId, { ...launched, at: stage.startedAt })
-          // Only a deferred leader handoff is named after its stage. The first message consumes it.
-          if (!info.exited && conversation.readOnlyByInstruction && this.squadLeader?.(conversation)
+          // Only a deferred leader or team member handoff is named after its stage. The first message consumes it.
+          if (!info.exited && ((conversation.readOnlyByInstruction && this.squadLeader?.(conversation)) || conversation.squadRunId)
             && this.store.maxSequence(conversation.id) === stage.receivedSequence) {
             const file = path.join(this.sessionsRoot, conversation.id, 'handoffs', `${stage.id}.md`)
             const saved = await stat(file).catch((error: NodeJS.ErrnoException) => {

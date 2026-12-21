@@ -3599,6 +3599,8 @@ export interface MessageValues {
   "ChatHandoff.stopTheCurrentAndHandOffTo": { value1: unknown; value2: unknown }
   "ChatHandoff.permissionMode": NoValues
   "ChatHandoff.thisCoreCannotHandOffImagesYet": NoValues
+  "ChatHandoff.memberWorking": NoValues
+  "ChatHandoff.memberImages": NoValues
   "ChatHandoff.keepsProvider": { value1: unknown }
   "ChatHandoff.ownAccountInstead": { value1: unknown }
   "ChatImages.upToImagesPerMessage": { MAX_CHAT_IMAGES: number | string }

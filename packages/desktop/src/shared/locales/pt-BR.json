@@ -3842,6 +3842,8 @@
     "stopTheCurrentAndHandOffTo": "Pare a corrente {value1} e passe para {value2}?",
     "permissionMode": "Modo de permissão",
     "thisCoreCannotHandOffImagesYet": "Este núcleo ainda não pode entregar imagens. Atualize o núcleo primeiro.",
+    "memberWorking": "O membro está trabalhando. Pare-o primeiro e depois entregue o trabalho.",
+    "memberImages": "O trabalho de um membro da equipe é entregue sem imagens. Remova-as primeiro.",
     "keepsProvider": "Mantém {value1}",
     "ownAccountInstead": "Sua própria conta: {value1} não serve"
   },

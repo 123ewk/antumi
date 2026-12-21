@@ -3842,6 +3842,8 @@
     "stopTheCurrentAndHandOffTo": "停止当前的 {value1}，然后交给 {value2} 接着做？",
     "permissionMode": "权限模式",
     "thisCoreCannotHandOffImagesYet": "当前 core 还不支持带图片移交，请先升级 core",
+    "memberWorking": "成员正在工作，先停止它再移交",
+    "memberImages": "团队成员的工作移交时不能带图片，请先移除",
     "keepsProvider": "沿用服务商「{value1}」",
     "ownAccountInstead": "用自己的账号：「{value1}」不服务它"
   },
