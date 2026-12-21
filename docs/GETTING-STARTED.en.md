@@ -50,7 +50,7 @@ How work flows: tasks and bugs (from the Inbox), colleagues' questions in group 
 
 ### Supported agents
 
-Twenty-four: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon, OpenClaw and PenguinHarness. Use whichever you have installed; Claude Code is not required. Any of them can be the base of an agent, hand work to another, and be delegated to with `@`. The table of permission modes and feature support per agent is in the project README under “Supported agents”.
+Twenty-four: Claude Code, Codex, Cursor, OpenCode, Pi, DeepSeek Harness, Antigravity, ZCode, Kimi Code, Gemini CLI, CodeBuddy, CodeArts, TRAE CLI, omp, Hermes Agent, WorkBuddy, MiniMax Code, Qoder (Global), Qoder CN, Kiro CLI, Doubao, SenseTime Raccoon, OpenClaw and PenguinHarness. Use whichever you have installed; Claude Code is not required. Any of them can be the base of an agent, hand work to another, and be delegated to with `@`. The table of permission modes and feature support per agent is under [Common permission modes](#common-permission-modes) below.
 
 ### How it differs from opening a Claude Code conversation
 
@@ -348,19 +348,36 @@ A new group chat takes 2 to 5 members and a topic. There are four ways to discus
 
 ### Common permission modes
 
-Mode names differ a little between agents. Switch them at the bottom right of the input box:
+Mode names differ a little between agents. Switch them at the bottom right of the input box. The table also shows which agents support read-only roles, scheduling, multiple accounts and custom providers:
 
-| Agent | Common permission modes |
-| --- | --- |
-| Claude Code | Ask each time · Accept edits · Plan · Auto judgment |
-| Codex | Ask each time · Auto · Plan · Read-only |
-| Cursor | Agent · Plan · Ask |
-| OpenCode / CodeArts | Build · Auto · Plan · Read-only |
-| Pi / DeepSeek Harness / omp | Default · Auto · Plan · Read-only |
-| Gemini CLI | Default · Auto Edit · Plan |
-| Kimi Code | Default · Plan · Auto |
+| Agent | Common start modes | Read-only role | Scheduling | Multiple accounts | Custom provider |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Claude Code](https://github.com/anthropics/claude-code) | Ask each time · Accept edits · Plan | ✓ | ✓ | ✓ | ✓ |
+| [Codex](https://github.com/openai/codex) | Automatic · Ask each time · Plan · Read only | ✓ | ✓ | ✓ | ✓ |
+| [Cursor](https://cursor.com/cli) | Agent · Plan · Ask · Auto-review | ✓ | — | — | — |
+| [OpenCode](https://opencode.ai) | Build · Automatic · Plan · Read only | ✓ | ✓ | — | ✓ |
+| [Pi](https://pi.dev) | Default · Automatic · Plan · Read only | ✓ | ✓ | — | ✓ |
+| [DeepSeek Harness](DEEPSEEK.md) | Workspace Write · Read Only · Plan | ✓ | ✓ | — | ✓ |
+| [Antigravity](ANTIGRAVITY.md) | Ask each time · Accept edits | ✓ | ✓ | ✓ | ✓ |
+| [ZCode](ZCODE.md) | Ask before changes · Edit freely · Plan · Read only | ✓ | ✓ | — | ✓ |
+| [Kimi Code](KIMI.md) | Default · Plan · Auto | — | ✓ | — | — |
+| [Gemini CLI](GEMINI.md) | Default · Auto Edit · Plan | — | ✓ | — | — |
+| [CodeBuddy](CODEBUDDY.md) | Always Ask · Accept Edits · Plan · Auto · Don't Ask · Full Access | — | ✓ | ✓ | — |
+| [CodeArts](CODEARTS.md) | Build · Automatic · Plan · Read only | ✓ | ✓ | — | — |
+| [TRAE CLI](TRAE.md) | Workspace Edit · Plan · Auto | — | ✓ | ✓ | — |
+| [omp](OMP.md) | Default · Automatic · Plan · Read only | ✓ | ✓ | — | — |
+| [Hermes Agent](HERMES.md) | Default · Accept Edits · Don't Ask | — | ✓ | — | ✓ |
+| [WorkBuddy](WORKBUDDY.md) | Always Ask · Accept Edits · Plan · Auto · Don't Ask · Full Access | — | ✓ | ✓ | ✓ |
+| [MiniMax Code](MINIMAX-CODE.md) | Ask · Auto | — | — | — | — |
+| [Qoder (Global)](QODER.md) | Default · Accept Edits · Auto | — | ✓ | ✓ | — |
+| [Qoder CN](QODER.md) | Default · Accept Edits · Auto | — | ✓ | ✓ | — |
+| [Kiro CLI](KIRO.md) | Supervised · Autopilot | ✓ | ✓ | — | — |
+| Doubao | Always ask · Ask when risky | — | — | — | — |
+| SenseTime Raccoon | Default · Any files | — | — | — | — |
+| [OpenClaw](OPENCLAW.md) | Gateway default | — | — | — | — |
+| [PenguinHarness](PENGUIN.md) | Default | — | — | — | — |
 
-The modes and supported features of the other agents (CodeBuddy, Kiro, Qoder, TRAE CLI, ZCode, Hermes and so on) are in the README's agent table.
+Available modes depend on the version, backend and model. Check **Settings → External agents** for installation requirements and review the rules below before scheduling unattended work.
 
 ### A few rules
 
@@ -837,7 +854,7 @@ All shortcuts can be viewed and changed in [Settings → Keyboard shortcuts](ant
 ## Further reading
 
 - Project home and downloads: GitHub `flyhero/antumi` (installers for every system are under Releases).
-- Repository docs: the README (feature overview and the agent table), `docs/ARCHITECTURE.md` (architecture), `docs/CHANNELS.md` (chat platform connections and the trust model), `docs/MOBILE.md` (phone app and WeChat remote), `docs/PLUGINS.md` (writing plugins) and `docs/REMOTE.md` (remote servers); most of these are in Chinese.
+- Repository docs: the README (feature overview), `docs/ARCHITECTURE.md` (architecture), `docs/CHANNELS.md` (chat platform connections and the trust model), `docs/MOBILE.md` (phone app and WeChat remote), `docs/PLUGINS.md` (writing plugins) and `docs/REMOTE.md` (remote servers); most of these are in Chinese.
 - The online tutorial in Chinese (Feishu; it may be older than the installed version): <https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e>
 - Community: the WeChat group (scan the code in the README) and GitHub issues.
 

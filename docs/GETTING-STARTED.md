@@ -50,7 +50,7 @@ Antumi 是一个任务优先的多智能体管理器，有 macOS、Windows、Lin
 
 ### 支持的 Agent
 
-二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，不一定要装 Claude Code；它们都能当智能体的底座，彼此能相互移交，也都能被 @ 委派。各 Agent 的权限模式和功能支持表在项目 README 的「支持的 Agent」里。
+二十四种：Claude Code、Codex、Cursor、OpenCode、Pi、DeepSeek Harness、Antigravity、ZCode、Kimi Code、Gemini CLI、CodeBuddy、CodeArts、TRAE CLI、omp、Hermes Agent、WorkBuddy、MiniMax Code、Qoder（国际版）、Qoder CN（国内版）、Kiro CLI、豆包、小浣熊、OpenClaw、PenguinHarness。装了哪个用哪个，不一定要装 Claude Code；它们都能当智能体的底座，彼此能相互移交，也都能被 @ 委派。各 Agent 的权限模式和功能支持表在下面的[常见权限模式](#常见权限模式)里。
 
 ### 和「直接开一个 Claude Code 会话」有什么不同
 
@@ -348,19 +348,36 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 
 ### 常见权限模式
 
-每种 Agent 的模式名字略有不同，在输入框右下角切换：
+每种 Agent 的模式名字略有不同，在输入框右下角切换。下表同时列出各 Agent 是否支持只读成员、定时运行、多账号和自定义服务商：
 
-| Agent | 常用权限模式 |
-| --- | --- |
-| Claude Code | 逐项确认 · 自动接受编辑 · 规划 · 自动判断 |
-| Codex | 逐项确认 · 自动 · 规划 · 只读 |
-| Cursor | Agent · Plan · Ask |
-| OpenCode / CodeArts | Build · 自动 · 规划 · 只读 |
-| Pi / DeepSeek Harness / omp | 默认 · 自动 · 规划 · 只读 |
-| Gemini CLI | Default · Auto Edit · Plan |
-| Kimi Code | Default · Plan · Auto |
+| Agent | 常用启动模式 | 只读成员 | 定时 / 预约 | 多账号 | 自定义服务商 |
+| --- | --- | :---: | :---: | :---: | :---: |
+| [Claude Code](https://github.com/anthropics/claude-code) | 逐项确认 · 自动接受编辑 · 规划 · 自动判断 | ✓ | ✓ | ✓ | ✓ |
+| [Codex](https://github.com/openai/codex) | 自动 · 逐项确认 · 规划 · 只读 | ✓ | ✓ | ✓ | ✓ |
+| [Cursor](https://cursor.com/cli) | Agent · Plan · Ask · 自动审核 | ✓ | — | — | — |
+| [OpenCode](https://opencode.ai) | Build · 自动 · Plan · 只读 | ✓ | ✓ | — | ✓ |
+| [Pi](https://pi.dev) | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ | — | ✓ |
+| [DeepSeek Harness](DEEPSEEK.md) | 工作区内修改 · 仅可查看 · 规划 | ✓ | ✓ | — | ✓ |
+| [Antigravity](ANTIGRAVITY.md) | 逐项确认 · 自动接受编辑 | ✓ | ✓ | ✓ | ✓ |
+| [ZCode](ZCODE.md) | 修改前询问 · 自由编辑 · 规划 · 只读 | ✓ | ✓ | — | ✓ |
+| [Kimi Code](KIMI.md) | Default · Plan · Auto | — | ✓ | — | — |
+| [Gemini CLI](GEMINI.md) | Default · Auto Edit · Plan | — | ✓ | — | — |
+| [CodeBuddy](CODEBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 · 不询问 · 完全访问 | — | ✓ | ✓ | — |
+| [CodeArts](CODEARTS.md) | Build · 自动 · 规划 · 只读 | ✓ | ✓ | — | — |
+| [TRAE CLI](TRAE.md) | 工作区编辑 · 规划 · 自动审查 | — | ✓ | ✓ | — |
+| [omp](OMP.md) | 默认 · 自动 · 规划 · 只读 | ✓ | ✓ | — | — |
+| [Hermes Agent](HERMES.md) | 默认 · 自动接受编辑 · 不询问 | — | ✓ | — | ✓ |
+| [WorkBuddy](WORKBUDDY.md) | 每次询问 · 自动接受编辑 · 规划 · 自动审查 · 不询问 · 完全访问 | — | ✓ | ✓ | ✓ |
+| [MiniMax Code](MINIMAX-CODE.md) | 询问 · 自动 | — | — | — | — |
+| [Qoder（国际版）](QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | ✓ | ✓ | — |
+| [Qoder CN（国内版）](QODER.md) | 询问 · 自动接受编辑 · 自动审查 | — | ✓ | ✓ | — |
+| [Kiro CLI](KIRO.md) | 监督确认 · 自动执行 | ✓ | ✓ | — | — |
+| 豆包 | 始终询问 · 有风险时询问 | — | — | — | — |
+| 小浣熊 | 默认 · 不限文件 | — | — | — | — |
+| [OpenClaw](OPENCLAW.md) | Gateway 默认 | — | — | — | — |
+| [PenguinHarness](PENGUIN.md) | 默认 | — | — | — | — |
 
-其余 Agent（CodeBuddy、Kiro、Qoder、TRAE CLI、ZCode、Hermes 等）的模式和支持的功能见 README 的 Agent 对照表。
+具体模式取决于工具版本、后端和模型。运行前可在「设置 → 外部智能体」查看安装要求，安排无人值守工作前请检查下面的规则。
 
 ### 几条规则
 
@@ -837,7 +854,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 ## 延伸阅读
 
 - 项目主页与下载：GitHub `flyhero/antumi`（Releases 里有各系统安装包）。
-- 仓库文档：README（功能总览与 Agent 对照表）、`docs/ARCHITECTURE.md`（技术架构）、`docs/CHANNELS.md`（聊天平台接入与信任模型）、`docs/MOBILE.md`（手机端与微信远程）、`docs/PLUGINS.md`（插件开发）、`docs/REMOTE.md`（远程服务器）。
+- 仓库文档：README（功能总览）、`docs/ARCHITECTURE.md`（技术架构）、`docs/CHANNELS.md`（聊天平台接入与信任模型）、`docs/MOBILE.md`（手机端与微信远程）、`docs/PLUGINS.md`（插件开发）、`docs/REMOTE.md`（远程服务器）。
 - 在线教程（飞书，版本可能比应用内的旧）：<https://pcngf3c2fved.feishu.cn/wiki/K5P7wvMOnixyb0kdpoMcgZU3n3e>
 - 社区：微信交流群（扫 README 里的二维码）、GitHub issue。
 
