@@ -346,6 +346,12 @@ const conversations = new ConversationService(
       discussions.observe(event.conversationId, event.items)
       squads.observe(event.conversationId, event.items)
       const ended = event.items.some((item) => item.kind === 'turn')
+      // A turn the service refused the account's sign-in on: renewed, or the account says it is signed out, rather than only the error.
+      for (const item of event.items) {
+        if (item.kind !== 'turn' || item.state !== 'failed' || !item.error) continue
+        const stage = conversationsStore.stage(item.stageId)
+        if (stage?.account && adapterOf(stage.agent).accounts?.loginRefused?.(item.error)) void accounts.chatRefused(stage.agent, stage.account).catch((error: unknown) => console.error('[antumi-core] renewing a refused sign-in failed', error))
+      }
       pluginSystem?.chatItems(event.conversationId, event.items)
       if (ended) { profiles.tick(); squadCalls?.tick(); taskCalls?.tick() }
       // A calling conversation switched to another mode takes its team along.
