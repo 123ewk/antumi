@@ -883,6 +883,11 @@ export interface MessageValues {
   "ProfileEditor.memoryCount": { count: number | string }
   "ProfileEditor.memoryCountWaiting": { count: unknown; waiting: unknown }
   "ProfileEditor.memorySaveHint": NoValues
+  "ProfileEditor.selectAllTargets": NoValues
+  "ProfileEditor.selectNoTargets": NoValues
+  "ProfileEditor.selectGroup": NoValues
+  "ProfileEditor.clearGroup": NoValues
+  "ProfileEditor.targetLimit": { count: unknown }
   "AgentRoutines.hint": NoValues
   "AgentRoutines.none": NoValues
   "AgentRoutines.create": NoValues

@@ -903,7 +903,12 @@
     "memoryOff": "Desligado",
     "memoryCount": "{count} {count, plural, one {entrada} other {entradas}}",
     "memoryCountWaiting": "{count} mantido · {waiting} para revisar",
-    "memorySaveHint": "As alterações nas entradas entram em vigor imediatamente; “Memórias salvas aplicam-se imediatamente” é salva com o agente."
+    "memorySaveHint": "As alterações nas entradas entram em vigor imediatamente; “Memórias salvas aplicam-se imediatamente” é salva com o agente.",
+    "selectAllTargets": "Selecionar tudo",
+    "selectNoTargets": "Limpar",
+    "selectGroup": "Selecionar grupo",
+    "clearGroup": "Limpar grupo",
+    "targetLimit": "No máximo {count} podem ser chamados; os demais ficam sem seleção."
   },
   "AgentRoutines": {
     "hint": "Feito e editado na página de rotinas.",

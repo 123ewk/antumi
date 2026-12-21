@@ -903,7 +903,12 @@
     "memoryOff": "Off",
     "memoryCount": "{count} {count, plural, one {entry} other {entries}}",
     "memoryCountWaiting": "{count} kept · {waiting} to review",
-    "memorySaveHint": "Changes to entries take effect at once; “Saved memories apply at once” is saved with the agent."
+    "memorySaveHint": "Changes to entries take effect at once; “Saved memories apply at once” is saved with the agent.",
+    "selectAllTargets": "Select all",
+    "selectNoTargets": "Clear",
+    "selectGroup": "Select group",
+    "clearGroup": "Clear group",
+    "targetLimit": "Up to {count} can be called, so the rest stay unselected."
   },
   "AgentRoutines": {
     "hint": "Made and edited on the routines page.",

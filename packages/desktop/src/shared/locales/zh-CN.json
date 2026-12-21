@@ -903,7 +903,12 @@
     "memoryOff": "已关闭",
     "memoryCount": "{count} 条",
     "memoryCountWaiting": "{count} 条 · {waiting} 条待确认",
-    "memorySaveHint": "记忆条目的改动立即生效；「记下的直接生效」随配置保存。"
+    "memorySaveHint": "记忆条目的改动立即生效；「记下的直接生效」随配置保存。",
+    "selectAllTargets": "全选",
+    "selectNoTargets": "全不选",
+    "selectGroup": "全选本组",
+    "clearGroup": "取消本组",
+    "targetLimit": "最多可调用 {count} 个，其余没有选中。"
   },
   "AgentRoutines": {
     "hint": "在定时任务页里新建和修改。",
