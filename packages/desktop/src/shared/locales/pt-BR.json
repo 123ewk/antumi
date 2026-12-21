@@ -2172,7 +2172,15 @@
     "import_1237": "Importar {value1}",
     "agentConfigurationsStayUntouchedAndTheirExistingServers": "As configurações do Agent permanecem intactas e seus servidores existentes continuam carregando. As alterações serão aplicadas na próxima inicialização. Servidores MCP podem acessar dados e a rede; adicione apenas os confiáveis. As chamadas que exigem aprovação aparecem no chat.",
     "importFromClaudeCodexCursor": "Importar de Claude / Codex / Cursor",
-    "addServer": "Adicionar servidor"
+    "addServer": "Adicionar servidor",
+    "signIn": "Fazer login",
+    "signOut": "Sair",
+    "signedIn": "Conectado",
+    "signInRequired": "Este servidor pede que você faça login antes de conectar.",
+    "signInDone": "Login concluído. Antumi renova o token sozinho.",
+    "clientId": "ID do cliente",
+    "clientIdOptional": "Opcional",
+    "clientIdHint": "Necessário apenas quando o serviço de login não registra clientes por conta própria: informe o ID de cliente que ele lhe deu. Caso contrário, deixe em branco."
   },
   "SettingsPage": {
     "quotaAuthExpired": "O login expirou. Faça login novamente; as leituras existentes podem estar desatualizadas.",

@@ -2172,7 +2172,15 @@
     "import_1237": "导入 {value1} 个",
     "agentConfigurationsStayUntouchedAndTheirExistingServers": "不改 Agent 自己的配置，它自己配的服务器照常加载；改动下次启动起生效。MCP 服务器能读写数据、能联网，只添加你信任的；需要确认的调用会在聊天里问你。",
     "importFromClaudeCodexCursor": "从 Claude / Codex / Cursor 导入",
-    "addServer": "添加服务器"
+    "addServer": "添加服务器",
+    "signIn": "登录",
+    "signOut": "退出登录",
+    "signedIn": "已登录",
+    "signInRequired": "这个服务器要求登录后才能连接。",
+    "signInDone": "登录成功，令牌由 Antumi 自动续期。",
+    "clientId": "客户端 ID",
+    "clientIdOptional": "可选",
+    "clientIdHint": "登录服务不支持自动登记时才需要填，填它给你的客户端 ID；其余情况留空。"
   },
   "SettingsPage": {
     "quotaAuthExpired": "登录已过期，请重新登录；已有读数可能已过时。",

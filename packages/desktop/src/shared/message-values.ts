@@ -2058,6 +2058,14 @@ export interface MessageValues {
   "McpSettingsSection.agentConfigurationsStayUntouchedAndTheirExistingServers": NoValues
   "McpSettingsSection.importFromClaudeCodexCursor": NoValues
   "McpSettingsSection.addServer": NoValues
+  "McpSettingsSection.signIn": NoValues
+  "McpSettingsSection.signOut": NoValues
+  "McpSettingsSection.signedIn": NoValues
+  "McpSettingsSection.signInRequired": NoValues
+  "McpSettingsSection.signInDone": NoValues
+  "McpSettingsSection.clientId": NoValues
+  "McpSettingsSection.clientIdOptional": NoValues
+  "McpSettingsSection.clientIdHint": NoValues
   "SettingsPage.quotaAuthExpired": NoValues
   "SettingsPage.quotaRefreshFailed": NoValues
   "SettingsPage.quotaKeyRejected": NoValues
