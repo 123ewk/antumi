@@ -133,6 +133,13 @@ describe('status bar usage visibility', () => {
     useCore.setState({ plugins: [plugin] })
     const html = render()
     expect(html.indexOf('网关套餐')).toBeLessThan(html.indexOf('加油包'))
+    // No agent signed in: the quotas there are take the hint's place.
+    usePreferences.setState({ hiddenUsageAgents: ['claude'] })
+    useCore.setState({ usage: { codex: reading('codex', 'signed-out') } })
+    expect(render()).toContain('网关套餐')
+    expect(render()).not.toContain('未检测到')
+    useCore.setState({ usage: { claude: reading('claude'), codex: reading('codex') } })
+    usePreferences.setState({ hiddenUsageAgents: ['claude', 'codex'] })
     for (const text of ['M1 1h8', 'M2 2h9', '5h 35%', '1 小时 30 分 60%', '$4.50']) expect(html.replaceAll('<!-- -->', '')).toContain(text)
     const settings = renderToStaticMarkup(createElement(UsageSettings))
     expect(settings).toContain('来自插件 Gateway')

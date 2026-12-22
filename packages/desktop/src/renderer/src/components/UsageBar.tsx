@@ -730,7 +730,8 @@ export function UsageBar() {
   const shown = selected.filter((entry) => entry.status === 'error' || usagePresentable(entry))
   const signedOut = selected.filter((entry) => entry.status === 'signed-out')
   const loading = usage !== null && known.length === 0 && plans.length === 0 && quotas.length === 0
-  const signInHint = shown.length === 0 && signedOut.length > 0
+  // Its long text would push the quotas there are out of the bar.
+  const signInHint = shown.length === 0 && plans.length === 0 && quotas.length === 0 && signedOut.length > 0
   if (!loading && !signInHint && shown.length === 0 && plans.length === 0 && quotas.length === 0) return null
 
   return (
