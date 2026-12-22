@@ -1017,6 +1017,7 @@
     "waitingForCapacity": "Starts when a slot frees up: the limit on agents running at once is reached.",
     "needsAttention": "Approval or an answer is needed. Respond above the composer.",
     "questionWaiting": "Waiting for an answer to its question.",
+    "silenceHint": "No new output since {time}. The agent may still be thinking or waiting for a service to respond.",
     "workingHint": "Working independently. Results return automatically.",
     "noResult": "This delegation returned no result.",
     "details": "Details",

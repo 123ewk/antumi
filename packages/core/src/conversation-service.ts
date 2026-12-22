@@ -4955,6 +4955,7 @@ export class ConversationService {
     const suggestion = turn === 'idle' && this.promptSuggestions[conversation.agent] ? this.chats.suggestion(conversation.id) : null
     const request = turn ? this.chats.request(conversation.id) : null
     const doing = turn === 'running' ? this.chats.doing(conversation.id) : null
+    const silentSince = turn === 'running' ? this.chats.silentSince(conversation.id) : null
     // Also while it awaits: a background subagent may ask after the turn that sent it has ended.
     const betweenTurns = (turn === 'running' || turn === 'awaiting') && this.chats.betweenTurns(conversation.id)
     const starting = this.launching.has(conversation.id) || this.configurationChanges.has(conversation.id)
@@ -4977,6 +4978,7 @@ export class ConversationService {
       lastTurn: this.chats.lastTurn(conversation.id),
       chat: turn ? {
         turn, ...(interruptTurnKey ? { interruptTurnKey } : {}), ...(turn !== 'idle' ? { turnStartedAt: this.chats.turnStartedAt(conversation.id) } : {}),
+        ...(silentSince !== null ? { silentSince } : {}),
         ...(suggestion ? { suggestion } : {}),
         ...(request ? { request } : {}), ...(doing ? { doing } : {}), ...(betweenTurns ? { betweenTurns } : {})
       } : null,

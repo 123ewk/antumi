@@ -1017,6 +1017,7 @@
     "waitingForCapacity": "Inicia quando um slot é liberado: o limite de agentes em execução ao mesmo tempo é atingido.",
     "needsAttention": "É necessária aprovação ou uma resposta. Responda acima do compositor.",
     "questionWaiting": "Esperando por uma resposta à sua pergunta.",
+    "silenceHint": "Sem novas saídas desde {time}. O agente pode ainda estar pensando ou aguardando a resposta de um serviço.",
     "workingHint": "Trabalhando de forma independente. Os resultados retornam automaticamente.",
     "noResult": "Esta delegação não retornou nenhum resultado.",
     "details": "Detalhes",

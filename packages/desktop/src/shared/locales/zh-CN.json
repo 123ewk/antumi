@@ -1017,6 +1017,7 @@
     "waitingForCapacity": "同时运行的 Agent 已达上限，有空位后开始。",
     "needsAttention": "需要审批或回答问题，在输入框上方处理。",
     "questionWaiting": "在等回答：成员问了主会话一个问题。",
+    "silenceHint": "自 {time} 起没有新的输出，可能仍在思考或等服务响应。",
     "workingHint": "独立执行中，完成后自动带回结果。",
     "noResult": "本次委派未返回结果。",
     "details": "详情",
