@@ -26,12 +26,11 @@ SDK 发布后，可单独复制模板开发插件。
 
 ```sh
 cp -R antumi/templates/checkin-plugin my-plugin && cd my-plugin
-cp ../antumi/LICENSE .
 npm install
 npm run check
 ```
 
-首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。`npm run check` 做类型检查、测试和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 的更多说明见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。`npm run check` 做类型检查、测试和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 的更多说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
 ## 本地试一下
 
@@ -46,3 +45,5 @@ npm run check
 - 改 `manifest.json` 的插件 ID、名称和版本（`package.json` 的版本要相同），`timeZone` 写服务划分一天所用的时区。
 - 把 `src/vendor.ts` 换成你的服务。`subject` 要用服务自己的账号标识，不要用邮箱、昵称或写死的值。
 - 站点固定时把它列进 `access.network`，去掉 `networkFromSettings` 和地址设置项。
+
+从开发到上架插件市场的完整步骤见[插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)。
