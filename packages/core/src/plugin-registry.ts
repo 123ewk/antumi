@@ -6,6 +6,7 @@ import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type Plu
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
+import { PluginProcessSlots } from './plugin-process-slots'
 import { DevStored, Installed, Registry, type Loaded } from './plugin-record'
 import type { PluginSettingsStore } from './plugin-settings'
 import { Rejection } from './rejection'
@@ -78,6 +79,7 @@ export class PluginRegistry {
   // Why active.json could not be read. An empty list then says nothing about what is installed, so
   // whoever would act on a plugin being absent, or on the list, is refused (requireReadable).
   private unreadableFile?: PluginsState['unreadable']
+  private readonly slots = new PluginProcessSlots()
   private lastLanguage?: InterfaceLanguage
   private pending: Promise<unknown> = Promise.resolve()
   private isClosing = false
@@ -284,7 +286,7 @@ export class PluginRegistry {
     this.checkOwners(manifest)
     const read = { manifest, ...(icon ? { icon } : {}) }
     if (!manifest.entry) return { ...read, providers: [], handshaken: false }
-    const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main))
+    const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main), undefined, undefined, this.slots)
     process.onAnnounced = () => this.options.lifecycle?.learned?.(manifest.id)
     return deferred ? { ...read, process, providers: process.deferredProviders(), handshaken: false } : { ...read, process, providers: await process.providers(), handshaken: true }
   }

@@ -5,6 +5,7 @@ import { SourceError } from './source-error'
 import type { LoginSession, SourceCredential, SourceProvider, SourceSettings } from './source-provider'
 import { PluginBrowserResult, type PluginBrowserRequest } from '@antumi/protocol'
 import type { PluginHostAnswer } from './plugin-host'
+import { PluginProcessSlots, timedOut } from './plugin-process-slots'
 
 export type PluginBrowserCall = (request: PluginBrowserRequest, signal: AbortSignal) => Promise<PluginBrowserResult>
 // A host call the plugin made during this call (PluginHost.call, bound to the installed plugin).
@@ -70,7 +71,9 @@ export class PluginProcess {
     readonly manifest: PluginManifest,
     private readonly main: string,
     private readonly env: NodeJS.ProcessEnv = process.env,
-    private readonly log: (line: string) => void = (line) => console.error(`[antumi-core] plugin ${manifest.id}: ${line}`)
+    private readonly log: (line: string) => void = (line) => console.error(`[antumi-core] plugin ${manifest.id}: ${line}`),
+    // Shared by every plugin's processes (PluginRegistry).
+    private readonly slots = new PluginProcessSlots()
   ) {}
 
   stop(): void {
@@ -84,12 +87,21 @@ export class PluginProcess {
     const controller = new AbortController()
     this.controllers.add(controller)
     const abort = AbortSignal.any([controller.signal, ...(signal ? [signal] : []), AbortSignal.timeout(method === 'login' ? 15 * 60_000 : hostCalls.has(method) ? 60_000 : 120_000)])
-    const result = this.invoke(method, params, abort, session, browser, hostCalls.has(method) ? host : undefined)
+    const result = this.start(method, params, abort, session, browser, hostCalls.has(method) ? host : undefined)
     void result.finally(() => this.controllers.delete(controller)).catch(() => {})
     return result
   }
 
-  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
+  // The wait for a slot is part of the call's time.
+  private async start<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
+    const release = await this.slots.acquire(method, signal)
+    try { return await this.invoke(method, params, signal, release, session, browser, host) }
+    finally { release() }
+  }
+
+  // exited: the process is gone, which can come before the call settles: something it started may
+  // still hold its output open.
+  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, exited: () => void, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(new SourceError('request-failed', '插件调用已取消')); return }
       const child = spawn(process.execPath, [this.main], {
@@ -128,13 +140,13 @@ export class PluginProcess {
         force.unref()
       }
       const fail = (message: string) => finish({ error: new SourceError('request-failed', message) })
-      // AbortSignal.any carries the reason of whichever signal fired, so a time limit reads as one.
-      const cancel = () => fail(signal.reason instanceof DOMException && signal.reason.name === 'TimeoutError' ? '插件调用超时' : '插件调用已取消')
+      const cancel = () => fail(timedOut(signal) ? '插件调用超时' : '插件调用已取消')
       const send = (message: unknown) => { if (!outcome) child.stdin.write(`${JSON.stringify(message)}\n`) }
       const handshakeTimer = setTimeout(() => fail('插件握手超时'), 5000)
       signal.addEventListener('abort', cancel, { once: true })
       child.stdin.on('error', () => fail('插件输入已关闭'))
       child.on('error', () => fail('无法启动插件进程'))
+      child.on('exit', exited)
       const stderr = stderrLines(this.log)
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBytes += chunk.length
