@@ -62,7 +62,7 @@ Start with `manifest.json` (all fields: [Manifest](PLUGINS.md#manifest)):
 | `engines.antumi` | The range you have really tried. If you use a newer ability, start from the version that has it |
 | `access` | The truth about which Antumi data, sites, files and programs it uses, see [access list](PLUGINS.md#访问清单). List only what you need: users see every item when they install |
 
-Then change the package name in `package.json`, which names the ZIP. Add your own `LICENSE`, matching `license` in `package.json`.
+Then change the package name in `package.json`, which names the ZIP. The templates' `LICENSE` is MIT: fill in the year and your name, or use another license and change `license` in `package.json` to match.
 
 Four things to remember in the code:
 

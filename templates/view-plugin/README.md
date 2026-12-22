@@ -28,7 +28,7 @@ npm install
 npm run check
 ```
 
-首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。发布前加上你自己的 `LICENSE`，和 `package.json` 的 `license`（模板写的是 Apache-2.0）写成同一个协议；不要复制 Antumi 主仓库的那份。
+首次安装生成的 package-lock.json 一起提交，CI 用 `npm ci`。模板自带的 `LICENSE` 是 MIT，填上年份和你的名字，或换成你要用的协议，并同步 `package.json` 的 `license`。
 
 `npm run check` 依次做类型检查、测试（假宿主，不需要 Antumi 运行）和打包，得到 `dist/plugin/` 和带版本号的 ZIP。SDK 的更多说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
