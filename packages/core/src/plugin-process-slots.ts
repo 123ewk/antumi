@@ -22,8 +22,13 @@ const KIND: Readonly<Record<PluginMethod, Kind>> = {
   login: 'none'
 }
 
-// The call ended before its turn came: its plugin never ran, so it failed at nothing.
-export class PluginNeverRan extends SourceError {}
+// The call ended for running out of time or being cancelled, not for what its plugin answered.
+export class PluginCallEnded extends SourceError {
+  constructor(readonly outcome: 'timeout' | 'cancelled', message: string) { super('request-failed', message) }
+}
+
+// It ended before its turn came: its plugin never ran, so it failed at nothing.
+export class PluginNeverRan extends PluginCallEnded {}
 
 type Waiting = { background: boolean; start(): void }
 
@@ -48,9 +53,9 @@ export class PluginProcessSlots {
       const entry: Waiting = { background, start: () => { signal.removeEventListener('abort', ended); resolve(this.take(background)) } }
       const ended = () => {
         this.waiting.splice(this.waiting.indexOf(entry), 1)
-        reject(new PluginNeverRan('request-failed', timedOut(signal) ? '同时运行的插件太多，等到超时也没有轮到' : '插件调用已取消'))
+        reject(timedOut(signal) ? new PluginNeverRan('timeout', '同时运行的插件太多，等到超时也没有轮到') : new PluginNeverRan('cancelled', '插件调用已取消'))
       }
-      if (signal.aborted) { reject(new PluginNeverRan('request-failed', '插件调用已取消')); return }
+      if (signal.aborted) { reject(new PluginNeverRan('cancelled', '插件调用已取消')); return }
       signal.addEventListener('abort', ended, { once: true })
       this.waiting.push(entry)
     })

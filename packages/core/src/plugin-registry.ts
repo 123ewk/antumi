@@ -7,6 +7,7 @@ import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
 import { PluginProcessSlots } from './plugin-process-slots'
+import { PluginRuns } from './plugin-runs'
 import { DevStored, Installed, Registry, type Loaded } from './plugin-record'
 import type { PluginSettingsStore } from './plugin-settings'
 import { Rejection } from './rejection'
@@ -60,7 +61,7 @@ export type PluginRegistryOptions = {
   sources: Pick<SourceService, 'pause' | 'replaceProviders'>
   config: Pick<SourceConfigStore, 'list'>
   builtins: readonly SourceProvider[]
-  settings?: Pick<PluginSettingsStore, 'retain'>
+  settings?: Pick<PluginSettingsStore, 'retain' | 'secrets'>
   lifecycle?: PluginLifecycle
   promptContext?: { reset(id: string): void }
   hooks: PluginRegistryHooks
@@ -80,6 +81,7 @@ export class PluginRegistry {
   // whoever would act on a plugin being absent, or on the list, is refused (requireReadable).
   private unreadableFile?: PluginsState['unreadable']
   private readonly slots = new PluginProcessSlots()
+  readonly runs = new PluginRuns()
   private lastLanguage?: InterfaceLanguage
   private pending: Promise<unknown> = Promise.resolve()
   private isClosing = false
@@ -286,7 +288,7 @@ export class PluginRegistry {
     this.checkOwners(manifest)
     const read = { manifest, ...(icon ? { icon } : {}) }
     if (!manifest.entry) return { ...read, providers: [], handshaken: false }
-    const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main), undefined, undefined, this.slots)
+    const process = new PluginProcess(manifest, packagePath(directory, manifest.entry.main), undefined, undefined, { slots: this.slots, runs: this.runs, secrets: () => Object.values(this.options.settings?.secrets(manifest.id) ?? {}) })
     process.onAnnounced = () => this.options.lifecycle?.learned?.(manifest.id)
     return deferred ? { ...read, process, providers: process.deferredProviders(), handshaken: false } : { ...read, process, providers: await process.providers(), handshaken: true }
   }
@@ -386,6 +388,7 @@ export class PluginRegistry {
       this.loaded.delete(id)
       this.problems.delete(id)
       this.icons.delete(id)
+      this.runs.forget(id)
       await this.options.hooks.withdraw(id, true)
     } finally { this.publish(ids) }
   }

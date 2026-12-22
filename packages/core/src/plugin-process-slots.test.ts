@@ -69,7 +69,7 @@ describe('plugin processes sharing slots', () => {
   const plugin = async (id: string, slots: PluginProcessSlots, behavior: Record<string, unknown> = {}) => {
     const directory = path.join(root, id)
     const manifest = await pluginFixture(directory, { id, source: null, pages: PAGES, behavior: { features: ['event', 'command'], ...behavior } })
-    return { directory, runtime: new PluginProcess(manifest, path.join(directory, 'main.mjs'), undefined, () => {}, slots) }
+    return { directory, runtime: new PluginProcess(manifest, path.join(directory, 'main.mjs'), undefined, () => {}, { slots }) }
   }
   const page = (runtime: PluginProcess, signal?: AbortSignal, host?: Parameters<PluginProcess['call']>[5]) => runtime.call('page', { page: 'demo', method: 'm', params: 1 }, signal, undefined, undefined, host)
   const event = (runtime: PluginProcess, signal?: AbortSignal) => runtime.call('event', { events: [{ name: 'plugin.installed', at: 1, data: {} }], context }, signal)
@@ -114,7 +114,7 @@ describe('plugin processes sharing slots', () => {
     let asked = 0
     const events = new PluginEvents({
       targets: () => [{ id: manifest.id, manifest, features: undefined }], manifestOf: () => manifest, deliverSchedule: async () => {}, changed: () => {},
-      deliverEvents: async () => { asked += 1; throw new PluginNeverRan('request-failed', 'full') }
+      deliverEvents: async () => { asked += 1; throw new PluginNeverRan('timeout', 'full') }
     }, undefined, () => {})
     events.rebuild()
     for (let n = 0; n < BREAKER_LIMIT + 1; n++) {

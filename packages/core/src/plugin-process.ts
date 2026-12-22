@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
 import { dirname } from 'node:path'
-import { MAX_PLUGIN_HOST_IN_FLIGHT, MAX_PLUGIN_HOST_PER_CALL, PLUGIN_ANSWERED_METHODS, PLUGIN_HOST_CALLS, PLUGIN_HOST_FEATURE, PLUGIN_PROTOCOL_VERSION, PluginMessage, pluginSchemas, type PluginManifest, type PluginMethod, type PluginParams, type PluginResult, type SourceUser } from '@antumi/protocol'
+import { MAX_PLUGIN_HOST_IN_FLIGHT, MAX_PLUGIN_HOST_PER_CALL, PLUGIN_ANSWERED_METHODS, PLUGIN_HOST_CALLS, PLUGIN_HOST_FEATURE, PLUGIN_PROTOCOL_VERSION, PluginMessage, pluginSchemas, type PluginManifest, type PluginMethod, type PluginParams, type PluginResult, type LoginPrompt, type SourceUser } from '@antumi/protocol'
 import { SourceError } from './source-error'
 import type { LoginSession, SourceCredential, SourceProvider, SourceSettings } from './source-provider'
 import { PluginBrowserResult, type PluginBrowserRequest } from '@antumi/protocol'
 import type { PluginHostAnswer } from './plugin-host'
-import { PluginProcessSlots, timedOut } from './plugin-process-slots'
+import { PluginCallEnded, PluginProcessSlots, timedOut } from './plugin-process-slots'
+import { carriedSecrets, masked, PluginRuns, type PluginRunRecording } from './plugin-runs'
 
 export type PluginBrowserCall = (request: PluginBrowserRequest, signal: AbortSignal) => Promise<PluginBrowserResult>
 // A host call the plugin made during this call (PluginHost.call, bound to the installed plugin).
@@ -19,14 +20,15 @@ const RESERVED_ENV = /^(?:NODE_|ELECTRON_|ANTUMI_HOME$|LD_|DYLD_)/
 const LOGGED_LINES = 50
 const LOGGED_LINE_LENGTH = 500
 
-// Lines as they complete, each cut to a length and stripped of control characters, up to a count.
-export function stderrLines(log: (line: string) => void, limit = LOGGED_LINES): { write(chunk: Buffer): void; end(): void } {
+// Lines as they complete, stripped of control characters, masked, then cut to a length, up to a count.
+export function stderrLines(log: (line: string) => void, limit = LOGGED_LINES, mask: (line: string) => string = (line) => line): { write(chunk: Buffer): void; end(): void } {
   let partial = ''
   let logged = 0
   const emit = (line: string) => {
-    const text = line.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim()
-    if (!text || logged > limit) return
+    const plain = line.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').trim()
+    if (!plain || logged > limit) return
     logged += 1
+    const text = mask(plain)
     log(logged > limit ? '…（后面的输出没有记录）' : text.length > LOGGED_LINE_LENGTH ? `${text.slice(0, LOGGED_LINE_LENGTH)}…` : text)
   }
   return {
@@ -54,10 +56,17 @@ export function pluginEnvironment(names: readonly string[], env: NodeJS.ProcessE
   return result
 }
 
+// What every plugin's processes share (PluginRegistry): how many run at once and what is remembered
+// of them. secrets: what this plugin holds beyond what a call carries, masked in its output.
+export type PluginProcessShared = { slots?: PluginProcessSlots; runs?: PluginRuns; secrets?: () => readonly string[] }
+
 // A process lives for one operation, including all of a login's questions.
 export class PluginProcess {
   private readonly controllers = new Set<AbortController>()
   private stopped = false
+  private readonly slots: PluginProcessSlots
+  private readonly runs: PluginRuns
+  private readonly secrets: () => readonly string[]
   // The methods the plugin's SDK said it answers (handshake features), from the last handshake;
   // undefined until one has happened, as for a plugin core has not started since it began.
   announced: readonly string[] | undefined
@@ -72,9 +81,12 @@ export class PluginProcess {
     private readonly main: string,
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly log: (line: string) => void = (line) => console.error(`[antumi-core] plugin ${manifest.id}: ${line}`),
-    // Shared by every plugin's processes (PluginRegistry).
-    private readonly slots = new PluginProcessSlots()
-  ) {}
+    shared: PluginProcessShared = {}
+  ) {
+    this.slots = shared.slots ?? new PluginProcessSlots()
+    this.runs = shared.runs ?? new PluginRuns()
+    this.secrets = shared.secrets ?? (() => [])
+  }
 
   stop(): void {
     this.stopped = true
@@ -94,16 +106,34 @@ export class PluginProcess {
 
   // The wait for a slot is part of the call's time.
   private async start<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
-    const release = await this.slots.acquire(method, signal)
-    try { return await this.invoke(method, params, signal, release, session, browser, host) }
-    finally { release() }
+    const recording = this.runs.record(this.manifest.id, method, params)
+    // A login's own: what the user typed, then the credential it became.
+    const learned: string[] = []
+    const asking = session && { ...session, prompt: async (prompt: LoginPrompt) => {
+      const answer = await session.prompt(prompt)
+      if (prompt.kind === 'secret') learned.push(answer)
+      return answer
+    } }
+    const mask = (text: string) => masked(text, [...carriedSecrets(params), ...learned, ...this.secrets(), ...this.manifest.env.flatMap((name) => this.env[name] ?? [])])
+    let release: (() => void) | undefined
+    try {
+      release = await this.slots.acquire(method, signal)
+      recording.started()
+      const result = await this.invoke(method, params, signal, { recording, mask, exited: release }, asking, browser, host)
+      if (method === 'login') learned.push(...carriedSecrets(result))
+      recording.ended('ok', undefined, mask)
+      return result
+    } catch (error) {
+      recording.ended(error instanceof PluginCallEnded ? error.outcome : 'failed', error instanceof Error ? error.message : String(error), mask)
+      throw error
+    } finally { release?.() }
   }
 
   // exited: the process is gone, which can come before the call settles: something it started may
   // still hold its output open.
-  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, exited: () => void, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
+  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, { recording, mask, exited }: { recording: PluginRunRecording; mask: (text: string) => string; exited: () => void }, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
     return new Promise((resolve, reject) => {
-      if (signal.aborted) { reject(new SourceError('request-failed', '插件调用已取消')); return }
+      if (signal.aborted) { reject(new PluginCallEnded('cancelled', '插件调用已取消')); return }
       const child = spawn(process.execPath, [this.main], {
         cwd: dirname(this.main), env: pluginEnvironment(this.manifest.env, this.env),
         shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: ['pipe', 'pipe', 'pipe']
@@ -140,14 +170,14 @@ export class PluginProcess {
         force.unref()
       }
       const fail = (message: string) => finish({ error: new SourceError('request-failed', message) })
-      const cancel = () => fail(timedOut(signal) ? '插件调用超时' : '插件调用已取消')
+      const cancel = () => finish({ error: timedOut(signal) ? new PluginCallEnded('timeout', '插件调用超时') : new PluginCallEnded('cancelled', '插件调用已取消') })
       const send = (message: unknown) => { if (!outcome) child.stdin.write(`${JSON.stringify(message)}\n`) }
-      const handshakeTimer = setTimeout(() => fail('插件握手超时'), 5000)
+      const handshakeTimer = setTimeout(() => finish({ error: new PluginCallEnded('timeout', '插件握手超时') }), 5000)
       signal.addEventListener('abort', cancel, { once: true })
       child.stdin.on('error', () => fail('插件输入已关闭'))
       child.on('error', () => fail('无法启动插件进程'))
       child.on('exit', exited)
-      const stderr = stderrLines(this.log)
+      const stderr = stderrLines((line) => { recording.line(line); this.log(line) }, undefined, mask)
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBytes += chunk.length
         if (stderrBytes > MAX_OUTPUT) fail('插件日志超出大小限制')

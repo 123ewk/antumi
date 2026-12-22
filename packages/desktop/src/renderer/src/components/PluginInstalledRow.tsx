@@ -16,6 +16,7 @@ import { MoreIcon } from './icons'
 import { PluginIconMark } from './PluginIconMark'
 import { PluginAccessDetails } from './PluginAccessList'
 import { rollbackAfterReview, updateAfterReview } from './PluginAccessConfirm'
+import { PluginRunsDialog } from './PluginRunsDialog'
 import { PluginSettingsDialog } from './PluginSettingsDialog'
 import { Toggle } from './SettingsControls'
 
@@ -56,6 +57,8 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   // Neither is preselected: deleting a plugin's data is the user's call, so they must make it.
   const [data, setData] = useState<'keep' | 'delete' | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [runsOpen, setRunsOpen] = useState(false)
+  const runsServed = useCore((state) => state.rpc?.features.includes('plugin-runs') ?? false)
   const settingsServed = useCore((state) => state.rpc?.features.includes('plugin-settings') ?? false)
   const settingsParts = pluginSettingsParts(plugin, { settings: settingsServed, pages: usePluginPagesSupported() })
   // Nothing left to set (its only part a page, and the plugin turned off): the dialog goes.
@@ -151,6 +154,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
               if (version !== plugin.version) void run((connection) => rollbackAfterReview(connection, plugin, version), t('PluginSettings.pluginVersionSwitched'), at)
             }} />)}
           </MenuSubmenu>}
+          {runsServed && plugin.code !== false && <MenuItem label={t('PluginRuns.menu')} onSelect={() => { closeMenu(); setRunsOpen(true) }} />}
           {repository && <MenuItem label={t('PluginSettings.openRepository')} onSelect={() => { closeMenu(); window.open(`https://github.com/${repository}`, '_blank', 'noreferrer') }} />}
           <MenuItem danger label={plugin.dev ? t('PluginDev.remove') : t('PluginSettings.uninstall')} onSelect={() => { closeMenu(); setData(null); setRemoving(true) }} />
         </ContextMenu>}
@@ -158,5 +162,6 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
       </div>
     </div>
     {settingsOpen && <PluginSettingsDialog plugin={plugin} parts={settingsParts} onClose={() => setSettingsOpen(false)} />}
+    {runsOpen && <PluginRunsDialog plugin={plugin} onClose={() => setRunsOpen(false)} />}
   </div>
 }

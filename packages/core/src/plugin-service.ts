@@ -1,5 +1,5 @@
 import { rcompare } from 'semver'
-import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
+import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { PluginCalls, type PluginPromptContextTarget } from './plugin-calls'
 import type { PluginContributor } from './plugin-contributor'
@@ -172,6 +172,12 @@ export class PluginService {
       ...(menus && Object.values(menus).some((ids) => ids.length > 0) ? { menus } : {}),
       ...(this.settingsStore?.missing(manifest.id, settings) ? { settingsMissing: true as const } : {})
     }
+  }
+
+  // What this core remembers of the plugin's calls.
+  runs(id: string): PluginRunLog {
+    this.registry.record(id)
+    return this.registry.runs.read(id)
   }
 
   // The listing changed without the service changing it (a plugin's events were paused).

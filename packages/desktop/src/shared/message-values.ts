@@ -7556,6 +7556,38 @@ export interface MessageValues {
   "PluginEvents.paused": { error: unknown }
   "PluginEvents.resume": NoValues
   "PluginEvents.resumed": NoValues
+  "PluginRuns.menu": NoValues
+  "PluginRuns.title": { name: unknown }
+  "PluginRuns.refresh": NoValues
+  "PluginRuns.loading": NoValues
+  "PluginRuns.loadFailed": NoValues
+  "PluginRuns.none": NoValues
+  "PluginRuns.totals": { runs: number; failures: unknown; time: unknown }
+  "PluginRuns.kept": NoValues
+  "PluginRuns.waited": { time: unknown }
+  "PluginRuns.output": NoValues
+  "PluginRuns.failed": NoValues
+  "PluginRuns.timeout": NoValues
+  "PluginRuns.cancelled": NoValues
+  "PluginRuns.page": NoValues
+  "PluginRuns.event": NoValues
+  "PluginRuns.schedule": NoValues
+  "PluginRuns.command": NoValues
+  "PluginRuns.view": NoValues
+  "PluginRuns.mention": NoValues
+  "PluginRuns.context": NoValues
+  "PluginRuns.handshake": NoValues
+  "PluginRuns.login": NoValues
+  "PluginRuns.list": NoValues
+  "PluginRuns.fetch": NoValues
+  "PluginRuns.comments": NoValues
+  "PluginRuns.image": NoValues
+  "PluginRuns.transitions": NoValues
+  "PluginRuns.transition": NoValues
+  "PluginRuns.comment": NoValues
+  "PluginRuns.normalizeSettings": NoValues
+  "PluginRuns.normalizeKey": NoValues
+  "PluginRuns.envCredential": NoValues
   "PluginUninstall.dataQuestion": NoValues
   "PluginUninstall.keep": NoValues
   "PluginUninstall.keepHint": NoValues
