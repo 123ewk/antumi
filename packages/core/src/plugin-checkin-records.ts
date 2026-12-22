@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { rename } from 'node:fs/promises'
+import { copyFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { PluginCheckinReward, PluginServiceDay } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
@@ -10,8 +10,8 @@ const KEPT_MS = 7 * 24 * 60 * 60_000
 // The user's consent: this check-in, for this account, as declared and set up at the time.
 const Link = z.object({ plugin: z.string(), checkin: z.string(), account: z.string(), declaration: z.string(), at: z.number() })
 export type CheckinLink = z.infer<typeof Link>
-// A claim that may have reached the service. days: the service days it may count for, two when the
-// service answered with another than was asked for. claimed: the service said this one got the reward.
+// A claim that may have reached the service. days: both possible days until we know which it was.
+// claimed: the service said this one got the reward.
 const Attempt = z.object({
   plugin: z.string(), quota: z.string(), account: z.string(), days: z.array(PluginServiceDay).min(1).max(2), attemptId: z.string().uuid(), startedAt: z.number(),
   result: z.enum(['pending', 'done', 'failed', 'inactive', 'ineligible', 'needs_action']), claimed: z.literal(true).optional(),
@@ -41,7 +41,8 @@ export class PluginCheckinRecords {
     } catch (error) {
       console.error(`[plugins] the check-in record could not be read and is set aside: ${error instanceof Error ? error.message : String(error)}`)
       try {
-        await rename(this.file, `${this.file}.damaged`)
+        // Leave the original in place until the recovery marker replaces it atomically.
+        await copyFile(this.file, `${this.file}.damaged`)
         await this.change((state) => ({ ...state, damagedAt: this.now() }))
       } catch { this.locked = true }
     }
@@ -63,13 +64,21 @@ export class PluginCheckinRecords {
     await this.change((state) => ({ ...state, links: [...state.links.filter((each) => each.plugin !== link.plugin || each.checkin !== link.checkin), link] }))
   }
 
-  async disconnect(plugin: string, checkin: string): Promise<void> {
-    if (this.link(plugin, checkin)) await this.change((state) => ({ ...state, links: state.links.filter((each) => each.plugin !== plugin || each.checkin !== checkin) }))
+  disconnect(plugin: string, checkin: string): Promise<void> {
+    return this.keepLinks((link) => link.plugin !== plugin || link.checkin !== checkin)
   }
 
   // Only the installed plugins keep their consent. Claims stay: installing one again must not repeat them.
-  async retain(plugins: ReadonlySet<string>): Promise<void> {
-    if (this.state.links.some((link) => !plugins.has(link.plugin))) await this.change((state) => ({ ...state, links: state.links.filter((link) => plugins.has(link.plugin)) }))
+  retain(plugins: ReadonlySet<string>): Promise<void> {
+    return this.keepLinks((link) => plugins.has(link.plugin))
+  }
+
+  private keepLinks(keep: (link: CheckinLink) => boolean): Promise<void> {
+    // An earlier connect may still be writing. Decide what to remove inside the queue.
+    return this.change((state) => {
+      const links = state.links.filter(keep)
+      return links.length === state.links.length ? state : { ...state, links }
+    })
   }
 
   attempt(key: CheckinAttemptKey, day: string): CheckinAttempt | undefined {
@@ -99,8 +108,9 @@ export class PluginCheckinRecords {
   // no change, so a claim stays unconfirmed rather than forgotten.
   private change(next: (state: Stored) => Stored): Promise<void> {
     const saved = this.saving.then(async () => {
-      if (this.locked) throw new Error('签到记录不可用')
       const state = next(this.state)
+      if (state === this.state) return
+      if (this.locked) throw new Error('签到记录不可用')
       const kept = { ...state, attempts: state.attempts.filter((attempt) => attempt.startedAt > this.now() - KEPT_MS) }
       await writePrivateJson(this.file, kept, { flush: true })
       this.state = kept

@@ -37,7 +37,14 @@ describe('the daily check-in', () => {
     expect(await plugin().claimCheckin('daily', claim)).toEqual({ state: 'claimed', subject: 'acct_7f31', serviceDay: '2026-01-02', streakDays: 7, reward: { amount: 200, unit: 'points' } })
     expect(await plugin().inspectCheckin('daily')).toMatchObject({ state: 'done', streakDays: 7 })
     expect(await plugin().quota('points')).toMatchObject({ wallet: { balance: '1440 points' } })
-    expect(await plugin().claimCheckin('daily', claim)).toEqual({ state: 'done', subject: 'acct_7f31' })
+    expect(await plugin().claimCheckin('daily', claim)).toEqual({ state: 'done', subject: 'acct_7f31', serviceDay: '2026-01-02' })
+  })
+
+  it('reports the day the service credited when midnight fell after the account check', async () => {
+    let reads = 0
+    vendor.day = () => ++reads === 1 ? claim.expectedDay : '2026-01-03'
+    expect(await plugin().claimCheckin('daily', claim)).toMatchObject({ state: 'claimed', serviceDay: '2026-01-03' })
+    expect(vendor.posts).toBe(1)
   })
 
   it('submits nothing for another account or another day', async () => {

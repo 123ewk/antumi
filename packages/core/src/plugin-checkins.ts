@@ -113,6 +113,7 @@ export class PluginCheckins {
     slot.ended.abort()
     slot = this.open(`${plugin}/${id}`, slot.target)
     await records.connect({ plugin, checkin: id, account, declaration: this.declaration(slot), at: this.now() })
+    if (!this.isCurrent(slot) || slot.ended.signal.aborted) throw new Rejection('checkin-stale', '签到的状态已经变化，请重新查看')
     this.publish()
     await this.inspect(plugin, id, true)
     return this.view(this.slot(plugin, id))
@@ -159,11 +160,15 @@ export class PluginCheckins {
     await this.look(slot)
     const subject = quotas.accountOf(plugin, quota)?.subject
     if (!link || subject === undefined || this.standing(slot).phase !== 'available' || !this.claimable(slot, revision, day)) return
-    const attempt: CheckinAttempt = { plugin, quota, account: link.account, days: [day], attemptId: randomUUID(), startedAt: this.now(), result: 'pending' }
+    // The computer may sleep or core may stop before a reply can tell us which day counted.
+    const startedAt = this.now()
+    const nextDay = serviceDay(serviceDayEnd(startedAt, slot.target.timeZone), slot.target.timeZone)
+    const attempt: CheckinAttempt = { plugin, quota, account: link.account, days: [day, nextDay], attemptId: randomUUID(), startedAt, result: 'pending' }
     let sent = false
+    let receipt: PluginCheckinReceipt
     const check = () => { if (!this.claimable(slot, revision, day)) throw new Rejection('checkin-stale', '签到的状态已经变化，没有提交') }
     try {
-      const receipt = await this.deps.claim(plugin, id, { expectedSubject: subject, expectedDay: day, attemptId: attempt.attemptId }, {
+      receipt = await this.deps.claim(plugin, id, { expectedSubject: subject, expectedDay: day, attemptId: attempt.attemptId }, {
         prepare: async () => {
           check()
           await records.begin(attempt)
@@ -171,7 +176,6 @@ export class PluginCheckins {
         },
         sending: () => { sent = true }
       }, slot.ended.signal)
-      await this.receive(slot, attempt, subject, receipt)
     } catch (error) {
       if (!sent) {
         // Waits its turn behind begin, so this holds even if the call ended while that was writing.
@@ -180,8 +184,11 @@ export class PluginCheckins {
         return
       }
       // It may have arrived. The record says so already.
+      receipt = { state: 'unconfirmed' }
       console.error(`[plugins] the result of ${plugin}'s check-in is not known: ${error instanceof Error ? error.message : String(error)}`)
     }
+    try { await this.receive(slot, attempt, subject, receipt) }
+    catch (error) { console.error(`[plugins] could not record ${plugin}'s check-in result: ${error instanceof Error ? error.message : String(error)}`) }
     if (this.isCurrent(slot)) await this.look(slot)
   }
 
@@ -197,10 +204,11 @@ export class PluginCheckins {
     const received = receipt.state === 'claimed' ? { claimed: true as const, ...(receipt.reward ? { reward: receipt.reward } : {}) } : {}
     const streak = receipt.streakDays === undefined ? {} : { streakDays: receipt.streakDays }
     // For another day than was asked: neither may be claimed again.
-    if (receipt.serviceDay !== undefined && receipt.serviceDay !== day) { await records.settle(attempt.attemptId, { ...received, days: [day, receipt.serviceDay] }); return }
+    const countedDay = receipt.serviceDay ?? this.day(slot)
+    if (countedDay !== day) { await records.settle(attempt.attemptId, { ...received, days: [day, countedDay] }); return }
     const { state } = receipt
     await records.settle(attempt.attemptId, {
-      ...received, ...streak,
+      ...received, ...streak, days: [day],
       result: state === 'captcha' || state === 'action_required' ? 'needs_action' : state === 'claimed' || state === 'done' || state === 'unconfirmed' ? 'pending' : state
     })
   }

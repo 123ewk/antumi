@@ -20,6 +20,10 @@
 
 ## 使用
 
+示例依赖 `@antumi/plugin-sdk` 0.18.0，安装插件需要支持签到且符合 `engines.antumi` 的客户端。当前最低版本暂定为 `0.23.4-beta.3`。在 SDK 发布前，可以从 Antumi 仓库根目录运行 `pnpm verify:plugin-sdk`。它将本地 SDK 打包到临时目录，执行示例的类型检查、模拟服务测试和构建，不依赖 npm 上的 SDK 版本。
+
+SDK 发布后，可单独复制模板开发插件。
+
 ```sh
 cp -R antumi/templates/checkin-plugin my-plugin && cd my-plugin
 cp ../antumi/LICENSE .

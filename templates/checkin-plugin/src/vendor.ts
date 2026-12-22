@@ -26,18 +26,19 @@ export async function readAccount(context: PluginCallFields): Promise<Account> {
   return read
 }
 
-export type Submitted = { status: 'claimed'; reward: number; streak: number } | { status: 'already' | 'captcha' | 'refused' | 'unknown' }
+export type Submitted = { status: 'claimed'; reward: number; result: Account } | { status: 'already'; result: Account } | { status: 'captcha' | 'refused' | 'unknown' }
 
 // Sends one claim and never a second: whatever is not a plain answer is unknown, for Antumi to look up.
 export async function submitCheckin(context: PluginCallFields, attemptId: string): Promise<Submitted> {
   try {
     const response = await request(context, '/checkin', { method: 'POST', headers: { 'idempotency-key': attemptId } })
-    if (response.status === 409) return { status: 'already' }
     if (response.status === 403) return { status: 'captcha' }
     if (response.status === 422) return { status: 'refused' }
-    const body: unknown = response.ok ? await response.json() : undefined
+    const body: unknown = response.ok || response.status === 409 ? await response.json() : undefined
     const done = account(body)
+    if (!done?.checkedIn) return { status: 'unknown' }
+    if (response.status === 409) return { status: 'already', result: done }
     const reward = typeof body === 'object' && body !== null && 'reward' in body ? body.reward : undefined
-    return done && typeof reward === 'number' ? { status: 'claimed', reward, streak: done.streak } : { status: 'unknown' }
+    return typeof reward === 'number' ? { status: 'claimed', reward, result: done } : { status: 'unknown' }
   } catch { return { status: 'unknown' } }
 }

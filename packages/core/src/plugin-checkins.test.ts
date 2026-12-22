@@ -146,13 +146,19 @@ describe('PluginCheckins', () => {
     expect(vendor.claims).toHaveLength(1)
   })
 
-  it('has the claim on the disk before it is sent', async () => {
+  it('reserves both days until a claim comes back, even if core stops in flight', async () => {
     await on()
     let before: unknown
     submit = async (receipt) => { before = await saved(); return receipt }
     await claim()
-    expect(before).toMatchObject({ attempts: [{ plugin: PLUGIN, quota: 'plan', days: ['2026-12-22'], result: 'pending', attemptId: vendor.claims[0]!.attemptId }] })
-    expect(await saved()).toMatchObject({ attempts: [{ result: 'done', claimed: true }] })
+    expect(before).toMatchObject({ attempts: [{ plugin: PLUGIN, quota: 'plan', days: ['2026-12-22', '2026-12-23'], result: 'pending', attemptId: vendor.claims[0]!.attemptId }] })
+    expect(await saved()).toMatchObject({ attempts: [{ days: ['2026-12-22'], result: 'done', claimed: true }] })
+    await stop()
+    await writeFile(file(), JSON.stringify(before))
+    now += DAY
+    await start()
+    expect((await claim()).phase).toBe('pending')
+    expect(vendor.claims).toHaveLength(1)
   })
 
   it('sends nothing when it cannot be written down', async () => {
@@ -275,6 +281,18 @@ describe('PluginCheckins', () => {
     expect(vendor.claims).toHaveLength(1)
   })
 
+  it.each(['lost', 'undated'])('keeps both days if a claim crosses midnight and the reply is %s', async (reply) => {
+    await on()
+    submit = () => {
+      now += DAY
+      if (reply === 'lost') throw new Error('disconnected')
+      return { state: 'claimed', subject: vendor.account }
+    }
+    await claim()
+    expect((await claim()).phase).toBe('pending')
+    expect(vendor.claims).toHaveLength(1)
+  })
+
   it('throws away a look that crossed midnight and looks again', async () => {
     await on()
     now = Date.parse('2026-12-22T15:59:59Z')
@@ -382,6 +400,24 @@ describe('PluginCheckins', () => {
       }
       expect(inspections).toBe(asked)
       expect((await on()).phase).toBe('available')
+    })
+
+    it.each(['off', 'uninstall'])('revokes consent even when enabling is still being saved (%s)', async (action) => {
+      const enabling = on()
+      if (action === 'uninstall') {
+        targets = []
+        checkins.sync()
+      }
+      const revoking = action === 'off' ? checkins.set(PLUGIN, 'daily', 'off', '') : records.retain(new Set())
+      const [enabled, revoked] = await Promise.allSettled([enabling, revoking])
+      expect(revoked.status).toBe('fulfilled')
+      expect((await saved()).links).toEqual([])
+      expect(inspections).toBe(0)
+      expect(enabled).toMatchObject({ status: 'rejected', reason: { reason: 'checkin-stale' } })
+      await stop()
+      targets = [target()]
+      await start()
+      expect(shown().phase).toBe('off')
     })
 
     it('ends with the plugin, whose claims are remembered', async () => {
