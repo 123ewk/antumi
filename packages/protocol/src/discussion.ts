@@ -151,6 +151,12 @@ export const Discussion = z.object({
   // When the user put it away: out of the list and read-only until taken out again. Older cores
   // leave it out.
   archivedAt: z.number().nullable().default(null),
+  // What was last said, by a member or the user, for a list's second line: the start of its text on
+  // one line, without Markdown marks. Null before anyone spoke; older cores leave it out.
+  lastPost: z.object({ memberId: z.string().uuid().nullable(), text: z.string(), createdAt: z.number() }).nullable().optional().catch(undefined),
+  // When the earliest turn still out was asked, for a list's timer; null with none out. Older cores
+  // leave it out.
+  workingSince: z.number().nullable().optional().catch(undefined),
   createdAt: z.number(),
   updatedAt: z.number()
 })
