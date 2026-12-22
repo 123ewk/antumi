@@ -311,6 +311,7 @@ export class ConversationService {
   private userBrowser: boolean | undefined
   private userTodos = true
   private claudeAutoCompactWindow: number | null = null
+  private codexContext: { window?: number; compactLimit?: number } = {}
   private isolatedHistory: Record<string, boolean> = {}
   private agentDefaultModels: Partial<Record<AgentKind, AgentDefaultModel>> = {}
   private agentStartTimeoutSeconds: Partial<Record<AgentKind, number>> = {}
@@ -528,6 +529,11 @@ export class ConversationService {
   // Read at each start; null leaves Claude Code's own default.
   setClaudeAutoCompactWindow(tokens: number | null): void {
     this.claudeAutoCompactWindow = tokens
+  }
+
+  // Read at each start; null leaves Codex's own configuration.
+  setCodexContext(window: number | null, compactLimit: number | null): void {
+    this.codexContext = { ...(window === null ? {} : { window }), ...(compactLimit === null ? {} : { compactLimit }) }
   }
 
   setIsolatedHistory(enabled: Record<string, boolean>): void {
@@ -2611,6 +2617,7 @@ export class ConversationService {
       ...(userMcp.length ? { userMcp } : {}),
       ...(this.userBrowser === undefined ? {} : { userBrowser: this.userBrowser }),
       ...(!current.channel && this.claudeAutoCompactWindow !== null ? { claudeAutoCompactWindow: this.claudeAutoCompactWindow } : {}),
+      ...(current.channel ? {} : { codexContext: this.codexContext }),
       todos: this.userTodos && !current.discussionId && !current.parentConversationId,
       // Delegated sub-conversations still show their own step progress, while group panelists only chat.
       stepProgress: !current.discussionId,

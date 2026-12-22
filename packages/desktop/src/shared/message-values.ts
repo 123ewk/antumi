@@ -6457,6 +6457,10 @@ export interface MessageValues {
   "ClaudeAutoCompactSettings.runtime": NoValues
   "ClaudeAutoCompactSettings.window": NoValues
   "ClaudeAutoCompactSettings.description": NoValues
+  "CodexContextSettings.window": NoValues
+  "CodexContextSettings.windowDescription": NoValues
+  "CodexContextSettings.limit": NoValues
+  "CodexContextSettings.limitDescription": NoValues
   "WorktreeCleanSettings.cleanUpUnusedWorktrees": NoValues
   "WorktreeCleanSettings.description": NoValues
   "WorktreeCleanSettings.after": NoValues

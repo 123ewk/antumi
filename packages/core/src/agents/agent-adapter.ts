@@ -41,6 +41,8 @@ export type AgentLaunch = {
   userBrowser?: boolean
   // Claude Code's custom compaction window for conversations using the local configuration.
   claudeAutoCompactWindow?: number
+  // Codex's context window and compaction limit, where the user set them, on no provider.
+  codexContext?: { window?: number; compactLimit?: number }
   // Whether Antumi's tools for the user's to-dos come along, and the note on when to use them; unset is on.
   todos?: boolean
   // Whether Antumi's own step-progress tool is offered where the agent's headless CLI lacks one; unset is on.
