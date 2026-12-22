@@ -2687,6 +2687,9 @@ export interface MessageValues {
   "MobileSettings.bridgeSponsor": NoValues
   "MobileSettings.bridgeSuccess": NoValues
   "MobileSettings.bridgeSuccessSponsor": NoValues
+  "MobileSettings.bridgeSponsorTitle": NoValues
+  "MobileSettings.bridgeContinue": NoValues
+  "MobileSettings.bridgeThanks": NoValues
   "MobileSettings.bridgeSponsorDescription": NoValues
   "MobileSettings.bridgeStep1Description": { port: unknown }
   "MobileSettings.bridgeCopyScript": NoValues

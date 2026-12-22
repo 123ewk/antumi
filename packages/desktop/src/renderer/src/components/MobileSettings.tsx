@@ -396,16 +396,16 @@ function bridgeStateText(bridge: MobileBridge): string {
 function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStatus: (status: MobileStatus | null) => void }) {
   const [selfHosted, setSelfHosted] = useState(false)
   const [sponsorDialog, setSponsorDialog] = useState<'manual' | 'connected' | null>(null)
-  const [pendingAddress, setPendingAddress] = useState<string | null>(null)
+  const [pendingInvitation, setPendingInvitation] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [address, setAddress] = useState(bridge?.address ?? '')
   const connected = bridge?.state === 'connected' && !bridge.draining
   useEffect(() => setAddress(bridge?.address ?? ''), [bridge?.address])
   useEffect(() => {
-    if (!connected || pendingAddress !== bridge.address) return
-    setPendingAddress(null)
-    setSponsorDialog('connected')
-  }, [bridge?.address, connected, pendingAddress])
+    if (!connected || pendingInvitation !== bridge.address) return
+    setPendingInvitation(null)
+    if (bridge.authorInvited) setSponsorDialog('connected')
+  }, [bridge?.address, bridge?.authorInvited, connected, pendingInvitation])
   // An invitation or code comes pasted after the address, as `host:port#token` or `host:port#code.<code>`;
   // it is sent apart and not shown again.
   const pasted = splitBridgeAddress(address)
@@ -416,7 +416,7 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
   const stop = async () => {
     const confirmed = await askConfirm({ message: t('MobileSettings.bridgeRemoveConfirm'), confirm: t('MobileSettings.relayRemove'), danger: true })
     if (confirmed) {
-      setPendingAddress(null)
+      setPendingInvitation(null)
       onStatus(await perform((rpc) => rpc.call('mobile.removeBridge', {})))
     }
   }
@@ -435,14 +435,14 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
         event.preventDefault()
         if (saving || !parsed.success || !tokenValid || !codeValid || !changed) return
         const next = { address: parsed.data, ...(pasted.token ? { token: pasted.token } : {}), ...(pasted.code ? { code: pasted.code } : {}) }
-        setPendingAddress(null)
+        setPendingInvitation(null)
         setSaving(true)
         void perform((rpc) => rpc.call('mobile.setBridge', next)).then((status) => {
           setSaving(false)
           onStatus(status)
           if (status) {
             setAddress(next.address)
-            setPendingAddress(next.address)
+            if (next.token && !(bridge?.authorInvited && bridge.address === next.address)) setPendingInvitation(next.address)
           }
         })
       }}>
@@ -472,7 +472,7 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
           <p className="settings-row-description mobile-bridge-hint">{t('MobileSettings.bridgeStep3Description')}</p>
         </div>
       )}
-      {connected && (
+      {connected && bridge.authorInvited && (
         <div className="mobile-bridge-sponsor">
           <p className="settings-row-description">{t('MobileSettings.bridgeSponsorDescription')}</p>
           <button type="button" className="button mobile-bridge-sponsor-button" onClick={() => setSponsorDialog('manual')}>
@@ -480,9 +480,7 @@ function BridgePanel({ bridge, onStatus }: { bridge: MobileBridge | null; onStat
           </button>
         </div>
       )}
-      {sponsorDialog && <SponsorDialog onClose={() => setSponsorDialog(null)}
-        title={sponsorDialog === 'connected' ? t('MobileSettings.bridgeSuccess') : undefined}
-        description={sponsorDialog === 'connected' ? t('MobileSettings.bridgeSuccessSponsor') : undefined} />}
+      {sponsorDialog && <SponsorDialog onClose={() => setSponsorDialog(null)} bridgeConnected={sponsorDialog === 'connected'} />}
       <div className="mobile-bridge-install">
         <button type="button" className="button ghost" aria-expanded={selfHosted} onClick={() => setSelfHosted(!selfHosted)}>
           <ChevronDownIcon />{t('MobileSettings.bridge')}
