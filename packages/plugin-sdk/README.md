@@ -58,7 +58,7 @@ plugin.storage.get('lastRun')          // host.storage 存下的内容，测试�
 
 - `answers` 按宿主方法写回答，类型来自协议的方法表，参数和结果都按真实的 schema 检查。抛出 `PluginHostError` 表示拒绝。插件用到却没有回答的方法，会让这次调用失败并指出方法名。
 - manifest 没有声明的范围、不存在的方法、一次调用里过多的请求，以和 Antumi 相同的 `PluginHostError` 拒绝；`storage.*` 自带内存实现，大小限制相同。
-- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`。
+- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`、`tool`。
 
 完整说明，包括它不检查什么，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「测试后台」。
 
@@ -182,6 +182,33 @@ runPlugin({
 - **精确对应**：`views`、`mentions` 的键必须和 manifest 声明一一对应，否则 `runPlugin` 启动时抛出错误。
 
 在不认识这些的旧 Antumi 上，对应的位置不显示，调用不会发来；需要它们的插件应把 `engines.antumi` 设为带这些功能的版本。
+
+## 0.15.1 之后：给智能体的工具
+
+`runPlugin` 多一个可选参数 `tools`，对应 manifest 的 `contributes.tools`，两边必须一一对应；原有的不变，旧插件不用改。
+
+```ts
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  tools: {
+    async find_ticket({ key }, { secrets, signal }) {
+      if (typeof key !== 'string') throw new PluginError('缺少 key')
+      const response = await fetch(`https://tracker.example.com/api/tickets/${encodeURIComponent(key)}`, { headers: { authorization: `Bearer ${secrets.token}` }, signal })
+      return response.ok ? await response.text() : { text: `查不到 ${key}`, isError: true }
+    }
+  }
+})
+```
+
+- 参数由模型填写，Antumi 不按 `inputSchema` 核对，处理函数要自己检查。返回文本或 `{ text, isError? }`，最多 50,000 个字符；抛出的错误，消息原样交给智能体，不能含凭据。
+- `context` 是命令也有的那些，多一个 `conversationId`（插件有 `conversations:read` 并看得到这个会话时才有）。一次调用最多 60 秒，`signal` 在 55 秒时触发。
+- 导出 `PluginTools`、`PluginToolHandler`、`PluginToolFields`、`PluginToolArgs`、`PluginToolResult` 类型；`testPlugin` 多了 `plugin.tool(name, args, conversationId?)`。
+- 旧 Antumi 不认识 `tools`，需要它的插件应把 `engines.antumi` 设为带这个功能的版本。
+
+manifest 的写法、审批和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「给智能体的工具」。
 
 ## 维护与发布 SDK
 

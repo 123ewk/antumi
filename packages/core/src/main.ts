@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -62,6 +62,7 @@ import { PluginOrigins } from './plugin-origins'
 import { chatItemsFor } from './plugin-chat-cards'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
+import { PluginTools } from './plugin-tools'
 import { ProjectStar } from './project-star'
 import { PullRequestStore } from './pull-request-store'
 import type { PullRequestService } from './pull-request-service'
@@ -91,7 +92,7 @@ import { UsageAutomation } from './usage-automation'
 import { cursorHistoryReader } from './cursor-usage-history'
 import { warmAccount } from './quota-warmup'
 import type { ResetCreditUse, UsageSource } from './usage-source'
-import { antumiChannelMcpServer, antumiChatMcpServer, userMcpServer } from './antumi-mcp-server'
+import { antumiChannelMcpServer, antumiChatMcpServer, pluginToolsMcpServer, userMcpServer } from './antumi-mcp-server'
 import { SourceConfigStore } from './source-config'
 import { LoginFlows } from './source-login-flow'
 import { migrateLegacyJira } from './source-migration'
@@ -1199,7 +1200,13 @@ const configTransfer = new ConfigTransferService({
 })
 conversations.setModelProviders(modelProviders)
 // Handed through Antumi's launcher, so no secret is in an agent's command line or Antumi's logs.
-conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forAgent(agent).filter((server) => selected == null || selected.includes(server.name)).map((server) => userMcpServer(paths.home, server, readOnly)) : [])
+conversations.setUserMcpProvider((agent, readOnly, selected) => agentDescriptor(agent).capabilities.userMcp ? mcpServers.forAgent(agent).filter((server) => !isPluginToolsServer(server) && (selected == null || selected.includes(server.name))).map((server) => userMcpServer(paths.home, server, readOnly)) : [])
+// The plugins' tools, whose records among those servers stand for one server they share.
+const pluginTools = new PluginTools(mcpServers, plugins, (id) => conversations.pluginToolUse(id))
+conversations.setPluginTools({
+  server: (id, use) => pluginTools.any(use) ? pluginToolsMcpServer(paths.home, id) : null,
+  recordNames: (use) => pluginTools.recordNames(use)
+})
 // Explicit activation takes precedence over the legacy, knowledge-base-provided selection.
 conversations.setSkillsProvider(async (agent, selected) => {
   if (!agentDescriptor(agent).capabilities.skills) return null
@@ -1639,7 +1646,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, pluginRpc, webhooks)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, { ...pluginRpc, tools: pluginTools }, webhooks)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)

@@ -51,6 +51,26 @@ describe('testPlugin calls', () => {
     expect(await plugin.promptContext({ conversationId: 'c1', text: 'nothing' })).toBeNull()
   })
 
+  it('calls a tool as an agent\'s call reaches it, and tells what the agent would read', async () => {
+    const declared = { title: 'Find', description: 'Finds an issue', inputSchema: { type: 'object' } }
+    const contributes = { tools: ['find', 'raw', 'long', 'broken'].map((name) => ({ ...declared, name })), settings: [{ key: 'token', type: 'secret', label: 'Token', required: true }] }
+    const tools: TestPluginOptions['tools'] = {
+      find: ({ key }, { secrets, conversationId }) => `${String(key)} ${secrets.token} ${conversationId}`,
+      raw: () => ({ text: 'No such issue', isError: true }),
+      long: () => 'x'.repeat(50_001),
+      broken: () => { throw new PluginError('Tracker is down') }
+    }
+    const plugin = testPlugin({ manifest: manifest(contributes), tools, secrets: { token: 's3cret' } })
+    expect(await plugin.tool('find', { key: 'A-1' }, 'c1')).toEqual({ text: 'A-1 s3cret undefined' })
+    expect(await plugin.tool('raw')).toEqual({ text: 'No such issue', isError: true })
+    await expect(plugin.tool('long')).rejects.toThrow('50000')
+    await expect(plugin.tool('broken')).rejects.toThrow('Tracker is down')
+    const reader = testPlugin({ manifest: manifest(contributes, { access: access('conversations:read') }), tools })
+    expect(await reader.tool('find', { key: 'A-1' }, 'c1')).toEqual({ text: 'A-1 undefined c1' })
+    // One to one with the manifest, said when the plugin starts.
+    await expect(testPlugin({ manifest: manifest(contributes), tools: { find: tools.find! } }).tool('find')).rejects.toThrow('tools must match')
+  })
+
   it('gives a handler the settings with their defaults, the secrets, the language and the directory', async () => {
     const settings = [
       { key: 'greeting', type: 'text', label: 'Greeting', required: false, default: 'hi' }, { key: 'loud', type: 'boolean', label: 'Loud', required: false },

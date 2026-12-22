@@ -363,6 +363,26 @@ describe('ConversationService', () => {
     expect(daemon.spawns).toEqual([])
   })
 
+  it('gives an agent the plugins\' tools as one server, never allowed ahead of time, and says what it may use of them', async () => {
+    const profile = AgentProfile.parse({ id: randomUUID(), name: 'Reader', agent: 'claude', capability: 'readOnly', skills: [], mcpServers: ['acme_tracker', 'docs'], archivedAt: null, createdAt: 1, updatedAt: 1 })
+    const server = vi.fn((id: string) => ({ name: 'antumiPlugins', type: 'stdio' as const, command: 'plugin-tools', args: ['--conversation', id] }))
+    service.setUserMcpProvider((agent) => agent === 'claude' ? [{ name: 'docs', type: 'stdio', command: 'docs', args: [] }] : [])
+    service.setPluginTools({ server, recordNames: ({ agent }) => agent === 'claude' ? ['acme_tracker'] : [] })
+    const chat = await service.create('claude', [], undefined)
+    expect(server).toHaveBeenLastCalledWith(chat.id, { agent: 'claude', readOnly: false, selected: null })
+    const { args } = daemon.spawns.at(-1)!
+    expect(args[args.indexOf('--mcp-config') + 1]).toContain('"antumiPlugins"')
+    expect(args[args.indexOf('--allowedTools') + 1]).not.toContain('antumiPlugins')
+    expect(service.pluginToolUse(chat.id)).toEqual({ agent: 'claude', readOnly: false, selected: null })
+    const reader = await service.create('claude', [root], undefined, { profile })
+    expect(server).toHaveBeenLastCalledWith(reader.id, { agent: 'claude', readOnly: true, selected: ['acme_tracker', 'docs'] })
+    expect(service.pluginToolUse(reader.id)).toEqual({ agent: 'claude', readOnly: true, selected: ['acme_tracker', 'docs'] })
+    expect(service.pluginToolUse(randomUUID())).toBeNull()
+    expect(service.profileCarryOver(profile, 'codex').skippedMcpServers).toEqual(['acme_tracker', 'docs'])
+    await service.stop(chat.id)
+    expect(service.pluginToolUse(chat.id)).toBeNull()
+  })
+
   it('gives a Codex conversation the skills its agent selected, as a skills root', async () => {
     const profile = AgentProfile.parse({ id: randomUUID(), name: 'Writer', agent: 'codex', capability: 'develop', skills: [{ repo: 'notes-repo', skill: 'notes' }], mcpServers: [], archivedAt: null, createdAt: 1, updatedAt: 1 })
     const bundle = path.join(root, 'bundle')

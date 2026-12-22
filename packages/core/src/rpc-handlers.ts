@@ -970,7 +970,7 @@ export function createRpcHandlers(
     'mcpServers.save': (input) => mcpServerStore().save(input),
     'mcpServers.setEnabled': ({ name, enabled }) => mcpServerStore().setEnabled(name, enabled),
     'mcpServers.remove': async ({ name }) => { await mcpServerStore().remove(name); return OK },
-    'mcpServers.probe': ({ name }) => mcpServerStore().probe(name),
+    'mcpServers.probe': ({ name }) => pluginParts?.tools?.probe(name) ?? mcpServerStore().probe(name),
     'mcpServers.signIn': ({ name }) => mcpServerStore().signIn(name),
     'mcpServers.signInState': ({ name }) => mcpServerStore().signInState(name),
     'mcpServers.signOut': async ({ name }) => { await mcpServerStore().signOut(name); return OK },

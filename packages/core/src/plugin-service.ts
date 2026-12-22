@@ -1,5 +1,5 @@
 import { rcompare } from 'semver'
-import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
+import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { PluginCalls, type PluginPromptContextTarget } from './plugin-calls'
 import type { PluginContributor } from './plugin-contributor'
@@ -160,11 +160,12 @@ export class PluginService {
 
   // What the manifest declares to run in its backend, each left out when there is none.
   private declared(manifest: PluginManifest) {
-    const { settings = [], events = [], schedules = [], commands = [], menus, views = [], mentions = [], promptContext } = manifest.contributes
+    const { settings = [], events = [], schedules = [], commands = [], menus, views = [], mentions = [], promptContext, tools = [] } = manifest.contributes
     return {
       ...(views.length > 0 ? { views } : {}),
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(promptContext ? { promptContext } : {}),
+      ...(tools.length > 0 ? { tools } : {}),
       ...(settings.length > 0 ? { settings } : {}),
       ...(events.length > 0 ? { events } : {}),
       ...(schedules.length > 0 ? { schedules } : {}),
@@ -319,6 +320,14 @@ export class PluginService {
 
   mention(id: string, request: PluginMentionRequest, locale?: InterfaceLanguage): Promise<PluginMentionAnswer> {
     return this.calls.mention(id, request, locale)
+  }
+
+  toolsOf(id: string): readonly PluginTool[] {
+    return this.calls.toolsOf(id)
+  }
+
+  tool(id: string, name: string, args: PluginToolArgs, conversationId: string, ended?: AbortSignal): Promise<PluginToolResult> {
+    return this.calls.tool(id, name, args, conversationId, ended)
   }
 
   deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {

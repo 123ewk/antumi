@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from 'react'
 import type { PetMetadata, PluginContribution, PluginInfo } from '@antumi/protocol'
 import { setSettingsOpen as openSettings, useCore, usePluginPagesSupported, type perform } from '../core-store'
-import { contentText, t } from '../i18n'
+import { contentText, t, translation } from '../i18n'
 import { pluginOrigin } from '../plugin-installed-view'
 import { flagReason, installedStatus, statusText } from '../plugin-market-view'
 import { pluginRunsLines } from '../plugin-events-view'
@@ -20,11 +20,12 @@ import { PluginRunsDialog } from './PluginRunsDialog'
 import { PluginSettingsDialog } from './PluginSettingsDialog'
 import { Toggle } from './SettingsControls'
 
-// A pet shows under the name the library has for it; a skill needs none (its folder is its name).
+// A pet shows under the name the library has for it, a tool under its title; a skill needs none (its folder is its name).
 function contributionName(plugin: PluginInfo, pets: readonly PetMetadata[], looks: { themes: readonly MarkdownThemeChoice[]; palettes: readonly PluginPalette[] }): (item: PluginContribution) => string | undefined {
   return (item) => {
     if (item.kind === 'markdownTheme') return looks.themes.find((theme) => theme.plugin?.id === plugin.id && theme.id === item.name)?.name
     if (item.kind === 'palette') return looks.palettes.find((palette) => palette.plugin === plugin.id && palette.path === item.name)?.name
+    if (item.kind === 'tool') { const tool = plugin.tools?.find((each) => each.name === item.name); return translation(tool?.translations)?.title ?? tool?.title }
     if (item.kind !== 'pet') return undefined
     const pet = pets.find((each) => each.plugin?.id === plugin.id && each.plugin.path === item.name)
     return pet ? contentText(pet.name) : undefined

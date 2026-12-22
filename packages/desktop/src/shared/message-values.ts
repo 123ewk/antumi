@@ -2051,6 +2051,7 @@ export interface MessageValues {
   "McpSettingsSection.agentToolNamesIncludeThisNameEG": NoValues
   "McpSettingsSection.type": NoValues
   "McpSettingsSection.localCommand": NoValues
+  "McpSettingsSection.pluginTools": NoValues
   "McpSettingsSection.remoteUrl": NoValues
   "McpSettingsSection.onePerLinePassedDirectlyWithoutAShell": NoValues
   "McpSettingsSection.workingDirectory": NoValues
@@ -7442,6 +7443,7 @@ export interface MessageValues {
   "PluginAccess.kindSkill": NoValues
   "PluginAccess.kindChatCommand": NoValues
   "PluginAccess.kindMcpServer": NoValues
+  "PluginAccess.kindTool": NoValues
   "PluginAccess.kindPet": NoValues
   "PluginAccess.installTitle": { name: unknown }
   "PluginAccess.installBody": { version: unknown; code: unknown }
@@ -7464,6 +7466,7 @@ export interface MessageValues {
   "PluginAccess.addedCode": NoValues
   "PluginAccess.addedMcpRemote": { name: unknown; url: unknown }
   "PluginAccess.addedMcpScript": { name: unknown }
+  "PluginAccess.addedTools": { name: unknown }
   "PluginAccess.kindMarkdownTheme": NoValues
   "PluginAccess.kindPalette": NoValues
   "PluginMarket.title": NoValues
@@ -7472,6 +7475,7 @@ export interface MessageValues {
   "PluginMarket.kindSkills": NoValues
   "PluginMarket.kindChatCommands": NoValues
   "PluginMarket.kindMcpServers": NoValues
+  "PluginMarket.kindTools": NoValues
   "PluginMarket.kindPets": NoValues
   "PluginMarket.scanned": { version: unknown }
   "PluginMarket.unscanned": NoValues
@@ -7575,6 +7579,7 @@ export interface MessageValues {
   "PluginRuns.command": NoValues
   "PluginRuns.view": NoValues
   "PluginRuns.mention": NoValues
+  "PluginRuns.tool": NoValues
   "PluginRuns.context": NoValues
   "PluginRuns.handshake": NoValues
   "PluginRuns.login": NoValues

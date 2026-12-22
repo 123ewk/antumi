@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { translationsOf } from './localization'
 import { McpServerName } from './mcp'
+import { pluginToolsRecordName } from './plugin-tools'
 
 // What a plugin may ask of Antumi's own data. Core enforces these; nothing outside the list is
 // served (docs/PLUGIN-SYSTEM-PLAN.md, 访问清单).
@@ -58,24 +59,32 @@ export function pluginHasCode(manifest: { entry?: unknown; contributes: { mcpSer
 // What a version adds over the installed one, as a client lists it: its access list's additions, and
 // what reaches as far without being on the list: code where there was none, and MCP servers, which
 // agents run (main) or send their tool calls to (url) whether or not access.network names the site.
+// tools: the record the plugin's own tools are listed under (contributes.tools). It is one of
+// mcpServers so a client from before them lists it and can approve it too.
 export const PluginAccessAdded = PluginAccess.extend({
   code: z.literal(true).optional(),
-  mcpServers: z.array(z.object({ name: McpServerName, url: z.string().max(2048).optional() })).max(16).optional()
+  mcpServers: z.array(z.object({ name: McpServerName, url: z.string().max(2048).optional(), tools: z.literal(true).optional() })).max(16).optional()
 })
 export type PluginAccessAdded = z.infer<typeof PluginAccessAdded>
-type Reaching = { access?: PluginAccess; entry?: unknown; contributes: { mcpServers?: ReadonlyArray<{ name: string; main: string } | { name: string; url: string }> } }
+type Reaching = { id: string; access?: PluginAccess; entry?: unknown; contributes: { tools?: readonly unknown[]; mcpServers?: ReadonlyArray<{ name: string; main: string } | { name: string; url: string }> } }
 
-// A server counts as added unless the old version had one of that name reaching the same way.
+// A server counts as added unless the old version had one of that name reaching the same way, and
+// tools only when it had none: more of them, as in a server's own script, are the same reach.
 export function pluginAccessAdded(before: Reaching, after: Reaching): PluginAccessAdded | null {
   const target = (server: { main: string } | { url: string }) => 'url' in server ? server.url : 'main'
   const servers = (after.contributes.mcpServers ?? []).filter((server) => !(before.contributes.mcpServers ?? []).some((old) => old.name === server.name && target(old) === target(server)))
+  const tools = (after.contributes.tools ?? []).length > 0 && (before.contributes.tools ?? []).length === 0
   const code = !pluginHasCode(before) && pluginHasCode(after)
   const access = accessAdded(before.access, after.access)
-  if (!access && !code && servers.length === 0) return null
+  const added: PluginAccessAdded['mcpServers'] = [
+    ...servers.map((server) => ({ name: server.name, ...('url' in server ? { url: server.url } : {}) })),
+    ...(tools ? [{ name: pluginToolsRecordName(after.id), tools: true as const }] : [])
+  ]
+  if (!access && !code && added.length === 0) return null
   return {
     ...(access ?? { antumi: [], network: [], files: [], processes: [] }),
     ...(code ? { code: true } : {}),
-    ...(servers.length > 0 ? { mcpServers: servers.map((server) => ({ name: server.name, ...('url' in server ? { url: server.url } : {}) })) } : {})
+    ...(added.length > 0 ? { mcpServers: added } : {})
   }
 }
 

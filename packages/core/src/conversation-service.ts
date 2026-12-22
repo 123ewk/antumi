@@ -29,6 +29,7 @@ import { projectGroupPath, projectGroupPaths } from './git-workspaces'
 import { adapterOf, checkUnattended } from './agents'
 import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
 import type { AgentMcpServer, McpServer } from './agent-command'
+import type { PluginToolUse } from './plugin-tools'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
 import { searchMessage, searchSnippet } from './conversation-search'
@@ -556,6 +557,22 @@ export class ConversationService {
   private userMcpFor: ((agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]) | null = null
   setUserMcpProvider(provider: (agent: AgentKind, readOnly: boolean, selected?: readonly string[] | null) => AgentMcpServer[]): void {
     this.userMcpFor = provider
+  }
+  // The plugins' tools an agent gets beside those servers, as one server for them all: null when it
+  // would have none. recordNames: which of the MCP servers its saved agent may name they are.
+  private pluginTools: { server(conversationId: string, use: PluginToolUse): AgentMcpServer | null; recordNames(use: PluginToolUse): string[] } | null = null
+  setPluginTools(provider: { server(conversationId: string, use: PluginToolUse): AgentMcpServer | null; recordNames(use: PluginToolUse): string[] }): void {
+    this.pluginTools = provider
+  }
+  private onlyReads(conversation: Conversation, stage: ConversationStage): boolean {
+    return Boolean(conversation.discussionId || workspaceReadOnlyFor(conversation) || stage.planOnly)
+  }
+  // What of the plugins' tools the conversation's running agent may use as things stand; null: none.
+  pluginToolUse(id: string): PluginToolUse | null {
+    const conversation = this.store.get(id)
+    const stage = conversation && this.store.activeStage(id)
+    if (!stage || isLocked(conversation)) return null
+    return { agent: stage.agent, readOnly: this.onlyReads(conversation, stage), selected: conversation.profile?.mcpServers ?? null }
   }
   setSkillsProvider(provider: (agent: AgentKind, selected?: readonly SkillRef[] | null) => Promise<GivenSkills | null>): void {
     this.skillsFor = provider
@@ -1721,7 +1738,11 @@ export class ConversationService {
     const skills = profile.skills ?? []
     const skippedSkills = agentDescriptor(profile.agent).capabilities.skills && !agentDescriptor(agent).capabilities.skills ? skills.map((each) => each.skill) : []
     const named = profile.mcpServers ?? []
-    const given = (kind: AgentKind) => named.length ? new Set((this.userMcpFor?.(kind, profile.capability === 'readOnly', named) ?? []).map((server) => server.name)) : new Set<string>()
+    const readOnly = profile.capability === 'readOnly'
+    const given = (kind: AgentKind) => new Set(named.length ? [
+      ...(this.userMcpFor?.(kind, readOnly, named) ?? []).map((server) => server.name),
+      ...this.pluginTools?.recordNames({ agent: kind, readOnly, selected: named }) ?? []
+    ] : [])
     const before = given(profile.agent)
     const after = given(agent)
     return { skippedSkills, skippedMcpServers: named.filter((name) => before.has(name) && !after.has(name)) }
@@ -2504,7 +2525,11 @@ export class ConversationService {
     const skills = given ? { dir: given.dir } : null
     let userMcp: AgentMcpServer[] = []
     try {
-      userMcp = locked ? [] : this.userMcpFor?.(agent, Boolean(current.discussionId || workspaceReadOnlyFor(current) || stage.planOnly), current.profile?.mcpServers) ?? []
+      if (!locked) {
+        const readOnly = this.onlyReads(current, stage)
+        const pluginTools = this.pluginTools?.server(id, { agent, readOnly, selected: current.profile?.mcpServers ?? null })
+        userMcp = [...this.userMcpFor?.(agent, readOnly, current.profile?.mcpServers) ?? [], ...(pluginTools ? [pluginTools] : [])]
+      }
     } catch (error) {
       this.wire?.record(id, stage.id, [{ dir: 'note', text: JSON.stringify({ event: 'user-mcp-unavailable', error: error instanceof Error ? error.message : String(error) }) }])
     }

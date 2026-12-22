@@ -63,6 +63,7 @@ describe('plugin access lists', () => {
 
   const empty = { antumi: [], network: [], files: [], processes: [] }
   const pack = (fields: { access?: unknown; entry?: boolean; mcpServers?: Array<{ name: string; main: string } | { name: string; url: string }> } = {}) => ({
+    id: 'acme.pack',
     ...(fields.access === undefined ? {} : { access: access(fields.access) }),
     ...(fields.entry ? { entry: { runtime: 'node', main: 'main.mjs' } } : {}),
     contributes: { ...(fields.mcpServers ? { mcpServers: fields.mcpServers } : {}) }

@@ -13,6 +13,7 @@ import { acceptsValue, pluginSettingValues } from '../../protocol/src/plugin-set
 import { PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import { resolveUiLocale } from '../../protocol/src/localization.js'
 import { PluginHostError, type Json } from './plugin-host-client.js'
+import type { PluginToolResult } from '../../protocol/src/plugin-tools.js'
 import { pluginRuntime, type PluginPageContext, type PluginPromptContextMessage, type PluginRegistration } from './plugin-runtime.js'
 import { SourceError } from './source-error.js'
 
@@ -49,6 +50,9 @@ export type TestPlugin = {
   searchMentions(source: string, query: string, conversationId?: string): Promise<PluginMentionItem[]>
   resolveMention(source: string, item: string, conversationId?: string): Promise<PluginMentionResolved>
   promptContext(message: PluginPromptContextMessage): Promise<PluginPromptContextAnswer>
+  // name as the manifest has it, without the plugin's prefix an agent sees. The conversation reaches
+  // the tool only with conversations:read, as from Antumi.
+  tool(name: string, args?: Record<string, Json>, conversationId?: string): Promise<PluginToolResult>
   // Every host call that reached Antumi, refused ones included, in order and across calls.
   readonly calls: { method: string; params: unknown }[]
   // The plugin's stored data, kept across calls: fill it before one, read it after.
@@ -128,7 +132,8 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     },
     searchMentions: async (source, query, conversationId) => PluginMentionResults.parse(await run('mention', { action: 'search', source, query, conversationId })).items,
     resolveMention: async (source, item, conversationId) => PluginMentionResolved.parse(await run('mention', { action: 'resolve', source, item, conversationId })),
-    promptContext: async (message) => run('context', message)
+    promptContext: async (message) => run('context', message),
+    tool: async (name, args = {}, conversationId) => run('tool', { name, args, ...(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ? { conversationId } : {}) })
   }
 }
 

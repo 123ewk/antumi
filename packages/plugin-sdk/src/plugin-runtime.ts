@@ -7,6 +7,7 @@ import type { PluginEvent, PluginEventName, PluginEventOf } from '../../protocol
 import type { PluginCommandArgs, PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import type { PluginMentionItem, PluginMentionResolved } from '../../protocol/src/plugin-mentions.js'
+import { PLUGIN_TOOL_TEXT_LIMIT, type PluginToolArgs, type PluginToolResult } from '../../protocol/src/plugin-tools.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
 import type { LoginSession, SourcePlugin } from './source-plugin.js'
@@ -56,6 +57,12 @@ export type PluginMentions = Record<string, {
 // 4000 characters) goes to the agent after the message, and nothing when it returns nothing.
 export type PluginPromptContextMessage = { conversationId: string; text: string }
 export type PluginPromptContextHandler = (message: PluginPromptContextMessage, context: PluginCallFields) => { title?: string; text: string } | null | void | Promise<{ title?: string; text: string } | null | void>
+// conversationId: the conversation the agent works in, when the plugin may read it.
+export type PluginToolFields = PluginCallFields & { conversationId: string | undefined }
+// A tool an agent called. args is what its model wrote: hold it to what the tool takes before using
+// it. The text returned, or thrown as an error, is what the agent reads.
+export type PluginToolHandler = (args: PluginToolArgs, context: PluginToolFields) => string | PluginToolResult | Promise<string | PluginToolResult>
+export type PluginTools = Record<string, PluginToolHandler>
 type Handlers = Readonly<Record<string, unknown>>
 const own = <T>(handlers: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(handlers, name) ? handlers[name] : undefined
 // Registered handlers must be exactly the declared ones, as pages are.
@@ -73,7 +80,7 @@ type SourceOptions = {
 }
 
 // A plugin's manifest and what it registers for it.
-export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; promptContext?: PluginPromptContextHandler }
+export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; promptContext?: PluginPromptContextHandler }
 // The other end of a runtime. broken: it sent what the protocol does not allow. failed: what a call
 // failed with, before send gives it in the words the other end reads.
 type PluginConnection = { send(message: typeof PluginMessage._output): void; broken(): void; failed?(error: unknown): void }
@@ -132,6 +139,8 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
   const handledEvents = Object.keys(events)
   if (!matches(schedules, (manifest.contributes.schedules ?? []).map((schedule) => schedule.id))) throw new Error('Plugin schedules must match the manifest exactly')
   if (!matches(commands, (manifest.contributes.commands ?? []).map((command) => command.id))) throw new Error('Plugin commands must match the manifest exactly')
+  const tools = options.tools ?? {}
+  if (!matches(tools, (manifest.contributes.tools ?? []).map((tool) => tool.name))) throw new Error('Plugin tools must match the manifest exactly')
   const views: PluginViews = options.views ?? {}
   const declaredViews = manifest.contributes.views ?? []
   if (Object.keys(views).length !== declaredViews.length || declaredViews.some((view) => {
@@ -249,6 +258,16 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
       if (!promptContext) throw new SourceError('not-found', '插件未声明补充上下文')
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)])
       return (await readable(() => promptContext({ conversationId, text }, fields(signal, context, {})))) ?? null
+    }
+    if (method === 'tool') {
+      const { name, args, conversationId, context } = pluginSchemas.tool.params.parse(request.params)
+      const handler = own(tools, name)
+      if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个工具')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)])
+      const told = await readable(() => handler(args, fields(signal, context, { conversationId })))
+      const result = pluginSchemas.tool.result.safeParse(typeof told === 'string' ? { text: told } : told)
+      if (!result.success) throw new SourceError('request-failed', `工具结果无效：要返回文本或 { text, isError? }，文本最多 ${PLUGIN_TOOL_TEXT_LIMIT} 个字符`)
+      return result.data
     }
     if (method === 'event' || method === 'schedule' || method === 'command') {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)])

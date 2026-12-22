@@ -1,4 +1,4 @@
-import { pluginContributions, SERVED_CONTRIBUTION_KINDS, type PluginSkipped } from '@antumi/protocol'
+import { pluginContributions, SERVED_CONTRIBUTION_KINDS, type PluginContributionKind, type PluginSkipped } from '@antumi/protocol'
 import type { PluginContributor } from './plugin-contributor'
 import type { Installed } from './plugin-record'
 import type { PluginRegistry } from './plugin-registry'
@@ -46,9 +46,9 @@ export class PluginContributions {
     const skipped: PluginSkipped[] = []
     for (const contributor of this.contributors) {
       try { skipped.push(...await contributor.apply(plugin)) }
-      catch (error) { skipped.push(...declared.filter((item) => item.kind === contributor.kind).map((item) => ({ ...item, reason: message(error) }))) }
+      catch (error) { skipped.push(...declared.filter((item) => takes(contributor, item.kind)).map((item) => ({ ...item, reason: message(error) }))) }
     }
-    skipped.push(...declared.filter((item) => !SERVED_CONTRIBUTION_KINDS.includes(item.kind) && !this.contributors.some((contributor) => contributor.kind === item.kind)).map((item) => ({ ...item, reason: '当前版本的 Antumi 还不支持这类贡献' })))
+    skipped.push(...declared.filter((item) => !SERVED_CONTRIBUTION_KINDS.includes(item.kind) && !this.contributors.some((contributor) => takes(contributor, item.kind))).map((item) => ({ ...item, reason: '当前版本的 Antumi 还不支持这类贡献' })))
     if (skipped.length > 0) this.skipped.set(id, skipped)
     else this.skipped.delete(id)
   }
@@ -62,5 +62,7 @@ export class PluginContributions {
     }
   }
 }
+
+const takes = (contributor: PluginContributor, kind: PluginContributionKind) => contributor.kind === kind || contributor.also === kind
 
 function message(error: unknown): string { return error instanceof Error ? error.message : String(error) }

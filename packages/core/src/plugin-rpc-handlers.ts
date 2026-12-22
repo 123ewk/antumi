@@ -4,6 +4,7 @@ import type { PluginOrigins } from './plugin-origins'
 import { pluginPageEventMethods } from './plugin-page-events'
 import type { PluginPromptContext } from './plugin-prompt-context'
 import type { PluginService } from './plugin-service'
+import type { PluginTools } from './plugin-tools'
 import { Rejection } from './rejection'
 import type { RpcHandlers } from './rpc-server'
 
@@ -19,9 +20,11 @@ export type PluginRpcParts = {
   pages?: Pick<PluginEvents, 'subscribePage' | 'unsubscribePage' | 'dropClient'>
   // Context plugins add to a message a person sends (feature plugin-prompt-context).
   promptContext?: Pick<PluginPromptContext, 'prepare'>
+  // The tools plugins give agents (feature plugin-tools).
+  tools?: Pick<PluginTools, 'list' | 'call' | 'probe'>
 }
 
-export type PluginRpcMethod = Extract<keyof RpcHandlers, `plugins.${string}`>
+export type PluginRpcMethod = Extract<keyof RpcHandlers, `plugins.${string}` | `pluginTools.${string}`>
 
 // Whether hello offers a plugin feature; true for every feature that is not one.
 export function pluginFeatureReady(feature: string, plugins: PluginService | undefined, parts: PluginRpcParts | undefined): boolean {
@@ -30,16 +33,21 @@ export function pluginFeatureReady(feature: string, plugins: PluginService | und
     (feature !== 'plugin-page-events' || Boolean(plugins?.hostReady() && parts?.pages)) &&
     (feature !== 'plugin-badges' || Boolean(plugins?.hostReady() && parts?.badges)) &&
     (feature !== 'plugin-mentions' || Boolean(plugins?.hostReady())) &&
+    (feature !== 'plugin-tools' || Boolean(plugins?.hostReady() && parts?.tools)) &&
     (feature !== 'plugin-prompt-context' || Boolean(plugins?.hostReady() && parts?.promptContext))
 }
 
-// The plugins.* methods, merged into core's handler table.
+// The plugins.* and pluginTools.* methods, merged into core's handler table.
 export function pluginRpcHandlers(plugins: PluginService | undefined, parts: PluginRpcParts | undefined): Pick<RpcHandlers, PluginRpcMethod> {
   const pageEvents = parts?.pages && pluginPageEventMethods(parts.pages)
   const badges = parts?.badges
   const pluginService = () => {
     if (!plugins) throw new Rejection('plugins-unavailable', '当前 core 不支持插件')
     return plugins
+  }
+  const pluginTools = () => {
+    if (!parts?.tools) throw new Rejection('plugins-unavailable')
+    return parts.tools
   }
   return {
     'plugins.recommended': () => pluginService().recommended(),
@@ -77,6 +85,14 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.saveSettings': ({ id, values }) => pluginService().saveSettings(id, values),
     'plugins.view': ({ id, view, target, locale, language }) => pluginService().view(id, view, target, language ?? locale),
     'plugins.mention': ({ id, locale, language, ...request }) => pluginService().mention(id, request, language ?? locale),
+    // Asked by the MCP server a conversation's agent runs. The answer is worked out from the
+    // conversation alone, and a call ends with the connection that made it.
+    'pluginTools.list': ({ id }) => pluginTools().list(id),
+    'pluginTools.call': async ({ id, tool, arguments: args }, connection) => {
+      const ended = new AbortController()
+      const off = connection.onClose(() => ended.abort())
+      try { return await pluginTools().call(id, tool, args, ended.signal) } finally { off() }
+    },
     'plugins.badges': () => {
       if (!badges) throw new Rejection('plugins-unavailable')
       return { badges: badges.list() }

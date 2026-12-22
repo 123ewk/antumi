@@ -962,6 +962,7 @@ Antumi 的 MCP 工具定义（名称、说明和参数 schema）每一轮都占 
 - **没连上**：Claude 的 init 里 `source: dynamic` 且失败的、Codex 的 `mcpServer/startupStatus/updated` 里失败的用户服务器，聊天里各出一行提示；记进日志的帧带着这个判断，重放结果一致。
 - **审批**：Claude 和 Cursor 的 MCP 工具本来就走审批卡；Codex 对它认为会影响外部的工具发 `mcpServer/elicitation/request`（`_meta.codex_approval_kind: mcp_tool_call`），Antumi 接成审批卡：允许一次、本次运行内不再问（`persist: session`）、拒绝；「永远允许」不提供，那会写进 Codex 自己的配置。
 - **群聊成员只读**：交给群聊成员的每个服务器都走启动器（没有密钥的远程地址也是），加 `--read-only`（`mcp-read-only-filter.ts`）：`tools/list` 只留服务器标了 `readOnlyHint: true` 的工具，调用别的工具由启动器直接回错误，不到服务器。没标注的算会改东西的。
+- **插件的工具**（`contributes.tools`，`plugin-tools.ts`）：每个带工具的插件在列表里是一条带标记命令的记录，只用来开关和选 Agent，从不当命令启动。启动 Agent 时这些记录合成一个服务器 `antumiPlugins`（`mcp-main --tool-set plugins`，`mcp-plugin-tools.ts`），没有可用的工具就不加。它只转发 `pluginTools.list` 和 `pluginTools.call`，会话能用哪些工具由 core 每次调用时重新判断，锁定的会话一个都没有。审批和用户的服务器一样，不算 Antumi 自己的工具。见 [PLUGINS.md](PLUGINS.md)。
 - **导入**（`mcp-import.ts`）：读 `~/.claude.json`、`~/.cursor/mcp.json` 和 `codex mcp list --json`（跳过 ChatGPT 应用和 Codex 插件自带的、已停用的），列表只给键名；导入时 core 重读一遍连同值一起存，默认不再交给它原来所在的 Agent，免得启动两份。SSE 和 Codex 从环境变量取令牌的不能导入。
 
 ### 服务商

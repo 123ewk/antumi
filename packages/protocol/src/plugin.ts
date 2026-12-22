@@ -17,6 +17,7 @@ import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
 import { MAX_PLUGIN_STYLE_FILES } from './plugin-styles'
+import { MAX_PLUGIN_TOOLS, PluginTool, PluginToolArgs, PluginToolName, PluginToolResult, pluginToolsRecordName } from './plugin-tools'
 import { PluginPromptContextAnswer, PluginPromptContextDeclaration, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_CONTEXT_SCOPES } from './plugin-prompt-context'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
@@ -99,12 +100,13 @@ export const PluginPet = z.object({ path: PackagePath })
 // A JSON file in the package: a Markdown theme or an interface palette (plugin-styles.ts). Core takes
 // neither in: the desktop reads them through plugins.styleFiles.
 export const PluginStyleFile = z.object({ path: PackagePath.refine((path) => path.endsWith('.json'), { message: 'A theme or palette is a .json file' }) })
-export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet', 'markdownTheme', 'palette'] as const
+export const PLUGIN_CONTRIBUTION_KINDS = ['skill', 'chatCommand', 'mcpServer', 'pet', 'markdownTheme', 'palette', 'tool'] as const
 // Kinds clients are served rather than core taking them into a library of its own.
 export const SERVED_CONTRIBUTION_KINDS: readonly PluginContributionKind[] = ['markdownTheme', 'palette']
 export const PluginContributionKind = z.enum(PLUGIN_CONTRIBUTION_KINDS)
 export type PluginContributionKind = z.infer<typeof PluginContributionKind>
 const MAX_CONTRIBUTIONS = 16
+const needsEntry = 'Sources, pages, settings, events, schedules, commands, views, mentions, prompt context and tools need an entry'
 export const PluginManifest = z.object({
   id: PluginId,
   version: PluginVersion,
@@ -135,7 +137,9 @@ export const PluginManifest = z.object({
     views: z.array(PluginViewDeclaration).max(MAX_PLUGIN_VIEWS).refine((views) => distinct(views.map((view) => view.id))).optional(),
     // Sources of `@` references in the composer, and context added to what the user sends (plugin-mentions.ts, plugin-prompt-context.ts).
     mentions: z.array(PluginMentionSource).max(MAX_PLUGIN_MENTION_SOURCES).refine((sources) => distinct(sources.map((source) => source.id))).optional(),
-    promptContext: PluginPromptContextDeclaration.optional()
+    promptContext: PluginPromptContextDeclaration.optional(),
+    // Tools for the user's agents (plugin-tools.ts), taken in among the MCP servers.
+    tools: z.array(PluginTool).max(MAX_PLUGIN_TOOLS).refine((tools) => distinct(tools.map((tool) => tool.name))).optional()
   }),
   // Absent in a package of data alone, which runs no code.
   entry: z.object({ runtime: z.literal('node'), main: z.string().min(1).max(240) }).optional(),
@@ -143,11 +147,17 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext } = manifest.contributes
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext, tools = [], mcpServers = [] } = manifest.contributes
   const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + (promptContext ? 1 : 0)
   // One with nothing does nothing.
   if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
-  if (coded + settings.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: 'Sources, pages, settings, events, schedules, commands, views, mentions and prompt context need an entry' })
+  if (coded + settings.length + tools.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: needsEntry })
+  // Its tools are one more record among its MCP servers.
+  if (tools.length > 0) {
+    const record = pluginToolsRecordName(manifest.id)
+    if (mcpServers.some((server) => server.name === record)) context.addIssue({ code: 'custom', path: ['contributes', 'mcpServers'], message: `MCP server ${record} has the name the plugin's tools are listed under` })
+    if (mcpServers.length === MAX_CONTRIBUTIONS) context.addIssue({ code: 'custom', path: ['contributes', 'mcpServers'], message: `A plugin with tools has at most ${MAX_CONTRIBUTIONS - 1} MCP servers` })
+  }
   for (const scope of promptContext ? PROMPT_CONTEXT_SCOPES : []) {
     if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'promptContext'], message: `promptContext needs ${scope} in access.antumi` })
   }
@@ -167,7 +177,7 @@ export const PluginManifest = z.object({
 
 export type PluginManifest = z.infer<typeof PluginManifest>
 
-// The contributions a manifest declares that run no code, by the name a list shows them under.
+// The contributions a manifest declares that Antumi takes in or serves as they stand, by the name a list shows them under.
 export const PluginContribution = z.object({ kind: PluginContributionKind, name: z.string().min(1).max(240) })
 export type PluginContribution = z.infer<typeof PluginContribution>
 // A kind a newer core adds is left out of a client's listing rather than failing the whole answer.
@@ -175,15 +185,16 @@ const readableContributions = z.array(z.unknown()).transform((items) => items.fl
   const parsed = PluginContribution.safeParse(item)
   return parsed.success ? [parsed.data] : []
 }))
-export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets' | 'markdownThemes' | 'palettes'> }): PluginContribution[] {
-  const { skills = [], chatCommands = [], mcpServers = [], pets = [], markdownThemes = [], palettes = [] } = manifest.contributes
+export function pluginContributions(manifest: { contributes: Pick<PluginManifest['contributes'], 'skills' | 'chatCommands' | 'mcpServers' | 'pets' | 'markdownThemes' | 'palettes' | 'tools'> }): PluginContribution[] {
+  const { skills = [], chatCommands = [], mcpServers = [], pets = [], markdownThemes = [], palettes = [], tools = [] } = manifest.contributes
   return [
     ...skills.map((skill) => ({ kind: 'skill' as const, name: skill.path })),
     ...chatCommands.map((command) => ({ kind: 'chatCommand' as const, name: command.name })),
     ...mcpServers.map((server) => ({ kind: 'mcpServer' as const, name: server.name })),
     ...pets.map((pet) => ({ kind: 'pet' as const, name: pet.path })),
     ...markdownThemes.map((file) => ({ kind: 'markdownTheme' as const, name: file.path })),
-    ...palettes.map((file) => ({ kind: 'palette' as const, name: file.path }))
+    ...palettes.map((file) => ({ kind: 'palette' as const, name: file.path })),
+    ...tools.map((tool) => ({ kind: 'tool' as const, name: tool.name }))
   ]
 }
 // A contribution Antumi did not take in, and why: a name the user already has, a contributor that
@@ -228,6 +239,7 @@ export const PluginUpdate = z.object({
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
+const PluginToolLabel = PluginTool.pick({ name: true, title: true, description: true, translations: true, readOnly: true })
 export const PluginInfo = z.object({
   // enabled: whether it is on now. ownEnabled: its own switch, said only while every plugin is turned
   // off (PluginsState.allOff), when enabled is false for all of them.
@@ -287,6 +299,11 @@ export const PluginInfo = z.object({
     label: PluginPromptContextDeclaration.shape.label, translations: PluginPromptContextDeclaration.shape.translations,
     match: z.object({ keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
   }).optional().catch(undefined),
+  // The tools it gives agents (feature plugin-tools), for settings to name in the user's language.
+  tools: z.array(z.unknown()).transform((tools) => tools.flatMap((tool) => {
+    const parsed = PluginToolLabel.safeParse(tool)
+    return parsed.success ? [parsed.data] : []
+  })).optional(),
   // Its prompt context failed too many times in a row, so core stopped asking it, as eventsPaused
   // says of events; plugins.resumePromptContext asks it again.
   promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
@@ -346,7 +363,7 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
@@ -384,6 +401,8 @@ export const pluginMethods = {
   mention: { params: z.intersection(PluginMentionRequest, z.object({ context: PluginCallContext })), result: PluginMentionAnswer },
   // A matching message the user is sending, for context to add to it.
   context: { params: z.object({ conversationId: z.string().min(1).max(200), text: z.string().max(PROMPT_CONTEXT_MESSAGE_LIMIT), context: PluginCallContext }), result: PluginPromptContextAnswer },
+  // A tool an agent called. conversationId: the one it works in, only for a plugin that may read it.
+  tool: { params: z.object({ name: PluginToolName, args: PluginToolArgs, conversationId: z.string().min(1).max(200).optional(), context: PluginCallContext }), result: PluginToolResult },
   fetch: {
     params: z.object({ source: SourceId, settings: Settings, credential: PluginCredential, key: z.string(), images: z.boolean().optional() }),
     result: SourceIssue.extend({ markdown: z.string().max(50_000), images: SourceImages.optional(), imagesDeferred: z.number().int().nonnegative().max(1000).optional(), commentState: SourceCommentState.optional() })
@@ -396,7 +415,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })

@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
+import { resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -8,6 +8,7 @@ import type { PluginData } from './plugin-data'
 import type { PluginEventTarget } from './plugin-events'
 import type { PluginHost } from './plugin-host'
 import { packagePath } from './plugin-package'
+import { masked } from './plugin-runs'
 import type { PluginHostCall, PluginProcess } from './plugin-process'
 import type { PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
@@ -20,6 +21,9 @@ const VIEW_CALL_MS = 20_000
 // An `@` search answers as the user types: a call, waiting included, ends within this.
 const MENTION_CALL_MS = 5000
 const MAX_PLUGIN_MENTION_CALLS = 2
+// An agent waits on a tool: a call, waiting for its turn included, ends within this.
+const TOOL_CALL_MS = 60_000
+const MAX_PLUGIN_TOOL_CALLS = 2
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
@@ -37,7 +41,7 @@ export type PluginCallsOptions = {
 }
 
 // What runs in an enabled plugin's files once loaded: its pages and their calls, its style files,
-// and its backend's views, commands, mentions, prompt context, events and schedules, each checked
+// and its backend's views, commands, mentions, tools, prompt context, events and schedules, each checked
 // against its manifest and bounded per plugin. It only reads the registry, but for the last
 // interface language a client used.
 export class PluginCalls {
@@ -46,6 +50,7 @@ export class PluginCalls {
   // View calls in flight per plugin, by what they fetch: an identical request joins the one running.
   private readonly viewCalls = new Map<string, Map<string, Promise<{ view: PluginView }>>>()
   private readonly mentionCalls = new Map<string, PluginCallSlots>()
+  private readonly toolCalls = new Map<string, PluginCallSlots>()
   private readonly host?: PluginHost
   private readonly data?: PluginCallsOptions['data']
   private readonly settings?: PluginCallsOptions['settings']
@@ -232,6 +237,40 @@ export class PluginCalls {
       if (release) {
         release()
         if (this.mentionCalls.get(id)?.idle) this.mentionCalls.delete(id)
+      }
+    }
+  }
+
+  // The tools an enabled, loaded plugin gives agents, less those of one whose SDK said it answers
+  // none (unknown until its first start, which counts as might).
+  toolsOf(id: string): readonly PluginTool[] {
+    const process = this.registry.process(id)
+    if (!process || (process.announced && !process.announced.includes('tool'))) return []
+    return this.enabledManifest(id)?.contributes.tools ?? []
+  }
+
+  // One of those an agent called (PluginTools checks the conversation may use it). Two run per
+  // plugin and the rest wait, all within TOOL_CALL_MS. The plugin is told the conversation only when
+  // it may read it. What it throws goes to the agent, so the secrets it was given are masked in it.
+  async tool(id: string, name: string, args: PluginToolArgs, conversationId: string, ended?: AbortSignal): Promise<PluginToolResult> {
+    let release: (() => void) | undefined
+    try {
+      const { manifest } = this.registry.onRecord(id)
+      if (!manifest.contributes.tools?.some((tool) => tool.name === name)) throw new Error('插件没有声明这个工具')
+      const readable = this.targets?.(manifest, { kind: 'conversation', id: conversationId }) === null
+      const signal = AbortSignal.any([AbortSignal.timeout(TOOL_CALL_MS), ...(ended ? [ended] : [])])
+      const slots = this.toolCalls.get(id) ?? new PluginCallSlots(MAX_PLUGIN_TOOL_CALLS)
+      this.toolCalls.set(id, slots)
+      try { release = await slots.acquire(null, signal) }
+      finally { if (!release && slots.idle) this.toolCalls.delete(id) }
+      return await this.backendCall(id, async (runtime, context, host) => {
+        try { return await runtime.call('tool', { name, args, ...(readable ? { conversationId } : {}), context }, signal, undefined, undefined, host) }
+        catch (error) { throw new Error(masked(error instanceof Error ? error.message : String(error), Object.values(context.secrets))) }
+      })
+    } finally {
+      if (release) {
+        release()
+        if (this.toolCalls.get(id)?.idle) this.toolCalls.delete(id)
       }
     }
   }
