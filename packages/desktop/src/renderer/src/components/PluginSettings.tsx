@@ -11,6 +11,7 @@ import { installDevAfterReview, installFromMarket } from './PluginAccessConfirm'
 import { PluginInstalledRow } from './PluginInstalledRow'
 import { PluginInstallDialog } from './PluginInstallDialog'
 import { PluginMarketDialog } from './PluginMarketDialog'
+import { PluginRecordsUnreadable } from './PluginRecordsUnreadable'
 import { PluginRecommendedDialog } from './PluginRecommendedDialog'
 import { SettingsGroup, SettingsRow, Toggle } from './SettingsControls'
 
@@ -30,6 +31,7 @@ export function PluginSettings() {
   const devMode = useCore((state) => state.chatSettings?.pluginDeveloperMode ?? false) && devSupported
   // Kept by the store, which loads them on connect and follows plugins.changed.
   const plugins = useCore((state) => state.plugins)
+  const unreadable = useCore((state) => state.pluginsState?.unreadable)
   const pets = usePetLibrary().state.installed
   const [recommended, setRecommended] = useState<RecommendedPlugin[]>([])
   const [market, setMarket] = useState<PluginMarket | null>(null)
@@ -83,6 +85,8 @@ export function PluginSettings() {
   const hasListing = marketOn || recommended.length > 0
   const updates = updatesAvailable(plugins ?? [])
   const listed = new Set(recommended.map((entry) => entry.id))
+
+  if (unreadable) return <div className="plugin-settings"><PluginRecordsUnreadable unreadable={unreadable} /></div>
 
   return (
     <div className="plugin-settings">

@@ -1,5 +1,5 @@
 import { rcompare } from 'semver'
-import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type RecommendedPlugin } from '@antumi/protocol'
+import { type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { PluginCalls, type PluginPromptContextTarget } from './plugin-calls'
 import type { PluginContributor } from './plugin-contributor'
@@ -66,24 +66,26 @@ export class PluginService {
         withdraw: (id, forget) => this.contributions.withdraw(id, forget),
         published: () => {
           this.dev.syncWatchers()
-          this.changed(this.list())
+          this.announce()
         }
       }
     })
     this.dev = new PluginDevMode(this.registry, { antumiVersion, info: (id) => this.info(id), watch: options.watch, debounceMs: options.debounceMs })
-    this.contributions = new PluginContributions(this.registry, () => this.changed(this.list()))
+    this.contributions = new PluginContributions(this.registry, () => this.announce())
     this.installer = new PluginInstaller(this.registry, {
       root, antumiVersion, requireDevMode: () => this.dev.requireOn(),
       listing: { list: () => this.list(), info: (id) => this.info(id), changed: (plugins) => this.changed(plugins) },
       lifecycle: options.events, settings: options.settings, data: options.data, sweepAfterMs: options.sweepAfterMs
     })
     this.calls = new PluginCalls(this.registry, { host: options.host, data: options.data, settings: options.settings, targets: options.targets, browser })
-    this.data?.watch(() => { if (!this.registry.closing) this.changed(this.list()) })
+    this.data?.watch(() => { if (!this.registry.closing) this.announce() })
   }
 
   async load(): Promise<void> {
     await this.registry.load()
     this.loadedOnce = true
+    // Nothing is known of what is installed, so nothing is caught up with or swept.
+    if (this.registry.unreadable) return
     void this.data?.refresh(this.registry.plugins.map((record) => record.manifest.id)).catch(() => {})
     // Off the startup path: contributors catch up with plugins removed, or added before they existed.
     void this.registry.serialize(() => this.contributions.reconcile()).catch(() => {})
@@ -106,7 +108,19 @@ export class PluginService {
     this.registry.stopProcesses()
   }
 
+  // Never with records that could not be read: an empty list reads as every plugin uninstalled, to
+  // core's own stores (badges) and to clients (a plugin's palette they wear).
+  private announce(): void {
+    if (!this.registry.unreadable) this.changed(this.list())
+  }
+
+  state(): PluginsState {
+    const { unreadable } = this.registry
+    return { ...(unreadable ? { unreadable } : {}) }
+  }
+
   list(): PluginInfo[] {
+    this.registry.requireReadable()
     const flagged = this.installer.flagged()
     return this.registry.plugins.map((record) => {
       const skipped = record.enabled ? this.contributions.skippedOf(record.manifest.id) : undefined
@@ -154,20 +168,20 @@ export class PluginService {
 
   // The listing changed without the service changing it (a plugin's events were paused).
   refresh(): void {
-    if (!this.registry.closing) this.changed(this.list())
+    if (!this.registry.closing) this.announce()
   }
 
   resumeEvents(id: string): PluginInfo {
     this.registry.record(id)
     this.lifecycle?.reset(id)
-    this.changed(this.list())
+    this.announce()
     return this.info(id)
   }
 
   resumePromptContext(id: string): PluginInfo {
     this.registry.record(id)
     this.promptContext?.reset(id)
-    this.changed(this.list())
+    this.announce()
     return this.info(id)
   }
 
@@ -181,7 +195,7 @@ export class PluginService {
   saveSettings(id: string, values: PluginSettingsChange): Promise<PluginSettingsState> {
     return this.registry.serialize(async () => {
       const state = await this.requireSettings().save(id, this.registry.record(id).manifest.contributes.settings ?? [], values)
-      this.changed(this.list())
+      this.announce()
       return state
     })
   }

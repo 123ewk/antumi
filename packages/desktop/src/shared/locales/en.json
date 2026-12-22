@@ -8275,6 +8275,13 @@
     "paused": "Added context paused: it failed several times in a row, so Antumi stopped asking it. Last error: {error}",
     "resumed": "Added context resumed"
   },
+  "PluginRecords": {
+    "title": "No plugins are loaded: their records cannot be read",
+    "broken": "The records file is damaged or cannot be opened.",
+    "newer": "The records file was written by a newer version of Antumi. Update Antumi to use your plugins again.",
+    "kept": "Antumi has not changed the file, the plugins’ files, or their settings and data. Until it can be read, plugins cannot be installed or changed. Repair the file, or move it away to start with no plugins, then restart Antumi.",
+    "refused": "Plugin records cannot be read, so plugins cannot be installed or changed. See Settings → Plugins."
+  },
   "Native": {
     "about": "About Antumi",
     "services": "Services",

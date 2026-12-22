@@ -7599,6 +7599,11 @@ export interface MessageValues {
   "PluginPromptContext.when": { condition: unknown; label: unknown }
   "PluginPromptContext.paused": { error: unknown }
   "PluginPromptContext.resumed": NoValues
+  "PluginRecords.title": NoValues
+  "PluginRecords.broken": NoValues
+  "PluginRecords.newer": NoValues
+  "PluginRecords.kept": NoValues
+  "PluginRecords.refused": NoValues
   "Native.about": NoValues
   "Native.services": NoValues
   "Native.hide": NoValues

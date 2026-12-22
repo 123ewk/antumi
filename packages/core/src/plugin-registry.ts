@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginManifest } from '@antumi/protocol'
+import { resolveUiLocale, type InterfaceLanguage, type PluginIconImage, type PluginManifest, type PluginsState } from '@antumi/protocol'
 import { readJsonIfExists, writePrivateJson } from '@antumi/protocol/node'
 import { packagePath, readPluginPackage } from './plugin-package'
 import { PluginProcess } from './plugin-process'
@@ -28,6 +28,7 @@ export type PluginLifecycle = {
 
 export const ACCESS_WIDENED = 'plugin-access-widened'
 export const PACKAGE_CHANGED = 'plugin-package-changed'
+export const RECORDS_UNREADABLE = 'plugins-unreadable'
 export const MANIFEST_CHANGED = '已安装插件的 manifest 发生改变，请从可信来源重新安装'
 export const LEGACY_MANIFEST = '安装记录与 manifest 不一致，请核验原安装包或从可信来源重新安装'
 
@@ -42,7 +43,7 @@ function checkManifest(expected: PluginManifest, actual: PluginManifest): void {
   if (!isDeepStrictEqual(expected, actual)) throw new Error(legacyManifest(expected, actual) ? LEGACY_MANIFEST : MANIFEST_CHANGED)
 }
 // Refusals a client acts on by their reason, passed through serialize as they are.
-const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, 'plugin-dev-disabled'])
+const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, RECORDS_UNREADABLE, 'plugin-dev-disabled'])
 
 // What activating or removing a plugin sets off outside the registry: its data contributions taken
 // in or withdrawn (forget: uninstalled, not just off), and published, once its records and
@@ -73,6 +74,9 @@ export class PluginRegistry {
   private readonly icons = new Map<string, PluginIconImage>()
   // Saved records this version cannot read (a newer Antumi's, say), written back as they were.
   private unreadRecords: unknown[] = []
+  // Why active.json could not be read. An empty list then says nothing about what is installed, so
+  // whoever would act on a plugin being absent, or on the list, is refused (requireReadable).
+  private unreadableFile?: PluginsState['unreadable']
   private lastLanguage?: InterfaceLanguage
   private pending: Promise<unknown> = Promise.resolve()
   private isClosing = false
@@ -81,6 +85,7 @@ export class PluginRegistry {
 
   get plugins(): readonly Installed[] { return this.registry.plugins }
   get unread(): readonly unknown[] { return this.unreadRecords }
+  get unreadable(): PluginsState['unreadable'] { return this.unreadableFile }
   get locale(): InterfaceLanguage | undefined { return this.lastLanguage }
   get closing(): boolean { return this.isClosing }
 
@@ -88,7 +93,12 @@ export class PluginRegistry {
     return this.registry.plugins.find((entry) => entry.manifest.id === id)
   }
 
+  requireReadable(): void {
+    if (this.unreadableFile) throw new Rejection(RECORDS_UNREADABLE, `插件的安装记录读不出来，现在没有加载任何插件，也不能安装或更改：${this.unreadableFile.file}（${this.unreadableFile.detail}）`)
+  }
+
   record(id: string): Installed {
+    this.requireReadable()
     const record = this.find(id)
     if (!record) throw new Error('插件未安装')
     return record
@@ -110,17 +120,22 @@ export class PluginRegistry {
 
   private get pointer(): string { return path.join(this.root, 'active.json') }
 
-  private save(registry: Registry): Promise<void> {
+  private async save(registry: Registry): Promise<void> {
+    this.requireReadable()
     const stored = registry.plugins.map((record) => record.dev ? { dev: true, manifest: record.manifest, enabled: record.enabled, origin: record.origin } : record)
     // locale, which an older core reads, is the language's Chinese or English.
     const language = this.lastLanguage ? { locale: resolveUiLocale('system', [this.lastLanguage]), language: this.lastLanguage } : {}
-    return writePrivateJson(this.pointer, { ...registry, ...language, plugins: [...stored, ...this.unreadRecords] })
+    await writePrivateJson(this.pointer, { ...registry, ...language, plugins: [...stored, ...this.unreadRecords] })
   }
 
-  async load(): Promise<void> {
-    await mkdir(this.root, { recursive: true, mode: 0o700 })
-    const raw = await readJsonIfExists(this.pointer)
-    if (raw !== undefined) {
+  // The saved records, into registry. What cannot be read as a whole must not stop core: it starts
+  // with no plugins and touches nothing of theirs (unreadableFile).
+  private async read(): Promise<void> {
+    let raw: unknown
+    try {
+      await mkdir(this.root, { recursive: true, mode: 0o700 })
+      raw = await readJsonIfExists(this.pointer)
+      if (raw === undefined) return
       const saved = Registry.extend({ plugins: z.array(z.unknown()) }).parse(raw)
       const plugins: Installed[] = []
       for (const record of saved.plugins) {
@@ -133,7 +148,16 @@ export class PluginRegistry {
       if (this.unreadRecords.length > 0) console.error(`[plugins] ${this.unreadRecords.length} saved plugin record(s) could not be read and are left as they are`)
       this.lastLanguage = saved.language ?? saved.locale
       this.registry = { ...saved, plugins }
+    } catch (error) {
+      const cause = z.object({ version: z.number().min(2) }).safeParse(raw).success ? 'newer' : 'broken'
+      const detail = error instanceof z.ZodError ? error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ') : message(error)
+      this.unreadableFile = { file: this.pointer, cause, detail: detail.slice(0, 500) }
+      console.error(`[plugins] ${this.pointer} could not be read, so no plugin is loaded and the file is left as it is: ${detail}`)
     }
+  }
+
+  async load(): Promise<void> {
+    await this.read()
     const marked = new Set<string>()
     for (const record of [...this.registry.plugins]) {
       try {
@@ -173,6 +197,7 @@ export class PluginRegistry {
   serialize<T>(run: () => Promise<T>): Promise<T> {
     const next = this.pending.then(() => {
       if (this.isClosing) throw new Error('插件服务正在关闭')
+      this.requireReadable()
       return run()
     }).catch((error: unknown) => { throw error instanceof Rejection && OWN_REASONS.has(error.reason) ? error : new Rejection('plugin-failed', message(error)) })
     this.pending = next.catch(() => {})

@@ -69,6 +69,7 @@ import {
   type SquadPlanRef,
   type PullRequestLink,
   type PluginInfo,
+  type PluginsState,
   CONFIG_TRANSFER_LEGACY_FILE_BYTES,
   type ConfigTransferBundle,
   type ConfigTransferCategory,
@@ -195,6 +196,8 @@ export type CoreState = {
   pluginPage: PluginPageRef | null
   // The plugins core runs, as it last said; null until it does, or on a core without them.
   plugins: PluginInfo[] | null
+  // What core says of them all together; null on a core that does not (feature plugin-state).
+  pluginsState: PluginsState | null
   // The group a new group chat copies, if any: a new object each time, so the page starts over.
   discussionDraftFrom: { discussion: Discussion } | null
   // The saved preset a new group chat starts from, if any: a new object each time, so the page starts over.
@@ -379,6 +382,7 @@ export const useCore = create<CoreState>()(() => ({
   selectedDiscussionId: null,
   pluginPage: null,
   plugins: null,
+  pluginsState: null,
   discussionDraftFrom: null,
   discussionDraftPreset: null,
   saveDiscussionPresetTarget: null,
@@ -1211,6 +1215,12 @@ export function receivePlugins(plugins: PluginInfo[]): void {
   if (pluginPage && !findPluginPage(plugins, pluginPage)) leavePluginPage()
   // The themes and palettes they ship, which this window holds rather than core.
   void syncPluginLooks(plugins, useCore.getState().rpc)
+}
+
+// With records core cannot read it lists no plugins at all, and the list of an earlier connection
+// no longer holds: unknown rather than empty, so nothing the user chose of theirs is dropped.
+export function receivePluginsState(pluginsState: PluginsState): void {
+  useCore.setState({ pluginsState, ...(pluginsState.unreadable ? { plugins: null } : {}) })
 }
 
 export function usePluginPagesSupported(): boolean {
@@ -2914,6 +2924,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         if (full && rpc.features.includes('mcp-servers')) void rpc.call('mcpServers.list', {}).then((mcpServers) => useCore.setState({ mcpServers })).catch(() => {})
         // A list that answers after a change was announced would be the older of the two.
         if (full && rpc.features.includes('plugins')) void rpc.call('plugins.list', {}).then((plugins) => { if (!pluginsChanged) receivePlugins(plugins) }).catch(() => {})
+        if (full && rpc.features.includes('plugin-state')) void rpc.call('plugins.state', {}).then((state) => { if (useCore.getState().rpc === rpc) receivePluginsState(state) }).catch(() => {})
         if (full && rpc.features.includes('environment')) void loadEnvironment(rpc).catch(() => {})
         if (full) {
           readingSources = true
@@ -2960,6 +2971,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             sourceUpdates: Object.fromEntries((sourceUpdateChanges ?? sourceUpdates ?? []).map((summary) => [`${summary.target.kind}:${summary.target.id}`, summary])),
             terminalCommands: s.terminalCommands === beforeOptionalReads.terminalCommands ? terminalCommands ?? [] : s.terminalCommands,
             ...(rpc.features.includes('plugins') ? {} : { plugins: null }),
+            ...(rpc.features.includes('plugin-state') ? {} : { pluginsState: null }),
             // A core without pages (an older one, after a restart) has none to show.
             ...(s.section === 'plugin' && !rpc.features.includes('plugin-pages') ? { section: 'conversations' as const, pluginPage: null } : {})
           }

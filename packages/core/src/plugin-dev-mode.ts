@@ -23,7 +23,7 @@ const watchDirectory: DevWatch = (directory, onChange, onError) => {
   return watcher
 }
 
-export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
+export type DevRegistry = Pick<PluginRegistry, 'plugins' | 'find' | 'record' | 'closing' | 'requireReadable' | 'directoryOf' | 'prepare' | 'activate' | 'fail' | 'serialize'>
 // info: the plugin as clients list it, once a change is done.
 export type PluginDevModeOptions = { antumiVersion: string; info: (id: string) => PluginInfo; watch?: DevWatch; debounceMs?: number }
 
@@ -61,6 +61,7 @@ export class PluginDevMode {
   async inspect(directory: string): Promise<PluginInspection> {
     this.requireOn()
     if (this.registry.closing) throw new Rejection('plugin-failed', '插件服务正在关闭')
+    this.registry.requireReadable()
     try {
       const read = await readPluginPackage(await this.directory(directory), this.antumiVersion)
       return inspection(read, this.registry.find(read.manifest.id))

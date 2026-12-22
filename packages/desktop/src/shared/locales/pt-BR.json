@@ -8275,6 +8275,13 @@
     "paused": "Adicionado contexto pausado: falhou várias vezes seguidas, então Antumi parou de perguntar. Último erro: {error}",
     "resumed": "Contexto adicionado retomado"
   },
+  "PluginRecords": {
+    "title": "Nenhum plug-in foi carregado: não foi possível ler os registros",
+    "broken": "O arquivo de registros está danificado ou não pode ser aberto.",
+    "newer": "O arquivo de registros foi gravado por uma versão mais recente do Antumi. Atualize o Antumi para voltar a usar seus plug-ins.",
+    "kept": "O Antumi não alterou o arquivo, nem os arquivos, as configurações e os dados dos plug-ins. Enquanto ele não puder ser lido, não é possível instalar nem alterar plug-ins. Conserte o arquivo, ou mova-o para outro lugar para começar sem plug-ins, e reinicie o Antumi.",
+    "refused": "Não foi possível ler os registros dos plug-ins, por isso não é possível instalá-los nem alterá-los. Veja Configurações → Plug-ins."
+  },
   "Native": {
     "about": "Sobre o Antumi",
     "services": "Serviços",
