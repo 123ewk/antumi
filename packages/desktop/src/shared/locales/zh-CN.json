@@ -4762,6 +4762,7 @@
     "startAnotherGroupChatWithTheseMembersProjects": "另开一个群聊，沿用这些成员、项目和设置，不带之前的讨论",
     "waitUntilThisRoundEndsToChangeProjects": "成员发言时不能改项目，等这一轮说完",
     "theFirstProjectIsFixedOtherProjectsCan": "第一个项目不能换，其他项目可以增减",
+    "bindProjectsForAllMembers": "添加项目后所有成员都能读取其中的文件；第一个项目作为主项目",
     "loadingPosts": "{value1} 正在读取发言…",
     "groupChat_910": "群聊",
     "posts": "发言",

@@ -4762,6 +4762,7 @@
     "startAnotherGroupChatWithTheseMembersProjects": "Inicie outro bate-papo em grupo com esses membros, projetos e configurações, sem discussão prévia",
     "waitUntilThisRoundEndsToChangeProjects": "Espere até que esta rodada termine para mudar de projeto",
     "theFirstProjectIsFixedOtherProjectsCan": "O primeiro projeto está consertado; outros projetos podem ser adicionados ou removidos",
+    "bindProjectsForAllMembers": "Adicione um projeto para que todos os membros possam ler seus arquivos; o primeiro projeto se torna o principal",
     "loadingPosts": "{value1} Carregando postagens…",
     "groupChat_910": "Bate-papo em grupo",
     "posts": "Postagens",

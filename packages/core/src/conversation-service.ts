@@ -1209,6 +1209,23 @@ export class ConversationService {
     })
   }
 
+  // A group chat's member starts in Antumi's scratch folder when the group had no project. Binding
+  // the group's first projects moves the member to the primary and adds the rest, as setProjects does.
+  // A member another try already moved to the same primary is left there, so a bind that failed
+  // partway through the group can be tried again.
+  async bindDiscussionProjects(id: string, projectPaths: readonly string[]): Promise<Conversation> {
+    const { projects, picked } = await resolveProjects(projectPaths)
+    const [primary, ...additional] = picked
+    if (!primary) throw new Rejection('missing-repo')
+    const before = this.get(id)
+    if (!before.discussionId) throw new Rejection('conversation-project-fixed')
+    const moved = before.projectPaths.length > 0 && conversationProject(before) === projects[0] ? before
+      : await this.changePrimaryProject(id, primary, (current) => {
+        if (!current.discussionId || !current.managedWorkspace || current.projectPaths.length > 0 || current.archivedAt != null || this.store.workspacePreparation(id)) throw new Rejection('conversation-project-fixed')
+      })
+    return additional.length > 0 ? this.setAdditionalProjects(id, additional) : moved
+  }
+
   // A standalone conversation, projectless or not, moves to another project (conversations.moveToProject).
   moveToProject(id: string, projectPath: string): Promise<Conversation> {
     return this.changePrimaryProject(id, projectPath, (current) => {

@@ -4421,6 +4421,7 @@ export interface MessageValues {
   "DiscussionView.startAnotherGroupChatWithTheseMembersProjects": NoValues
   "DiscussionView.waitUntilThisRoundEndsToChangeProjects": NoValues
   "DiscussionView.theFirstProjectIsFixedOtherProjectsCan": NoValues
+  "DiscussionView.bindProjectsForAllMembers": NoValues
   "DiscussionView.loadingPosts": { value1: unknown }
   "DiscussionView.groupChat_910": NoValues
   "DiscussionView.posts": NoValues

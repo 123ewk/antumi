@@ -4762,6 +4762,7 @@
     "startAnotherGroupChatWithTheseMembersProjects": "Start another group chat with these members, projects, and settings, without previous discussion",
     "waitUntilThisRoundEndsToChangeProjects": "Wait until this round ends to change projects",
     "theFirstProjectIsFixedOtherProjectsCan": "The first project is fixed; other projects can be added or removed",
+    "bindProjectsForAllMembers": "Add a project so every member can read its files; the first project becomes the primary one",
     "loadingPosts": "{value1} Loading posts…",
     "groupChat_910": "Group chat",
     "posts": "Posts",
