@@ -14,6 +14,8 @@ export type Route =
   | { name: 'conversations' }
   | { name: 'routine'; id: string }
   | { name: 'chat'; id: string }
+  // A group chat's page.
+  | { name: 'discussion'; id: string }
   | { name: 'delegations'; id: string }
   | { name: 'agents' }
   | { name: 'agent'; id: string }
@@ -42,6 +44,7 @@ export type RootParamList = {
   conversations: undefined
   routine: { id: string }
   chat: { id: string }
+  discussion: { id: string }
   delegations: { id: string }
   agent: { id: string }
   handoff: { id: string }

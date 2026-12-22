@@ -20,6 +20,15 @@ export function requestFailure(error: unknown): string {
       case 'task-conversation':
       case 'task-chat-needs-resume':
       case 'no-chat': return t('taskChatOpenFromTask')
+      case 'discussion-not-found': return t('discussionGone')
+      case 'discussion-archived': return t('discussionArchived')
+      case 'discussion-busy':
+      case 'discussion-member-busy': return t('discussionBusyReason')
+      case 'discussion-member-not-found': return t('discussionMemberGone')
+      case 'discussion-not-running':
+      case 'discussion-not-paused':
+      case 'discussion-summing-up':
+      case 'discussion-done': return t('discussionStateChanged')
     }
   }
   return t('error', { message: error instanceof Error ? error.message : String(error) })
