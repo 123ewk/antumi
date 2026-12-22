@@ -633,6 +633,17 @@ runPlugin({
 | `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
 | `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
 
+要按 Antumi 有没有某个方法来决定做不做一件事，先问 `host.has(方法名)`（需要比 0.15.1 新的 SDK），不用调用它再看是不是 `unknown-method`：
+
+```ts
+if (host.has('conversations.archive')) await host.call('conversations.archive', { id })
+```
+
+- 答案来自 Antumi 在握手里报的方法列表，马上返回，不算一次宿主请求。
+- 旧的 Antumi 不报这个列表，SDK 按它们都有的那些方法回答：[宿主方法](#宿主方法)里除了 `tasks.update`、`conversations.archive`、`conversations.rename`、`conversations.interrupt` 的全部。没有宿主接口的更旧的 Antumi，一律是 `false`。
+- 它只说有没有这个方法，不说插件有没有它要的范围。范围写在你自己的 manifest 里，用户装上就是同意了；没有声明时，`has` 是 `true`，调用仍以 `access-denied` 拒绝。
+- 需要新范围的方法（比如 `conversations:manage`）不能靠它兼容旧版本：旧 Antumi 不认识这个范围，插件装不上，要写好 `engines.antumi`。
+
 写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete`、`tasks.update` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 和归档、改名、中断一律以 `conversation-unavailable` 拒绝。
 
 每次调用里的限制：同时最多 4 个未完成的宿主请求（SDK 会替你排队，多发的等前面的完成）；整次调用最多 64 个宿主请求，超过的直接以 `rate-limited` 失败；整次调用不能超过 60 秒。处理函数返回前，所有宿主请求都要等完，否则这次调用算失败。
@@ -965,6 +976,7 @@ expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } 
 
 - **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`、`tool`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
 - **宿主**：先按 manifest 检查，没声明访问清单或缺范围是 `access-denied`，没有的方法是 `unknown-method`，一次调用超过 64 个请求是 `rate-limited`，和真实的一样由插件自己处理。通过检查的交给 `answers`；抛出 `PluginHostError` 表示拒绝。
+- **不同版本的 Antumi**：默认有全部宿主方法。`hostMethods` 给一个列表，就只有这几个；`'unsaid'` 是还不报方法列表的旧版本，`'none'` 是没有宿主接口的更旧版本。`host.has` 和调用的结果都跟着变，用来测插件在旧版本上怎么退让。
 - **测试写错了会直接失败**：插件用到的方法没有写回答、回答不符合协议、回答函数抛出别的错误，这次调用都以说明原因的错误失败，插件里的 `catch` 吞不掉。
 - **存储**：`storage.*` 不用写回答，内存里真的存，大小限制和 Antumi 相同，跨调用保留。`plugin.storage` 是一个 `Map`，测试可以先填、之后读。
 - **上下文**：没给的设置用 manifest 的默认值，给了 manifest 没有的设置或密钥会报错；`locale` 默认 `zh-CN`。会读写文件的插件要给一个 `dataDir`（测试自己建的临时目录），用到 `context.browser` 的页面要给 `browser`；`signal` 用来测取消。
@@ -1575,7 +1587,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 每次只能有一个待回答问题，prompt ID 不重复。失败返回 `{"type":"error","id":"call","error":{"code":"auth-failed","message":"登录失败"}}`，错误码来自现有 `SourceFailure`。
 
-握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool` 这些调用期间可以发反向消息，登录和来源方法期间不行：
+握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool` 这些调用期间可以发反向消息，登录和来源方法期间不行；它有哪些宿主方法写在握手参数的 `hostMethods` 里，旧 core 不带这个字段：
 
 ```json
 {"type":"host","id":"host-1","method":"tasks.get","params":{"id":"…"}}

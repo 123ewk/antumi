@@ -179,6 +179,7 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
   let browserSupported = false
   let binarySupported = false
   let hostSupported = false
+  let saidMethods: string[] | undefined
   let host: ReturnType<typeof hostChannel> | undefined
   let browserPending: { id: string; resolve(value: PluginBrowserResult): void; reject(error: Error): void } | undefined
   const close = () => {
@@ -197,12 +198,13 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
 
   async function dispatch(request: typeof PluginCall._output): Promise<unknown> {
     if (request.method === 'handshake') {
-      const { protocolVersion, features } = pluginSchemas.handshake.params.parse(request.params)
+      const { protocolVersion, features, hostMethods } = pluginSchemas.handshake.params.parse(request.params)
       if (handshaken || protocolVersion !== PLUGIN_PROTOCOL_VERSION) throw new SourceError('request-failed', '不支持的插件协议版本')
       handshaken = true
       browserSupported = features?.includes('browser-sessions') ?? false
       binarySupported = features?.includes('browser-binary') ?? false
       hostSupported = features?.includes(PLUGIN_HOST_FEATURE) ?? false
+      saidMethods = hostMethods
       return pluginSchemas.handshake.result.parse({ protocolVersion: PLUGIN_PROTOCOL_VERSION, id: manifest.id, version: manifest.version, sources: expected, pages: expectedPages, features: [...PLUGIN_ANSWERED_METHODS], ...(manifest.contributes.events?.length ? { events: handledEvents } : {}) })
     }
     if (!handshaken || called) throw new SourceError('request-failed', '每个插件进程必须先握手，再执行一个操作')
@@ -222,7 +224,7 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
     }
     // context is absent from an Antumi before it: no host, settings or data directory then.
     const fields = <E extends object>(signal: AbortSignal, context: PluginCallContext | undefined, extra: E): PluginCallFields & E => {
-      host = hostChannel({ supported: hostSupported, signal, send })
+      host = hostChannel({ supported: hostSupported, methods: saidMethods, signal, send })
       const base: PluginCallFields = {
         signal, host: host.client,
         settings: context?.settings ?? {}, secrets: context?.secrets ?? {}, locale: context?.language ?? context?.locale ?? 'zh-CN',

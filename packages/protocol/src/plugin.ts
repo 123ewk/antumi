@@ -367,7 +367,10 @@ export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
-  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
+  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional(),
+    // With host-api: the host methods this core has. Absent from a core before it, which has
+    // PLUGIN_HOST_UNSAID_METHODS; an older SDK ignores it.
+    hostMethods: z.array(z.string().max(64)).max(256).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
     // The manifest's events its backend handles, said by an SDK newer than 0.10.0; core then
     // starts no process for the rest, which only its pages hear. Absent: every event it lists.
     events: z.array(z.string().max(64)).max(64).optional() }) },

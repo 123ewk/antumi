@@ -148,6 +148,21 @@ describe('testPlugin host', () => {
     expect(plugin.calls).toEqual([{ method: 'tasks.get', params: { id: 't1' } }, { method: 'tasks.get', params: { id: 't2' } }])
   })
 
+  it('stands for an Antumi with other host methods, and host.has says which', async () => {
+    const run = (hostMethods?: TestPluginOptions['hostMethods']) => {
+      const plugin = command(async (_args, { host }) => ({ notice: [
+        host.has('tasks.list'), host.has('tasks.update'), await caught(() => host.call('tasks.list', {})), await caught(() => host.call('tasks.update', { id: 't1', title: 'New' }))
+      ].join('; ') }), { answers: { 'tasks.list': () => ({ tasks: [], total: 0 }) }, ...(hostMethods ? { hostMethods } : {}) })
+      return plugin.command('run').then((result) => result.notice)
+    }
+    // Having the method is one thing, the scope for it another.
+    expect(await run()).toMatch(/^true; true; none; access-denied: /)
+    expect(await run(['tasks.list'])).toBe('true; false; none; unknown-method: Antumi 没有宿主方法 tasks.update')
+    expect(await run([])).toMatch(/^false; false; unknown-method: .*; unknown-method: /)
+    expect(await run('unsaid')).toMatch(/^true; false; none; unknown-method: /)
+    expect(await run('none')).toMatch(/^false; false; unsupported: .*; unsupported: /)
+  })
+
   it('fails the test, whatever the handler catches, on a missing, wrong or throwing answer', async () => {
     const swallowing = (answers?: TestPluginOptions['answers']) => command(async (_args, { host }) => { await host.call('tasks.list', {}).catch(() => {}) }, { answers }).command('run')
     await expect(swallowing()).rejects.toThrow("called tasks.list, which the test does not answer: add 'tasks.list'")

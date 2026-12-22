@@ -102,10 +102,10 @@ describe('plugin processes sharing slots', () => {
     const inner = await plugin('demo.inner', slots)
     // As core does it: what the host call raises is queued, and runs once the slot is free.
     let queued: Promise<unknown> | undefined
-    await page(outer.runtime, undefined, async () => { queued = event(inner.runtime); return { result: null } })
+    await page(outer.runtime, undefined, { methods: [], call: async () => { queued = event(inner.runtime); return { result: null } } })
     await expect(queued).resolves.toEqual({})
     // Even one that did wait ends at a limit, and the outer call goes on.
-    const nested = await page(outer.runtime, undefined, async () => event(inner.runtime, AbortSignal.timeout(100)).then(() => ({ result: 'ran' }), () => ({ result: 'refused' })))
+    const nested = await page(outer.runtime, undefined, { methods: [], call: async () => event(inner.runtime, AbortSignal.timeout(100)).then(() => ({ result: 'ran' }), () => ({ result: 'refused' })) })
     expect(JSON.stringify(nested)).toContain('refused')
   })
 
