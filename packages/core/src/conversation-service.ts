@@ -4206,7 +4206,7 @@ export class ConversationService {
       if (item.kind === 'question') {
         const timer = setTimeout(() => {
           this.heldQuestions.delete(key)
-          this.answerFor(conversationId, item.stageId, item.requestId, answer)
+          void this.answerFor(conversationId, item.stageId, item.requestId, answer)
         }, this.questionWaitMs)
         timer.unref()
         this.heldQuestions.set(key, timer)
@@ -4277,12 +4277,15 @@ export class ConversationService {
   private answerUnlessRefused(conversationId: string, items: readonly ChatItem[], item: Approval, answer: ChatAnswer, after?: () => Promise<unknown>): void {
     const go = () => this.answerFor(conversationId, item.stageId, item.requestId, answer, after)
     const asked = answer.decision === 'deny' ? null : this.askPlugins(conversationId, items, item)
-    if (!asked) return go()
+    if (!asked) { void go(); return }
     const key = `${conversationId}:${item.stageId}:${item.requestId}`
     this.heldAllows.add(key)
-    void asked.then((refused) => {
+    void asked.then((refused) => refused ? undefined : go()).finally(() => {
+      const waiting = this.awaitsPlugins(conversationId)
       this.heldAllows.delete(key)
-      if (!refused) go()
+      // Neither answer went out: the request is the user's after all, and nothing else would say so.
+      const current = waiting ? this.store.get(conversationId) : null
+      if (current) this.changed(current)
     })
   }
 
@@ -4320,7 +4323,7 @@ export class ConversationService {
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
-      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+      void this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
 
@@ -4334,7 +4337,7 @@ export class ConversationService {
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
-      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+      void this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
 
@@ -4351,7 +4354,7 @@ export class ConversationService {
       const key = `${conversationId}:${item.stageId}:${item.requestId}`
       if (this.autoAnswered.has(key)) continue
       this.autoAnswered.add(key)
-      this.answerFor(conversationId, item.stageId, item.requestId, answer)
+      void this.answerFor(conversationId, item.stageId, item.requestId, answer)
     }
   }
 
@@ -4369,7 +4372,7 @@ export class ConversationService {
     for (const item of plans) {
       if (item.kind !== 'approval') continue
       this.autoAnswered.add(`${conversationId}:${item.stageId}:${item.requestId}`)
-      this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow' }, () => this.chats.setOption(conversationId, 'permissionMode', mode))
+      void this.answerFor(conversationId, item.stageId, item.requestId, { decision: 'allow' }, () => this.chats.setOption(conversationId, 'permissionMode', mode))
     }
   }
   // Whether a task's conversation works for the conversation that handed the task out, and asks it.
@@ -4391,8 +4394,8 @@ export class ConversationService {
       item.kind === 'approval' && item.resolution === null && !this.autoAnswered.has(`${id}:${item.stageId}:${item.requestId}`))
   }
 
-  private answerFor(conversationId: string, stageId: string, requestId: string, answer: ChatAnswer, after?: () => Promise<unknown>): void {
-    void this.respond(conversationId, requestId, answer, stageId).then(after).catch((error: unknown) => {
+  private answerFor(conversationId: string, stageId: string, requestId: string, answer: ChatAnswer, after?: () => Promise<unknown>): Promise<unknown> {
+    return this.respond(conversationId, requestId, answer, stageId).then(after).catch((error: unknown) => {
       this.wire?.record(conversationId, stageId, [{ dir: 'note', text: JSON.stringify({ event: 'unattended-answer-failed', requestId, error: error instanceof Error ? error.message : String(error) }) }])
     })
   }

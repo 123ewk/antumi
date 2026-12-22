@@ -2565,6 +2565,22 @@ describe('ConversationService', () => {
       }
     })
 
+    it('gives the request back to the user where the held allow does not go out', async () => {
+      const told: Conversation[] = []
+      service = serve((event) => { if (event.type === 'changed') told.push(event.conversation) })
+      service.setBeforeTool({ size: 1, kinds: () => [], ask: () => new Promise((resolve) => { say = resolve }), sending: () => {} })
+      const chat = await service.create('claude', [], true, { permissionMode: 'bypass' })
+      service.markUnattended(chat.id, 'bypass', 'bypass')
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      expect(service.get(chat.id).chat?.turn).toBe('running')
+      vi.spyOn(service, 'respond').mockRejectedValueOnce(new Error('gone'))
+      told.length = 0
+      say({ refusedBy: null, notes: [] })
+      await settle()
+      expect(told.at(-1)?.chat).toMatchObject({ turn: 'awaiting', request: { requestId: 'r1' } })
+    })
+
     it('asks nothing of what Antumi refuses or answers itself, of a plan or of a question', async () => {
       const chat = await service.create('claude', [], true)
       const ask = (id: string, tool: string, input: unknown) => daemon.emit(chat.sessionId!, { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${id}` } })
