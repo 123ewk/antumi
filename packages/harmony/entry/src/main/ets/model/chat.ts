@@ -79,6 +79,7 @@ export interface QuestionEntry {
   header: string
   question: string
   multiSelect: boolean
+  freeTextAllowed: boolean
   freeTextField: string | null
   options: QuestionOption[]
 }
@@ -309,12 +310,14 @@ function questionOf(record: JsonRecord): Question | null {
     for (const option of recordsOf(entry['options'])) {
       options.push({ id: textOrNull(option['id']), label: textOf(option['label'], ''), description: textOrNull(option['description']) })
     }
+    const rawFreeText = entry['freeTextField']
     questions.push({
       id: textOf(entry['id'], ''),
       header: textOf(entry['header'], ''),
       question: textOf(entry['question'], ''),
       multiSelect: flagOf(entry['multiSelect']),
-      freeTextField: textOrNull(entry['freeTextField']),
+      freeTextAllowed: rawFreeText !== false,
+      freeTextField: textOrNull(rawFreeText),
       options: options
     })
   }
@@ -325,6 +328,28 @@ function questionOf(record: JsonRecord): Question | null {
     resolution: resolution === null || resolution === undefined ? null : textOf(resolution, 'cancelled'),
     async: flagOf(record['async'])
   }
+}
+
+// Form questions with a named freeTextField send custom text in that field; all other agents take
+// custom answers under the question id alongside any multi-select picks, matching desktop.
+export function collectQuestionAnswers(
+  questions: QuestionEntry[],
+  picked: Map<string, string[]>,
+  typed: Map<string, string>
+): Map<string, string[]> {
+  const answers = new Map<string, string[]>()
+  for (const entry of questions) {
+    const selected = picked.get(entry.id) ?? []
+    const text = entry.freeTextAllowed ? (typed.get(entry.id) ?? '').trim() : ''
+    if (entry.freeTextField !== null) {
+      if (selected.length > 0 && entry.freeTextField !== entry.id) answers.set(entry.id, selected)
+      if (text.length > 0) answers.set(entry.freeTextField, [text])
+      continue
+    }
+    const combined = text.length > 0 ? selected.concat([text]) : selected
+    if (combined.length > 0) answers.set(entry.id, combined)
+  }
+  return answers
 }
 
 function turnOf(record: JsonRecord): TurnEnd {
