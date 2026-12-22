@@ -6672,6 +6672,13 @@ export interface MessageValues {
   "SshConnection.fellBack": NoValues
   "SshConnection.localTasks": NoValues
   "SshConnection.elapsed": { seconds: unknown }
+  "BackendAutostart.label": NoValues
+  "BackendAutostart.description": NoValues
+  "BackendAutostart.unsupported": NoValues
+  "BackendAutostart.denied": NoValues
+  "BackendAutostart.notLingering": NoValues
+  "BackendAutostart.turnedOff": NoValues
+  "BackendAutostart.failed": NoValues
   "BackendLocation.title": NoValues
   "BackendLocation.description": NoValues
   "BackendLocation.choose": NoValues

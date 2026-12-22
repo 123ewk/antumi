@@ -191,7 +191,7 @@ Agent 可通过自己的账号或兼容的模型服务商使用；具体需求�
 - 发行版要是 WSL 2、x64，里面装好 Node 24 以上，并且是登录 shell 默认的那个版本。不满足时设置页会说缺什么、怎么补，这次先用本机的后端。
 - 两边的任务、会话和设置各是一份，互不相通；切回本机时，原来的都还在。
 - 后端在 WSL 里时暂时没有：手机在局域网里直连，以及保持电脑唤醒。
-- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器或 Mac 上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
+- 同一个「运行位置」页（各系统都有）也能把后端放到一台 Linux 服务器或 Mac 上，经 SSH 连接，缺 Node 时 Antumi 会自己装；界面仍留在本机。服务器重启后要让 Antumi 自动启动，打开同一页的「随服务器启动」（仅 Linux）。详见 [远程服务器](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md)。
 
 ## 模型服务商
 

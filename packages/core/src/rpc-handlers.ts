@@ -62,6 +62,7 @@ import type { ConfigTransferService } from './config-transfer'
 import type { TerminalService } from './terminal-service'
 import type { ProjectConfigStore } from './project-config'
 import type { WorktreeService } from './worktree-service'
+import { BackendAutostartService } from './backend-autostart'
 import type { ComputerAwakeService } from './computer-awake-service'
 import type { ChatSettingsStore } from './chat-settings'
 import type { EnvironmentService } from './environment-check'
@@ -183,7 +184,8 @@ export function createRpcHandlers(
   configTransfer?: ConfigTransferService,
   // The running plugin system's origins, badges, page events and prompt context.
   pluginParts?: PluginRpcParts,
-  webhooks?: WebhookNotices
+  webhooks?: WebhookNotices,
+  autostart = new BackendAutostartService()
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -950,6 +952,8 @@ export function createRpcHandlers(
     },
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
     'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
+    'system.backendAutostart': () => autostart.status(),
+    'system.setBackendAutostart': ({ enabled }) => autostart.set(enabled),
     'system.awakeStatus': () => awake.status(),
     'system.setAwakeMode': ({ mode }) => awake.setMode(mode),
     'system.agentProxyStatus': ({ refresh }) => { if (!agentProxy) throw new Rejection('agent-proxy-unavailable'); return agentProxy.status(refresh) },

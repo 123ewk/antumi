@@ -191,7 +191,7 @@ If you work inside WSL and your agents are installed only in the distro, run Ant
 - The distro must be WSL 2 and x64, with Node 24 or later as the default version of its login shell. When something is missing, the settings page says what and how to fix it, and this machine's backend is used for the time being.
 - Each place has its own tasks, conversations and settings, separate from the other's; switching back brings the earlier ones back.
 - Not yet available with the backend in WSL: phones connecting directly over the local network, and keeping the computer awake.
-- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
+- The same Runtime location page (on every system) can also put the backend on a Linux server or a Mac reached over SSH; Antumi installs Node there if it is missing, and the interface stays on your machine. To have Antumi start again after the server restarts, turn on Start with the server on the same page (Linux only). See [Remote server](https://github.com/flyhero/antumi/blob/main/docs/REMOTE.md).
 
 ## Model providers
 

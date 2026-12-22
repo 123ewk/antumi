@@ -7302,6 +7302,15 @@
     "localTasks": "当前显示本机的任务和会话。",
     "elapsed": "{seconds} 秒"
   },
+  "BackendAutostart": {
+    "label": "随服务器启动",
+    "description": "服务器重启后，Antumi 自动在上面启动，不用先从电脑连过去。会在服务器上给你的账号加一个 systemd 服务，并允许它在你没登录时运行。",
+    "unsupported": "只支持使用 systemd 的 Linux 服务器。",
+    "denied": "你在服务器上的账号不能在没登录时运行服务。请用管理员身份在服务器上执行下面的命令，再打开开关。",
+    "notLingering": "服务器不再允许你的账号在没登录时运行服务，重启后要等你登录 Antumi 才会启动。把开关关掉再打开一次。",
+    "turnedOff": "已关闭，Antumi 的服务已删除。你的账号仍可以在没登录时运行服务；要收回，在服务器上执行下面的命令，正在运行的后端和其中的 Agent 可能会被停掉。",
+    "failed": "没能更改这项设置。"
+  },
   "BackendLocation": {
     "title": "运行位置",
     "description": "切换位置后，Antumi 会重启，并显示所选环境中的项目、任务和会话。",

@@ -1215,7 +1215,7 @@ const BACKEND_LOCATION_SECTION: Section = localized(() => ({
   group: t('SettingsPage.workspace'),
   title: t('BackendLocation.title'),
   description: t('BackendLocation.description'),
-  keywords: ['wsl', 'wsl 2', 'linux', 'ubuntu', 'debian', 'node', 'nvm', 'distro', 'backend location', '后端位置', '发行版', 'Windows', 'ssh', 'server', 'remote', '服务器', '远程', t('BackendLocation.local'), t('BackendLocation.choose'), t('BackendLocation.running')],
+  keywords: ['wsl', 'wsl 2', 'linux', 'ubuntu', 'debian', 'node', 'nvm', 'distro', 'backend location', '后端位置', '发行版', 'Windows', 'ssh', 'server', 'remote', '服务器', '远程', 'systemd', 'autostart', '开机', t('BackendAutostart.label'), t('BackendLocation.local'), t('BackendLocation.choose'), t('BackendLocation.running')],
   Icon: LaptopIcon,
   Body: BackendLocationSettings
 }))
