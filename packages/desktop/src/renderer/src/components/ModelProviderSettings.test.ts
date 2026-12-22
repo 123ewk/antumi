@@ -139,6 +139,20 @@ describe('ProviderForm layout', () => {
   const form = (initial: ReturnType<typeof draftOfPreset>, choosing = false) => renderToStaticMarkup(createElement(ProviderForm, { initial, choosing, onDone() {} }))
   const count = (html: string, text: string) => html.split(text).length - 1
 
+  it('offers WebSocket only for Responses on a supporting core and saves an explicit opt-out', () => {
+    const draft = draftOfPreset('custom')
+    draft.responsesUrl = 'https://example.org/v1'
+    expect(form(draft)).not.toContain('Codex WebSocket')
+    connect(['model-providers', 'provider-codex-websocket'])
+    expect(form(draft)).toContain('Codex WebSocket')
+    expect(inputOf(draft, true, true, true, true, true).codexWebSocket).toBe(false)
+    draft.codexWebSocket = true
+    expect(inputOf(draft, true, true, true, true, true).codexWebSocket).toBe(true)
+    expect(inputOf(draft, true, true, true, true).codexWebSocket).toBeUndefined()
+    draft.responsesUrl = ''
+    expect(form(draft)).not.toContain('Codex WebSocket')
+  })
+
   it('lets a Responses provider opt individual models into Codex Fast on a supporting core', () => {
     const draft = draftOfPreset('custom')
     draft.responsesUrl = 'https://example.org/v1/responses'

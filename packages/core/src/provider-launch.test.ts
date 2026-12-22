@@ -35,6 +35,13 @@ describe('starting an agent on a model provider', () => {
     expect(command.env?.[PROVIDER_MARK_ENV]).toBe('glm-1')
   })
 
+  it('sets WebSocket support only for an opted-in Codex provider', () => {
+    const provider = launchOn('codex')
+    expect(start('codex', provider).args.join(' ')).not.toContain('supports_websockets')
+    expect(start('codex', { ...provider, codexWebSocket: true }).args.join(' ')).toContain('wire_api="responses",supports_websockets=true')
+    expect(start('codex', { ...provider, codexWebSocket: false }).args).toEqual(start('codex', provider).args)
+  })
+
   it('starts ZCode as ever, the key nowhere on its command', () => {
     const command = start('zcode', launchOn('zcode'))
     expect(command).toEqual({ command: 'zcode', args: ['app-server', '--stdio'] })
