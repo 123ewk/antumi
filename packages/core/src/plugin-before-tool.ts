@@ -1,4 +1,4 @@
-import { beforeToolText, promptMatcher, promptMatches, type PluginBeforeToolAnswer, type PluginRemark, type PluginToolCall, type PromptMatcher } from '@antumi/protocol'
+import { beforeToolText, promptMatcher, promptMatches, type BeforeToolKind, type PluginBeforeToolAnswer, type PluginRemark, type PluginToolCall, type PromptMatcher } from '@antumi/protocol'
 import { EventBreaker } from './plugin-event-queue'
 import { PluginNeverRan } from './plugin-process-slots'
 import type { PluginRateLimits } from './plugin-rate-limits'
@@ -49,6 +49,8 @@ export class PluginBeforeTool {
   }
 
   get size(): number { return this.entries.length }
+
+  kinds(): BeforeToolKind[] { return [...new Set(this.entries.flatMap((entry) => entry.declaration.match.kinds))] }
 
   paused(id: string): { error: string; at: number } | null { return this.breakers.get(id)?.paused ?? null }
 

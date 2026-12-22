@@ -1,14 +1,16 @@
 import { stripAnsi } from './ansi-text'
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { agentDescriptor, ANTUMI_REQUEST_PREFIX, BACKGROUND_ASSISTANT_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind } from '@antumi/protocol'
+import { agentDescriptor, ANTUMI_REQUEST_PREFIX, BACKGROUND_ASSISTANT_PREFIX, isAntumiRequest, type AgentKind, type ChatReference, type ChatImage, type ChatItem, type ChatModelRequest, type ChatOption, type ChatQueued, type ChatTurnActivity, type Conversation, type ConversationDoing, type ConversationRequest, type FileRewind, type PluginRemark } from '@antumi/protocol'
 import type { AttachmentStore } from './attachment-store'
-import { NO_FILES_TO_REWIND, QUESTION_REPLY_PREFIX, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type StageMessage } from './chat-driver'
+import { NO_FILES_TO_REWIND, QUESTION_REPLY_PREFIX, type ChatAnswer, type ChatDriver, type ChatImageFile, type ChatOutgoing, type ChatRecord, type ChatStageOptions, type HeldCall, type StageMessage } from './chat-driver'
 import { ChatLog, type LoggedRecord } from './chat-log'
 import { ChatStageSnapshot, summarize, type StageSummary } from './chat-stage-snapshot'
 import { stderrExcerpt, type ChatStartSnapshot } from './chat-start-report'
 import { canRestoreChatQueueEntry, chatDeliveryStatus } from './chat-delivery-status'
 import { clip, turnReply } from './chat-items'
+import type { ToolVerdict } from './plugin-before-tool'
+import { pluginDenial } from './plugin-tool-call'
 import type { AntumiAsk, AntumiResolution } from './antumi-requests'
 import { adapterOf } from './agents'
 import type { AgentAdapter, TurnRequestContext } from './agents/agent-adapter'
@@ -67,6 +69,8 @@ export type ChatSink = {
   // The owner may undo prompt-scoped state if the write fails.
   prompt?(stage: ChatStage, ref: string): void | (() => void)
   sessionLost?(stage: ChatStage, sessionId: string): void
+  // What plugins say of a call the agent holds; null at once where none is asked.
+  held?(stage: ChatStage, call: HeldCall): Promise<ToolVerdict> | null
 }
 
 // A turn of an agent whose turns stall (AgentAdapter.turns.firstFrameTimeoutMs), traced to the
@@ -125,6 +129,10 @@ type Live = ChatStage & {
   steerSettleUntil: number
   // Whether such a message was still unsettled, as last told to the sink.
   steering: boolean
+  // Held calls plugins are being asked about, by request id, and what they noted on those they let
+  // through, by tool item: the approval one may still raise shows it, and asks them nothing again.
+  asking: Set<string>
+  noted: Map<string, PluginRemark[]>
   // Serializes async Adapter.turnRequests enrichment calls on this stage.
   turnMetricsQueue: Promise<void>
 }
@@ -272,6 +280,8 @@ export class ChatHost {
       steered: false,
       steerSettleUntil: 0,
       steering: false,
+      asking: new Set(),
+      noted: new Map(),
       turnMetricsQueue: Promise.resolve()
     }
     this.lives.set(sessionId, live)
@@ -1119,6 +1129,7 @@ export class ChatHost {
     for (const frame of live.driver.due()) {
       void this.write(live, frame).catch(ignore)
     }
+    this.askHeld(live)
     if (this.sink.maySendQueued?.(live.sessionId) === false) return
     const queued = live.driver.queuedToSend()
     if (!queued) return
@@ -1136,6 +1147,46 @@ export class ChatHost {
       this.holdQueued(live, queued, queue)
       this.record(live, { dir: 'note', at: this.now(), level: 'error', text: `排队的消息没能发出：${error instanceof Error ? error.message : String(error)}` })
     }
+  }
+
+  // Puts the calls the agent holds to the plugins, each once. The agent waits meanwhile, so a call
+  // is let go wherever there is nobody to ask or the asking fails.
+  private askHeld(live: Live): void {
+    for (const call of [...live.driver.heldCalls?.() ?? []]) {
+      if (live.asking.has(call.requestId)) continue
+      let asked: Promise<ToolVerdict> | null = null
+      try { asked = this.sink.held?.(live, call) ?? null }
+      catch (error) { console.error(`[antumi-core] a held call was let go unasked: ${error instanceof Error ? error.message : String(error)}`) }
+      if (!asked) {
+        this.settleHeld(live, call, null)
+        continue
+      }
+      live.asking.add(call.requestId)
+      void asked.catch(() => null).then((verdict) => {
+        live.asking.delete(call.requestId)
+        if (verdict && !verdict.refusedBy && call.toolItemId) live.noted.set(call.toolItemId, verdict.notes)
+        // Taken back while they were asked, or its process gone, it is nobody's to answer.
+        if (this.lives.get(live.sessionId) === live && live.driver.heldCalls?.().some((each) => each.requestId === call.requestId)) this.settleHeld(live, call, verdict?.refusedBy ?? null)
+      })
+    }
+  }
+
+  // With the daemon out of reach nothing is logged and the call stays held: asked about again once
+  // its output is read on.
+  private settleHeld(live: Live, call: HeldCall, refusedBy: PluginRemark | null): void {
+    try { void this.write(live, live.driver.settleCall?.(call.requestId, refusedBy ? pluginDenial(refusedBy, call.title) : null)).catch(ignore) }
+    catch { return }
+    if (!refusedBy) return
+    // The agent never asked, so the refusal gets a request of its own to show on, already answered.
+    const at = this.now()
+    const { requestId, tool, title, toolItemId } = call
+    this.record(live, { dir: 'item', at, item: { id: `a:${requestId}`, stageId: live.stageId, revision: 1, at, kind: 'approval', requestId, tool, title, detail: null, toolItemId, decisions: ['deny'], resolution: 'denied', refusedBy } })
+    this.flush(live)
+  }
+
+  // What plugins noted on this call as the agent held it; undefined where none was asked then.
+  notedOn(conversationId: string, toolItemId: string): readonly PluginRemark[] | undefined {
+    return this.liveOf(conversationId)?.noted.get(toolItemId)
   }
 
   private write(live: Live, frame: unknown, ref?: string): Promise<unknown> {

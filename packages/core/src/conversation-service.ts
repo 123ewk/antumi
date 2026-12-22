@@ -1,5 +1,5 @@
 import { applyActiveAgentProxy, blankProxyUnset, refreshActiveAgentProxy } from './agent-proxy'
-import type { AgentDefaultModel, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginRemark, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
+import type { AgentDefaultModel, BeforeToolKind, ChatCommand, ChatReference, AgentProfile, FileRewind, ModelProvider, PluginView, ProviderRoute, SkillRef, WorkFailureNotice } from '@antumi/protocol'
 import { agentCliAccess } from './agent-cli-access'
 import { limitChatPage } from './chat-page-limit'
 import { createHash, randomUUID } from 'node:crypto'
@@ -30,7 +30,7 @@ import { adapterOf, checkUnattended } from './agents'
 import type { AgentAdapter, AgentLaunch, AgentStage, CancelGrace } from './agents/agent-adapter'
 import type { AgentMcpServer, McpServer } from './agent-command'
 import type { PluginBeforeTool, ToolVerdict } from './plugin-before-tool'
-import { approvalToolCall } from './plugin-tool-call'
+import { approvalToolCall, pluginDenial, toolCallFacts } from './plugin-tool-call'
 import type { PluginToolUse } from './plugin-tools'
 import { chatCommand } from './conversation-command'
 import { foldersInUse, launchDir, launchLeftovers, launchRoot, removeLaunch, type StageRef } from './stage-launch'
@@ -39,7 +39,7 @@ import { buildHandoff } from './conversation-handoff'
 import { buildHelperContext, HELPER_CONTEXT_MESSAGES } from './helper-context'
 import { agentCallsNote, askCallerNote, callerQuestionsNote, coordinatorNote, handedOutNote, LOOK_ONLY_NOTE, NOT_COORDINATING, READ_ONLY_NOTE, SCHEDULED_GO_TEXT, teamCallsNote, UNATTENDED_NOTE, UNATTENDED_WAITS_NOTE } from './agent-prompt'
 import { UNATTENDED_QUESTION_WAIT_MS, channelAnswer, openChannelAnswer, refusal, unattendedAnswer } from './unattended-answer'
-import { antumiToolAnswer } from './antumi-tool-answer'
+import { antumiAllowsTool, antumiToolAnswer } from './antumi-tool-answer'
 import { branchHolders, createProjectBranch, projectBranches, switchProjectBranch } from './project-branches'
 import { resolveStart } from './task-start'
 import { commitAll, commitAndPush, pushBranch } from './project-commit'
@@ -261,7 +261,11 @@ type Approval = Extract<ChatItem, { kind: 'approval' }>
 
 // Plugins asked about what an agent wants to do (feature plugin-before-tool). sending: before the
 // message that tells the agent why one refused goes, so it shows as the plugin's.
-export type BeforeToolHook = Pick<PluginBeforeTool, 'size' | 'ask'> & { sending(plugin: string, conversationId: string, ref: string): void }
+export type BeforeToolHook = Pick<PluginBeforeTool, 'size' | 'ask'> & {
+  // The kinds of call the plugins watch, where they may know of the conversation.
+  kinds(conversation: Conversation): readonly BeforeToolKind[]
+  sending(plugin: string, conversationId: string, ref: string): void
+}
 
 export class ConversationService {
   private importHooks: { before(id: string, agent: AgentKind, nativeId: string): Promise<void>; after(id: string): Promise<void> } | null = null
@@ -456,6 +460,8 @@ export class ConversationService {
           if (item.kind === 'approval' && left.some((each) => each.requestId === item.requestId)) void this.askPlugins(conversationId, items, item)
         }
       },
+      held: ({ conversationId }, call) => !this.beforeTool?.size || antumiAllowsTool(call.tool) ? null
+        : this.beforeTool.ask({ conversationId, ...toolCallFacts(call.tool, call.title, call.input) }),
       delta: (conversationId, stageId, itemId, append) => this.emit({ type: 'chatDelta', conversationId, stageId, itemId, append }),
       messages: (stage, messages) => messages.forEach((message) => this.recordChatMessage(stage, message)),
       prompt: (stage, ref) => {
@@ -3034,6 +3040,7 @@ export class ConversationService {
         readOnly: !stage.planOnly && fenced,
         allowBypass,
         promptSuggestions: this.promptSuggestions[stage.agent] ?? false,
+        ...(this.beforeTool?.size && stage.endedAt == null ? { watchedTools: this.beforeTool.kinds(conversation) } : {}),
         preferred: { permissionMode, ...remembered.preferred },
         keepImage: (data) => this.keepImage(data),
         todos: this.userTodos && !conversation.discussionId && !conversation.parentConversationId && !locked,
@@ -4240,7 +4247,10 @@ export class ConversationService {
   private askPlugins(conversationId: string, items: readonly ChatItem[], item: Approval): Promise<boolean> | null {
     const key = `${conversationId}:${item.stageId}:${item.requestId}`
     if (!this.beforeTool?.size || item.resolution !== null || isPlanApproval(item) || isAntumiRequest(item.requestId) || antumiToolAnswer(item) || this.pluginsAsked.has(key)) return null
-    const asked = this.beforeTool.ask({ conversationId, ...approvalToolCall(item, this.toolOf(conversationId, items, item)) })
+    // A call held for them before the agent asked was put to them then.
+    const noted = item.toolItemId ? this.chats.notedOn(conversationId, item.toolItemId) : undefined
+    const asked = noted ? (noted.length ? Promise.resolve({ refusedBy: null, notes: [...noted] }) : null)
+      : this.beforeTool.ask({ conversationId, ...approvalToolCall(item, this.toolOf(conversationId, items, item)) })
     if (!asked) return null
     this.pluginsAsked.add(key)
     return asked.then((verdict) => this.takeVerdict(conversationId, item, verdict))
@@ -5109,12 +5119,6 @@ export class ConversationService {
     const activity = this.chats.activity(id)
     return activity === null || activity === 'idle'
   }
-}
-
-// What the agent reads of a plugin's refusal, so it does not take it for the user's.
-function pluginDenial(refusedBy: PluginRemark, title: string): string {
-  const what = title.split('\n')[0]?.slice(0, 200) ?? ''
-  return `插件「${refusedBy.name}」拒绝了这次操作（${what}），不是用户拒绝的。理由：${refusedBy.text}`
 }
 
 function turnFailureId(stageId: string, turnId: string): string {

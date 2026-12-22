@@ -435,6 +435,8 @@ OpenCode 发消息时不告诉 Antumi 用户消息的 ID，只有回复的块带
 
 **插件在智能体动手前拦下它**（feature `plugin-before-tool`；用法和各智能体的范围见 [插件](PLUGINS.md#在智能体动手前拦下)）。驱动把智能体的审批请求变成聊天里的一项，`ConversationService` 的 `items` 回调先走 Antumi 自己的回答规则，剩下给用户的再交给 `PluginBeforeTool`（`plugin-before-tool.ts`）：没有插件声明时只多一次长度判断，声明里的类别、关键词和模式匹配了才起插件进程，最多 3 个、共 3 秒。插件说的话先写进这一项（`ChatHost.remark`，日志里一条 `item` 记录，`refusedBy` 或 `notes`），拒绝再走用户自己拒绝时的 `respond`；这一项已经有了答案就什么都不做。协议里没有表示同意的答案。Antumi 自己要放行的审批（无人值守、允许全部操作）先等插件，没人拒绝才照原样放行，等的时候会话不算在等用户。理由能不能随拒绝送到智能体由适配器的 `turns.denialInReply` 说明，不能的由 core 另发一条记着插件来源的消息。
 
+Claude Code 在权限模式或规则放行时不发审批请求，所以启动时若有插件声明了 `beforeTool`、而且插件看得到这条会话，驱动就在 `initialize` 里登记一个 `PreToolUse` 钩子（`ChatStageOptions.watchedTools`，匹配器由声明的类别得出；没有这样的插件时 `initialize` 和以前一样）。CLI 在每次匹配的调用前发 `hook_callback` 并停下等回答，驱动把它记为 `heldCalls`，`ChatHost.askHeld` 问一次插件：没人可问、出错、超时都答空对象，等于没有钩子，CLI 照走自己的权限；被拒绝才答 `deny`，并补一项已拒绝的审批来显示原因。钩子协议里有 `allow`，Antumi 从不使用。同一次调用随后若又请求批准，按 `tool_use_id` 认出来，不再问，只把提示放上卡片。必须有问必答：不答的话 CLI 会一直停着，设了时限则到时**拒绝**这次调用（2.1.354 实测），所以时限定为 10 分钟，只为 core 不在的时候兜底；core 重启后从日志认出还没答的，重新问一次。
+
 1. **设置**：在 设置 → 任务来源 → Jira 里填站点（如 `your-team.atlassian.net`）和 JQL（默认是分给你、还没完成的 issue），保存。
 2. **登录**：点「登录」，按提示输入邮箱和 [API token](https://id.atlassian.com/manage-profile/security/api-tokens)（只需要读权限）。登录流程由来源驱动，界面按来源给出的提示一步步渲染。
 3. **收件箱**：core 每 15 分钟同步一次，结果出现在侧栏的「收件箱」里（在总览下面；装了提供来源的插件就一直显示，还没连好时点进去是连接引导；没装插件时侧栏没有这一项，到设置 → 插件安装。数字是待处理的 issue 数，同步失败时显示「!」）。每个 issue 可以**导入任务**，成为一个「未执行」任务；可以先**会话分析**；或者**忽略**（之后在「已忽略」里可以恢复）。

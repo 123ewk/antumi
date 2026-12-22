@@ -226,6 +226,7 @@ runPlugin({
 
 - 返回 `{ deny }` 拒绝这次操作，理由会给智能体和用户看；返回 `{ note }` 在审批卡片上给用户一行提示；什么都不返回就当没问过。文字最多 500 个字符。**没有批准这个答案**，返回别的内容算出错。
 - 一次询问最多 3 秒，`signal` 在 2.5 秒时触发。超时、出错都按没问过处理，连续 5 次后 Antumi 暂停询问。
+- Claude Code 的操作不请求批准时也会问到，所以会比其他智能体问得多；处理函数要快，`match` 要写窄。
 - 导出 `PluginBeforeToolHandler`、`PluginToolCall`、`PluginBeforeToolAnswer`、`BeforeToolKind` 类型；`testPlugin` 多了 `plugin.beforeTool(call)`。
 - 旧 Antumi 不认识它，也不认识范围 `tools:refuse`，用它的插件应把 `engines.antumi` 设为带这个功能的版本。
 

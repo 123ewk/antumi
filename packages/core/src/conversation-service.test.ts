@@ -2482,6 +2482,7 @@ describe('ConversationService', () => {
       sent = []
       service.setBeforeTool({
         size: 1,
+        kinds: () => ['command'],
         ask: (call) => {
           asked.push(call)
           return call.command === 'git status' ? null : new Promise((resolve) => { say = resolve })
@@ -2575,6 +2576,45 @@ describe('ConversationService', () => {
       await settle()
       expect(card(chat.id)).toMatchObject({ requestId: 'refused', resolution: 'denied' })
       expect(asked).toEqual([])
+    })
+
+    const held = (id: string, command: string, tool = 'Bash') => ({ type: 'control_request', request_id: `hook-${id}`, request: { subtype: 'hook_callback', callback_id: 'antumi-before-tool', input: { tool_name: tool, tool_input: { command }, tool_use_id: `toolu_${id}` } } })
+
+    it('is asked once of a call Claude Code holds first, whose note goes on the approval that follows', async () => {
+      const chat = await service.create('claude', [])
+      expect(JSON.stringify(daemon.written(chat.sessionId!)[0])).toContain('"PreToolUse"')
+      daemon.emit(chat.sessionId!, held('r1', 'git push'))
+      await settle()
+      expect(service.get(chat.id).chat?.turn).not.toBe('awaiting')
+      say({ refusedBy: null, notes: [REFUSED] })
+      await settle()
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+      expect(replies(chat.sessionId!)[0]).toContain('"response":{}')
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      expect(asked).toEqual([{ conversationId: chat.id, kind: 'command', tool: 'Bash', title: 'git push', command: 'git push' }])
+      expect(card(chat.id)).toMatchObject({ requestId: 'r1', resolution: null, notes: [REFUSED] })
+      // Nothing but the user's own word lets it go on.
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+    })
+
+    it('leaves the hook out where plugins may not know of the conversation or none is there', async () => {
+      const hook = { size: 1, kinds: () => [], ask: () => null, sending: () => {} }
+      service.setBeforeTool(hook)
+      const unseen = await service.create('claude', [])
+      service.setBeforeTool({ ...hook, size: 0, kinds: () => ['command'] })
+      const none = await service.create('claude', [])
+      for (const chat of [unseen, none]) expect(JSON.stringify(daemon.written(chat.sessionId!)[0])).not.toContain('PreToolUse')
+      // Turned off since a stage registered it: the call still goes on at once.
+      daemon.emit(none.sessionId!, held('r1', 'git push'))
+      expect(replies(none.sessionId!)).toHaveLength(1)
+    })
+
+    it('does not put Antumi\'s own tools, which it allows, to the plugins', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, held('t1', '', 'mcp__antumi__antumi_task_dispatch'))
+      expect(asked).toEqual([])
+      expect(replies(chat.sessionId!)).toHaveLength(1)
     })
 
     it('tells an agent whose denial carries no reason in a message marked as the plugin\'s, into the turn', async () => {

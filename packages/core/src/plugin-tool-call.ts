@@ -1,6 +1,6 @@
 import {
   antumiToolName, BEFORE_TOOL_TEXT_LIMIT, isCommandTool, MAX_BEFORE_TOOL_PATHS, mcpToolParts, terminalToolName,
-  type BeforeToolKind, type ChatItem, type PluginToolCall
+  type BeforeToolKind, type ChatItem, type PluginRemark, type PluginToolCall
 } from '@antumi/protocol'
 import { z } from 'zod'
 
@@ -41,4 +41,10 @@ export function approvalToolCall(item: Extract<ChatItem, { kind: 'approval' }>, 
   // A card shows a command as itself, or a call's input as JSON.
   if (tool?.input?.startsWith('{')) try { input = JSON.parse(tool.input) } catch {}
   return toolCallFacts(item.tool, item.title, input, tool?.diffs.map((diff) => diff.path))
+}
+
+// What the agent reads of a plugin's refusal, so it does not take it for the user's.
+export function pluginDenial(refusedBy: PluginRemark, title: string): string {
+  const what = title.split('\n')[0]?.slice(0, 200) ?? ''
+  return `插件「${refusedBy.name}」拒绝了这次操作（${what}），不是用户拒绝的。理由：${refusedBy.text}`
 }

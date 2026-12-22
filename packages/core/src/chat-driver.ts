@@ -1,4 +1,4 @@
-import { hasLeadingChatReference, parseQuotes, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
+import { hasLeadingChatReference, parseQuotes, type BeforeToolKind, type ChatReference, type ChatQueued, type FileRewind, type ChatDecision, type ChatImage, type ChatItem, type ChatModel, type ChatModelRequest, type ChatOption, type ChatPermissionMode, type ChatTurnActivity, type KnowledgeBase } from '@antumi/protocol'
 import type { AttachmentFile } from './attachment-store'
 import type { ChatItems } from './chat-items'
 import type { UsageReport } from './usage-source'
@@ -126,6 +126,9 @@ export type ChatStageOptions = {
   readOnly?: boolean
   // Whether the agent, one that can, suggests the user's next message after each turn.
   promptSuggestions?: boolean
+  // The kinds of call plugins watch as the stage starts, for an agent that can hold each call until
+  // told to go on (ChatDriver.heldCalls); unset, it is not asked to.
+  watchedTools?: readonly BeforeToolKind[]
   // Stores an image a tool result carries in its bytes (base64), for the chat to show; null when it
   // cannot. Without it, such an image shows as a placeholder.
   keepImage?: (data: string) => ChatImage | null
@@ -143,6 +146,9 @@ export type ChatStageOptions = {
 }
 
 export type ChatPreferences = { permissionMode?: string; model?: string; effort?: string; serviceTier?: string }
+
+// A call an agent holds before it makes it, whether or not its permissions would have it ask.
+export type HeldCall = { requestId: string; toolItemId: string | null; tool: string; title: string; input: unknown }
 
 // What a frame means to the turn Antumi watches: going out, the prompt that starts one, a session
 // being opened, or a cancel; coming in, a frame that belongs to it.
@@ -183,6 +189,10 @@ export interface ChatDriver {
   supportsImageInput?(): boolean
   canSteer(): boolean
   respond(requestId: string, answer: ChatAnswer): unknown[]
+  // Calls the agent holds until it hears back, and the frame that lets one go (null: as if nobody
+  // had been asked, its own permissions still apply) or refuses it, with the reason it reads.
+  heldCalls?(): readonly HeldCall[]
+  settleCall?(requestId: string, refusal: string | null): unknown
   // Dialogs the agent expires itself, so the host can close and log them at the same deadline.
   requestDeadlines?(): { requestId: string; at: number }[]
   // A question the agent asked in passing, which nothing waits on: answered by a message rather

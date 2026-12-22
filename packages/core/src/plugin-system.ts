@@ -235,6 +235,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       hook.rebuild()
       core.conversations.setBeforeTool({
         get size() { return hook.size },
+        kinds: (conversation) => pluginVisible(conversation) ? hook.kinds() : [],
         ask: (call) => hook.ask(call),
         sending: (plugin, conversationId, ref) => origins.recordMessage(plugin, conversationId, ref)
       })

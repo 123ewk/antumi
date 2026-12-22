@@ -41,6 +41,7 @@ describe('asking plugins before an agent acts, through real plugin processes', (
   it('lists the declaration, tells the plugin of a matching call and takes its refusal, on record', async () => {
     const info = await install('acme.guard', { beforeTool: { deny: ' No force pushes. ' } })
     expect(info.beforeTool).toEqual(DECLARED)
+    expect(hook.kinds()).toEqual(['command'])
     expect(await hook.ask(push)).toEqual({ refusedBy: { plugin: 'acme.guard', name: 'guard', text: 'No force pushes.' }, notes: [] })
     expect(await calls(info.id)).toMatchObject([{ method: 'beforeTool', params: { ...push, context: { dataDir: expect.any(String) } } }])
     expect(backend.plugins.runs(info.id).runs[0]).toMatchObject({ kind: 'beforeTool', name: 'Bash', outcome: 'ok' })
