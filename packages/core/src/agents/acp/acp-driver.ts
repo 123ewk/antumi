@@ -1110,7 +1110,7 @@ export class AcpDriver implements ChatDriver {
         this.lost = RESTORING.has(request.method) && (/not found|not resumable|unknown sessionid/i.test(errorText) || Boolean(this.dialect.isSessionLostError?.(errorText)))
         // ACP's auth_required on opening a session: signed out, which a retry alone will not change.
         if (!this.lost && frame.error.code === AUTH_REQUIRED && OPENING.has(request.method)) this.failStart(this.signedOut(), true)
-        else this.failStart(`${request.method}: ${errorText}`)
+        else this.failStart((request.method === 'authenticate' && this.dialect.authError?.(errorText)) || `${request.method}: ${errorText}`)
       }
       else if (String(frame.id).startsWith(this.id('context-window-'))) this.items.notice('warning', `${this.name} 没有采用更大的上下文窗口：${frame.error.message}`, at)
       else this.items.notice('error', frame.error.message, at)
