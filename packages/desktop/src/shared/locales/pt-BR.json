@@ -7069,6 +7069,12 @@
     "window": "Janela de compactação automática",
     "description": "Deixe em branco para usar as configurações de Claude Code. Uma janela personalizada tem precedência sobre a janela salva de Claude Code para conversas usando a configuração local, começando com o próximo lançamento do processo."
   },
+  "CodexContextSettings": {
+    "window": "Janela de contexto do modelo",
+    "windowDescription": "Deixe em branco para usar as configurações do Codex. Uma janela maior que a permitida pelo modelo fica no limite do modelo. Vale a partir da próxima inicialização do processo, exceto com provedores de modelos.",
+    "limit": "Limite de compactação automática",
+    "limitDescription": "Deixe em branco para usar as configurações do Codex, que por padrão compacta em 90% da janela de contexto. Um valor maior não tem efeito; para compactar mais tarde, aumente a janela de contexto."
+  },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "Limpe worktrees não utilizado automaticamente",
     "description": "Os worktrees de conversas arquivadas ou excluídas e de tarefas excluídas são limpos no vencimento. Aqueles com alterações não confirmadas, commits não encontrados em nenhum outro lugar ou arquivos ignorados pelo usuário são mantidos. As branches sempre permanecem.",

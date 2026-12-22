@@ -7069,6 +7069,12 @@
     "window": "自动压缩窗口",
     "description": "留空沿用 Claude Code 设置。填写后为使用本机配置的会话指定压缩窗口，优先于 Claude Code 保存的窗口，在下次启动进程时生效。"
   },
+  "CodexContextSettings": {
+    "window": "模型上下文窗口",
+    "windowDescription": "留空沿用 Codex 设置。超过模型上限时按上限算。下次启动进程时生效，使用模型服务商的会话不受影响。",
+    "limit": "自动压缩上限",
+    "limitDescription": "留空沿用 Codex 设置，默认用到上下文窗口的 90% 时压缩。填得更高不起作用，想晚点压缩请调大上下文窗口。"
+  },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "自动清理用不上的 worktree",
     "description": "已归档、已删除的会话和已删除任务的 worktree，到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。",

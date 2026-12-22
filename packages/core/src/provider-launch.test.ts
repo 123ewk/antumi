@@ -69,6 +69,14 @@ describe('starting an agent on a model provider', () => {
     expect(command.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe(expected)
   })
 
+  it('keeps the provider window when Codex context settings are configured', () => {
+    const args = adapterOf('codex').command({
+      providerSessionId: null, resume: false, handoffPath: null, extraProjects: [],
+      provider: launchOn('codex'), codexContext: { window: 871_000, compactLimit: 399_000 }
+    }).args.join(' ')
+    expect(args).not.toMatch(/871000|399000/)
+  })
+
   it.each([null, 1_000_000])('launches Claude with a single lowercase 1M suffix for context %s', (contextWindow) => {
     const id = 'claude-sonnet-5-5[1M]'
     const provider = {

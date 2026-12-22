@@ -7069,6 +7069,12 @@
     "window": "Auto-compaction window",
     "description": "Leave blank to use Claude Code’s settings. A custom window takes precedence over Claude Code’s saved window for conversations using the local configuration, starting with the next process launch."
   },
+  "CodexContextSettings": {
+    "window": "Model context window",
+    "windowDescription": "Leave blank to use Codex’s settings. A window larger than the model allows is held to the model’s limit. Applies from the next process launch, except on model providers.",
+    "limit": "Auto-compaction limit",
+    "limitDescription": "Leave blank to use Codex’s settings, which compact at 90% of the context window by default. A higher value has no effect; to compact later, enlarge the context window."
+  },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "Clean up unused worktrees automatically",
     "description": "Worktrees of archived or deleted conversations and of deleted tasks are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay.",
