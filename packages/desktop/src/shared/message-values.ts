@@ -5612,6 +5612,7 @@ export interface MessageValues {
   "UsageBar.grantedBalance": NoValues
   "UsageBar.signInCredentialsExpiredRunToRefresh": { value1: unknown }
   "UsageBar.providerKeyRejected": NoValues
+  "UsageBar.accountUnconfirmed": NoValues
   "UsageBar.failedToLoadRetriesAutomatically": NoValues
   "UsageBar.noExpirationDate": NoValues
   "UsageBar.expired": NoValues
@@ -7571,6 +7572,8 @@ export interface MessageValues {
   "PluginEvents.sourceItemArrived": NoValues
   "PluginEvents.sourceCommentArrived": NoValues
   "PluginEvents.quotaAlert": NoValues
+  "PluginEvents.quotas": { titles: unknown }
+  "PluginEvents.checkins": { titles: unknown }
   "PluginEvents.installed": NoValues
   "PluginEvents.updated": NoValues
   "PluginEvents.uninstalling": NoValues
@@ -7604,6 +7607,9 @@ export interface MessageValues {
   "PluginRuns.mention": NoValues
   "PluginRuns.tool": NoValues
   "PluginRuns.beforeTool": NoValues
+  "PluginRuns.quota": NoValues
+  "PluginRuns.checkinInspect": NoValues
+  "PluginRuns.checkinClaim": NoValues
   "PluginRuns.context": NoValues
   "PluginRuns.handshake": NoValues
   "PluginRuns.login": NoValues
@@ -7617,6 +7623,39 @@ export interface MessageValues {
   "PluginRuns.normalizeSettings": NoValues
   "PluginRuns.normalizeKey": NoValues
   "PluginRuns.envCredential": NoValues
+  "PluginCheckin.title": NoValues
+  "PluginCheckin.of": { name: unknown }
+  "PluginCheckin.enable": NoValues
+  "PluginCheckin.enableNote": { plugin: unknown; quota: unknown }
+  "PluginCheckin.claim": NoValues
+  "PluginCheckin.inspect": NoValues
+  "PluginCheckin.manage": NoValues
+  "PluginCheckin.turnOff": NoValues
+  "PluginCheckin.off": NoValues
+  "PluginCheckin.changedAccount": NoValues
+  "PluginCheckin.changedDeclaration": NoValues
+  "PluginCheckin.identity": NoValues
+  "PluginCheckin.unchecked": NoValues
+  "PluginCheckin.available": NoValues
+  "PluginCheckin.done": NoValues
+  "PluginCheckin.inactive": NoValues
+  "PluginCheckin.ineligible": NoValues
+  "PluginCheckin.needsAction": NoValues
+  "PluginCheckin.unknown": NoValues
+  "PluginCheckin.pending": NoValues
+  "PluginCheckin.failed": NoValues
+  "PluginCheckin.inspecting": NoValues
+  "PluginCheckin.claiming": NoValues
+  "PluginCheckin.streak": { count: number }
+  "PluginCheckin.reward": { amount: unknown; unit: unknown }
+  "PluginCheckin.requestFailed": NoValues
+  "PluginCheckin.notSent": NoValues
+  "PluginCheckin.dayEnd": NoValues
+  "PluginCheckin.clock": NoValues
+  "PluginCheckin.records": NoValues
+  "PluginCheckin.stale": NoValues
+  "PluginCheckin.turnedOff": NoValues
+  "PluginCheckin.gone": NoValues
   "PluginUninstall.dataQuestion": NoValues
   "PluginUninstall.keep": NoValues
   "PluginUninstall.keepHint": NoValues

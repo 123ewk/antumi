@@ -1172,6 +1172,7 @@ const announcements = new ResetAnnouncements(
 )
 usage.onManualRefresh(() => void announcements.refresh())
 usage.onManualRefresh(() => void planUsage.refresh())
+usage.onManualRefresh(() => void pluginSystem?.quotas.refresh())
 const autoArchive = new ConversationAutoArchive(
   () => chatSettings.current().autoArchiveDays,
   (before) => conversationsStore.idleSince(before),
@@ -1676,6 +1677,7 @@ refreshAwake()
 usage.start()
 modelProviders.startQuotaMonitoring(quotaAlerts)
 planUsage.start()
+pluginSystem.quotas.start()
 pullRequests.current?.start()
 analytics.start()
 automation.start()
