@@ -25,7 +25,7 @@ export type PluginRpcMethod = Extract<keyof RpcHandlers, `plugins.${string}`>
 
 // Whether hello offers a plugin feature; true for every feature that is not one.
 export function pluginFeatureReady(feature: string, plugins: PluginService | undefined, parts: PluginRpcParts | undefined): boolean {
-  return (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages', 'plugin-packs', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect', 'plugin-state'].includes(feature) || Boolean(plugins)) &&
+  return (!['plugins', 'plugin-recommendations', 'plugin-packages', 'plugin-pages', 'plugin-packs', 'plugin-access', 'plugin-market', 'plugin-dev', 'plugin-version-inspect', 'plugin-state', 'plugin-all-off'].includes(feature) || Boolean(plugins)) &&
     (!['plugin-host', 'plugin-settings', 'plugin-events', 'plugin-commands', 'plugin-views', 'plugin-chat-cards'].includes(feature) || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-page-events' || Boolean(plugins?.hostReady() && parts?.pages)) &&
     (feature !== 'plugin-badges' || Boolean(plugins?.hostReady() && parts?.badges)) &&
@@ -48,6 +48,7 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.installMarket': ({ id, acceptAccess, approval }) => pluginService().installMarket(id, acceptAccess, approval),
     'plugins.list': () => pluginService().list(),
     'plugins.state': () => pluginService().state(),
+    'plugins.setAllOff': ({ off }) => pluginService().setAllOff(off),
     'plugins.checkUpdates': ({ refresh }) => pluginService().checkUpdates(refresh),
     'plugins.install': ({ source, acceptAccess, approval }) => pluginService().install(source, acceptAccess, approval),
     'plugins.inspect': ({ source }) => pluginService().inspect(source),

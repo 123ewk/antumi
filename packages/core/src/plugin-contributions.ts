@@ -5,7 +5,7 @@ import type { PluginRegistry } from './plugin-registry'
 
 // The installed plugins as contributions follow them: a plugin counts as active while it is on and
 // loaded, so one refused at load is held off like one turned off.
-export type ContributingPlugins = Pick<PluginRegistry, 'plugins' | 'isLoaded' | 'directoryOf'>
+export type ContributingPlugins = Pick<PluginRegistry, 'plugins' | 'isOn' | 'isLoaded' | 'directoryOf'>
 
 // A plugin's data contributions taken into Antumi's own records by one PluginContributor per kind,
 // and what each could not take. Never runs plugin code; the caller runs it in turn with the registry.
@@ -28,11 +28,11 @@ export class PluginContributions {
   async reconcile(contributors: readonly PluginContributor[] = this.contributors): Promise<void> {
     const installed = new Set(this.registry.plugins.map((record) => record.manifest.id))
     // One refused at load is held off like one turned off, until it loads again.
-    const active = new Set(this.registry.plugins.filter((record) => record.enabled && this.registry.isLoaded(record.manifest.id)).map((record) => record.manifest.id))
+    const active = new Set(this.registry.plugins.filter((record) => this.registry.isOn(record) && this.registry.isLoaded(record.manifest.id)).map((record) => record.manifest.id))
     for (const contributor of contributors) {
       await contributor.retain(installed, active).catch((error: unknown) => console.error(`[plugins] ${contributor.kind} contributions could not be cleaned up: ${message(error)}`))
     }
-    const declaring = this.registry.plugins.filter((record) => record.enabled && this.registry.isLoaded(record.manifest.id) && pluginContributions(record.manifest).length > 0)
+    const declaring = this.registry.plugins.filter((record) => this.registry.isOn(record) && this.registry.isLoaded(record.manifest.id) && pluginContributions(record.manifest).length > 0)
     for (const record of declaring) await this.apply(record)
     if (declaring.length > 0) this.changed()
   }

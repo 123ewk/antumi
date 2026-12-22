@@ -129,8 +129,9 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       deps.listChanged(list)
       events?.rebuild()
       promptContext?.rebuild()
-      // A plugin turned off or removed takes its badges with it.
-      badges.retain(new Set(list.filter((plugin) => plugin.enabled).map((plugin) => plugin.id)))
+      // A plugin turned off or removed takes its badges with it; all of them turned off together only
+      // hides them, as clients show those of plugins that are on.
+      badges.retain(new Set(list.filter((plugin) => plugin.ownEnabled ?? plugin.enabled).map((plugin) => plugin.id)))
     }, deps.browser, {
       host, data, settings,
       targets: (manifest, target) => pluginTargetRefusal(targets, manifest, target),

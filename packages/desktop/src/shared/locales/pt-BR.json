@@ -5411,7 +5411,12 @@
     "updateTo": "Atualizar para v{version}",
     "searchInstalled": "Pesquise plug-ins instalados",
     "moreActions": "Mais ações para {name}",
-    "openRepository": "Repositório aberto"
+    "openRepository": "Repositório aberto",
+    "allOff": "Desativar todos os plug-ins",
+    "allOffDescription": "Enquanto estiver ligado, nenhum plug-in é executado nem aparece, e nenhum pode ser ativado, instalado ou atualizado. Ao desligar, cada um volta à sua própria opção.",
+    "allTurnedOff": "Todos os plug-ins estão desativados",
+    "allTurnedOn": "Os plug-ins voltaram às suas próprias opções",
+    "refusedAllOff": "Todos os plug-ins estão desativados. Primeiro desligue “Desativar todos os plug-ins” em Configurações → Plug-ins."
   },
   "PortsPanel": {
     "listening": "Audição",

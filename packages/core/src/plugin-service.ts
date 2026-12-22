@@ -115,15 +115,23 @@ export class PluginService {
   }
 
   state(): PluginsState {
-    const { unreadable } = this.registry
-    return { ...(unreadable ? { unreadable } : {}) }
+    const { unreadable, allOff } = this.registry
+    return { ...(allOff ? { allOff } : {}), ...(unreadable ? { unreadable } : {}) }
+  }
+
+  setAllOff(off: boolean): Promise<PluginsState> {
+    return this.registry.serialize(async () => {
+      await this.registry.setAllOff(off)
+      if (!off) await this.contributions.reconcile()
+      return this.state()
+    })
   }
 
   list(): PluginInfo[] {
     this.registry.requireReadable()
     const flagged = this.installer.flagged()
     return this.registry.plugins.map((record) => {
-      const skipped = record.enabled ? this.contributions.skippedOf(record.manifest.id) : undefined
+      const skipped = this.registry.isOn(record) ? this.contributions.skippedOf(record.manifest.id) : undefined
       const verified = record.verified?.find((entry) => entry.version === record.manifest.version)
       const flag = flagFor(record.manifest.id, record.manifest.version, flagged)
       const problem = this.registry.problem(record.manifest.id) ?? null
@@ -133,7 +141,7 @@ export class PluginService {
       const promptContextPaused = this.promptContext?.paused(record.manifest.id)
       return {
         id: record.manifest.id, version: record.manifest.version, sources: record.manifest.contributes.sources, pages: record.manifest.contributes.pages,
-        enabled: record.enabled, versions: [...record.versions].sort(rcompare), origin: record.origin,
+        enabled: this.registry.isOn(record), ...(this.registry.allOff ? { ownEnabled: record.enabled } : {}), versions: [...record.versions].sort(rcompare), origin: record.origin,
         problem, ...(manifestRecovery ? { manifestRecovery } : {}),
         ...(record.update ? { update: record.update } : {}),
         ...described(record.manifest, this.registry.icon(record.manifest.id)),

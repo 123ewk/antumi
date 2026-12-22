@@ -23,7 +23,7 @@ const MAX_PLUGIN_MENTION_CALLS = 2
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
 
-export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'record' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
+export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
 // host, data and settings: the host channel, each plugin's data and its settings (features
 // plugin-host and plugin-settings). Without them calls carry no context and offer no host.
 // targets: why a plugin could not read a view's task or conversation (plugin-targets.ts), null
@@ -62,8 +62,7 @@ export class PluginCalls {
 
   private page(id: string, page: string) {
     if (this.registry.closing) throw new Error('插件服务正在关闭')
-    const record = this.registry.record(id)
-    if (!record.enabled) throw new Error('插件已停用')
+    const record = this.registry.onRecord(id)
     // A frame view is framed as a page is, by its id.
     const frame = record.manifest.contributes.views?.find((view) => view.id === page && view.render === 'frame')
     const declaration = record.manifest.contributes.pages.find((entry) => entry.id === page) ?? (frame?.entry ? { entry: frame.entry } : undefined)
@@ -76,9 +75,8 @@ export class PluginCalls {
   // The themes and palettes the plugin declares, for a client to take in (feature plugin-styles).
   async styleFiles(id: string): Promise<PluginStyleFiles> {
     try {
-      const record = this.registry.record(id)
       // Held off while it is off or refused, as its other contributions are.
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       const problem = this.registry.problem(id)
       if (problem) throw new Error(problem)
       return await readStyleFiles(this.registry.directoryOf(record), record.manifest.contributes)
@@ -177,7 +175,7 @@ export class PluginCalls {
   // PluginEvents works out its subscriptions and schedules from.
   eventTargets(): PluginEventTarget[] {
     return this.registry.plugins.flatMap((record) => {
-      const process = record.enabled ? this.registry.process(record.manifest.id) : undefined
+      const process = this.registry.isOn(record) ? this.registry.process(record.manifest.id) : undefined
       return process ? [{ id: record.manifest.id, manifest: record.manifest, features: process.announced, ...(process.handledEvents ? { events: process.handledEvents } : {}) }] : []
     })
   }
@@ -185,7 +183,7 @@ export class PluginCalls {
   // An enabled plugin's manifest, started or not.
   enabledManifest(id: string): PluginManifest | null {
     const record = this.registry.find(id)
-    return record?.enabled ? record.manifest : null
+    return record && this.registry.isOn(record) ? record.manifest : null
   }
 
   // The enabled plugins declaring promptContext with a process to ask, less one whose SDK said it
@@ -193,7 +191,7 @@ export class PluginCalls {
   promptContextTargets(): PluginPromptContextTarget[] {
     return this.registry.plugins.flatMap((record) => {
       const declaration = record.manifest.contributes.promptContext
-      const process = record.enabled && declaration ? this.registry.process(record.manifest.id) : undefined
+      const process = this.registry.isOn(record) && declaration ? this.registry.process(record.manifest.id) : undefined
       if (!declaration || !process || (process.announced && !process.announced.includes('context'))) return []
       return [{ id: record.manifest.id, name: record.manifest.name ?? record.manifest.id, declaration }]
     })
@@ -210,8 +208,7 @@ export class PluginCalls {
   async mention(id: string, request: PluginMentionRequest, locale?: InterfaceLanguage): Promise<PluginMentionAnswer> {
     let release: (() => void) | undefined
     try {
-      const record = this.registry.record(id)
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       if (!record.manifest.contributes.mentions?.some((source) => source.id === request.source)) throw new Error('插件没有声明这个引用来源')
       // Unknown until core first starts it; its handshake then refuses what it does not answer.
       const announced = this.registry.process(id)?.announced
@@ -252,8 +249,7 @@ export class PluginCalls {
   async command(id: string, command: string, args: PluginCommandArgs | undefined, locale?: InterfaceLanguage): Promise<PluginCommandResult> {
     let counted = false
     try {
-      const record = this.registry.record(id)
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       if (!record.manifest.contributes.commands?.some((each) => each.id === command)) throw new Error('插件没有声明这个命令')
       if (args?.view && !record.manifest.contributes.views?.some((each) => each.id === args.view?.id)) throw new Error('插件没有声明这个视图')
       // Unknown until core first starts it (startup defers that): then try, and the handshake refuses what it does not answer.
@@ -286,8 +282,7 @@ export class PluginCalls {
   // the same as one running joins it.
   async view(id: string, viewId: string, target: PluginViewTarget | undefined, locale?: InterfaceLanguage): Promise<{ view: PluginView }> {
     try {
-      const record = this.registry.record(id)
-      if (!record.enabled) throw new Error('插件已停用')
+      const record = this.registry.onRecord(id)
       const declaration = record.manifest.contributes.views?.find((view) => view.id === viewId)
       if (!declaration) throw new Error('插件没有声明这个视图')
       if (declaration.render === 'frame') throw new Error('自绘视图的文件和调用请走插件页面的接口')
@@ -326,8 +321,7 @@ export class PluginCalls {
   // bounded by the process's own limit for backend calls.
   private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: InterfaceLanguage): Promise<T> {
     if (this.registry.closing) throw new Error('插件服务正在关闭')
-    const record = this.registry.record(id)
-    if (!record.enabled) throw new Error('插件已停用')
+    const record = this.registry.onRecord(id)
     const runtime = this.registry.process(id)
     if (!runtime) throw new Error(this.registry.problem(id) ?? '插件未加载')
     const context = await this.callContext(record.manifest, locale)

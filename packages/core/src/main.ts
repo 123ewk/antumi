@@ -664,7 +664,7 @@ ${comments}` }, [], Infinity)
 pluginSystem = await startPlugins({
   home: paths.home, version: packageJson.version, credentials, sources, sourceConfig, sourceUpdates, browser,
   tasks: service, conversations, storedConversation: (id) => conversationsStore.get(id), origins: pluginOrigins,
-  clients: () => server?.connections ?? [], listChanged: (plugins) => server?.broadcast('plugins.changed', { plugins })
+  clients: () => server?.connections ?? [], listChanged: (plugins) => server?.broadcast('plugins.changed', { plugins, state: pluginSystem?.service.state() })
 })
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
 const plugins = pluginSystem.service

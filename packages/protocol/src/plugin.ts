@@ -229,7 +229,9 @@ export const PluginUpdate = z.object({
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
 export const PluginInfo = z.object({
-  id: PluginId, version: PluginVersion, enabled: z.boolean(),
+  // enabled: whether it is on now. ownEnabled: its own switch, said only while every plugin is turned
+  // off (PluginsState.allOff), when enabled is false for all of them.
+  id: PluginId, version: PluginVersion, enabled: z.boolean(), ownEnabled: z.boolean().optional(),
   sources: z.array(PluginSource), pages: z.array(PluginPage).default([]), versions: z.array(PluginVersion),
   origin: z.union([PluginInstallSource, z.object({ kind: z.literal('bundled') })]),
   problem: z.string().nullable(),

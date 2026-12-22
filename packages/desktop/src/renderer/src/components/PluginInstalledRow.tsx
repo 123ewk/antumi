@@ -154,7 +154,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
           {repository && <MenuItem label={t('PluginSettings.openRepository')} onSelect={() => { closeMenu(); window.open(`https://github.com/${repository}`, '_blank', 'noreferrer') }} />}
           <MenuItem danger label={plugin.dev ? t('PluginDev.remove') : t('PluginSettings.uninstall')} onSelect={() => { closeMenu(); setData(null); setRemoving(true) }} />
         </ContextMenu>}
-        <Toggle labelId={`${ids}-name`} checked={plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
+        <Toggle labelId={`${ids}-name`} checked={plugin.ownEnabled ?? plugin.enabled} disabled={busy} onChange={(enabled) => { void run((connection) => connection.call('plugins.setEnabled', { id: plugin.id, enabled }), enabled ? t('PluginSettings.pluginEnabled') : t('PluginSettings.pluginDisabled'), at) }} />
       </div>
     </div>
     {settingsOpen && <PluginSettingsDialog plugin={plugin} parts={settingsParts} onClose={() => setSettingsOpen(false)} />}

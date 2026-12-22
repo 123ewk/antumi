@@ -2795,7 +2795,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           providerQuotaAlerts: providerAlertsStillRelevant(s.providerQuotaAlerts, providers)
         })))
         let pluginsChanged = false
-        if (full) rpc.on('plugins.changed', ({ plugins }) => { pluginsChanged = true; receivePlugins(plugins) })
+        if (full) rpc.on('plugins.changed', ({ plugins, state }) => { pluginsChanged = true; receivePlugins(plugins); if (state) receivePluginsState(state) })
         if (full) rpc.on('schedules.changed', ({ runs }) => {
           if (!initialized) changedSchedules = runs
           useCore.setState({ schedules: runs })

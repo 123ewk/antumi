@@ -5411,7 +5411,12 @@
     "updateTo": "更新到 v{version}",
     "searchInstalled": "搜索已安装的插件",
     "moreActions": "{name} 的更多操作",
-    "openRepository": "打开仓库"
+    "openRepository": "打开仓库",
+    "allOff": "停用所有插件",
+    "allOffDescription": "打开后所有插件都不运行，也不出现在界面里，期间不能启用、安装或更新插件。关掉后，每个插件恢复到自己的开关。",
+    "allTurnedOff": "所有插件已停用",
+    "allTurnedOn": "插件已恢复到各自的开关",
+    "refusedAllOff": "所有插件都已停用，请先在「设置 → 插件」里关掉「停用所有插件」"
   },
   "PortsPanel": {
     "listening": "监听中",

@@ -5411,7 +5411,12 @@
     "updateTo": "Update to v{version}",
     "searchInstalled": "Search installed plugins",
     "moreActions": "More actions for {name}",
-    "openRepository": "Open repository"
+    "openRepository": "Open repository",
+    "allOff": "Turn all plugins off",
+    "allOffDescription": "No plugin runs or shows anything while this is on, and none can be turned on, installed or updated. Turn it off and each goes back to its own switch.",
+    "allTurnedOff": "All plugins are off",
+    "allTurnedOn": "Plugins are back to their own switches",
+    "refusedAllOff": "All plugins are turned off. Turn “Turn all plugins off” off in Settings → Plugins first."
   },
   "PortsPanel": {
     "listening": "Listening",

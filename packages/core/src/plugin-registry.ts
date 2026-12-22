@@ -29,6 +29,7 @@ export type PluginLifecycle = {
 export const ACCESS_WIDENED = 'plugin-access-widened'
 export const PACKAGE_CHANGED = 'plugin-package-changed'
 export const RECORDS_UNREADABLE = 'plugins-unreadable'
+export const ALL_OFF = 'plugins-all-off'
 export const MANIFEST_CHANGED = '已安装插件的 manifest 发生改变，请从可信来源重新安装'
 export const LEGACY_MANIFEST = '安装记录与 manifest 不一致，请核验原安装包或从可信来源重新安装'
 
@@ -43,7 +44,7 @@ function checkManifest(expected: PluginManifest, actual: PluginManifest): void {
   if (!isDeepStrictEqual(expected, actual)) throw new Error(legacyManifest(expected, actual) ? LEGACY_MANIFEST : MANIFEST_CHANGED)
 }
 // Refusals a client acts on by their reason, passed through serialize as they are.
-const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, RECORDS_UNREADABLE, 'plugin-dev-disabled'])
+const OWN_REASONS = new Set([ACCESS_WIDENED, PACKAGE_CHANGED, RECORDS_UNREADABLE, ALL_OFF, 'plugin-dev-disabled'])
 
 // What activating or removing a plugin sets off outside the registry: its data contributions taken
 // in or withdrawn (forget: uninstalled, not just off), and published, once its records and
@@ -87,6 +88,7 @@ export class PluginRegistry {
   get unread(): readonly unknown[] { return this.unreadRecords }
   get unreadable(): PluginsState['unreadable'] { return this.unreadableFile }
   get locale(): InterfaceLanguage | undefined { return this.lastLanguage }
+  get allOff(): boolean { return this.registry.allOff ?? false }
   get closing(): boolean { return this.isClosing }
 
   find(id: string): Installed | undefined {
@@ -95,6 +97,24 @@ export class PluginRegistry {
 
   requireReadable(): void {
     if (this.unreadableFile) throw new Rejection(RECORDS_UNREADABLE, `插件的安装记录读不出来，现在没有加载任何插件，也不能安装或更改：${this.unreadableFile.file}（${this.unreadableFile.detail}）`)
+  }
+
+  // Whether a plugin counts as on. Every use of one asks here, or finds it in no loaded process:
+  // record.enabled alone is only its own switch.
+  isOn(record: Installed): boolean { return record.enabled && !this.allOff }
+
+  // Before anything that would start one or bring one in.
+  requireOn(): void {
+    this.requireReadable()
+    if (this.allOff) throw new Rejection(ALL_OFF, '所有插件都已停用，请先在「设置 → 插件」里关掉「停用所有插件」')
+  }
+
+  // The record of a plugin that is on, for a call into it.
+  onRecord(id: string): Installed {
+    const record = this.record(id)
+    if (!record.enabled) throw new Error('插件已停用')
+    this.requireOn()
+    return record
   }
 
   record(id: string): Installed {
@@ -158,11 +178,19 @@ export class PluginRegistry {
 
   async load(): Promise<void> {
     await this.read()
+    await this.loadAll()
+    this.publish([])
+  }
+
+  // Starts serving every plugin that is on; the rest are only read. One that fails says why and stops
+  // no other.
+  private async loadAll(): Promise<void> {
+    this.problems.clear()
     const marked = new Set<string>()
     for (const record of [...this.registry.plugins]) {
       try {
         const directory = this.directoryOf(record)
-        if (!record.enabled) {
+        if (!this.isOn(record)) {
           const read = await readPluginPackage(directory, this.antumiVersion)
           if (!record.dev) checkManifest(record.manifest, read.manifest)
           this.keepIcon(record.manifest.id, read.icon)
@@ -191,7 +219,30 @@ export class PluginRegistry {
       // A failed write costs only a handshake at the next start.
       await this.save(next).then(() => { this.registry = next }, (error: unknown) => console.error(`[plugins] could not record handshakes: ${message(error)}`))
     }
-    this.publish([])
+  }
+
+  // The switch over all of them, kept with the records; each one's own is left as it is. On (off):
+  // every process stops, sources pause and contributions are held for the return, not forgotten.
+  // Its caller brings contributions back when the plugins are.
+  async setAllOff(off: boolean): Promise<void> {
+    if (this.allOff === off) return
+    const { sources, hooks, lifecycle, promptContext } = this.options
+    const next = { ...this.registry, allOff: off || undefined }
+    await this.save(next)
+    this.registry = next
+    const ids = next.plugins.flatMap((record) => record.manifest.contributes.sources.map((source) => source.id))
+    try {
+      // First, so what the sources are waiting on ends now rather than at its limit.
+      this.stopProcesses()
+      await sources.pause(ids)
+      this.loaded.clear()
+      for (const { manifest: { id } } of next.plugins) {
+        lifecycle?.reset(id)
+        promptContext?.reset(id)
+        if (off) await hooks.withdraw(id, false)
+      }
+      await this.loadAll()
+    } finally { this.publish(ids) }
   }
 
   serialize<T>(run: () => Promise<T>): Promise<T> {
@@ -226,6 +277,7 @@ export class PluginRegistry {
 
   // deferred: build the providers without starting the plugin (see deferredProviders).
   async prepare(directory: string, deferred = false, expected?: PluginManifest): Promise<Loaded> {
+    this.requireOn()
     const { manifest, icon } = await readPluginPackage(directory, this.antumiVersion)
     // A handshake can already run code and pass environment credentials.
     if (expected) checkManifest(expected, manifest)
@@ -274,7 +326,7 @@ export class PluginRegistry {
       // A dev plugin's settings change as it is written: saved ones are not held to the old shape.
       if (checked && !record.dev) await this.validateSettings(checked)
       const next: Registry = {
-        version: 1,
+        ...this.registry,
         // An update or a switch keeps the plugin where it was; only a new one goes last.
         plugins: this.registry.plugins.some((entry) => entry.manifest.id === id)
           ? this.registry.plugins.map((entry) => entry.manifest.id === id ? record : entry)
@@ -294,7 +346,7 @@ export class PluginRegistry {
       // Turned on or off, or a new version: what failed before no longer counts against delivery.
       lifecycle?.reset(id)
       promptContext?.reset(id)
-      if (record.enabled) await hooks.apply(record)
+      if (this.isOn(record)) await hooks.apply(record)
       else await hooks.withdraw(id, false)
     } finally { this.publish(ids) }
     // A dev plugin's reloads are not versions: it is told once, when first registered.

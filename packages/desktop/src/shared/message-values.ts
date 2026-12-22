@@ -4999,6 +4999,11 @@ export interface MessageValues {
   "PluginSettings.searchInstalled": NoValues
   "PluginSettings.moreActions": { name: unknown }
   "PluginSettings.openRepository": NoValues
+  "PluginSettings.allOff": NoValues
+  "PluginSettings.allOffDescription": NoValues
+  "PluginSettings.allTurnedOff": NoValues
+  "PluginSettings.allTurnedOn": NoValues
+  "PluginSettings.refusedAllOff": NoValues
   "PortsPanel.listening": NoValues
   "PortsPanel.openPage": { value1: unknown }
   "PortsPanel.terminal": { value1: unknown }
