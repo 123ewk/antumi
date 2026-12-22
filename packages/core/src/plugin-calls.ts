@@ -9,7 +9,7 @@ import type { PluginEventTarget } from './plugin-events'
 import type { PluginHost } from './plugin-host'
 import { packagePath } from './plugin-package'
 import { masked } from './plugin-runs'
-import type { PluginHostCall, PluginProcess } from './plugin-process'
+import type { PluginHostAccess, PluginProcess } from './plugin-process'
 import type { PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
 import { readStyleFiles } from './plugin-style-files'
@@ -174,9 +174,9 @@ export class PluginCalls {
   }
 
   // The host channel for one plugin's call, checked against its installed manifest.
-  private hostFor(manifest: PluginManifest): PluginHostCall | undefined {
+  private hostFor(manifest: PluginManifest): PluginHostAccess | undefined {
     const host = this.host
-    return host ? (method, params, signal) => host.call({ manifest, signal }, method, params) : undefined
+    return host ? { methods: host.methods, call: (method, params, signal) => host.call({ manifest, signal }, method, params) } : undefined
   }
 
   // The enabled plugins with a process to call, and what each SDK announced it answers: what
@@ -376,7 +376,7 @@ export class PluginCalls {
 
   // No client is involved, so the context's locale is the last one a client used (callContext). The call is
   // bounded by the process's own limit for backend calls.
-  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostCall | undefined) => Promise<T>, locale?: InterfaceLanguage): Promise<T> {
+  private async backendCall<T>(id: string, call: (runtime: PluginProcess, context: PluginCallContext, host: PluginHostAccess | undefined) => Promise<T>, locale?: InterfaceLanguage): Promise<T> {
     if (this.registry.closing) throw new Error('插件服务正在关闭')
     const record = this.registry.onRecord(id)
     const runtime = this.registry.process(id)

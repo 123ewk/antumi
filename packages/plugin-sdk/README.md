@@ -232,6 +232,27 @@ runPlugin({
 
 哪些智能体会被问到、匹配怎么写，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「在智能体动手前拦下」。
 
+## 0.15.1 之后：管理会话和修改任务
+
+`host.call` 多了四个方法：`conversations.archive`、`conversations.rename`、`conversations.interrupt`（要 `conversations:manage`）和 `tasks.update`（要 `tasks:edit`，只改还没开始的任务的标题和说明）。和其他写操作一样，Antumi 不肯做时返回 `{ ok: false, reason, message }`，不抛错：
+
+```ts
+const archived = await host.call('conversations.archive', { id })
+if (!archived.ok) return { notice: archived.message }
+```
+
+旧 Antumi 不认识这两个新范围，装不上声明了它们的插件，所以要把 `engines.antumi` 设为带这个功能的版本。
+
+## 0.15.1 之后：按钮
+
+manifest 的 `contributes.menus` 多了 `titlebar` 和 `composer`，把命令放成标题栏和输入框的按钮；命令多了可选的 `icon`，写法同页面的图标。`commands` 的处理函数不变：从输入框按钮运行时 `args.target` 是那个会话，从标题栏按钮运行时没有目标。旧 Antumi 忽略这些。
+
+## 0.15.1 之后：`host.has`
+
+`host.has('方法名')` 说这个 Antumi 有没有某个宿主方法，不用真的调用。Antumi 在握手里报它有哪些；不报的旧版本，SDK 按它们都有的那些方法回答；没有宿主接口时一律是 `false`。它不管范围：没声明范围的方法也可能是 `true`，调用时仍以 `access-denied` 拒绝。
+
+`testPlugin` 多了 `hostMethods`，用来换一个 Antumi 测：方法列表、`'unsaid'`（不报方法的旧版本）或 `'none'`（没有宿主接口）；不给就是全部方法。
+
 ## 维护与发布 SDK
 
 在 Antumi 主仓库运行：

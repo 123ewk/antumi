@@ -9,8 +9,12 @@ import { PluginCallEnded, PluginProcessSlots, timedOut } from './plugin-process-
 import { carriedSecrets, masked, PluginRuns, type PluginRunRecording } from './plugin-runs'
 
 export type PluginBrowserCall = (request: PluginBrowserRequest, signal: AbortSignal) => Promise<PluginBrowserResult>
-// A host call the plugin made during this call (PluginHost.call, bound to the installed plugin).
-export type PluginHostCall = (method: string, params: unknown, signal: AbortSignal) => Promise<PluginHostAnswer>
+// The host during one call of the plugin (PluginHost, bound to the installed plugin), and the
+// methods it has.
+export type PluginHostAccess = {
+  readonly methods: readonly string[]
+  call(method: string, params: unknown, signal: AbortSignal): Promise<PluginHostAnswer>
+}
 const hostCalls = new Set<string>(PLUGIN_HOST_CALLS)
 const answeredMethods = new Set<string>(PLUGIN_ANSWERED_METHODS)
 
@@ -94,7 +98,7 @@ export class PluginProcess {
   }
 
   // host: offered (handshake feature host-api) only for the calls PLUGIN_HOST_CALLS names.
-  call<M extends PluginMethod>(method: M, params: PluginParams<M>, signal?: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
+  call<M extends PluginMethod>(method: M, params: PluginParams<M>, signal?: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess): Promise<PluginResult<M>> {
     if (this.stopped) return Promise.reject(new SourceError('request-failed', '插件已停止'))
     const controller = new AbortController()
     this.controllers.add(controller)
@@ -105,7 +109,7 @@ export class PluginProcess {
   }
 
   // The wait for a slot is part of the call's time.
-  private async start<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
+  private async start<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess): Promise<PluginResult<M>> {
     const recording = this.runs.record(this.manifest.id, method, params)
     // A login's own: what the user typed, then the credential it became.
     const learned: string[] = []
@@ -131,7 +135,7 @@ export class PluginProcess {
 
   // exited: the process is gone, which can come before the call settles: something it started may
   // still hold its output open.
-  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, { recording, mask, exited }: { recording: PluginRunRecording; mask: (text: string) => string; exited: () => void }, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostCall): Promise<PluginResult<M>> {
+  private invoke<M extends PluginMethod>(method: M, params: PluginParams<M>, signal: AbortSignal, { recording, mask, exited }: { recording: PluginRunRecording; mask: (text: string) => string; exited: () => void }, session?: LoginSession, browser?: PluginBrowserCall, host?: PluginHostAccess): Promise<PluginResult<M>> {
     return new Promise((resolve, reject) => {
       if (signal.aborted) { reject(new PluginCallEnded('cancelled', '插件调用已取消')); return }
       const child = spawn(process.execPath, [this.main], {
@@ -218,7 +222,7 @@ export class PluginProcess {
               if (!handshaken || !host || hostIds.has(message.id) || hosting >= MAX_PLUGIN_HOST_IN_FLIGHT || hostIds.size >= MAX_PLUGIN_HOST_PER_CALL) throw new Error('invalid host call')
               hostIds.add(message.id)
               hosting += 1
-              void host(message.method, message.params, signal).then((answer) => {
+              void host.call(message.method, message.params, signal).then((answer) => {
                 hosting -= 1
                 send({ type: 'hostResult', id: message.id, ...answer })
               }, () => {
@@ -282,7 +286,7 @@ export class PluginProcess {
         else resolve(outcome.value)
       })
       const features = [...(browser ? ['browser-sessions', 'browser-binary'] : []), ...(host ? [PLUGIN_HOST_FEATURE] : [])]
-      send({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: PLUGIN_PROTOCOL_VERSION, ...(features.length > 0 ? { features } : {}) } })
+      send({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: PLUGIN_PROTOCOL_VERSION, ...(features.length > 0 ? { features } : {}), ...(host ? { hostMethods: [...host.methods] } : {}) } })
     })
   }
 

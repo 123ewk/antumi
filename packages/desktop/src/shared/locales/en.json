@@ -8269,6 +8269,13 @@
     "delete": "Delete the data",
     "deleteHint": "Cannot be undone"
   },
+  "PluginButtons": {
+    "group": "Plugin buttons",
+    "of": "{title} ({plugin})",
+    "all": "All plugin buttons",
+    "hide": "Hide its buttons",
+    "show": "Show its buttons"
+  },
   "PluginCommands": {
     "ran": "Ran “{title}”",
     "failed": "{plugin}: “{title}” did not run: {message}",

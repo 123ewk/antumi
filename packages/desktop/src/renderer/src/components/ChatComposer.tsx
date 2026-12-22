@@ -34,6 +34,7 @@ import { ChatOptionsBar, switchesProvider, type RepairPermission } from './ChatO
 import { RouteBadge } from './RouteBadge'
 import { useComposerHandoff } from './ChatHandoff'
 import { ArrowUpIcon, ArrowDownIcon, ChevronDownIcon, ClockIcon, CloseIcon, EnterIcon, PencilIcon, StopIcon } from './icons'
+import { PluginAddMenuItems, PluginButtons } from './PluginButtons'
 import { SchedulePicker } from './SchedulePicker'
 import { createSchedule } from '../schedules'
 import { composerDraft, EMPTY_DRAFT, saveComposerDraft, useQueuedEdits, type ComposerDraft } from '../composer-drafts'
@@ -829,7 +830,9 @@ function ComposerBody({ conversation, state, onSendNow, repairPermission, compac
       {!hidden && <VoiceErrorNotice voice={voice} />}
       {/* Under the input, inside its box: what goes with the message, how the agent runs, and send. */}
       {!hidden && <div className="chat-options">
-        {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined} />}
+        {(imagesSupported || files.picksFiles) && <ChatAddMenu disabled={inputReadOnly} onAdd={attached.add} onFiles={files.picksFiles ? files.addPicked : undefined}
+          more={compact || editing ? undefined : (close) => <PluginAddMenuItems target={{ kind: 'conversation', id }} onClose={close} />} />}
+        {!compact && !editing && <PluginButtons place="composer" target={{ kind: 'conversation', id }} side="top" />}
         {!compact && !handoff.target && !optionsBar && <RouteBadge conversation={conversation} locked={Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.discussionId)} tooltipSide="top" />}
         {/* One route menu for the agent at work and the one taking over, so picking an agent keeps
             it open. Only a handoff under way holds it: a send's busy moment would make it blink. */}

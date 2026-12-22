@@ -118,7 +118,6 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 | `conversations:read` | 读取会话列表和状态 | `conversations.list`、`conversations.get`；事件 `conversation.created`、`conversation.archived`、`turn.ended`、`request.waiting` |
 | `conversations:content` | 读取会话内容 | `conversations.items` |
 | `conversations:send` | 向智能体发消息，让它执行操作 | `conversations.create`、`conversations.send`、`chat.card` |
-| `tools:refuse` | 拦下智能体的操作 | 没有宿主方法，[`beforeTool`](#在智能体动手前拦下) 要它 |
 | `workspace:read` | 读取代码改动和 PR | `workspace.changes`、`workspace.diff`、`workspace.pullRequest`；事件 `pullRequest.changed` |
 | `sources:read` | 读取任务来源的事项 | `sources.inbox`、`sources.item`；事件 `source.itemArrived`、`source.commentArrived` |
 | `agents:read` | 读取智能体配置 | `agents.list` |
@@ -126,6 +125,11 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 | `routines:run` | 运行例程 | `routines.run` |
 | `model:quick` | 使用你的模型额度 | `model.ask` |
 | `notify` | 发送通知 | `notify` |
+| `conversations:manage` | 归档、改名和中断会话 | `conversations.archive`、`conversations.rename`、`conversations.interrupt` |
+| `tasks:edit` | 修改还没开始的任务 | `tasks.update` |
+| `tools:refuse` | 拦下智能体的操作 | 没有宿主方法，[`beforeTool`](#在智能体动手前拦下) 要它 |
+
+最后三个范围比 Antumi 0.23.4-beta.2 新，更早的 Antumi 不认识它们，会拒绝整个 manifest，所以用到的插件要把 `engines.antumi` 写成认识它们的版本。
 
 不要求范围的：键值存储 `storage.*`，视图和徽标的 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（给任务或会话放徽标要能读它，见[徽标](#徽标)），以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。发送前补充上下文（[`promptContext`](#发送前补充上下文)）要同时有 `conversations:content` 和 `conversations:send` 两个范围，[`beforeTool`](#在智能体动手前拦下) 要同时有 `conversations:content` 和 `tools:refuse`。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
 
@@ -630,7 +634,18 @@ runPlugin({
 | `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
 | `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
 
-写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 一律以 `conversation-unavailable` 拒绝。
+要按 Antumi 有没有某个方法来决定做不做一件事，先问 `host.has(方法名)`（需要比 0.15.1 新的 SDK），不用调用它再看是不是 `unknown-method`：
+
+```ts
+if (host.has('conversations.archive')) await host.call('conversations.archive', { id })
+```
+
+- 答案来自 Antumi 在握手里报的方法列表，马上返回，不算一次宿主请求。
+- 旧的 Antumi 不报这个列表，SDK 按它们都有的那些方法回答：[宿主方法](#宿主方法)里除了 `tasks.update`、`conversations.archive`、`conversations.rename`、`conversations.interrupt` 的全部。没有宿主接口的更旧的 Antumi，一律是 `false`。
+- 它只说有没有这个方法，不说插件有没有它要的范围。范围写在你自己的 manifest 里，用户装上就是同意了；没有声明时，`has` 是 `true`，调用仍以 `access-denied` 拒绝。
+- 需要新范围的方法（比如 `conversations:manage`）不能靠它兼容旧版本：旧 Antumi 不认识这个范围，插件装不上，要写好 `engines.antumi`。
+
+写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete`、`tasks.update` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 和归档、改名、中断一律以 `conversation-unavailable` 拒绝。
 
 每次调用里的限制：同时最多 4 个未完成的宿主请求（SDK 会替你排队，多发的等前面的完成）；整次调用最多 64 个宿主请求，超过的直接以 `rate-limited` 失败；整次调用不能超过 60 秒。处理函数返回前，所有宿主请求都要等完，否则这次调用算失败。
 
@@ -646,11 +661,15 @@ runPlugin({
 | `tasks.create` | 新建任务 | `tasks:write` | 标题最多 200 字符，说明最多 20,000；`projects` 只能是用户已经打开过的项目（最多 10 个）；可交给一个智能体或一个已保存的智能体（二选一），都不给则等用户挑 |
 | `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式；返回任务的 `id` 和 `status`，有 `tasks:read` 时另带整个 `task` |
 | `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候；返回同 `tasks.start` |
+| `tasks.update` | 改一个还没开始的任务的标题、说明 | `tasks:edit` | `title`（最多 200 字符）和 `details`（最多 20,000）至少给一个，别的字段改不了；任务已经开始，或正在启动，以 `not-pending` 拒绝；返回同 `tasks.start` |
 | `conversations.list` | 列出会话 | `conversations:read` | 默认只列没有归档的、不属于任务的会话；`tasks` 加上任务里的，`archived: true` 只列已归档的；聊天平台的会话、小助手会话和委派、团队、群聊成员的会话不列，按 ID 读、设徽标、开视图、通知跳转也一律当作不存在（`not-found`） |
 | `conversations.get` | 读一个会话的标题和状态 | `conversations:read` | 不含对话内容 |
 | `conversations.items` | 分页读会话里说过的话 | `conversations:content` | 最新的在最后；`limit` 最多 100（默认 50），一页最多约 256 KiB；文字每条最多 16,000 字符并标 `truncated`；工具调用只给摘要和最多 1000 字符的节选；没有推理过程，图片只给张数 |
 | `conversations.create` | 新开一个会话 | `conversations:send` | 项目同样限于用户已打开过的；智能体和已保存的智能体二选一；不能指定模式、模型和账号 |
 | `conversations.send` | 向会话发一条消息 | `conversations:send` | 最多 16,000 字符；任务里的会话、已归档的、聊天平台的、自动分析的会话一律拒绝；返回这条消息的 `ref` |
+| `conversations.archive` | 归档一个会话 | `conversations:manage` | 有 `conversations:read` 时返回带 `conversation`，下面两个也一样；智能体还在工作（`chat-busy`）、任务里的会话（`task-conversation`）等用户自己也归档不了的一律拒绝，另见下文；没有取消归档和删除 |
+| `conversations.rename` | 给会话改名 | `conversations:manage` | 最多 200 字符；改过之后 Antumi 不再自动起名，和用户自己改名一样 |
+| `conversations.interrupt` | 停下会话正在进行的一轮 | `conversations:manage` | 和用户点「停止」一样，这一轮派出去的委派也一起停，正在等的审批和提问作废；没有进行中的一轮时以 `no-turn` 拒绝 |
 | `workspace.changes` | 一个任务或会话的代码改动 | `workspace:read` | 每个项目最多 500 个文件，超出标 `truncated` |
 | `workspace.diff` | 一个文件的 diff | `workspace:read` | 最多 256 KiB |
 | `workspace.pullRequest` | 任务的 PR | `workspace:read` | 状态、检查、是否可合并 |
@@ -677,6 +696,7 @@ runPlugin({
 **写操作怎么管。** 插件的写操作走用户自己点按钮时的同一条路，不另开后门：
 
 - 同样的检查。任务只能在用户也能移动的时候移动，有依赖没完成的任务启动不了，聊天平台管着的会话发不了消息。被拒绝时，结果是上面说的 `{ ok: false, reason, message }`。
+- 要先问用户的，插件做不了。归档会话时，桌面端会先问要不要停下智能体留下的命令、要不要清理会话的 worktree；插件没法替用户回答，所以这两种情况以 `terminals-running`、`worktree-kept` 拒绝，由用户自己归档。
 - 用户的权限模式。插件发的消息进入会话当时的模式；它新开的会话用用户给新会话选的模式（交给已保存的智能体时，用那个智能体的）。插件不能指定模式，也不能要求「全部放行」。
 - 从不无人值守。插件发的消息或开的会话，智能体之后要问的审批和问题都等用户回答；Antumi 不替用户批准任何事，插件也没有回答审批的方法。
 - 留下来源标记。插件建的任务、开的会话和发的消息都记着是哪个插件，界面上标明来自它，用户一眼看得出哪些不是自己做的。
@@ -687,6 +707,9 @@ runPlugin({
 | 发消息（`conversations.send`，也包括 `chat.card`） | 30 |
 | 新开会话（`conversations.create`） | 10 |
 | 建任务（`tasks.create`） | 60 |
+| 改任务（`tasks.update`） | 60 |
+| 归档和改名（`conversations.archive`、`conversations.rename` 合计） | 60 |
+| 中断一轮（`conversations.interrupt`） | 30 |
 | 小模型提问（`model.ask`） | 60 |
 | 发通知（`notify`） | 10 |
 | 运行例程（`routines.run`） | 10 |
@@ -785,10 +808,11 @@ runPlugin({
 
 命令是用户主动叫起的一件事。在 `contributes.commands` 声明（最多 16 个），在 `commands` 里实现；`id` 小写字母开头，可含字母、数字、`.`、`-`，最多 64 字符，`title` 最多 64 字符，可带[翻译](#翻译)。
 
-命令出现在三个地方：
+命令出现在四个地方：
 
 - **搜索面板**：声明的每个命令都列在搜索面板的「命令」里，标明来自哪个插件。从这里运行没有目标。
 - **右键和更多操作菜单**：`contributes.menus` 把命令放进某类对象的菜单，每类最多 16 个。`task`：任务的「更多操作」菜单；`conversation`：会话的菜单；`message`：聊天消息的右键菜单；`file`：文件的菜单。从菜单运行时，命令拿到用户点的那个对象。
+- **按钮**：`contributes.menus` 的 `titlebar` 把命令放成标题栏上的按钮，`composer` 放成会话输入框下面的按钮，每类最多 16 个，见[按钮](#按钮)。
 - **斜杠命令**：`contributes.chatCommands` 里的一项可以写 `run` 指向命令 id，代替 `prompt`。用户在输入框里输入 `/名字 后面的文字`，命令以当前会话为目标，后面的文字放进 `text`，并且不向智能体发任何东西。老版本的 Antumi 看到这样的斜杠命令时，只会把它的描述插入输入框。
 
 处理函数的第一个参数 `args` 是 `{ target?, text? }`：
@@ -799,6 +823,8 @@ runPlugin({
 | `conversation` | `id` |
 | `message` | `id`、`conversationId` |
 | `file` | `path` |
+
+输入框按钮的目标是 `conversation`，标题栏按钮没有目标。
 
 `text` 最多 4000 字符，只有斜杠命令才有。目标只带 ID 和路径，其余用宿主方法读，所以菜单里的命令要有对应的读范围。从搜索面板运行时 `args` 可能是 `undefined`，要判断；只放在任务菜单里的命令也会出现在搜索面板里，所以命令要自己处理没有目标的情形（返回一句话，或抛 `PluginError`）。
 
@@ -830,6 +856,27 @@ runPlugin({
 ```
 
 限制：同一个插件同时最多运行 2 个命令，同一个命令正在运行时不会重复启动；命令调用最多 60 秒。命令和其他调用一样，缺少访问清单或范围时宿主方法被拒绝。
+
+#### 按钮
+
+标题栏和输入框的按钮由 Antumi 画，插件只给命令和图标，点了才起进程。
+
+```json
+{
+  "contributes": {
+    "commands": [{ "id": "deploy", "title": "部署到测试环境", "icon": { "path": "M10 3v9M6.5 6.5 10 3l3.5 3.5M4 12v4h12v-4" } }],
+    "menus": { "titlebar": ["deploy"], "composer": ["deploy"] }
+  }
+}
+```
+
+- **图标**：命令的 `icon` 和页面的 `icon` 写法一样，一条 SVG 路径，可加 `fill`。按钮上只有图标，所以放成按钮的命令都该给一个；没给时用插件自己的图标。悬停时显示命令和插件的名字。命令在右键菜单里也用这个图标。
+- **目标**：输入框按钮的 `args.target` 是正在输入的那个会话（`{ kind: 'conversation', id }`），不带用户写了一半的文字。标题栏按钮没有目标，`args` 是 `undefined`。
+- **在哪里**：菜单展开、没有标题栏时，标题栏按钮显示在底部状态栏，和文件、终端这些面板开关一样。输入框按钮只在已经建立的会话里，新会话的草稿、群聊、辅助会话和接入聊天平台的会话没有。
+- **放不下时**：标题栏最多占 3 个位置，输入框最多 2 个，所有插件共用。超出时最后一个位置变成菜单，列出全部按钮命令；露在外面的先轮到每个插件的第一个，所以把最常用的写在最前面。窗口或对话变窄时，两个以上的按钮都收进这个菜单；对话很窄时，输入框的收进「+」菜单。
+- **运行时**：按钮转圈，不能再点一次；命令返回的 `notice` 和 `open` 与从别处运行时一样。
+- **用户可以隐藏**：「设置 → 插件」里这个插件的「⋯」菜单有「隐藏它的按钮」，命令仍可从搜索面板运行。所以按钮不能是用一个功能的唯一办法。
+- **旧版本**：不认识这两个位置和命令图标的 Antumi 会忽略它们，插件照常安装，只是没有按钮。只有按钮这一个入口的插件，要写好 `engines.antumi`。
 
 ### 给智能体的工具
 
@@ -1022,6 +1069,7 @@ expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } 
 
 - **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
 - **宿主**：先按 manifest 检查，没声明访问清单或缺范围是 `access-denied`，没有的方法是 `unknown-method`，一次调用超过 64 个请求是 `rate-limited`，和真实的一样由插件自己处理。通过检查的交给 `answers`；抛出 `PluginHostError` 表示拒绝。
+- **不同版本的 Antumi**：默认有全部宿主方法。`hostMethods` 给一个列表，就只有这几个；`'unsaid'` 是还不报方法列表的旧版本，`'none'` 是没有宿主接口的更旧版本。`host.has` 和调用的结果都跟着变，用来测插件在旧版本上怎么退让。
 - **测试写错了会直接失败**：插件用到的方法没有写回答、回答不符合协议、回答函数抛出别的错误，这次调用都以说明原因的错误失败，插件里的 `catch` 吞不掉。
 - **存储**：`storage.*` 不用写回答，内存里真的存，大小限制和 Antumi 相同，跨调用保留。`plugin.storage` 是一个 `Map`，测试可以先填、之后读。
 - **上下文**：没给的设置用 manifest 的默认值，给了 manifest 没有的设置或密钥会报错；`locale` 默认 `zh-CN`。会读写文件的插件要给一个 `dataDir`（测试自己建的临时目录），用到 `context.browser` 的页面要给 `browser`；`signal` 用来测取消。
@@ -1032,9 +1080,9 @@ expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } 
 
 写插件前先知道这些还不能做：
 
-- 没有独立的命令面板，也不能给插件命令绑快捷键；命令只从搜索面板、菜单、斜杠命令和视图里的按钮触发。
+- 没有独立的命令面板，也不能给插件命令绑快捷键；命令只从搜索面板、菜单、标题栏和输入框的按钮、斜杠命令和视图里的按钮触发。
 - 手机上看不到插件，也看不到它的面板、卡片、徽标和 `@` 引用，也不能从手机运行插件命令。
-- 界面位置只有[插件界面](#插件界面视图徽标和聊天卡片)列出的几个：没有标题栏、任务列表本身和输入框本身的位置。
+- 界面位置只有[插件界面](#插件界面视图徽标和聊天卡片)列出的几个，加上标题栏和输入框的[按钮](#按钮)；任务列表里没有位置，也不能改输入框里的文字。
 - 插件不能批准智能体的操作，也不能回答它的提问（可以[拒绝](#在智能体动手前拦下)），不能改会话的权限模式，不能读密钥和用户在内置浏览器里的内容。
 - 事件不保证送达，也不跨重启保留。
 
@@ -1567,7 +1615,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `events` | 14 | 订阅的事件名，每个要有对应范围，见[事件](#事件) |
 | `schedules` | 8 | 定时触发，见[定时](#定时) |
 | `commands` | 16 | 插件命令，见[命令和菜单](#命令和菜单) |
-| `menus` | 每类 16 | 命令放进哪些菜单：`task`、`conversation`、`message`、`file` |
+| `menus` | 每类 16 | 命令放进哪些菜单：`task`、`conversation`、`message`、`file`；放成哪里的按钮：`titlebar`、`composer` |
 | `views` | 8 | 面板和概览卡片，声明式或自绘，见[插件界面](#插件界面视图徽标和聊天卡片)；`id` 与页面共用一套，不能重复 |
 | `mentions` | 4 | 输入框 `@` 的引用来源，见[引用来源](#引用来源) |
 | `promptContext` | 1 项（是一个对象，不是列表） | 给匹配的消息补充上下文，要 `conversations:content` 和 `conversations:send`，见[发送前补充上下文](#发送前补充上下文) |
@@ -1635,7 +1683,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 每次只能有一个待回答问题，prompt ID 不重复。失败返回 `{"type":"error","id":"call","error":{"code":"auth-failed","message":"登录失败"}}`，错误码来自现有 `SourceFailure`。
 
-握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool` 这些调用期间可以发反向消息，登录和来源方法期间不行：
+握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool` 这些调用期间可以发反向消息，登录和来源方法期间不行；它有哪些宿主方法写在握手参数的 `hostMethods` 里，旧 core 不带这个字段：
 
 ```json
 {"type":"host","id":"host-1","method":"tasks.get","params":{"id":"…"}}

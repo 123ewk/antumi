@@ -29,6 +29,11 @@ export class PluginHost {
     for (const method of Object.keys(pluginHostSchemas)) if (isPluginHostMethod(method)) this.add(method, handlers)
   }
 
+  // What call dispatches: a method of the table nothing registered is not one.
+  get methods(): string[] {
+    return [...this.handlers.keys()]
+  }
+
   private add<M extends PluginHostMethod>(method: M, handlers: PluginHostHandlers): void {
     const handler: PluginHostHandler<M> | undefined = handlers[method]
     if (!handler) return

@@ -63,6 +63,7 @@ import { chatItemsFor } from './plugin-chat-cards'
 import { PluginChatCommands } from './plugin-chat-commands'
 import { PluginMcpServers } from './plugin-mcp-servers'
 import { PluginTools } from './plugin-tools'
+import { pluginInfoFor } from './plugin-rpc-handlers'
 import { ProjectStar } from './project-star'
 import { PullRequestStore } from './pull-request-store'
 import type { PullRequestService } from './pull-request-service'
@@ -665,7 +666,10 @@ ${comments}` }, [], Infinity)
 pluginSystem = await startPlugins({
   home: paths.home, version: packageJson.version, credentials, sources, sourceConfig, sourceUpdates, browser,
   tasks: service, conversations, storedConversation: (id) => conversationsStore.get(id), origins: pluginOrigins,
-  clients: () => server?.connections ?? [], listChanged: (plugins) => server?.broadcast('plugins.changed', { plugins, state: pluginSystem?.service.state() })
+  clients: () => server?.connections ?? [], listChanged: (plugins) => {
+    const state = pluginSystem?.service.state()
+    for (const client of server?.connections ?? []) client.notify('plugins.changed', { plugins: plugins.map((plugin) => pluginInfoFor(client, plugin)), state })
+  }
 })
 // Contributors (plugin-contributor.ts) join with plugins.addContributor, here or once their store exists.
 const plugins = pluginSystem.service
@@ -1630,7 +1634,7 @@ wechat = new WechatRemoteService(wechatStore, {
 const pluginRpc = pluginSystem.attachHost({
   tasks: service, automatic: () => sources.automatic, squads, profiles, projects, chatSettings, conversations, sources,
   pullRequests: pullRequestStore, environment, modelProviders, standingUsage, routines, smallModels, accounts, analytics,
-  defaultAgent: taskAgent, attachments
+  defaultAgent: taskAgent, attachments, terminals, worktrees
 })
 
 const token = randomBytes(32).toString('hex')

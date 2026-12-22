@@ -10,6 +10,8 @@ import type { PluginPalette } from '../plugin-palettes'
 import type { MarkdownThemeChoice } from '../markdown-theme-packs'
 import { pluginDescription, pluginName } from '../plugin-name'
 import { hasPluginSettings, pluginSettingsParts } from '../plugin-settings-form'
+import { hasPluginButtons } from '../plugin-buttons'
+import { setPreference, usePreferences } from '../preferences'
 import { settingsSectionOf } from '../source-settings-route'
 import { ContextMenu, MenuItem, MenuRadioItem, MenuSubmenu, type MenuPoint } from './ContextMenu'
 import { MoreIcon } from './icons'
@@ -66,6 +68,7 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   if (settingsOpen && !hasPluginSettings(settingsParts)) setSettingsOpen(false)
   const eventsOn = useCore((state) => state.rpc?.features.includes('plugin-events') ?? false)
   const looks = usePluginLooks((state) => state)
+  const buttonsHidden = usePreferences((state) => state.hiddenPluginButtons.includes(plugin.id))
   // Its sources core lists (none while it is off), each opening its row under 任务来源.
   const sources = useCore((state) => state.sources)?.filter((source) => plugin.sources.some((own) => own.id === source.provider)) ?? []
   const asksAboutData = plugin.hasData === true
@@ -160,6 +163,11 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
               if (version !== plugin.version) void run((connection) => rollbackAfterReview(connection, plugin, version), t('PluginSettings.pluginVersionSwitched'), at)
             }} />)}
           </MenuSubmenu>}
+          {hasPluginButtons(plugin) && <MenuItem label={buttonsHidden ? t('PluginButtons.show') : t('PluginButtons.hide')} onSelect={() => {
+            closeMenu()
+            const others = usePreferences.getState().hiddenPluginButtons.filter((id) => id !== plugin.id)
+            setPreference('hiddenPluginButtons', buttonsHidden ? others : [...others, plugin.id])
+          }} />}
           {runsServed && plugin.code !== false && <MenuItem label={t('PluginRuns.menu')} onSelect={() => { closeMenu(); setRunsOpen(true) }} />}
           {repository && <MenuItem label={t('PluginSettings.openRepository')} onSelect={() => { closeMenu(); window.open(`https://github.com/${repository}`, '_blank', 'noreferrer') }} />}
           <MenuItem danger label={plugin.dev ? t('PluginDev.remove') : t('PluginSettings.uninstall')} onSelect={() => { closeMenu(); setData(null); setRemoving(true) }} />

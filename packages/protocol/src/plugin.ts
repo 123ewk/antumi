@@ -6,13 +6,14 @@ import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourcePr
 import { TextTranslations, translationsOf } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
-import { PluginAccess, PluginAccessAdded } from './plugin-access'
+import { PluginAccess, PluginAccessAdded, readableAccess, readableAccessAdded } from './plugin-access'
 import { ChatCommandFields } from './chat-commands'
 import { McpServerName } from './mcp'
 import { PluginSettingField } from './plugin-settings'
 import { MAX_PLUGIN_EVENT_BATCH, PLUGIN_EVENT_SCOPES, PLUGIN_EVENTS, PluginEvent, PluginEventName } from './plugin-events'
 import { PluginSchedule, PluginScheduleId } from './plugin-schedules'
 import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult, PluginMenus } from './plugin-commands'
+import { PluginIcon } from './plugin-icon'
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
@@ -37,11 +38,6 @@ export const PluginSource = z.object({ id: SourceId, name: z.string().min(1).max
 // A page the plugin draws itself, which the desktop shows in a sandboxed frame. entry is its HTML,
 // in a directory of its own inside the package: everything in that directory is served to the frame.
 export const PluginPageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
-// One SVG path in the host's text colour, never plugin-supplied markup or a remote image: a package
-// stays text the market's scan reads, and nothing is fetched to show it. A stroke on a 20px grid, or
-// with fill, a solid shape on the 24px grid brand marks come on (Simple Icons), so one drops in as is.
-export const PluginIcon = z.object({ path: z.string().min(1).max(2048).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/), fill: z.boolean().optional() })
-export type PluginIcon = z.infer<typeof PluginIcon>
 // A platform's own logo in its own colours, never recoloured: an .svg or .png in the package, on
 // the plugin's top-level icon only. Core checks the file when it reads the package (an SVG may carry
 // no script, event handler or reference outside itself) and hands clients its bytes as a data URL.
@@ -241,7 +237,7 @@ export const PluginUpdate = z.object({
   error: z.string().nullable(),
   // What the available version asks for beyond the installed one (code and MCP servers included);
   // updating to it needs the user's approval of it.
-  accessAdded: PluginAccessAdded.optional()
+  accessAdded: readableAccessAdded.optional()
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
@@ -258,7 +254,7 @@ export const PluginInfo = z.object({
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.
   icon: PluginDisplayIcon.optional().catch(undefined),
-  access: PluginAccess.optional(),
+  access: readableAccess.optional(),
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
   code: z.boolean().optional(),
@@ -279,7 +275,8 @@ export const PluginInfo = z.object({
   settings: z.array(PluginSettingField).optional(),
   events: z.array(PluginEventName).optional(),
   schedules: z.array(PluginSchedule).optional(),
-  commands: z.array(PluginCommand).optional(),
+  // An icon this version cannot read costs the icon, not the listing.
+  commands: z.array(PluginCommand.extend({ icon: PluginIcon.optional().catch(undefined) })).optional(),
   menus: PluginMenus.optional(),
   // Its panels and overview cards (feature plugin-views), absent when it declares none. A client
   // leaves out one it cannot read (a slot a newer core adds) rather than the whole listing.
@@ -380,7 +377,10 @@ export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
-  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
+  handshake: { params: z.object({ protocolVersion: z.number().int(), features: z.array(z.string()).optional(),
+    // With host-api: the host methods this core has. Absent from a core before it, which has
+    // PLUGIN_HOST_UNSAID_METHODS; an older SDK ignores it.
+    hostMethods: z.array(z.string().max(64)).max(256).optional() }), result: z.object({ protocolVersion: z.literal(PLUGIN_PROTOCOL_VERSION), id: PluginId, version: PluginVersion, sources: z.array(SourceId), pages: z.array(PluginPageId).default([]), features: z.array(z.string().max(64)).max(32).optional(),
     // The manifest's events its backend handles, said by an SDK newer than 0.10.0; core then
     // starts no process for the rest, which only its pages hear. Absent: every event it lists.
     events: z.array(z.string().max(64)).max(64).optional() }) },

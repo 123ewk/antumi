@@ -337,8 +337,8 @@ function hostHarness(handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | '
   const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 50))
   return {
     messages, write,
-    async run(method: string, params: unknown, features = ['host-api']) {
-      write({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features } })
+    async run(method: string, params: unknown, features = ['host-api'], hostMethods?: string[]) {
+      write({ type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: 1, features, hostMethods } })
       await settle()
       write({ type: 'call', id: 'call', method, params })
       await settle()
@@ -352,6 +352,15 @@ describe('plugin SDK host channel', () => {
     const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
     await h.run('schedule', { id: 'sync', context: callContext })
     expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool'], events: ['plugin.installed'] } })
+  })
+
+  it('answers host.has from what core says, or the methods of a core that does not', async () => {
+    const has = (features: string[], hostMethods?: string[]) => hostHarness({
+      pages: { dashboard: { has: (_params, { host }) => [host.has('tasks.list'), host.has('conversations.archive')] } }, events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} }
+    }).run('page', { page: 'dashboard', method: 'has', params: null, context: callContext }, features, hostMethods)
+    expect(await has(['host-api'], ['conversations.archive', 'later.method'])).toMatchObject({ result: { result: [false, true] } })
+    expect(await has(['host-api'])).toMatchObject({ result: { result: [true, false] } })
+    expect(await has([], ['tasks.list'])).toMatchObject({ result: { result: [false, false] } })
   })
 
   it('answers events one by one, schedules and commands with their context', async () => {

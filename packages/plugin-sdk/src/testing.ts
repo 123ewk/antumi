@@ -6,7 +6,7 @@ import { pluginAccessScopeText } from '../../protocol/src/plugin-access-scope-te
 import { PluginBrowserResult } from '../../protocol/src/plugin-browser.js'
 import { PluginCommandArgs, type PluginCommandResult } from '../../protocol/src/plugin-commands.js'
 import { PLUGIN_EVENT_DATA, type PluginEventData, type PluginEventName } from '../../protocol/src/plugin-events.js'
-import { isPluginHostMethod, MAX_PLUGIN_STORAGE_BYTES, PLUGIN_HOST_FEATURE, pluginHostSchemas, pluginJsonBytes, type PluginCallContext, type PluginHostAnswer, type PluginHostMethod, type PluginHostResult } from '../../protocol/src/plugin-host.js'
+import { isPluginHostMethod, MAX_PLUGIN_STORAGE_BYTES, PLUGIN_HOST_FEATURE, PLUGIN_HOST_UNSAID_METHODS, pluginHostSchemas, pluginJsonBytes, type PluginCallContext, type PluginHostAnswer, type PluginHostMethod, type PluginHostResult } from '../../protocol/src/plugin-host.js'
 import { PluginMentionResolved, PluginMentionResults, type PluginMentionItem } from '../../protocol/src/plugin-mentions.js'
 import type { PluginBeforeToolAnswer, PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
 import type { PluginPromptContextAnswer } from '../../protocol/src/plugin-prompt-context.js'
@@ -26,6 +26,9 @@ export type TestPluginOptions = PluginRegistration & {
   // What Antumi answers, by host method. Throw a PluginHostError to refuse the call; any other error
   // is the test's own and fails it. storage.* is answered without one.
   answers?: HostAnswers
+  // The Antumi the plugin runs on, by its host methods: just those listed, 'unsaid' for one from
+  // before host.has, 'none' for one with no host at all. Every method this SDK knows unless given.
+  hostMethods?: readonly PluginHostMethod[] | 'unsaid' | 'none'
   // What a page's context.browser gets; an error it throws reaches the page method, as Antumi's do.
   browser?: PluginPageContext['browser']
   // What the user filled in; the rest are the manifest's defaults.
@@ -62,18 +65,19 @@ export type TestPlugin = {
   readonly storage: Map<string, Json>
 }
 
+const pluginHostMethodNames = Object.keys(pluginHostSchemas).filter(isPluginHostMethod)
 // Kept from before a test fakes its timers.
 const { nextTick } = process
 // Everything between a plugin and Antumi is JSON.
 const wire = (value: unknown): unknown => JSON.parse(JSON.stringify(value))
 
 export function testPlugin(options: TestPluginOptions): TestPlugin {
-  const { answers, browser, signal } = options
+  const { answers, browser, signal, hostMethods = pluginHostMethodNames } = options
   const manifest = PluginManifest.parse(options.manifest)
   const context = callContext(manifest, options)
   const calls: TestPlugin['calls'] = []
   const storage: TestPlugin['storage'] = new Map()
-  const host = fakeHost(manifest, { ...storageAnswers(storage), ...answers })
+  const host = fakeHost(manifest, { ...storageAnswers(storage), ...answers }, new Set(hostMethods === 'unsaid' ? PLUGIN_HOST_UNSAID_METHODS : hostMethods === 'none' ? [] : hostMethods))
 
   // One call as Antumi makes it: a runtime of its own, a handshake, then the operation.
   const run = <M extends (typeof PLUGIN_ANSWERED_METHODS)[number] | 'page'>(method: M, params: object) => new Promise<PluginResult<M>>((resolve, reject) => {
@@ -113,7 +117,7 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     })
     if (signal?.aborted) { cancel(); return }
     signal?.addEventListener('abort', cancel, { once: true })
-    const hello = { type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: PLUGIN_PROTOCOL_VERSION, features: ['browser-sessions', 'browser-binary', PLUGIN_HOST_FEATURE] } }
+    const hello = { type: 'call', id: 'hello', method: 'handshake', params: { protocolVersion: PLUGIN_PROTOCOL_VERSION, features: ['browser-sessions', 'browser-binary', ...(hostMethods === 'none' ? [] : [PLUGIN_HOST_FEATURE])], ...(typeof hostMethods === 'string' ? {} : { hostMethods: [...hostMethods] }) } }
     runtime.receive(hello).then(() => runtime.receive(wire(call))).catch(stop).finally(() => signal?.removeEventListener('abort', cancel))
   })
 
@@ -159,7 +163,7 @@ function callContext(manifest: PluginManifest, { settings = {}, secrets = {}, lo
 
 // Refuses what core's PluginHost refuses, in its order and words (testing-core.test.ts holds the two
 // together), and answers the rest with the test's answers. Throws where the test is at fault.
-function fakeHost(manifest: PluginManifest, answers: HostAnswers): (method: string, params: unknown) => Promise<HostReply> {
+function fakeHost(manifest: PluginManifest, answers: HostAnswers, has: ReadonlySet<string>): (method: string, params: unknown) => Promise<HostReply> {
   const answered = async <M extends PluginHostMethod>(method: M, raw: unknown): Promise<HostReply> => {
     const schemas: (typeof pluginHostSchemas)[M] = pluginHostSchemas[method]
     const answer: HostAnswers[M] = answers[method]
@@ -174,7 +178,7 @@ function fakeHost(manifest: PluginManifest, answers: HostAnswers): (method: stri
     return { result: result.data }
   }
   return async (method, params) => {
-    if (!isPluginHostMethod(method)) return refusal('unknown-method', `Antumi 没有宿主方法 ${method}`)
+    if (!isPluginHostMethod(method) || !has.has(method)) return refusal('unknown-method', `Antumi 没有宿主方法 ${method}`)
     const { scope } = pluginHostSchemas[method]
     if (!manifest.access) return refusal('access-denied', '插件没有声明访问清单')
     if (scope && !manifest.access.antumi.some((grant) => grant.scope === scope)) return refusal('access-denied', `插件没有在访问清单里声明「${pluginAccessScopeText(scope, 'zh-CN')}」（${scope}）`)
