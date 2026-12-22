@@ -287,7 +287,7 @@ const issue: SourceIssue = {
 npm run check
 ```
 
-检查包括类型、单元测试和打包。测试使用模拟平台响应，覆盖登录失败、分页和筛选、事项编号、状态映射、取消请求以及正文转换；有自建站点时验证地址和子目录保留。发布前再用目标平台的真实账号验证权限与 API 版本。
+检查包括类型、单元测试和打包。测试使用模拟平台响应，覆盖登录失败、分页和筛选、事项编号、状态映射、取消请求以及正文转换；有自建站点时验证地址和子目录保留。发布前再用目标平台的真实账号验证权限与 API 版本。页面、事件、命令、视图等后台处理函数用 SDK 带的假宿主测，见[测试后台](#测试后台)。
 
 模板生成的目录形态如下，文件名随包名和版本变化：
 
@@ -853,6 +853,37 @@ throw new PluginError('webhook 返回了 404，请检查地址')
 - 来源的方法里，别的 `Error` 的消息会被换成一句通用的失败提示，免得意外的错误泄露凭据；只有 `SourceError` 和 `PluginError` 的消息会原样显示。
 - 页面方法、事件、定时和命令的处理函数里，任何 `Error` 的消息现在都会原样送到用户或页面面前，所以这些地方更要小心：请求第三方出错时，捕获它，换成一句自己写的 `PluginError`，不要把原来的错误或响应正文直接抛出去。
 - 无论用哪种，消息里都不能出现 `secrets` 里的值，包括带在地址里的那一部分。
+
+### 测试后台
+
+`@antumi/plugin-sdk/testing` 让插件的测试不用自己写假宿主（需要比 0.15.1 新的 SDK）。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里走一遍真实的调用：握手、上下文、宿主请求、结果检查，用的是 SDK 运行时自己的代码和协议里的同一张方法表。它不依赖测试框架，不在插件代码里导入就不会打进安装包。
+
+```ts
+import { PluginHostError } from '@antumi/plugin-sdk'
+import { testPlugin } from '@antumi/plugin-sdk/testing'
+
+const plugin = testPlugin({
+  manifest, commands, events,
+  // Antumi 会怎么回答：按宿主方法写，参数和结果都有类型
+  answers: {
+    'tasks.list': () => ({ tasks: [], total: 0 }),
+    'tasks.get': () => { throw new PluginHostError('not-found', '没有这个任务') }
+  },
+  settings: { alsoDone: true }, secrets: { webhookUrl: 'https://hooks.example.test/x' }, locale: 'en'
+})
+
+expect(await plugin.command('titles')).toEqual({ notice: '0 tasks in review' })
+await plugin.event('task.statusChanged', { taskId: 't1', before: 'running', after: 'review' })
+expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } })
+```
+
+- **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
+- **宿主**：先按 manifest 检查，没声明访问清单或缺范围是 `access-denied`，没有的方法是 `unknown-method`，一次调用超过 64 个请求是 `rate-limited`，和真实的一样由插件自己处理。通过检查的交给 `answers`；抛出 `PluginHostError` 表示拒绝。
+- **测试写错了会直接失败**：插件用到的方法没有写回答、回答不符合协议、回答函数抛出别的错误，这次调用都以说明原因的错误失败，插件里的 `catch` 吞不掉。
+- **存储**：`storage.*` 不用写回答，内存里真的存，大小限制和 Antumi 相同，跨调用保留。`plugin.storage` 是一个 `Map`，测试可以先填、之后读。
+- **上下文**：没给的设置用 manifest 的默认值，给了 manifest 没有的设置或密钥会报错；`locale` 默认 `zh-CN`。会读写文件的插件要给一个 `dataDir`（测试自己建的临时目录），用到 `context.browser` 的页面要给 `browser`；`signal` 用来测取消。
+
+它不检查这些，要在 Antumi 里试：每小时的次数限制；视图、徽标、引用所指的任务或会话插件读不读得到（面板跟随会话要有 `conversations:read`）；`ui.refresh` 的视图有没有声明；登录站点的请求规则；60 秒的总时限和输出大小。写操作会不会被拒绝由测试的回答决定，`{ ok: true, … }` 和 `{ ok: false, … }` 两种都该测。任务来源的方法（`list`、`fetch` 等）不经过宿主，直接调用即可。
 
 ### 目前没有的
 

@@ -72,7 +72,54 @@ type SourceOptions = {
   env?: Readonly<Record<string, string | undefined>>
 }
 
-export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; promptContext?: PluginPromptContextHandler }): { close(): void } {
+// A plugin's manifest and what it registers for it.
+export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; promptContext?: PluginPromptContextHandler }
+// The other end of a runtime. broken: it sent what the protocol does not allow. failed: what a call
+// failed with, before send gives it in the words the other end reads.
+type PluginConnection = { send(message: typeof PluginMessage._output): void; broken(): void; failed?(error: unknown): void }
+
+export function runPlugin(options: Omit<SourceOptions, 'sources'> & PluginRegistration): { close(): void } {
+  const input = options.input ?? process.stdin
+  const output = options.output ?? process.stdout
+  let closed = false
+  let bytes = 0
+  const close = () => {
+    if (closed) return
+    closed = true
+    runtime.close()
+    input.off('data', count)
+    input.off('error', close)
+    output.off('error', close)
+    lines.close()
+    input.pause()
+  }
+  const fail = () => {
+    if (input === process.stdin) process.exitCode = 1
+    close()
+  }
+  const count = (chunk: Buffer | string) => {
+    bytes += Buffer.byteLength(chunk)
+    if (bytes > 8 * 1024 * 1024) fail()
+  }
+  // Before stdin is touched: a registration that does not match the manifest throws here.
+  const runtime = pluginRuntime(options, { send: (message) => { output.write(`${JSON.stringify(message)}\n`) }, broken: fail })
+  const lines = createInterface({ input, crlfDelay: Infinity })
+  input.on('data', count)
+  input.on('error', close)
+  output.on('error', close)
+  lines.on('close', close)
+  lines.on('line', (line) => {
+    if (closed) return
+    let raw: unknown
+    try { raw = JSON.parse(line) } catch { fail(); return }
+    void runtime.receive(raw)
+  })
+  return { close }
+}
+
+// A plugin's handlers behind the protocol, apart from what carries it: runPlugin puts it on stdin
+// and stdout, testPlugin (testing.ts) in front of a host in the same process.
+export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 'env'>, connection: PluginConnection): { receive(raw: unknown): Promise<void>; close(): void } {
   const manifest = PluginManifest.parse(options.manifest)
   const registered = options.sources ?? []
   const pages = options.pages ?? {}
@@ -112,17 +159,13 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
   if (manifest.contributes.sources.some((entry) => entry.commentSync === 1 && !sources.get(entry.id)?.comments)) throw new Error('Comment sync capability requires a comments implementation')
   if (manifest.contributes.sources.some((entry) => { const source = sources.get(entry.id); return entry.writeback === 1 && !(source?.transitions && source.transition && (source.comment || entry.writebackComment === false)) })) throw new Error('Writeback capability requires transitions, transition and comment implementations')
   if (manifest.contributes.sources.some((entry) => entry.commentMentions === 1 && (entry.writeback !== 1 || !sources.get(entry.id)?.comment))) throw new Error('Comment mentions capability requires writeback and a comment implementation')
-  const input = options.input ?? process.stdin
-  const output = options.output ?? process.stdout
   const env = options.env ?? process.env
-  const lines = createInterface({ input, crlfDelay: Infinity })
   const controller = new AbortController()
   let closed = false
   let busy = false
   let handshaken = false
   let called = false
   let counter = 0
-  let bytes = 0
   let pending: { id: string; resolve(value: string): void; reject(error: Error): void } | undefined
   let browserSupported = false
   let binarySupported = false
@@ -138,22 +181,9 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     browserPending?.reject(new SourceError('request-failed', '浏览器请求已取消'))
     browserPending = undefined
     host?.close()
-    input.off('data', count)
-    input.off('error', close)
-    output.off('error', close)
-    lines.close()
-    input.pause()
-  }
-  const fail = () => {
-    if (input === process.stdin) process.exitCode = 1
-    close()
-  }
-  const count = (chunk: Buffer | string) => {
-    bytes += Buffer.byteLength(chunk)
-    if (bytes > 8 * 1024 * 1024) fail()
   }
   const send = (message: unknown) => {
-    if (!closed) output.write(`${JSON.stringify(PluginMessage.parse(message))}\n`)
+    if (!closed) connection.send(PluginMessage.parse(message))
   }
 
   async function dispatch(request: typeof PluginCall._output): Promise<unknown> {
@@ -173,7 +203,11 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     const readable = async <T>(run: () => T | Promise<T>): Promise<T> => {
       try { return await run() }
       catch (error) {
-        if (error instanceof Error && !(error instanceof SourceError)) throw new SourceError('request-failed', error.message)
+        if (error instanceof Error && !(error instanceof SourceError)) {
+          const told = new SourceError('request-failed', error.message)
+          told.cause = error
+          throw told
+        }
         throw error
       }
     }
@@ -347,51 +381,47 @@ export function runPlugin(options: Omit<SourceOptions, 'sources'> & { sources?: 
     }
   }
 
-  input.on('data', count)
-  input.on('error', close)
-  output.on('error', close)
-  lines.on('close', close)
-  lines.on('line', (line) => {
+  // A call settles once it is answered.
+  async function receive(raw: unknown): Promise<void> {
     if (closed) return
-    let raw: unknown
-    try { raw = JSON.parse(line) } catch { fail(); return }
     const hostAnswer = PluginHostAnswer.safeParse(raw)
     if (hostAnswer.success) {
-      if (!host?.answer(hostAnswer.data)) fail()
+      if (!host?.answer(hostAnswer.data)) connection.broken()
       return
     }
     const browserAnswer = PluginBrowserAnswer.safeParse(raw)
     if (browserAnswer.success) {
-      if (!browserPending || browserPending.id !== browserAnswer.data.id) { fail(); return }
+      if (!browserPending || browserPending.id !== browserAnswer.data.id) { connection.broken(); return }
       const waiting = browserPending
       browserPending = undefined
       if (browserAnswer.data.error !== undefined) waiting.reject(new SourceError('request-failed', browserAnswer.data.error))
       else {
         const result = PluginBrowserResult.safeParse(browserAnswer.data.result)
-        if (!result.success) { waiting.reject(new SourceError('request-failed', '无效的浏览器响应')); fail(); return }
+        if (!result.success) { waiting.reject(new SourceError('request-failed', '无效的浏览器响应')); connection.broken(); return }
         waiting.resolve(result.data)
       }
       return
     }
     const answer = PluginAnswer.safeParse(raw)
     if (answer.success) {
-      if (!pending || pending.id !== answer.data.id) { fail(); return }
+      if (!pending || pending.id !== answer.data.id) { connection.broken(); return }
       const question = pending
       pending = undefined
       question.resolve(answer.data.value)
       return
     }
     const request = PluginCall.safeParse(raw)
-    if (!request.success || busy) { fail(); return }
+    if (!request.success || busy) { connection.broken(); return }
     busy = true
-    void dispatch(request.data).then((result) => {
+    await dispatch(request.data).then((result) => {
       if (pending || browserPending || host?.busy()) throw new SourceError('request-failed', '插件没有等待宿主调用完成')
       send({ type: 'result', id: request.data.id, result: pluginSchemas[request.data.method].result.parse(result) })
     }).catch((error: unknown) => {
+      connection.failed?.(error)
       send({ type: 'error', id: request.data.id, error: sourceProblem(error) })
     }).finally(() => { busy = false })
-  })
-  return { close }
+  }
+  return { receive, close }
 }
 
 export const runSourcePlugin: (options: SourceOptions) => { close(): void } = runPlugin

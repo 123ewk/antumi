@@ -10,7 +10,7 @@ export class PluginHostError extends Error {
   }
 }
 
-type Json = Exclude<PluginHostResult<'storage.get'>['value'], undefined>
+export type Json = Exclude<PluginHostResult<'storage.get'>['value'], undefined>
 // Calling back into Antumi during a call. Methods and their types are the protocol's table
 // (pluginHostMethods), so a method added there needs nothing here.
 export type PluginHostClient = {
