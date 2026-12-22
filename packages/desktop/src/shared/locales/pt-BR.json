@@ -6605,6 +6605,7 @@
     "modelId": "ID do modelo",
     "modelLabel": "Nome de exibição",
     "efforts": "Esforços",
+    "webSocketHint": "Ative apenas se o provedor oferecer suporte a Responses WebSocket; caso contrário, a primeira resposta será mais lenta. Vale para conversas e delegações do Codex iniciadas a partir de agora.",
     "fastHint": "Ative somente se este provedor oferecer suporte ao Codex Fast para este modelo. Podem ser aplicadas cobranças adicionais.",
     "images": "Imagens",
     "newModel": "Novo modelo",
