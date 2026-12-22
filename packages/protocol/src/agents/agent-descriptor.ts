@@ -135,6 +135,8 @@ export type AgentDescriptor = {
   // account is told where its sign-in cannot be read to show the status; deviceMissing: what this computer needs before it
   // can be read; appUrl: the link that opens the app the user checks in in.
   nativeCheckin?: { signInUnsupported: string; deviceMissing: string; appUrl: string }
+  // Daily login reward claimed with the desktop app's sign-in, outside managed accounts.
+  desktopLoginPoints?: true
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.
   accountMedia?: readonly ('image' | 'video')[]
   // Needs Antumi's MCP step-progress tool because its headless protocol leaves out its own checklist tool.
