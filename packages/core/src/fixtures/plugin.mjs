@@ -76,6 +76,15 @@ lines.on('line', (line) => {
     else reply()
     return
   }
+  // checkinInspect answers behavior.checkin; checkinClaim waits claimDelay ms, then answers behavior.claim,
+  // exits without an answer (claimMode crash) or never answers (hang). Both are logged as they arrive.
+  if (method === 'checkinInspect' || method === 'checkinClaim') {
+    appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
+    if (method === 'checkinClaim' && behavior.claimMode === 'crash') process.exit(2)
+    if (method === 'checkinClaim' && behavior.claimMode === 'hang') return
+    setTimeout(() => send({ type: 'result', id, result: method === 'checkinClaim' ? behavior.claim : behavior.checkin }), method === 'checkinClaim' ? behavior.claimDelay ?? 0 : 0)
+    return
+  }
   if (method === 'event' || method === 'schedule') {
     appendFileSync(new URL('./calls.log', import.meta.url), `${JSON.stringify({ method, params, pid: process.pid, at: Date.now() })}\n`)
     if (behavior.eventDelay) { setTimeout(() => answerEvent(id, method), behavior.eventDelay); return }

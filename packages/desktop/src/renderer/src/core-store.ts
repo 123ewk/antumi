@@ -14,6 +14,7 @@ import {
   CoreEndpoint,
   coreUrl,
   PLUGIN_BADGES_READ,
+  PLUGIN_CHECKINS_READ,
   PLUGIN_QUOTAS_READ,
   PLUGIN_CHAT_CARDS_READ,
   PLUGIN_NOTIFICATIONS_READ,
@@ -81,6 +82,7 @@ import {
 } from '@antumi/protocol'
 import { findPluginPage, type PluginPageRef } from './plugin-pages'
 import { forgetBadges, receiveBadges, receiveBadgesChange } from './plugin-badges'
+import { PLUGIN_CHECKINS_FEATURE, receivePluginCheckins } from './plugin-checkins'
 import { PLUGIN_QUOTAS_FEATURE, receivePluginQuotas } from './plugin-quotas'
 import { emitPluginPageEvents } from './plugin-page-event-bus'
 import { emitPluginViewChanged } from './plugin-view-events'
@@ -2595,7 +2597,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             reject(new Error('superseded by newer core endpoint'))
           }
         })
-        const attempt = connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ, PLUGIN_QUOTAS_READ] : [])
+        const attempt = connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ, PLUGIN_QUOTAS_READ, PLUGIN_CHECKINS_READ] : [])
         void attempt.then((late) => { if (aborted || mySeq !== connectionSeq) late.close() }, () => {})
         const rpc = await Promise.race([attempt, connectAborted])
         connectingEndpoint = null
@@ -2737,6 +2739,11 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
           rpc.on('plugins.quotasChanged', ({ quotas }) => { heard = true; receivePluginQuotas(quotas) })
           void rpc.call('plugins.quotas', {}).then(({ quotas }) => { if (!disconnected && !heard) receivePluginQuotas(quotas) }).catch(() => {})
         } else if (full) receivePluginQuotas([])
+        if (full && rpc.features.includes(PLUGIN_CHECKINS_FEATURE)) {
+          let heard = false
+          rpc.on('plugins.checkinsChanged', ({ checkins }) => { heard = true; receivePluginCheckins(checkins) })
+          void rpc.call('plugins.checkins', {}).then(({ checkins }) => { if (!disconnected && !heard) receivePluginCheckins(checkins) }).catch(() => {})
+        } else if (full) receivePluginCheckins([])
         if (withPetContext) rpc.on('conversations.workFailed', (workFailure) => useCore.setState((s) => ({
           workFailure,
           workFailureAfterTurn: lastTurnKey(s.conversations[workFailure.conversationId])

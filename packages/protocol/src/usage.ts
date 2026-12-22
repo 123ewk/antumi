@@ -137,7 +137,8 @@ export const ProviderPlanUsage = z.object({
 export type ProviderPlanUsage = z.infer<typeof ProviderPlanUsage>
 
 // A plugin's quota (contributes.quotas) as last read: id is the one its manifest declares.
-export const PluginQuota = z.object({ plugin: z.string().max(120), id: z.string().max(32), usage: ProviderPlanUsage })
+// identity: whose it is, as a mark that is new whenever the account may be another (PluginCheckin.identity).
+export const PluginQuota = z.object({ plugin: z.string().max(120), id: z.string().max(32), usage: ProviderPlanUsage, identity: z.string().max(64).optional() })
 export type PluginQuota = z.infer<typeof PluginQuota>
 // Every one there is a reading of; one a client cannot read (a newer core's) is left out alone.
 export const PluginQuotas = z.object({ quotas: z.array(z.unknown()).transform((quotas) => quotas.flatMap((quota) => {

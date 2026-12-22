@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginQuotaReading, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
+import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCheckinClaim, type PluginCheckinInspection, type PluginCheckinReceipt, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginQuotaReading, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -9,7 +9,8 @@ import type { PluginEventTarget } from './plugin-events'
 import type { PluginHost } from './plugin-host'
 import { packagePath } from './plugin-package'
 import { masked } from './plugin-runs'
-import type { PluginHostAccess, PluginProcess } from './plugin-process'
+import type { PluginCheckinTarget } from './plugin-checkins'
+import type { PluginHostAccess, PluginProcess, PluginSendGate } from './plugin-process'
 import type { PluginQuotaTarget } from './plugin-quotas'
 import type { PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
@@ -45,7 +46,7 @@ export type PluginCallsOptions = {
 }
 
 // What runs in an enabled plugin's files once loaded: its pages and their calls, its style files,
-// and its backend's views, commands, mentions, tools, prompt context, quotas, events and schedules, each checked
+// and its backend's views, commands, mentions, tools, prompt context, quotas, check-ins, events and schedules, each checked
 // against its manifest and bounded per plugin. It only reads the registry, but for the last
 // interface language a client used.
 export class PluginCalls {
@@ -312,6 +313,44 @@ export class PluginCalls {
     return this.backendCall(id, (runtime, context, host) => runtime.call('quota', { id: quota, context }, signal, undefined, undefined, host))
   }
 
+  // The check-ins of the plugins whose quotas are read, told apart as those are. The declaration is
+  // everything the user's consent rests on beyond the account and the settings: a version that
+  // differs in any of it is asked about again.
+  checkinTargets(): PluginCheckinTarget[] {
+    const quotas = this.quotaTargets()
+    return this.registry.plugins.flatMap(({ manifest }) => {
+      const { checkins = [], settings = [] } = manifest.contributes
+      return checkins.flatMap((checkin): PluginCheckinTarget[] => {
+        const read = quotas.find((quota) => quota.plugin === manifest.id && quota.id === checkin.target.quota)
+        const announced = this.registry.process(manifest.id)?.announced
+        if (!read || (announced && !(announced.includes('checkinInspect') && announced.includes('checkinClaim')))) return []
+        const { antumi, network, files, processes, networkFromSettings = false } = manifest.access ?? { antumi: [], network: [], files: [], processes: [] }
+        const declaration = JSON.stringify([
+          'manual', checkin.id, checkin.target.quota, checkin.timeZone, networkFromSettings,
+          antumi.map(({ scope }) => scope).sort(), [...network].sort(), files.map(({ path, mode }) => `${mode} ${path}`).sort(), [...processes].sort(), [...manifest.env].sort(),
+          settings.map(({ key, type }) => `${type} ${key}`).sort()
+        ])
+        return [{ plugin: manifest.id, id: checkin.id, quota: checkin.target.quota, timeZone: checkin.timeZone, process: read.process, settings: read.settings, declaration }]
+      })
+    })
+  }
+
+  // One of those looked up; PluginCheckins bounds it with signal.
+  inspectCheckin(id: string, checkin: string, signal: AbortSignal): Promise<PluginCheckinInspection> {
+    return this.backendCall(id, async (runtime, context, host) => {
+      const answer = await runtime.call('checkinInspect', { id: checkin, context }, signal, undefined, undefined, host)
+      return { ...answer, message: shownMessage(answer.message, [...Object.values(context.secrets), answer.subject ?? '']) }
+    })
+  }
+
+  // One of those claimed, sent only as gate lets it (PluginCheckins).
+  claimCheckin(id: string, checkin: string, claim: PluginCheckinClaim, gate: PluginSendGate, signal: AbortSignal): Promise<PluginCheckinReceipt> {
+    return this.backendCall(id, async (runtime, context, host) => {
+      const answer = await runtime.call('checkinClaim', { ...claim, id: checkin, context }, signal, undefined, undefined, host, gate)
+      return { ...answer, message: shownMessage(answer.message, [...Object.values(context.secrets), claim.expectedSubject, answer.subject ?? '']) }
+    })
+  }
+
   deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {
     return this.backendCall(id, async (runtime, context, host) => { await runtime.call('event', { events, context }, signal, undefined, undefined, host) })
   }
@@ -410,4 +449,9 @@ export class PluginCalls {
   hostReady(): boolean {
     return Boolean(this.host && this.data && this.settings)
   }
+}
+
+// A line a plugin has for the user, as plain text without the secrets and the account it is about.
+function shownMessage(message: string | undefined, secrets: readonly string[]): string | undefined {
+  return masked((message ?? '').replace(/[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2066-\u2069]+/g, ' ').trim(), secrets).slice(0, 300) || undefined
 }

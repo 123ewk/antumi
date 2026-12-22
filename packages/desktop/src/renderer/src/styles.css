@@ -4754,6 +4754,26 @@ div.inspector-empty > p { margin: 0 0 8px; }
   line-height: 18px;
 }
 
+/* A plugin quota's daily check-in: in the usage card, and across its row in the settings. */
+.plugin-checkin { display: flex; flex-direction: column; gap: 6px; min-width: 0; font-size: 12px; line-height: 1.5; }
+.plugin-checkin:focus, .usage-card:focus { outline: none; }
+.plugin-checkin[data-place='card'] { padding-top: 8px; border-top: 1px solid var(--border); }
+.plugin-checkin-line { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; }
+.plugin-checkin-label { flex-shrink: 0; font-weight: 600; }
+.plugin-checkin-status { flex: 1; min-width: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.plugin-checkin-status .chat-spinner { margin-right: 6px; vertical-align: -2px; }
+.plugin-checkin-status[data-tone='done'] { color: var(--status-done); }
+.plugin-checkin-status[data-tone='problem'] { color: var(--warning); }
+.plugin-checkin .button { flex-shrink: 0; height: 26px; padding: 0 10px; font-size: 12px; }
+.plugin-checkin-note { margin: 0; color: var(--text-muted); overflow-wrap: anywhere; }
+.plugin-checkin-note[data-failed] { color: var(--danger); }
+.plugin-checkin-actions { display: flex; gap: 6px; }
+.plugin-checkin-origin { min-height: 0; color: var(--text-muted); }
+.plugin-checkin-origin .link-button { margin-left: auto; flex-shrink: 0; }
+.plugin-checkin-off { align-self: flex-start; margin-left: 0; }
+.plugin-checkin .link-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-xs); }
+.plugin-checkin .link-button:disabled { opacity: 0.5; cursor: default; }
+
 .usage-card-footer {
   display: flex;
   align-items: center;

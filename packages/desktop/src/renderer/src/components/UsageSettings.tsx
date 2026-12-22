@@ -10,6 +10,7 @@ import { UsageAutomationSettings } from './UsageAutomationSettings'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { AgentIcon, GaugeIcon, RefreshIcon, SlidersIcon } from './icons'
+import { PluginCheckinRow, useQuotaCheckin } from './PluginCheckinRow'
 import { PluginIconMark } from './PluginIconMark'
 import { ProviderMark } from './ProviderMark'
 
@@ -46,7 +47,9 @@ function QuotaProviderRow({ provider, usage, disabled }: { provider: ModelProvid
 }
 
 // A quota a plugin reads, with the plugin it comes from.
-function QuotaPluginRow({ quota: { key, name, icon, pluginName, usage }, disabled }: { quota: ShownPluginQuota; disabled: boolean }) {
+function QuotaPluginRow({ quota, disabled }: { quota: ShownPluginQuota; disabled: boolean }) {
+  const { key, name, icon, pluginName, usage } = quota
+  const checkin = useQuotaCheckin(quota)
   const labelId = useId()
   const hidden = usePreferences((s) => s.hiddenUsagePluginQuotas)
   return (
@@ -57,6 +60,8 @@ function QuotaPluginRow({ quota: { key, name, icon, pluginName, usage }, disable
         const others = usePreferences.getState().hiddenUsagePluginQuotas.filter((entry) => entry !== key)
         setPreference('hiddenUsagePluginQuotas', next ? others : [...others, key])
       }} />
+      {/* What it shows in the status bar has no say in whether it can be used here. */}
+      {checkin && <PluginCheckinRow quota={quota} checkin={checkin} place="settings" />}
     </div>
   )
 }

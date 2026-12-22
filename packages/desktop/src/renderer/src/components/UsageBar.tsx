@@ -35,8 +35,9 @@ import { agentLabel } from '../labels'
 import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, lighterWorkStep, paceText, spacedText } from '../quota-advice-text'
 import { clearsText, elapsedPercent, formatClock, formatDuration, globalResetText, percentText, resetText, shownPercent, SPEND_OUTCOME_TEXT, spendNote, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
-import { shownPluginQuotas, usePluginQuotas } from '../plugin-quotas'
+import { ACCOUNT_UNCONFIRMED, shownPluginQuotas, usePluginQuotas, type ShownPluginQuota } from '../plugin-quotas'
 import { AgentIcon, CheckIcon, InfoIcon, WarningIcon } from './icons'
+import { ignoreHeldKey, PluginCheckinRow, useQuotaCheckin } from './PluginCheckinRow'
 import { PluginIconMark } from './PluginIconMark'
 import { ProviderMark } from './ProviderMark'
 import { Spinner } from './Spinner'
@@ -50,7 +51,7 @@ function errorText(usage: AgentUsage): string {
 
 // A plan's key is the user's to update under the provider, not a CLI's to refresh.
 export function planErrorText(usage: Pick<ProviderPlanUsage, 'error'>): string {
-  return usage.error === 'auth-expired' ? t('UsageBar.providerKeyRejected') : t('UsageBar.failedToLoadRetriesAutomatically')
+  return usage.error === 'auth-expired' ? t('UsageBar.providerKeyRejected') : usage.error === ACCOUNT_UNCONFIRMED ? t('UsageBar.accountUnconfirmed') : t('UsageBar.failedToLoadRetriesAutomatically')
 }
 
 // A credit this close to expiring is worth a nudge.
@@ -341,8 +342,9 @@ const CARD_DELAY_MS = 300
 const CARD_HIDE_DELAY_MS = 200
 
 // A segment's card: opened by hover after a delay, pinned by a click, closed by Escape or a click
-// elsewhere. While `holding`, it stays put however the pointer wanders.
-function useUsageCard(holding: boolean) {
+// elsewhere. While `holding`, it stays put however the pointer wanders. focusCard: opening it puts
+// the focus on the card itself, for one whose first button does something outside Antumi.
+function useUsageCard(holding: boolean, focusCard = false) {
   const cardId = useId()
   const [anchor, setAnchor] = useState<DOMRect | null>(null)
   const [pinned, setPinned] = useState(false)
@@ -390,8 +392,12 @@ function useUsageCard(holding: boolean) {
     }
   }, [anchor, close])
   useEffect(() => {
+    if (!pinned) return
+    if (focusCard) card.current?.focus()
     // Past the info buttons: focused, one would open its tooltip over the card unasked.
-    if (pinned) card.current?.querySelector<HTMLButtonElement>('button:not(.usage-card-meter-info, .usage-card-global-info)')?.focus()
+    else card.current?.querySelector<HTMLButtonElement>('button:not(.usage-card-meter-info, .usage-card-global-info)')?.focus()
+    // Only on being pinned: what the card turns out to hold later moves no focus.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pinned])
   const triggerProps = {
     ref: trigger,
@@ -400,9 +406,10 @@ function useUsageCard(holding: boolean) {
     'aria-controls': anchor ? cardId : undefined,
     onMouseEnter: (event: ReactMouseEvent<HTMLButtonElement>) => show(event.currentTarget, CARD_DELAY_MS),
     onMouseLeave: hide,
+    onKeyDown: ignoreHeldKey,
     onClick: () => (pinned ? close() : open())
   }
-  return { anchor, cardId, card, open, keepOpen, hide, triggerProps }
+  return { anchor, pinned, cardId, card, open, close, keepOpen, hide, triggerProps }
 }
 
 function useRefreshing(): [boolean, () => void] {
@@ -450,6 +457,7 @@ function UsageCardFrame({ label, title, timed, frame, footer, children }: {
       id={id}
       ref={cardRef}
       role="dialog"
+      tabIndex={-1}
       data-non-modal=""
       aria-label={label}
       className="usage-card"
@@ -654,11 +662,12 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
 
 // A model provider's plan, read with its key, or a quota a plugin reads: the same segment and card,
 // without an account's extras.
-function PlanUsageSegment({ name, mark, usage, now }: { name: string; mark: ReactNode; usage: ProviderPlanUsage; now: number }) {
+function PlanUsageSegment({ name, mark, usage, now, quota }: { name: string; mark: ReactNode; usage: ProviderPlanUsage; now: number; quota?: ShownPluginQuota }) {
+  const checkin = useQuotaCheckin(quota)
   const display = usePreferences((s) => s.usageDisplay)
   const showPace = usePreferences((s) => s.quotaAdvice)
   const [refreshing, refresh] = useRefreshing()
-  const { anchor, cardId, card, keepOpen, hide, triggerProps } = useUsageCard(false)
+  const { anchor, pinned, cardId, card, close, keepOpen, hide, triggerProps } = useUsageCard(false, checkin !== undefined)
   const error = planErrorText(usage)
   const title = (
     <>
@@ -694,6 +703,7 @@ function PlanUsageSegment({ name, mark, usage, now }: { name: string; mark: Reac
           {usage.windows.map((window) => (
             <UsageWindowRow key={`${window.kind}-${window.windowMinutes}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
           ))}
+          {quota && checkin && <PluginCheckinRow quota={quota} checkin={checkin} place="card" actions={pinned} onManage={close} />}
         </UsageCardFrame>,
         document.body
       )}
@@ -746,8 +756,8 @@ export function UsageBar() {
       {plans.map(({ provider, plan }) => (
         <PlanUsageSegment key={provider.id} name={provider.name} mark={<ProviderMark preset={provider.preset} />} usage={plan} now={now} />
       ))}
-      {quotas.map(({ key, name, icon, usage }) => (
-        <PlanUsageSegment key={key} name={name} mark={<PluginIconMark icon={icon} />} usage={usage} now={now} />
+      {quotas.map((quota) => (
+        <PlanUsageSegment key={quota.key} name={quota.name} mark={<PluginIconMark icon={quota.icon} />} usage={quota.usage} now={now} quota={quota} />
       ))}
     </div>
   )

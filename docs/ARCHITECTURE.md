@@ -1006,6 +1006,8 @@ Antumi 的 MCP 工具定义（名称、说明和参数 schema）每一轮都占 
 
 **插件读的额度**（feature `plugin-quotas`；用法见 [插件](PLUGINS.md) 的「套餐额度」）：由单独的 `PluginQuotas`（`core/src/plugin-quotas.ts`）管，不进 `PlanUsageService`，读数存成同样的 `ProviderPlanUsage`，只在内存里。每份额度一个槽，记着插件的进程对象和当时的设置；插件停用、更新、重载或设置变了就换掉整个槽并取消旧的读取，旧读取拿不到槽就写不进去。插件不说窗口种类，core 按 `windowMinutes` 归到最接近的一种，并标上 `kindFromLength`，桌面端只对带这个标记的窗口在长度不寻常时显示时长，内置读数的叫法不变。整份列表走 `plugins.quotas` 和 `plugins.quotasChanged`，只发给声明读得懂的桌面客户端，不发给手机；桌面的开关存在 `Preferences.hiddenUsagePluginQuotas`（`插件 id/额度 id`）。
 
+**插件的每日签到**（feature `plugin-checkins`；用法见 [插件](PLUGINS.md#每日签到)，取舍见[设计](PLUGIN-CHECKINS-PLAN.md)）：`PluginCheckins`（`plugin-checkins.ts`）协调，自己从不发起。`PluginQuotas` 在内存里留着读数的 `subject`，发给客户端的只有随账号更换的标记（`PluginQuota.identity`），签到快照带同一个标记，桌面只在两者相同时给出按钮。用户的授权和每次领取记在 `ANTUMI_HOME/plugin-checkins.json`（`plugin-checkin-records.ts`）：账号是带密钥的哈希，写入串行、落盘后才生效，领取记录留 7 天。领取要过 `PluginSendGate`（`plugin-process.ts`）：握手之后、写入 stdin 之前先核对一遍并写下记录，再标记为可能已发出；没到这一步的失败撤掉记录，过了这一步，当天只再查询。客户端带快照的 `revision` 和每次点击的操作编号，过期的快照被拒绝，重复的点击合并。没有轮询，也没有定时器。手机不提供。
+
 - **测试连接**（`modelProviders.probe`，`model-provider-probe.ts`）：每个接口、默认模型和小模型各发一个最短的请求，30 秒超时，不跟随重定向，返回服务端原话（截断、去掉 Key）。发往 Anthropic `/v1/messages` 的测试连接和小任务使用去掉 `[1m]` / `[1M]` 后缀的模型 ID。
 - **预设是否「已验证」**：用真 Key 在 Antumi 里把支持它的 Agent 都跑过才标，记下 CLI 版本；现在都还是未验证。读得到套餐用量的预设（见上「服务商套餐用量」）在用量页和状态栏显示额度，其余只给控制台链接。
 - **mock 端到端**：Claude Code、Codex、OpenCode 的注入都用一个本地模拟服务（三种协议、记录请求）实跑过，包括 settings.json 里指向别处的地址和工具能否读到 Key。改了注入方式或升级 CLI 后要重跑。Pi 没走模拟服务，而是用百炼的真实接口（OpenAI 兼容和 Anthropic 两种，后者走 Bearer）当自定义服务商跑过：模型切到服务商的、bash 和 MCP 服务读不到 Key、命令行和日志里没有 Key、花费不计。

@@ -113,6 +113,35 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.18.0：每日签到
+
+`runPlugin` 多一个可选参数 `checkins`，对应 manifest 的 `contributes.checkins`，两边必须一一对应，每项都要有 `inspect` 和 `claim`；额度读数多一个可选的 `subject`。原有的不变，旧插件不用改。
+
+```ts
+runPlugin({
+  manifest,
+  quotas: { plan: async (context) => { const { id, balance } = await readAccount(context); return { subject: id, wallet: { balance } } } },
+  checkins: {
+    daily: {
+      inspect: async (context) => { const { id, day, checkedIn } = await readAccount(context); return { state: checkedIn ? 'done' : 'available', subject: id, serviceDay: day } },
+      claim: async ({ expectedSubject, expectedDay, attemptId, ...context }) => {
+        const { id, day } = await readAccount(context)
+        if (id !== expectedSubject || day !== expectedDay) return { state: 'failed', subject: id }
+        return submitOnce(context, attemptId)
+      }
+    }
+  }
+})
+```
+
+- `inspect` 只读，返回 `PluginCheckinInspection`；`claim` 最多提交一次，返回 `PluginCheckinReceipt`。`signal` 分别在 28 秒和 55 秒后取消。
+- `subject` 是服务自己的账号标识，不能是邮箱或写死的 `default`。
+- 请求发出后不知道结果就返回 `unconfirmed`，不要重试。从 `claim` 抛出的错误也按可能提交过处理。
+- 带签到的 manifest，`engines.antumi` 要从 `>=0.23.4-beta.3` 或更高写起，否则 `PluginManifest` 校验不通过。
+- 测试用 `await testPlugin({ … }).inspectCheckin('daily')` 和 `.claimCheckin('daily', { expectedSubject, expectedDay })`。它只跑插件这一侧，Antumi 的授权和防重不在里面。
+
+各状态的意思和 Antumi 的防重规则见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「每日签到」，完整例子见 [`templates/checkin-plugin`](https://github.com/flyhero/antumi/tree/main/templates/checkin-plugin)。
+
 ## 0.17.0：套餐额度
 
 `runPlugin` 多一个可选参数 `quotas`，对应 manifest 的 `contributes.quotas`，两边必须一一对应；原有的不变，旧插件不用改。
@@ -286,7 +315,7 @@ runPlugin({
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.17.0.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.18.0.tgz
 pnpm verify:plugin-sdk
 ```
 

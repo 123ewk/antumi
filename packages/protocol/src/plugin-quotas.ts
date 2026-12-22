@@ -14,10 +14,17 @@ export const PluginQuotaDeclaration = z.object({
 })
 export type PluginQuotaDeclaration = z.infer<typeof PluginQuotaDeclaration>
 
+// Which account of the service something is of: an identifier that stays the same and is no secret.
+// Not a name, an address or a constant, which two accounts could share or one could change. Core
+// keeps it in memory, never sends it to a client and stores only a keyed hash of it.
+export const PluginSubject = z.string().min(1).max(200).regex(/^\S+$/).refine((subject) => subject !== 'default' && !/^[^@]+@[^@]+\.[^@]+$/.test(subject), { message: 'subject is the service\'s own identifier of the account, not an email address or a constant' })
+
 // 2000-01-01 in milliseconds: a time in seconds stays below it for tens of thousands of years.
 const EARLIEST_RESET = 946_684_800_000
 // What the backend's quota method returns: plan windows, a balance as the service prints it, or both.
 export const PluginQuotaReading = z.object({
+  // The account it is of, which a check-in on this quota needs (contributes.checkins).
+  subject: PluginSubject.optional(),
   plan: z.string().max(120).nullable().optional(),
   windows: z.array(z.object({
     windowMinutes: z.number().int().positive(),

@@ -11,6 +11,7 @@ import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-vie
 import type { PluginMentionItem, PluginMentionResolved } from '../../protocol/src/plugin-mentions.js'
 import { PLUGIN_TOOL_TEXT_LIMIT, type PluginToolArgs, type PluginToolResult } from '../../protocol/src/plugin-tools.js'
 import type { PluginQuotaReading } from '../../protocol/src/plugin-quotas.js'
+import type { PluginCheckinClaim, PluginCheckinInspection, PluginCheckinReceipt } from '../../protocol/src/plugin-checkins.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
 import type { LoginSession, SourcePlugin } from './source-plugin.js'
@@ -73,6 +74,16 @@ export type PluginTools = Record<string, PluginToolHandler>
 // A quota Antumi reads every 15 minutes, by its id: what is left now, as plan windows, a balance or both.
 export type PluginQuotaHandler = (context: PluginCallFields) => PluginQuotaReading | Promise<PluginQuotaReading>
 export type PluginQuotas = Record<string, PluginQuotaHandler>
+// A daily check-in, by its id. Each runs in a process of its own, so they share only what is stored.
+export type PluginCheckins = Record<string, {
+  // Where it stands today. Reads only: it must submit nothing.
+  inspect(context: PluginCallFields): PluginCheckinInspection | Promise<PluginCheckinInspection>
+  // Claims today's, submitting at most once. First check, with the session that will submit, that the
+  // account is expectedSubject and the service's day expectedDay; if either is not, submit nothing
+  // and return failed. Pass attemptId to a service that takes an idempotency key. Whatever is thrown
+  // from here reads as maybe submitted, and is not tried again that day.
+  claim(context: PluginCallFields & PluginCheckinClaim): PluginCheckinReceipt | Promise<PluginCheckinReceipt>
+}>
 type Handlers = Readonly<Record<string, unknown>>
 const own = <T>(handlers: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(handlers, name) ? handlers[name] : undefined
 // Registered handlers must be exactly the declared ones, as pages are.
@@ -92,7 +103,7 @@ type SourceOptions = {
 }
 
 // A plugin's manifest and what it registers for it.
-export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; quotas?: PluginQuotas; promptContext?: PluginPromptContextHandler; beforeTool?: PluginBeforeToolHandler }
+export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; quotas?: PluginQuotas; checkins?: PluginCheckins; promptContext?: PluginPromptContextHandler; beforeTool?: PluginBeforeToolHandler }
 // The other end of a runtime. broken: it sent what the protocol does not allow. failed: what a call
 // failed with, before send gives it in the words the other end reads.
 type PluginConnection = { send(message: typeof PluginMessage._output): void; broken(): void; failed?(error: unknown): void }
@@ -155,6 +166,12 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
   if (!matches(tools, (manifest.contributes.tools ?? []).map((tool) => tool.name))) throw new Error('Plugin tools must match the manifest exactly')
   const quotas = options.quotas ?? {}
   if (!matches(quotas, (manifest.contributes.quotas ?? []).map((quota) => quota.id))) throw new Error('Plugin quotas must match the manifest exactly')
+  const checkins: PluginCheckins = options.checkins ?? {}
+  const declaredCheckins = (manifest.contributes.checkins ?? []).map((checkin) => checkin.id)
+  if (Object.keys(checkins).length !== declaredCheckins.length || declaredCheckins.some((id) => {
+    const checkin = own(checkins, id)
+    return typeof checkin !== 'object' || checkin === null || typeof checkin.inspect !== 'function' || typeof checkin.claim !== 'function'
+  })) throw new Error('Plugin check-ins must match the manifest exactly: inspect and claim for each')
   const views: PluginViews = options.views ?? {}
   const declaredViews = manifest.contributes.views ?? []
   if (Object.keys(views).length !== declaredViews.length || declaredViews.some((view) => {
@@ -270,6 +287,24 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
       const reading = pluginSchemas.quota.result.safeParse(await readable(() => handler(fields(signal, context, {}))))
       if (!reading.success) throw new SourceError('request-failed', `额度读数无效：${issuesOf(reading.error, 'reading')}`)
       return reading.data
+    }
+    if (method === 'checkinInspect') {
+      const { id, context } = pluginSchemas.checkinInspect.params.parse(request.params)
+      const checkin = own(checkins, id)
+      if (!checkin) throw new SourceError('not-found', '插件未声明这个签到')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(28_000)])
+      const inspection = pluginSchemas.checkinInspect.result.safeParse(await readable(() => checkin.inspect(fields(signal, context, {}))))
+      if (!inspection.success) throw new SourceError('request-failed', `签到状态无效：${issuesOf(inspection.error, 'inspection')}`)
+      return inspection.data
+    }
+    if (method === 'checkinClaim') {
+      const { id, context, ...claim } = pluginSchemas.checkinClaim.params.parse(request.params)
+      const checkin = own(checkins, id)
+      if (!checkin) throw new SourceError('not-found', '插件未声明这个签到')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)])
+      const receipt = pluginSchemas.checkinClaim.result.safeParse(await readable(() => checkin.claim(fields(signal, context, claim))))
+      if (!receipt.success) throw new SourceError('request-failed', `签到回执无效：${issuesOf(receipt.error, 'receipt')}`)
+      return receipt.data
     }
     if (method === 'mention') {
       const asked = pluginSchemas.mention.params.parse(request.params)

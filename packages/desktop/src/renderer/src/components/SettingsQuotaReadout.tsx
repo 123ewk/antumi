@@ -1,5 +1,6 @@
 import { quotaVerdict, usageLevel, usagePresentable, type QuotaReading } from '@antumi/protocol'
 import { t } from '../i18n'
+import { ACCOUNT_UNCONFIRMED } from '../plugin-quotas'
 import { usePreferences } from '../preferences'
 import { percentText, resetText, shownPercent, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
 
@@ -45,7 +46,7 @@ export function SettingsQuotaReadout({ usage, authExpired }: { usage: (QuotaRead
           </div>
         )
       })}
-      {usage.status === 'error' ? <span className="settings-quota-note" data-problem>{usage.error === 'auth-expired' ? authExpired ?? t('SettingsPage.quotaAuthExpired') : t('SettingsPage.quotaRefreshFailed')}</span>
+      {usage.status === 'error' ? <span className="settings-quota-note" data-problem>{usage.error === 'auth-expired' ? authExpired ?? t('SettingsPage.quotaAuthExpired') : usage.error === ACCOUNT_UNCONFIRMED ? t('UsageBar.accountUnconfirmed') : t('SettingsPage.quotaRefreshFailed')}</span>
         : stale ? <span className="settings-quota-note">{t('AgentQuota.mayBeOutdated')}</span>
           : usagePresentable(usage) ? null : <span className="settings-quota-note">{t('AgentAccounts.noUsage')}</span>}
     </div>

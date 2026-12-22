@@ -592,7 +592,7 @@ runPlugin({
 
 | 字段 | 说明 |
 |---|---|
-| `signal` | 这次调用的取消信号，网络请求都要传下去。事件、定时、命令和工具的处理函数最多 55 秒（页面方法 30 秒，套餐额度 28 秒），超时或 Antumi 取消时触发 |
+| `signal` | 这次调用的取消信号，网络请求都要传下去。事件、定时、命令和工具的处理函数最多 55 秒（页面方法 30 秒，套餐额度和签到查询 28 秒），超时或 Antumi 取消时触发 |
 | `host` | 回头调用 Antumi 的入口，见下 |
 | `settings`、`secrets` | 见上一节 |
 | `locale` | 用户的界面语言，BCP 47 标签（`zh-CN`、`en`、`pt-BR`…）；按它挑文字用 `pickText`，见[翻译](#翻译) |
@@ -1076,6 +1076,7 @@ runPlugin({
 | 字段 | 说明 |
 |---|---|
 | `plan` | 套餐名，最多 120 个字符，可以不写 |
+| `subject` | 这份额度是哪个账号的，只有[每日签到](#每日签到)需要（SDK 0.18.0） |
 | `windows` | 最多 20 个窗口，`windowMinutes` 和 `model` 都相同的不能有两个 |
 | `windows[].windowMinutes` | 窗口多长，单位分钟：5 小时是 300，一天 1440，一周 10080，一个月 43200。界面按它给窗口起名，其他长度直接显示时长，如「1 小时 30 分」 |
 | `windows[].usedPercent` | 已用的百分比，0 到 100。接口给的是剩余时自己换算 |
@@ -1093,6 +1094,93 @@ runPlugin({
 - **环境变量**：插件进程只有 `PATH` 和 manifest 的 `env` 里列出的变量，子进程继承的也只有这些。命令行工具多半靠 `HOME`（Windows 上是 `USERPROFILE`、`APPDATA`）找到自己的登录信息，要列进去。
 - **Windows**：用 npm 装的命令是 `.cmd` 脚本，`execFile` 不经 shell 运行不了它，会报 `ENOENT` 或 `EINVAL`。改为用 `process.execPath` 运行它背后的 JS 文件，或者直接请求接口。不要为此打开 `shell: true`。
 - **凭据**：放进 `type: "secret"` 的设置项，通过环境变量或标准输入交给子进程，不要写在参数里（本机其他进程看得到参数），也不要写进错误消息。
+
+### 每日签到
+
+需要 SDK 0.18.0。`contributes.checkins` 给插件自己的一项[套餐额度](#套餐额度)加上每日签到。用户在额度卡片或「设置 → 用量额度」里启用后，点「签到」领取当天的奖励。Antumi 从不自己签到：安装、启用插件、启动、打开卡片和刷新额度都不会提交。
+
+```json
+{
+  "engines": { "antumi": ">=0.23.4-beta.3 <1.0.0" },
+  "contributes": {
+    "quotas": [{ "id": "plan", "title": "网关套餐" }],
+    "checkins": [{ "id": "daily", "target": { "quota": "plan" }, "timeZone": "Asia/Shanghai" }]
+  }
+}
+```
+
+```ts
+runPlugin({
+  manifest,
+  quotas: {
+    async plan(context) {
+      const { accountId, balance } = await readAccount(context)
+      return { subject: accountId, wallet: { balance } }
+    }
+  },
+  checkins: {
+    daily: {
+      // 只读，不能提交任何东西
+      async inspect(context) {
+        const { accountId, day, checkedIn, streak } = await readAccount(context)
+        return { state: checkedIn ? 'done' : 'available', subject: accountId, serviceDay: day, streakDays: streak }
+      },
+      // 最多提交一次
+      async claim({ expectedSubject, expectedDay, attemptId, ...context }) {
+        const now = await readAccount(context)
+        if (now.accountId !== expectedSubject || now.day !== expectedDay) return { state: 'failed', subject: now.accountId }
+        return submit(context, attemptId)
+      }
+    }
+  }
+})
+```
+
+**声明**。`id` 的写法和额度相同，一个插件最多 4 项，每项指向同一个包里的一份额度，一份额度最多一项签到。`timeZone` 是 IANA 时区，服务按它划分一天。一天有多个奖励，或说不清一天从哪里算起的服务，不要声明。不认识的选项会被拒绝，不会悄悄忽略。它不需要 `access.antumi` 里的范围，访问的站点照常写进访问清单。
+
+**账号**。额度读数和签到都要带 `subject`：服务自己的账号标识，长期不变，也不是秘密。不要用邮箱、昵称、令牌或写死的值，两个账号会因此被当成一个。Antumi 只在内存里比对它，存到磁盘的是带密钥的哈希，也不发给界面。读数没有 `subject` 时不能启用签到。
+
+**查询返回**（`inspect`，最多 28 秒）：
+
+| `state` | 意思 |
+|---|---|
+| `available` | 今天可以签到，必须带 `subject` |
+| `done` | 今天已经签过，必须带 `subject` |
+| `inactive` | 现在没有签到活动 |
+| `ineligible` | 这个账号不能参加 |
+| `needs_action` | 用户要先到服务那边做点什么，在 `message` 里说明 |
+| `unknown` | 查不到 |
+
+**领取返回**（`claim`，最多 55 秒）：
+
+| `state` | 意思 |
+|---|---|
+| `claimed` | 这次领到了，可以带 `reward: { amount, unit }` |
+| `done` | 之前已经签过 |
+| `inactive`、`ineligible` | 同上 |
+| `captcha`、`action_required` | 需要用户自己完成验证，不要代答 |
+| `failed` | 明确没有提交，或服务明确拒绝 |
+| `unconfirmed` | 可能提交了，不知道结果 |
+
+两者都可以带 `serviceDay`（服务当天的日期，`YYYY-MM-DD`）、`streakDays`（连续天数）和 `message`（给用户看的纯文本，最多 300 个字符，不要放凭据、账号标识或响应正文）。
+
+**Antumi 保证什么**：
+
+- 启用签到和安装插件是两回事。启用只对当时的账号有效；换了账号，或者插件的签到声明、访问清单、设置有变化，要由用户重新启用。
+- 点「签到」后先重新查询一次，账号、日期都和用户看到的一致才领取。查询和领取是两个进程，插件不能靠内存在两者之间传东西。
+- 领取发出之前先把这次尝试写到磁盘。之后不管是超时、崩溃还是 Antumi 重启，同一个账号当天不再提交，只再查询。所以返回 `failed` 也要到第二天才能再试。
+- 领取后自动再查一次，查到 `done` 才显示「已签到」，并重新读取这一份额度。`claimed` 本身不算数。
+- 声明时区的一天结束前两分钟不再提交。`serviceDay` 和这台电脑按 `timeZone` 算出的日期不一致时也不提交。
+
+**插件要做到什么**：
+
+- `inspect` 不能有副作用。
+- `claim` 用将要提交的那个登录状态核对 `expectedSubject` 和 `expectedDay`，对不上就返回 `failed`，什么也不提交。
+- `claim` 最多提交一次，不要在里面重试。服务支持幂等键时传 `attemptId`。请求发出后出错，返回 `unconfirmed`；抛出的错误也按可能提交过处理。
+
+`engines.antumi` 的每一段都要用 `>=` 写出最低版本，而且不低于 `0.23.4-beta.3`，否则拒绝安装。更早的 Antumi 不认识签到，会装上插件却丢掉这项声明；`^` 和 `~` 也不行，它们会放进更早的预发布版本。
+
+完整例子是主仓库的 [`templates/checkin-plugin`](../templates/checkin-plugin/README.md)，带一个本机的模拟服务，可以试领取、丢失回答和换账号。
 
 ### 插件数据
 
@@ -1165,10 +1253,11 @@ expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } 
 写插件前先知道这些还不能做：
 
 - 没有独立的命令面板，也不能给插件命令绑快捷键；命令只从搜索面板、菜单、标题栏和输入框的按钮、斜杠命令和视图里的按钮触发。
-- 手机上看不到插件，也看不到它的面板、卡片、徽标、额度和 `@` 引用，也不能从手机运行插件命令。
+- 手机上看不到插件，也看不到它的面板、卡片、徽标、额度、签到和 `@` 引用，也不能从手机运行插件命令。
 - 界面位置只有[插件界面](#插件界面视图徽标和聊天卡片)列出的几个，加上标题栏和输入框的[按钮](#按钮)；任务列表里没有位置，也不能改输入框里的文字。
 - 插件不能批准智能体的操作，也不能回答它的提问（可以[拒绝](#在智能体动手前拦下)），不能改会话的权限模式，不能读密钥和用户在内置浏览器里的内容。
 - 事件不保证送达，也不跨重启保留。
+- 签到只能由用户手动点，不能定时或自动进行，也不能给内置 Agent 的账号签到。
 
 ### 和旧版本的兼容
 
@@ -1190,6 +1279,8 @@ SDK 0.11.0 在此之上加了视图、引用来源、补充上下文和页面订
 在智能体动手前拦下（`beforeTool`）同样要 SDK 0.16.0。旧 Antumi 不认识范围 `tools:refuse`，会拒绝安装用它的插件。
 
 套餐额度（`quotas`）要 SDK 0.17.0，`runPlugin` 多一个可选参数 `quotas`。只带额度的插件，不认识它的旧 Antumi 会拒绝安装；还带别的内容的可以装上，只是不显示额度，所以 `engines.antumi` 要写成带这个功能的版本。反过来，声明了额度、却用旧 SDK 打包的插件不处理这个调用，Antumi 不显示它的额度，也不当成出错。
+
+每日签到（`checkins`）要 SDK 0.18.0，`runPlugin` 多一个可选参数 `checkins`，额度读数多一个可选的 `subject`。带签到的包必须把 `engines.antumi` 写成带这个功能的版本，见[每日签到](#每日签到)。声明了签到、却用旧 SDK 打包的插件，额度照常显示，没有签到。
 
 ## 插件界面：视图、徽标和聊天卡片
 
@@ -1707,6 +1798,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `promptContext` | 1 项（是一个对象，不是列表） | 给匹配的消息补充上下文，要 `conversations:content` 和 `conversations:send`，见[发送前补充上下文](#发送前补充上下文) |
 | `beforeTool` | 1 项（是一个对象，不是列表） | 智能体动手前先问，要 `conversations:content` 和 `tools:refuse`，见[在智能体动手前拦下](#在智能体动手前拦下) |
 | `quotas` | 4 | 套餐窗口和余额，见[套餐额度](#套餐额度) |
+| `checkins` | 4 | 额度的每日签到，每项指向一份 `quotas`，见[每日签到](#每日签到) |
 | `tools` | 16 | 给智能体的工具，见[给智能体的工具](#给智能体的工具) |
 | `markdownThemes`、`palettes` | 各 8 | Markdown 主题和界面配色文件，见[主题和配色](#主题和配色) |
 
@@ -1757,7 +1849,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 {"type":"result","id":"call","result":{}}
 ```
 
-方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`，以及界面、输入框的 `view`（取一个视图）、`mention`（搜索或取回一个引用）、`context`（补充上下文），还有 `tool`（智能体调用的一个工具）、`beforeTool`（智能体动手前的一次询问）和 `quota`（读一份额度）。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
+方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`，以及界面、输入框的 `view`（取一个视图）、`mention`（搜索或取回一个引用）、`context`（补充上下文），还有 `tool`（智能体调用的一个工具）、`beforeTool`（智能体动手前的一次询问）、`quota`（读一份额度），以及 `checkinInspect`（查询签到）和 `checkinClaim`（领取签到）。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
 
 仅 `login` 期间允许反向消息：
 
@@ -1770,7 +1862,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 每次只能有一个待回答问题，prompt ID 不重复。失败返回 `{"type":"error","id":"call","error":{"code":"auth-failed","message":"登录失败"}}`，错误码来自现有 `SourceFailure`。
 
-握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`、`beforeTool`、`quota`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool`、`beforeTool`、`quota` 这些调用期间可以发反向消息，登录和来源方法期间不行；它有哪些宿主方法写在握手参数的 `hostMethods` 里，旧 core 不带这个字段：
+握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`、`beforeTool`、`quota`、`checkinInspect`、`checkinClaim`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool`、`beforeTool`、`quota`、`checkinInspect`、`checkinClaim` 这些调用期间可以发反向消息，登录和来源方法期间不行；它有哪些宿主方法写在握手参数的 `hostMethods` 里，旧 core 不带这个字段：
 
 ```json
 {"type":"host","id":"host-1","method":"tasks.get","params":{"id":"…"}}
@@ -1780,9 +1872,9 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 core 只接受协议里方法表（`packages/protocol/src/plugin-host.ts`）里的方法，每个都按访问清单检查；一个进程同时最多 4 个未完成的宿主请求，一次调用最多 64 个。这些调用的 `params` 里还带 `context`：设置、密钥、语言和数据目录。
 
-所有插件加起来同时最多 12 个进程（空闲的插件进程一个约占 50 到 60 MB），多出来的排队。有人或 Agent 在等的调用先走：页面、命令、视图、引用、补充上下文、工具、智能体动手前的询问、取单个事项和图片、写回来源；事件、定时、来源同步、取评论、读额度和加载时的握手在后台跑，最多占 5 个，其余 7 个始终留给前一类。登录在等用户操作，不占名额。排队的时间算在这次调用自己的时限里，取消时立即离开队伍；没轮到就超时的调用不启动进程，也不计入「连续失败就暂停」。各插件原有的同时运行上限照旧。
+所有插件加起来同时最多 12 个进程（空闲的插件进程一个约占 50 到 60 MB），多出来的排队。有人或 Agent 在等的调用先走：页面、命令、视图、引用、补充上下文、工具、智能体动手前的询问、取单个事项和图片、写回来源、签到；事件、定时、来源同步、取评论、读额度和加载时的握手在后台跑，最多占 5 个，其余 7 个始终留给前一类。登录在等用户操作，不占名额。排队的时间算在这次调用自己的时限里，取消时立即离开队伍；没轮到就超时的调用不启动进程，也不计入「连续失败就暂停」。各插件原有的同时运行上限照旧。
 
-握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时、命令和工具调用最多 60 秒，取视图 20 秒、引用 5 秒、补充上下文和 `beforeTool` 3 秒，读额度 30 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
+握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时、命令和工具调用最多 60 秒，取视图 20 秒、引用 5 秒、补充上下文和 `beforeTool` 3 秒，读额度和查询签到 30 秒，领取签到排队 15 秒、发出后 60 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
 
 ## 来源图片
 

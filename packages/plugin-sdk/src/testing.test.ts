@@ -58,6 +58,27 @@ describe('testPlugin calls', () => {
     expect(await plugin.quota('plan')).toEqual({ plan: 'zh-CN', windows: [{ windowMinutes: 300, usedPercent: 20 }] })
   })
 
+  it('looks at a check-in and claims it, in two calls that Antumi\'s own rules check', async () => {
+    const claims: unknown[] = []
+    const plugin = testPlugin({
+      manifest: manifest({ quotas: [{ id: 'plan', title: 'Plan' }], checkins: [{ id: 'daily', target: { quota: 'plan' }, timeZone: 'Asia/Shanghai' }] }, { engines: { antumi: '>=1.0.0' } }),
+      quotas: { plan: () => ({ subject: 'user-1', wallet: { balance: '1' } }) },
+      checkins: {
+        daily: {
+          inspect: () => ({ state: claims.length ? 'done' : 'available', subject: 'user-1', streakDays: claims.length }),
+          claim: ({ expectedSubject, expectedDay, attemptId }) => { claims.push([expectedSubject, expectedDay, attemptId]); return { state: 'claimed', subject: 'user-1' } }
+        }
+      }
+    })
+    expect(await plugin.inspectCheckin('daily')).toEqual({ state: 'available', subject: 'user-1', streakDays: 0 })
+    const attemptId = '6f1c1f0e-3f4b-4d0b-9a53-0c7a5a0f0c11'
+    expect(await plugin.claimCheckin('daily', { expectedSubject: 'user-1', expectedDay: '2026-01-02', attemptId })).toEqual({ state: 'claimed', subject: 'user-1' })
+    await plugin.claimCheckin('daily', { expectedSubject: 'user-1', expectedDay: '2026-01-02' })
+    expect(claims).toEqual([['user-1', '2026-01-02', attemptId], ['user-1', '2026-01-02', expect.stringMatching(/^[0-9a-f-]{36}$/)]])
+    expect(await plugin.inspectCheckin('daily')).toMatchObject({ state: 'done', streakDays: 2 })
+    await expect(plugin.claimCheckin('daily', { expectedSubject: 'user-1', expectedDay: '02/01/2026' })).rejects.toThrow()
+  })
+
   it('calls a tool as an agent\'s call reaches it, and tells what the agent would read', async () => {
     const declared = { title: 'Find', description: 'Finds an issue', inputSchema: { type: 'object' } }
     const contributes = { tools: ['find', 'raw', 'long', 'broken'].map((name) => ({ ...declared, name })), settings: [{ key: 'token', type: 'secret', label: 'Token', required: true }] }
