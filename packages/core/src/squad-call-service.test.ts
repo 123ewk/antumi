@@ -132,6 +132,51 @@ describe('a chat invoking a team', () => {
     expect(repos.filter((entry) => !entry.reference).every((entry) => entry.worktreePath && entry.worktreePath !== entry.path)).toBe(true)
     expect(repos.find((entry) => entry.path === reference)).toMatchObject({ reference: true, worktreePath: null, branch: null })
   })
+  it('restricts a team call to the selected writable projects from the calling conversation', async () => {
+    const other = path.join(root, 'other'); mkdirSync(other)
+    git(other, 'init', '-q'); writeFileSync(path.join(other, 'other.txt'), 'other'); commit(other)
+    const outside = path.join(root, 'outside'); mkdirSync(outside)
+    git(outside, 'init', '-q'); writeFileSync(path.join(outside, 'out.txt'), 'out'); commit(outside)
+    const plain = path.join(root, 'plain'); mkdirSync(plain)
+    const reference = path.join(root, 'reference'); mkdirSync(reference)
+    const parent = await chats.create('claude', [repo, other, plain, reference], false, { permissionMode: 'ask', referencePaths: [reference] })
+
+    // Selecting only the second project creates one worktree and places it at position 0 (the task's primary project).
+    const call = await calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other', [], undefined, [`${other}${path.sep}`, other])
+    expect(call.sources.filter((source) => !source.reference).map((source) => source.path)).toEqual([other])
+    // Repeating the same ref with equivalent paths (or omitting projects) is idempotent, while different explicit projects are rejected.
+    expect((await calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other', [], undefined, [other])).id).toBe(call.id)
+    expect((await calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other')).id).toBe(call.id)
+    await expect(calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other', [], undefined, [repo])).rejects.toMatchObject({ reason: 'invalid-params' })
+
+    // Multi-project selection deduplicates in order and makes the first selected project primary.
+    const ordered = await calls.dispatch(parent.id, squad.id, 'Cross repo', 'ordered', [], undefined, [`${other}${path.sep}`, repo, other])
+    expect(ordered.sources.filter((source) => !source.reference).map((source) => source.path)).toEqual([other, repo])
+    expect(taskService.get(ordered.taskId).repos.filter((entry) => !entry.reference).map((entry) => entry.path)).toEqual([other, repo])
+
+    await waitFor(() => store.get(call.id).state === 'running')
+    const repos = taskService.get(call.taskId).repos
+    expect(repos.filter((entry) => !entry.reference).map((entry) => entry.path)).toEqual([other])
+    expect(repos[0]?.path).toBe(other)
+    expect(repos[0]?.worktreePath).toBeTruthy()
+    expect(repos.find((entry) => entry.path === reference)).toMatchObject({ reference: true, worktreePath: null })
+
+    // Projects outside the conversation, read-only references (even when also listed in projectPaths), and non-Git projects are rejected without creating tasks.
+    await expect(calls.dispatch(parent.id, squad.id, 'Escape', 'outside', [], undefined, [outside])).rejects.toMatchObject({ reason: 'squad-call-project' })
+    await expect(calls.dispatch(parent.id, squad.id, 'Write ref', 'ref-proj', [], undefined, [reference])).rejects.toMatchObject({ reason: 'squad-call-project' })
+    await expect(calls.dispatch(parent.id, squad.id, 'Non git', 'plain-proj', [], undefined, [plain])).rejects.toMatchObject({ reason: 'worktree-not-git' })
+    expect(tasks.list()).toHaveLength(2)
+  })
+  it('keeps omitted-projects ref retries idempotent after the conversation changes projects', async () => {
+    const other = path.join(root, 'other'); mkdirSync(other)
+    git(other, 'init', '-q'); writeFileSync(path.join(other, 'other.txt'), 'other'); commit(other)
+    const call = await dispatch()
+    await chats.setAdditionalProjects(parentId, [other])
+    expect((await dispatch()).id).toBe(call.id)
+    await expect(calls.dispatch(parentId, squad.id, 'Implement feature and verify', 'feature-1', [], undefined, [other])).rejects.toMatchObject({ reason: 'invalid-params' })
+    await chats.setAdditionalProjects(parentId, [])
+    expect((await dispatch()).id).toBe(call.id)
+  })
   it('does not silently change a queued call to a newer source commit', async () => {
     chats.setCapacity({ maxConcurrentAgents: 1 }, () => calls.tick())
     const call = await dispatch()
