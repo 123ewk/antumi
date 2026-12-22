@@ -156,7 +156,7 @@ describe('the agents\' own MCP servers', () => {
       token: { url: 'https://example.com/mcp', bearerTokenEnvVar: 'TOKEN' },
       empty: {},
       envname: { command: 'node', env: { 'ProgramFiles(x86)': 'x' } },
-      header: { url: 'https://example.com/mcp', headers: { X_Api_Key: 'x' } },
+      header: { url: 'https://example.com/mcp', headers: { 'X Api Key': 'x' } },
       placeholder: { url: '${MCP_URL}/mcp' },
       socket: { url: 'ws://example.com/mcp' },
       args: { command: 'node', args: Array(65).fill('a') }
@@ -172,6 +172,20 @@ describe('the agents\' own MCP servers', () => {
     }
     await store.import([{ source: 'cursor', name: 'good', as: 'good' }], ['claude'])
     expect(store.list().map((each) => each.name)).toEqual(['good'])
+  })
+  it('keeps a header named with an underscore, across a reload', async () => {
+    mkdirSync(path.join(home, '.cursor'))
+    writeFileSync(path.join(home, '.cursor', 'mcp.json'), JSON.stringify({ mcpServers: {
+      docs: { url: 'https://example.com/mcp', headers: { CONTEXT7_API_KEY: 'test-only' } }
+    } }))
+    const file = path.join(home, 'mcp-servers.json')
+    const credentials = new CredentialStore(path.join(home, 'credentials.json'))
+    const found = async () => findAgentMcpServers({ env: {}, homedir: home, codex: async () => '[]' })
+    await new McpServerStore(file, credentials, () => {}, found).import([{ source: 'cursor', name: 'docs', as: 'docs' }], ['claude'])
+
+    const reloaded = new McpServerStore(file, credentials, () => {}, found)
+    await reloaded.load()
+    expect(reloaded.resolve('docs')?.transport).toMatchObject({ headers: { CONTEXT7_API_KEY: 'test-only' } })
   })
 })
 
