@@ -58,7 +58,7 @@ plugin.storage.get('lastRun')          // host.storage 存下的内容，测试�
 
 - `answers` 按宿主方法写回答，类型来自协议的方法表，参数和结果都按真实的 schema 检查。抛出 `PluginHostError` 表示拒绝。插件用到却没有回答的方法，会让这次调用失败并指出方法名。
 - manifest 没有声明的范围、不存在的方法、一次调用里过多的请求，以和 Antumi 相同的 `PluginHostError` 拒绝；`storage.*` 自带内存实现，大小限制相同。
-- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`、`tool`。
+- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`。
 
 完整说明，包括它不检查什么，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「测试后台」。
 
@@ -209,6 +209,27 @@ runPlugin({
 - 旧 Antumi 不认识 `tools`，需要它的插件应把 `engines.antumi` 设为带这个功能的版本。
 
 manifest 的写法、审批和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「给智能体的工具」。
+
+## 0.15.1 之后：在智能体动手前拦下
+
+`runPlugin` 多一个可选参数 `beforeTool`，对应 manifest 的 `contributes.beforeTool`，两边必须同时有或同时没有；原有的不变，旧插件不用改。
+
+```ts
+runPlugin({
+  manifest,
+  beforeTool({ kind, tool, title, command, paths, truncated, conversationId }) {
+    if (command?.includes('--force')) return { deny: '不要强制推送，改用新提交。' }
+    if (paths?.some((path) => path.endsWith('.env'))) return { note: '这个文件里有凭据。' }
+  }
+})
+```
+
+- 返回 `{ deny }` 拒绝这次操作，理由会给智能体和用户看；返回 `{ note }` 在审批卡片上给用户一行提示；什么都不返回就当没问过。文字最多 500 个字符。**没有批准这个答案**，返回别的内容算出错。
+- 一次询问最多 3 秒，`signal` 在 2.5 秒时触发。超时、出错都按没问过处理，连续 5 次后 Antumi 暂停询问。
+- 导出 `PluginBeforeToolHandler`、`PluginToolCall`、`PluginBeforeToolAnswer`、`BeforeToolKind` 类型；`testPlugin` 多了 `plugin.beforeTool(call)`。
+- 旧 Antumi 不认识它，也不认识范围 `tools:refuse`，用它的插件应把 `engines.antumi` 设为带这个功能的版本。
+
+哪些智能体会被问到、匹配怎么写，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「在智能体动手前拦下」。
 
 ## 维护与发布 SDK
 

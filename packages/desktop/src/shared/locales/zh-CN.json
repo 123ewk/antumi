@@ -4080,6 +4080,8 @@
     "agentWantsToRunInTheTerminal": "Agent 想在终端里运行 {value1}",
     "approvalNeeded": "需要你确认：{value1}",
     "whyAgentIsAsking": "Agent 停下来问的原因：{value1}",
+    "pluginRefused": "插件「{name}」拒绝了：{reason}",
+    "pluginNote": "插件「{name}」提示：{text}",
     "runInATabInAntumiSTerminal": "在 Antumi 的终端面板里开一个标签运行，你能看到输出，随时可以停掉。{value1}",
     "directory": "目录：{value1}",
     "denyWithAReason": "拒绝，并说明理由",
@@ -8245,6 +8247,7 @@
     "view": "视图",
     "mention": "@ 引用",
     "tool": "工具",
+    "beforeTool": "操作前询问",
     "context": "补充上下文",
     "handshake": "加载检查",
     "login": "登录",
@@ -8318,6 +8321,16 @@
     "when": "发送{condition}的消息时，会补充上下文（{label}）",
     "paused": "补充上下文已暂停：连续失败多次，Antumi 不再向它询问。最近一次错误：{error}",
     "resumed": "已恢复补充上下文"
+  },
+  "PluginBeforeTool": {
+    "when": "智能体{actions}前会先问它，它可以拦下（{label}）",
+    "whenMatching": "智能体{actions}、内容{condition}时会先问它，它可以拦下（{label}）",
+    "command": "运行命令",
+    "edit": "改动文件",
+    "other": "使用其他工具",
+    "or": "或",
+    "paused": "操作前的询问已暂停：连续失败多次，智能体的操作不再经过它。最近一次错误：{error}",
+    "resumed": "已恢复操作前的询问"
   },
   "PluginRecords": {
     "title": "没有加载任何插件：安装记录读不出来",

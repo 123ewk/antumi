@@ -363,6 +363,8 @@ export interface AgentAdapter {
     retryByRestart?: boolean
     // The message that goes with a denial reaches it only as a message of its own.
     denialAsMessage?: boolean
+    // It goes in the denial itself. With neither, the agent is only told no.
+    denialInReply?: boolean
   }
   // Its model and effort are remembered as its state reports them after a switch, not as asked.
   readonly optionsFromState?: boolean

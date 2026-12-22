@@ -10,6 +10,7 @@ import { ProjectColors } from './project-color'
 import { RESERVED_MCP_SERVER_NAME } from './mcp'
 import { ModelMetering, SmallModelCost } from './model-cost'
 import { PluginViewShown } from './plugin-views'
+import { PluginRemark } from './plugin-before-tool'
 
 // idle: the agent waits for a message · running: a turn is under way · awaiting: the turn waits
 // on the user to approve or answer something
@@ -458,7 +459,11 @@ export const ChatItem = z.discriminatedUnion('kind', [
     // A plan carried out: the permission mode it was carried out in. Older cores leave it out.
     mode: ChatPermissionMode.nullable().catch(null).optional(),
     // A native plan review may resume in only some of the stage's permission modes.
-    runModes: z.array(ChatPermissionMode).optional()
+    runModes: z.array(ChatPermissionMode).optional(),
+    // Denied by a plugin and not by the user (feature plugin-before-tool); what plugins noted for
+    // the user on it.
+    refusedBy: PluginRemark.optional().catch(undefined),
+    notes: z.array(PluginRemark).optional().catch(undefined)
   }),
   Base.extend({
     kind: z.literal('question'),

@@ -26,15 +26,17 @@ describe('testPlugin calls', () => {
         events: ['task.created'], schedules: [{ id: 'daily', every: 60 }], commands: [{ id: 'hello', title: 'Hello' }],
         pages: [{ id: 'main', label: 'Main', entry: 'page/index.html' }],
         views: [{ id: 'panel', slot: 'panel', title: 'Panel', render: 'declarative' }, { id: 'frame', slot: 'overview', title: 'Frame', render: 'frame', entry: 'frame/index.html' }],
-        mentions: [{ id: 'issues', label: 'Issues' }], promptContext: { label: 'Extra', match: { keywords: ['issue'] } }
-      }, { access: access('tasks:read', 'conversations:content', 'conversations:send') }),
+        mentions: [{ id: 'issues', label: 'Issues' }], promptContext: { label: 'Extra', match: { keywords: ['issue'] } },
+        beforeTool: { label: 'Pushes', match: { kinds: ['command'] } }
+      }, { access: access('tasks:read', 'conversations:content', 'conversations:send', 'tools:refuse') }),
       events: { 'task.created': (event) => { seen.push(event) } },
       schedules: { daily: () => { seen.push('daily') } },
       commands: { hello: (args) => ({ notice: `Hello ${args?.text}` }) },
       pages: { main: { echo: (params) => ({ params, at: new Date(0) }) } },
       views: { panel: ({ target }) => ({ children: [{ type: 'detail', markdown: target?.id ?? 'none' }] }), frame: { load: () => 1 } },
       mentions: { issues: { search: (query, { conversationId }) => [{ id: '1', title: `${query} ${conversationId}` }], resolve: (item) => ({ title: item, text: 'body' }) } },
-      promptContext: ({ text }) => text === 'nothing' ? null : { text: `about ${text}` }
+      promptContext: ({ text }) => text === 'nothing' ? null : { text: `about ${text}` },
+      beforeTool: ({ command }) => command === 'git push' ? { deny: 'no pushes' } : undefined
     })
     await plugin.event('task.created', { taskId: 't1' }, 5)
     await plugin.schedule('daily')
@@ -49,6 +51,9 @@ describe('testPlugin calls', () => {
     expect(await plugin.resolveMention('issues', '1')).toEqual({ title: '1', text: 'body' })
     expect(await plugin.promptContext({ conversationId: 'c1', text: 'issue 1' })).toEqual({ text: 'about issue 1' })
     expect(await plugin.promptContext({ conversationId: 'c1', text: 'nothing' })).toBeNull()
+    const call = { conversationId: 'c1', kind: 'command', tool: 'Bash', title: 'push' } as const
+    expect(await plugin.beforeTool({ ...call, command: 'git push' })).toEqual({ deny: 'no pushes' })
+    expect(await plugin.beforeTool({ ...call, command: 'ls' })).toBeNull()
   })
 
   it('calls a tool as an agent\'s call reaches it, and tells what the agent would read', async () => {

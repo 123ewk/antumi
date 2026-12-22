@@ -4080,6 +4080,8 @@
     "agentWantsToRunInTheTerminal": "Agent quer executar {value1} no terminal",
     "approvalNeeded": "Aprovação necessária: {value1}",
     "whyAgentIsAsking": "Por que Agent está perguntando: {value1}",
+    "pluginRefused": "O plug-in “{name}” recusou: {reason}",
+    "pluginNote": "Aviso do plug-in “{name}”: {text}",
     "runInATabInAntumiSTerminal": "Execute em uma guia no painel do terminal de Antumi. Você pode ver a saída e interrompê-la a qualquer momento. {value1}",
     "directory": "Diretório: {value1}",
     "denyWithAReason": "Negar com um motivo",
@@ -8245,6 +8247,7 @@
     "view": "Visualização",
     "mention": "Referência @",
     "tool": "Ferramenta",
+    "beforeTool": "Consulta antes de agir",
     "context": "Contexto da mensagem",
     "handshake": "Verificação de carregamento",
     "login": "Login",
@@ -8318,6 +8321,16 @@
     "when": "Quando você envia uma mensagem {condition}, ela adiciona contexto ({label})",
     "paused": "Adicionado contexto pausado: falhou várias vezes seguidas, então Antumi parou de perguntar. Último erro: {error}",
     "resumed": "Contexto adicionado retomado"
+  },
+  "PluginBeforeTool": {
+    "when": "Consultado antes de um agente {actions}, e pode impedir ({label})",
+    "whenMatching": "Consultado antes de um agente {actions} {condition}, e pode impedir ({label})",
+    "command": "executar um comando",
+    "edit": "alterar arquivos",
+    "other": "usar outra ferramenta",
+    "or": " ou ",
+    "paused": "Não é mais consultado antes das ações dos agentes: falhou várias vezes seguidas, e elas seguem sem ele. Último erro: {error}",
+    "resumed": "Volta a ser consultado antes das ações dos agentes"
   },
   "PluginRecords": {
     "title": "Nenhum plug-in foi carregado: não foi possível ler os registros",

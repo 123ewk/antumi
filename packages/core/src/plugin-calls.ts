@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
+import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -26,6 +26,9 @@ const TOOL_CALL_MS = 60_000
 const MAX_PLUGIN_TOOL_CALLS = 2
 // An enabled plugin that adds context to messages, as PluginPromptContext matches them.
 export type PluginPromptContextTarget = { id: string; name: string; declaration: PluginPromptContextDeclaration }
+
+// An enabled plugin asked before agents act, as PluginBeforeTool matches it.
+export type PluginBeforeToolTarget = { id: string; name: string; declaration: PluginBeforeToolDeclaration }
 
 export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'isOn' | 'onRecord' | 'process' | 'problem' | 'directoryOf' | 'closing' | 'locale' | 'rememberLocale'>
 // host, data and settings: the host channel, each plugin's data and its settings (features
@@ -205,6 +208,21 @@ export class PluginCalls {
   // A matching message, for context to add to it; PluginPromptContext bounds it with signal.
   askPromptContext(id: string, conversationId: string, text: string, signal: AbortSignal): Promise<PluginPromptContextAnswer> {
     return this.backendCall(id, (runtime, context, host) => runtime.call('context', { conversationId, text, context }, signal, undefined, undefined, host))
+  }
+
+  // The enabled plugins to ask before an agent acts, told apart as promptContextTargets does.
+  beforeToolTargets(): PluginBeforeToolTarget[] {
+    return this.registry.plugins.flatMap((record) => {
+      const declaration = record.manifest.contributes.beforeTool
+      const process = this.registry.isOn(record) && declaration ? this.registry.process(record.manifest.id) : undefined
+      if (!declaration || !process || (process.announced && !process.announced.includes('beforeTool'))) return []
+      return [{ id: record.manifest.id, name: record.manifest.name ?? record.manifest.id, declaration }]
+    })
+  }
+
+  // Something an agent is about to do; PluginBeforeTool bounds it with signal.
+  askBeforeTool(id: string, call: PluginToolCall, signal: AbortSignal): Promise<PluginBeforeToolAnswer> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('beforeTool', { ...call, context }, signal, undefined, undefined, host))
   }
 
   // An `@` source searched, or the item picked from it: one the plugin declares, about a

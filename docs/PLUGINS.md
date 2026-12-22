@@ -1,6 +1,6 @@
 # 插件
 
-插件给 Antumi 增加内容。它可以提供任务来源、自带页面（SDK 0.2.0 起），也可以在后台读写 Antumi 里的任务和会话、响应任务状态变化等事件、按时间运行、提供命令和设置（SDK 0.10.0 起，见[插件后台](#插件后台设置宿主事件定时和命令)），给智能体提供工具（见[给智能体的工具](#给智能体的工具)），还可以在 Antumi 自己的位置放面板、概览卡片、徽标和聊天卡片，在输入框里提供 `@` 引用和补充上下文（SDK 0.11.0 起，见[插件界面](#插件界面视图徽标和聊天卡片)和[输入框](#输入框-引用和补充上下文)），也可以只带数据：技能、斜杠命令、MCP 服务、宠物、Markdown 主题和界面配色，这样的包不运行任何插件代码（带 MCP 脚本的包除外，见下）。插件不提供 Agent 接入。带代码的插件是可信的本机程序：独立 Node 进程隔离崩溃，但不限制文件或网络访问；登录和同步会把对应来源的凭据交给它。因此每个插件在 manifest 里写明自己会访问什么（[访问清单](#访问清单)），安装和更新前 Antumi 把它列给你确认。
+插件给 Antumi 增加内容。它可以提供任务来源、自带页面（SDK 0.2.0 起），也可以在后台读写 Antumi 里的任务和会话、响应任务状态变化等事件、按时间运行、提供命令和设置（SDK 0.10.0 起，见[插件后台](#插件后台设置宿主事件定时和命令)），给智能体提供工具（见[给智能体的工具](#给智能体的工具)），在智能体动手前拦下它（见[在智能体动手前拦下](#在智能体动手前拦下)），还可以在 Antumi 自己的位置放面板、概览卡片、徽标和聊天卡片，在输入框里提供 `@` 引用和补充上下文（SDK 0.11.0 起，见[插件界面](#插件界面视图徽标和聊天卡片)和[输入框](#输入框-引用和补充上下文)），也可以只带数据：技能、斜杠命令、MCP 服务、宠物、Markdown 主题和界面配色，这样的包不运行任何插件代码（带 MCP 脚本的包除外，见下）。插件不提供 Agent 接入。带代码的插件是可信的本机程序：独立 Node 进程隔离崩溃，但不限制文件或网络访问；登录和同步会把对应来源的凭据交给它。因此每个插件在 manifest 里写明自己会访问什么（[访问清单](#访问清单)），安装和更新前 Antumi 把它列给你确认。
 
 [安装与使用](#使用) · [访问清单](#访问清单) · [数据贡献](#数据贡献) · [开发来源插件](#开发一个任务来源插件) · [插件页面](#插件页面) · [插件后台](#插件后台设置宿主事件定时和命令) · [插件界面](#插件界面视图徽标和聊天卡片) · [输入框](#输入框-引用和补充上下文) · [主题和配色](#主题和配色) · [上架插件市场](#上架插件市场) · [开发模式](#开发模式) · [Manifest](#manifest) · [通信协议](#协议-v1)
 
@@ -118,6 +118,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 | `conversations:read` | 读取会话列表和状态 | `conversations.list`、`conversations.get`；事件 `conversation.created`、`conversation.archived`、`turn.ended`、`request.waiting` |
 | `conversations:content` | 读取会话内容 | `conversations.items` |
 | `conversations:send` | 向智能体发消息，让它执行操作 | `conversations.create`、`conversations.send`、`chat.card` |
+| `tools:refuse` | 拦下智能体的操作 | 没有宿主方法，[`beforeTool`](#在智能体动手前拦下) 要它 |
 | `workspace:read` | 读取代码改动和 PR | `workspace.changes`、`workspace.diff`、`workspace.pullRequest`；事件 `pullRequest.changed` |
 | `sources:read` | 读取任务来源的事项 | `sources.inbox`、`sources.item`；事件 `source.itemArrived`、`source.commentArrived` |
 | `agents:read` | 读取智能体配置 | `agents.list` |
@@ -126,7 +127,7 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 | `model:quick` | 使用你的模型额度 | `model.ask` |
 | `notify` | 发送通知 | `notify` |
 
-不要求范围的：键值存储 `storage.*`，视图和徽标的 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（给任务或会话放徽标要能读它，见[徽标](#徽标)），以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。发送前补充上下文（[`promptContext`](#发送前补充上下文)）要同时有 `conversations:content` 和 `conversations:send` 两个范围。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
+不要求范围的：键值存储 `storage.*`，视图和徽标的 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（给任务或会话放徽标要能读它，见[徽标](#徽标)），以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。发送前补充上下文（[`promptContext`](#发送前补充上下文)）要同时有 `conversations:content` 和 `conversations:send` 两个范围，[`beforeTool`](#在智能体动手前拦下) 要同时有 `conversations:content` 和 `tools:refuse`。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
 
 只声明读的范围，写操作照样会被拒绝；一项范围只放行表里写的方法，不连带别的。`conversations:content` 单列，是因为会话里的话最敏感：读到会话列表和状态不等于能读内容。
 
@@ -517,7 +518,7 @@ Cookie 由 desktop main 的 Chromium 会话保管，按 Antumi 数据目录、�
 
 - **后台**：插件 `entry` 指向的那个 Node 程序。每次调用启动一个新进程，握手后执行一件事就退出，不在内存里留状态。
 - **宿主**：Antumi 的 core，这里指后台回头调用的那一端。后台通过 `host` 向宿主发请求，宿主按插件的访问清单决定做不做。
-- **调用**：Antumi 叫起后台做的一件事，共五种：页面的一个方法、一批事件、一次定时、一个命令，以及来源的同步和登录。前四种可以使用宿主，来源的同步和登录不行。SDK 0.11.0 起还有三种，同样可以使用宿主：取一个视图、搜索或取回一个 `@` 引用、为一条消息补充上下文（见[插件界面](#插件界面视图徽标和聊天卡片)和[输入框](#输入框-引用和补充上下文)）。比 0.15.1 新的 SDK 再加一种：智能体调用的一个工具（见[给智能体的工具](#给智能体的工具)）。
+- **调用**：Antumi 叫起后台做的一件事，共五种：页面的一个方法、一批事件、一次定时、一个命令，以及来源的同步和登录。前四种可以使用宿主，来源的同步和登录不行。SDK 0.11.0 起还有三种，同样可以使用宿主：取一个视图、搜索或取回一个 `@` 引用、为一条消息补充上下文（见[插件界面](#插件界面视图徽标和聊天卡片)和[输入框](#输入框-引用和补充上下文)）。比 0.15.1 新的 SDK 再加两种：智能体调用的一个工具（见[给智能体的工具](#给智能体的工具)），智能体动手前的一次询问（见[在智能体动手前拦下](#在智能体动手前拦下)）。
 
 这些声明都写在 manifest 的 `contributes` 里，代码写在 `runPlugin` 里，两边必须一一对应：manifest 声明了的事件、定时和命令，`runPlugin` 都要有对应的处理函数，多一个或少一个，插件启动时就报错。有这些声明的插件必须有 `entry`。
 
@@ -691,6 +692,7 @@ runPlugin({
 | 运行例程（`routines.run`） | 10 |
 | 说视图变了（`ui.refresh`） | 30 |
 | 被问是否补充上下文（`promptContext`） | 120 |
+| 智能体动手前被问（`beforeTool`） | 1800 |
 | 设徽标（`ui.setBadge`） | 600 |
 | 写自己的存储（`storage.set`、`storage.delete`） | 1200 |
 
@@ -894,6 +896,71 @@ manifest 里每一项：
 
 处理函数抛出的错误，消息会原样交给智能体，也就到了模型服务商那里。Antumi 只在错误消息里遮住这次给插件的密钥，返回的文本不改，所以两处都不要放凭据。
 
+### 在智能体动手前拦下
+
+需要比 0.15.1 新的 SDK。`contributes.beforeTool` 让插件在智能体要运行命令、改文件或用别的工具之前看一眼，可以**拒绝**并说明理由，也可以给用户**留一句提示**。它不能批准：没有「同意」这个返回值，用户或规则本来会不会放行，插件都影响不了。
+
+```json
+{
+  "contributes": {
+    "beforeTool": {
+      "label": "强制推送",
+      "translations": { "en": { "label": "Force pushes" } },
+      "match": { "kinds": ["command"], "keywords": ["git push"] }
+    }
+  },
+  "access": {
+    "antumi": [
+      { "scope": "conversations:content", "why": "读取智能体要运行的命令" },
+      { "scope": "tools:refuse", "why": "拦下改写远端历史的推送" }
+    ],
+    "network": [], "files": [], "processes": []
+  }
+}
+```
+
+```ts
+runPlugin({
+  manifest,
+  beforeTool({ command }) {
+    if (/--force(?!-with-lease)|\s-f\b/.test(command ?? '')) return { deny: '不要强制推送：远端可能有别人的提交。改用新提交，或请用户自己推。' }
+    if (/\bmain\b/.test(command ?? '')) return { note: '这会直接推到 main。' }
+  }
+})
+```
+
+**声明**。`label` 最多 64 个字符，显示在设置里。`match.kinds` 必填，写这个插件关心哪几类操作：
+
+| 类别 | 是什么 | 拿什么去比对 |
+|---|---|---|
+| `command` | 运行命令，包括在 Antumi 终端里运行 | 命令全文 |
+| `edit` | 新建、修改、移动、删除文件 | 文件路径，一行一个；智能体没给路径时是工具名和标题 |
+| `other` | 其他工具：MCP 工具、抓取网页等 | 工具名和标题 |
+
+`keywords` 和 `pattern` 可以不写，不写就是这几类操作每次都问；写了则只在内容里找到时才问，写法和限制同[发送前补充上下文](#发送前补充上下文)。比对只看前 16,000 个字符。尽量写窄：每问一次就要启动一个进程，智能体也可能要多等一会儿。
+
+**收到什么**：`{ conversationId, kind, tool, title, command?, paths?, truncated? }`。`tool` 是智能体自己的叫法（`Bash`、`commandExecution`、`mcp__github__create_issue`），各家不同，判断时优先用 `kind`。`command` 最多 16,000 个字符，`paths` 最多 200 个、按智能体写的原样给，可能是相对路径；被截短时 `truncated` 为 `true`。要写进文件的内容不给。
+
+**返回什么**：`{ deny: 理由 }`、`{ note: 提示 }`，或什么都不返回。文字最多 500 个字符，返回别的内容算出错。
+
+- **拒绝**：和用户点「拒绝」走同一条路，智能体收到理由，并被告知是哪个插件拒绝的、不是用户；会话里那次审批写着「插件「X」拒绝了：理由」。理由不会随拒绝送到的智能体，由 Antumi 另发一条消息告诉它，消息上标着这个插件。
+- **提示**：显示在审批卡片上，用户照常决定。没有审批卡片的操作，提示不显示。
+
+**时限**。审批卡片照常立刻出现，用户不用等插件；插件回答前用户已经处理的，以用户为准。本来由 Antumi 自动放行的（无人值守运行、允许全部操作的智能体），先等插件，没有插件拒绝再放行。一次操作最多问 3 个插件，按插件 ID 排序，同时问，一共最多等 3 秒；有一个拒绝就算拒绝。
+
+**没拦住的情况**。超时、出错、返回无效都当没问过，操作照常进行，所以它是提醒和约束智能体的手段，**不是安全边界**，不能代替权限模式。连续 5 次失败后 Antumi 不再问这个插件，「设置 → 插件」里写明原因，点「恢复」后继续。每个插件每小时最多问 1800 次（平均两秒一次），超过的不再问，操作照常进行。
+
+**不问的**：智能体的提问、计划确认、Antumi 自己发出的确认（浏览器打开新网站等）、Antumi 自动放行的自家工具（委派、浏览器操作等；在终端里运行命令、建 PR、安装技能仍然会问），以及插件看不到的会话：聊天平台锁定的会话、小助手、群聊和团队成员、委派出去的成员。
+
+**能拦到哪些智能体**。前提是这次操作会经过 Antumi：
+
+| 智能体 | 能拦到什么 |
+|---|---|
+| Claude Code | 它请求批准的操作 |
+| Codex、ZCode、Antigravity、CodeArts、CodeBuddy、Cursor、豆包、DeepSeek Harness、Gemini CLI、Hermes Agent、Kimi Code、Kiro CLI、MiniMax Code、omp、OpenClaw、OpenCode、PenguinHarness、Qoder、小浣熊、TRAE CLI、WorkBuddy | 它请求批准的操作。权限模式放行、规则记住过、智能体自己判断为安全的，不会来问，也就拦不到 |
+| Pi | Pi 自己不请求批准，只有用户装的扩展弹出的确认会经过这里，类别是 `other` |
+| 终端里直接运行的智能体 | 拦不到 |
+
 ### 插件数据
 
 两样，都归这个插件，放在 `ANTUMI_HOME/plugin-data/<插件 ID>/` 下：
@@ -951,13 +1018,13 @@ await plugin.event('task.statusChanged', { taskId: 't1', before: 'running', afte
 expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } })
 ```
 
-- **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`、`tool`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
+- **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
 - **宿主**：先按 manifest 检查，没声明访问清单或缺范围是 `access-denied`，没有的方法是 `unknown-method`，一次调用超过 64 个请求是 `rate-limited`，和真实的一样由插件自己处理。通过检查的交给 `answers`；抛出 `PluginHostError` 表示拒绝。
 - **测试写错了会直接失败**：插件用到的方法没有写回答、回答不符合协议、回答函数抛出别的错误，这次调用都以说明原因的错误失败，插件里的 `catch` 吞不掉。
 - **存储**：`storage.*` 不用写回答，内存里真的存，大小限制和 Antumi 相同，跨调用保留。`plugin.storage` 是一个 `Map`，测试可以先填、之后读。
 - **上下文**：没给的设置用 manifest 的默认值，给了 manifest 没有的设置或密钥会报错；`locale` 默认 `zh-CN`。会读写文件的插件要给一个 `dataDir`（测试自己建的临时目录），用到 `context.browser` 的页面要给 `browser`；`signal` 用来测取消。
 
-它不检查这些，要在 Antumi 里试：每小时的次数限制；视图、徽标、引用所指的任务或会话插件读不读得到（面板跟随会话要有 `conversations:read`）；`ui.refresh` 的视图有没有声明；登录站点的请求规则；60 秒的总时限和输出大小。写操作会不会被拒绝由测试的回答决定，`{ ok: true, … }` 和 `{ ok: false, … }` 两种都该测。任务来源的方法（`list`、`fetch` 等）不经过宿主，直接调用即可。
+它不检查这些，要在 Antumi 里试：`promptContext` 和 `beforeTool` 的声明匹配不匹配；每小时的次数限制；视图、徽标、引用所指的任务或会话插件读不读得到（面板跟随会话要有 `conversations:read`）；`ui.refresh` 的视图有没有声明；登录站点的请求规则；60 秒的总时限和输出大小。写操作会不会被拒绝由测试的回答决定，`{ ok: true, … }` 和 `{ ok: false, … }` 两种都该测。任务来源的方法（`list`、`fetch` 等）不经过宿主，直接调用即可。
 
 ### 目前没有的
 
@@ -966,7 +1033,7 @@ expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } 
 - 没有独立的命令面板，也不能给插件命令绑快捷键；命令只从搜索面板、菜单、斜杠命令和视图里的按钮触发。
 - 手机上看不到插件，也看不到它的面板、卡片、徽标和 `@` 引用，也不能从手机运行插件命令。
 - 界面位置只有[插件界面](#插件界面视图徽标和聊天卡片)列出的几个：没有标题栏、任务列表本身和输入框本身的位置。
-- 插件不能回答智能体的审批和提问，不能改会话的权限模式，不能读密钥和用户在内置浏览器里的内容。
+- 插件不能批准智能体的操作，也不能回答它的提问（可以[拒绝](#在智能体动手前拦下)），不能改会话的权限模式，不能读密钥和用户在内置浏览器里的内容。
 - 事件不保证送达，也不跨重启保留。
 
 ### 和旧版本的兼容
@@ -985,6 +1052,8 @@ SDK 0.11.0 在此之上加了视图、引用来源、补充上下文和页面订
 - 页面端的 `host.on` 在不认识它的旧 Antumi 上，3 秒内得不到回答，状态变为 `unsupported`，页面可以退回自己轮询。
 
 给智能体的工具（`tools`）比 0.15.1 新的 SDK 才有，`runPlugin` 多一个可选参数 `tools`。只带工具的插件，不认识它的旧 Antumi 会拒绝安装；还带别的内容的可以装上，只是没有工具，所以 `engines.antumi` 要写成带这个功能的版本。
+
+在智能体动手前拦下（`beforeTool`）同样比 0.15.1 新的 SDK 才有。旧 Antumi 不认识范围 `tools:refuse`，会拒绝安装用它的插件。
 
 ## 插件界面：视图、徽标和聊天卡片
 
@@ -1480,7 +1549,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `icon` | 否 | 插件市场、市场详情、「设置 → 插件」里名字前的图标，带任务来源的插件在来源出现的地方（来源设置、收件箱、会话）也用它。三种写法：<br>**线条**，规则和[页面的 `icon`](#插件页面) 相同：一条 SVG 路径，用界面的文字颜色画，最多 2048 字符，只接受路径指令和数字，不接受 SVG 标记或图片地址；在 `0 0 20 20` 坐标中描边，1.6px、圆角端点。<br>**实心**：加 `"fill": true`，在 `0 0 24 24` 坐标中填充，和常见品牌图标库（如 Simple Icons）的画法一致，平台的单色 logo 可以直接放进来。<br>**原版 logo**（SDK 0.14.0 起）：`{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写），路径规则同其他包内文件，最多 16 KiB，只能用在插件顶层的 `icon`，页面不行；`file` 单独写，不能和 `path`、`fill` 同用。它按文件原本的颜色显示、不随界面重新着色，所以请直接用平台官方的原版 logo，不要自己改色。安装、检查和加载时 Antumi 读这个文件：PNG 要以 PNG 签名开头；SVG 要是 UTF-8 文本（可带 BOM，不含 NUL），在可选的 `<?xml …?>` 声明、注释和空白之后第一个元素是 `<svg`，并且整个文件里（包括 `<title>`、`<desc>`，不分大小写）不能有：`<script`（带前缀的如 `<svg:script` 也算）、`foreignObject`、`<image`、任何 `on…=` 事件属性、不是指向文件内 `#id` 的 `href` / `xlink:href` 或 `url(…)`、DOCTYPE 或 `<!ENTITY`、CSS 的 `@import`、反斜杠。不合规则时整个包无效、装不上，错误里写明原因；插件市场的扫描用同一套规则。旧版 Antumi 不认识这种写法，会因此拒绝整个 manifest，所以用它的插件要把 `engines.antumi` 设为支持它的版本。logo 的商标归各自的所有者。<br>不写时显示通用的插件图标；上架后市场索引会抄下它（原版 logo 抄成文件内容的 data URL），旧版 Antumi 在市场里读不懂的图标只是不显示 |
 | `engines.antumi` | 是 | 已验证的 Antumi 版本范围（semver 范围，含预发布）；不满足时拒绝安装 |
 | `contributes` | 是 | 见下表，至少要有一项贡献 |
-| `entry` | 有来源、页面、设置、事件、定时、命令、视图、`@` 引用来源、补充上下文或工具时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |
+| `entry` | 有来源、页面、设置、事件、定时、命令、视图、`@` 引用来源、补充上下文、`beforeTool` 或工具时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |
 | `access` | 否 | [访问清单](#访问清单) |
 | `browserSites` | 否 | 页面后台可用的站点登录，最多 8 项，见[站点登录](#站点登录sdk-030) |
 | `env` | 否 | 环境变量白名单，最多 32 项 |
@@ -1500,16 +1569,17 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `views` | 8 | 面板和概览卡片，声明式或自绘，见[插件界面](#插件界面视图徽标和聊天卡片)；`id` 与页面共用一套，不能重复 |
 | `mentions` | 4 | 输入框 `@` 的引用来源，见[引用来源](#引用来源) |
 | `promptContext` | 1 项（是一个对象，不是列表） | 给匹配的消息补充上下文，要 `conversations:content` 和 `conversations:send`，见[发送前补充上下文](#发送前补充上下文) |
+| `beforeTool` | 1 项（是一个对象，不是列表） | 智能体动手前先问，要 `conversations:content` 和 `tools:refuse`，见[在智能体动手前拦下](#在智能体动手前拦下) |
 | `tools` | 16 | 给智能体的工具，见[给智能体的工具](#给智能体的工具) |
 | `markdownThemes`、`palettes` | 各 8 | Markdown 主题和界面配色文件，见[主题和配色](#主题和配色) |
 
-有来源、页面、设置、事件、定时、命令、视图、引用来源、补充上下文或工具的包必须有 `entry`，入口里的代码依赖预先打包；只有 `settings` 和 `menus` 不算贡献，它们要配合来源、页面、事件、定时、命令、视图、引用来源、补充上下文、工具或数据贡献。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
+有来源、页面、设置、事件、定时、命令、视图、引用来源、补充上下文、`beforeTool` 或工具的包必须有 `entry`，入口里的代码依赖预先打包；只有 `settings` 和 `menus` 不算贡献，它们要配合来源、页面、事件、定时、命令、视图、引用来源、补充上下文、`beforeTool`、工具或数据贡献。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
 
 core 使用 `process.execPath` 和 argv 启动入口，不经过 shell。环境只包含 manifest 白名单、`PATH` 和宿主固定的 `ELECTRON_RUN_AS_NODE=1`；禁止声明 `NODE_*`、`ELECTRON_*`、动态链接器变量及 `ANTUMI_HOME`。环境凭据在启用时读取并缓存；修改运行环境后重启 core 或重新启用插件。
 
 ### 翻译
 
-插件声明的文字（名称和说明、页面、设置项、命令、视图、`@` 引用来源、补充上下文、工具、访问清单的理由、配色名，以及来源的设置和登录提示）按惯例用中文写，这是原文。翻译可以不写；写的话放在同一处的 `translations` 里，按语言分开，每种语言都可选，字段和长度上限与原文相同：
+插件声明的文字（名称和说明、页面、设置项、命令、视图、`@` 引用来源、补充上下文、`beforeTool`、工具、访问清单的理由、配色名，以及来源的设置和登录提示）按惯例用中文写，这是原文。翻译可以不写；写的话放在同一处的 `translations` 里，按语言分开，每种语言都可选，字段和长度上限与原文相同：
 
 ```json
 {
@@ -1550,7 +1620,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 {"type":"result","id":"call","result":{}}
 ```
 
-方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`，以及界面、输入框的 `view`（取一个视图）、`mention`（搜索或取回一个引用）、`context`（补充上下文），还有 `tool`（智能体调用的一个工具）。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
+方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`，以及界面、输入框的 `view`（取一个视图）、`mention`（搜索或取回一个引用）、`context`（补充上下文），还有 `tool`（智能体调用的一个工具）和 `beforeTool`（智能体动手前的一次询问）。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
 
 仅 `login` 期间允许反向消息：
 
@@ -1573,9 +1643,9 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 core 只接受协议里方法表（`packages/protocol/src/plugin-host.ts`）里的方法，每个都按访问清单检查；一个进程同时最多 4 个未完成的宿主请求，一次调用最多 64 个。这些调用的 `params` 里还带 `context`：设置、密钥、语言和数据目录。
 
-所有插件加起来同时最多 12 个进程（空闲的插件进程一个约占 50 到 60 MB），多出来的排队。有人或 Agent 在等的调用先走：页面、命令、视图、引用、补充上下文、工具、取单个事项和图片、写回来源；事件、定时、来源同步、取评论和加载时的握手在后台跑，最多占 5 个，其余 7 个始终留给前一类。登录在等用户操作，不占名额。排队的时间算在这次调用自己的时限里，取消时立即离开队伍；没轮到就超时的调用不启动进程，也不计入「连续失败就暂停」。各插件原有的同时运行上限照旧。
+所有插件加起来同时最多 12 个进程（空闲的插件进程一个约占 50 到 60 MB），多出来的排队。有人或 Agent 在等的调用先走：页面、命令、视图、引用、补充上下文、工具、智能体动手前的询问、取单个事项和图片、写回来源；事件、定时、来源同步、取评论和加载时的握手在后台跑，最多占 5 个，其余 7 个始终留给前一类。登录在等用户操作，不占名额。排队的时间算在这次调用自己的时限里，取消时立即离开队伍；没轮到就超时的调用不启动进程，也不计入「连续失败就暂停」。各插件原有的同时运行上限照旧。
 
-握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时、命令和工具调用最多 60 秒，取视图 20 秒、引用 5 秒、补充上下文 3 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
+握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时、命令和工具调用最多 60 秒，取视图 20 秒、引用 5 秒、补充上下文和 `beforeTool` 3 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
 
 ## 来源图片
 

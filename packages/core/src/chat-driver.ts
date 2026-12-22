@@ -82,7 +82,8 @@ export type ChatOutgoing = { wire: unknown; logged: unknown; answered?: boolean 
 
 // saved: a plan kept for later rather than carried out. Core's own answer, never a client's.
 // choice: one of the approval's choices, which the driver turns into its decision.
-export type ChatAnswer = { decision: ChatDecision; choice?: string; mode?: ChatPermissionMode; message?: string; answers?: Record<string, string[]>; saved?: boolean }
+// plugin: the plugin refusing, where the denial is not the user's.
+export type ChatAnswer = { plugin?: string; decision: ChatDecision; choice?: string; mode?: ChatPermissionMode; message?: string; answers?: Record<string, string[]>; saved?: boolean }
 
 // Where and how a chat stage's agent works; the driver speaks for Antumi within these bounds.
 // A fork of the whole session, for an agent whose fork takes no point to stop at: core asks for

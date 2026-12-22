@@ -139,6 +139,7 @@ export function createDriver(stage: ChatStage): ChatDriver {
 const ignore = () => {}
 
 type OpenRequest = Extract<ChatItem, { kind: 'approval' | 'question' }>
+type Approval = Extract<ChatItem, { kind: 'approval' }>
 
 function betweenTurns(driver: ChatDriver): boolean {
   return driver.betweenTurns?.() ?? false
@@ -884,6 +885,23 @@ export class ChatHost {
       }
     }
     this.flush(live)
+  }
+
+  // What plugins said of an approval, kept on it in the log; false, changing nothing, once it is
+  // answered. A refusal is shown with the denial that follows it (respond flushes both).
+  remark(stage: { conversationId: string; stageId: string }, requestId: string, said: Pick<Approval, 'refusedBy' | 'notes'>): boolean {
+    const live = this.liveOf(stage.conversationId)
+    const item = live?.attached && live.stageId === stage.stageId ? openRequests(live.driver).find((each) => each.requestId === requestId) : undefined
+    if (!live || item?.kind !== 'approval') return false
+    this.record(live, { dir: 'item', at: this.now(), item: { ...item, ...said, revision: item.revision + 1 } })
+    if (!said.refusedBy) this.flush(live)
+    return true
+  }
+
+  // Whether a message goes into the turn running now rather than after it.
+  steerable(conversationId: string): boolean {
+    const live = this.liveOf(conversationId)
+    return Boolean(live && inTurn(live.driver) && live.driver.canSteer())
   }
 
   async respond(conversationId: string, requestId: string, answer: ChatAnswer): Promise<void> {

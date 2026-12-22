@@ -14,7 +14,7 @@ type Kind = 'waited' | 'background' | 'none'
 // source's writes and single items count as waited, as they mostly follow what a person did.
 // none: a login is mostly the user reading its questions, for up to 15 minutes.
 const KIND: Readonly<Record<PluginMethod, Kind>> = {
-  page: 'waited', command: 'waited', view: 'waited', mention: 'waited', context: 'waited', tool: 'waited',
+  page: 'waited', command: 'waited', view: 'waited', mention: 'waited', context: 'waited', tool: 'waited', beforeTool: 'waited',
   normalizeSettings: 'waited', normalizeKey: 'waited', fetch: 'waited', image: 'waited', transitions: 'waited', transition: 'waited', comment: 'waited',
   // Part of a load whose handshake already waited its turn, with only 10 seconds of its own.
   envCredential: 'waited',

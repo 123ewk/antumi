@@ -1717,8 +1717,9 @@ export class ClaudeStream implements ChatDriver {
       if (pending?.toolItemId) this.denied.add(pending.toolItemId)
       this.resolve(requestId, 'denied', null, at)
       // What the user wrote with the denial reaches the agent inside the answer; shown as their
-      // message, as for the agents that take it as one.
-      const note = pending ? denialNote(pending.tool, answered.data.message) : null
+      // message, as for the agents that take it as one. A plugin's shows on the request itself.
+      const request = pending ? this.items.get(pending.itemId) : undefined
+      const note = pending && !(request?.kind === 'approval' && request.refusedBy) ? denialNote(pending.tool, answered.data.message) : null
       if (note) this.items.put({ id: `deny:${requestId}`, kind: 'user', text: note, images: [] }, at)
     }
   }

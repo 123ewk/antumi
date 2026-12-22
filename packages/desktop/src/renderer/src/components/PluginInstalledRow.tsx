@@ -70,8 +70,9 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
   const sources = useCore((state) => state.sources)?.filter((source) => plugin.sources.some((own) => own.id === source.provider)) ?? []
   const asksAboutData = plugin.hasData === true
   const promptContextOn = useCore((state) => state.rpc?.features.includes('plugin-prompt-context') ?? false)
+  const beforeToolOn = useCore((state) => state.rpc?.features.includes('plugin-before-tool') ?? false)
   const mentionsOn = useCore((state) => state.rpc?.features.includes('plugin-mentions') ?? false)
-  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, mentions: mentionsOn })
+  const runs = pluginRunsLines(plugin, { events: eventsOn, promptContext: promptContextOn, beforeTool: beforeToolOn, mentions: mentionsOn })
   const at = { pluginId: plugin.id }
   const name = pluginName(plugin)
   const description = pluginDescription(plugin)
@@ -122,6 +123,10 @@ export function PluginInstalledRow({ plugin, pets, busy, updating, status, marke
         {promptContextOn && plugin.promptContextPaused && <div className="plugin-paused" role="status">
           <span className="update-error">{t('PluginPromptContext.paused', { error: plugin.promptContextPaused.error })}</span>
           <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumePromptContext', { id: plugin.id }), t('PluginPromptContext.resumed'), at)}>{t('PluginEvents.resume')}</button>
+        </div>}
+        {beforeToolOn && plugin.beforeToolPaused && <div className="plugin-paused" role="status">
+          <span className="update-error">{t('PluginBeforeTool.paused', { error: plugin.beforeToolPaused.error })}</span>
+          <button type="button" className="button" disabled={busy} onClick={() => void run((connection) => connection.call('plugins.resumeBeforeTool', { id: plugin.id }), t('PluginBeforeTool.resumed'), at)}>{t('PluginEvents.resume')}</button>
         </div>}
         {updating && <p className="plugin-updating" role="status"><span className="chat-spinner" aria-hidden="true" />{t('PluginSettings.checkingAndUpdating')}</p>}
         {status && <p className="settings-status plugin-update-status" role="status" data-ok>{status}</p>}

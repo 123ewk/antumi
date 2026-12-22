@@ -9,6 +9,7 @@ import { ConversationService, type ConversationEvent } from './conversation-serv
 import { ConversationStore } from './conversation-store'
 import { investigationAnswering } from './source-investigation-service'
 import { READ_ONLY_PLAN_DENIAL } from './unattended-answer'
+import { z } from 'zod'
 import { AgentCall, BACKGROUND_ASSISTANT_PREFIX, providerEndpoint } from '@antumi/protocol'
 import { ChatSettingsStore } from './chat-settings'
 import { AgentProfileService } from './agent-profile-service'
@@ -38,6 +39,7 @@ import { SourceService } from './source-service'
 import { WorktreeService } from './worktree-service'
 import { createRpcHandlers } from './rpc-handlers'
 import type { Connection } from './rpc-server'
+import type { ToolVerdict } from './plugin-before-tool'
 import { PluginPromptContext } from './plugin-prompt-context'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginConversationMethods } from './plugin-conversations'
@@ -45,7 +47,7 @@ import { ScheduleService } from './schedule-service'
 import { UsageLimitResumes } from './usage-limit-resume'
 import { CredentialStore } from './credential-store'
 import { ModelProviderStore } from './model-providers'
-import type { Conversation, ModelProvider, ModelProviderInput } from '@antumi/protocol'
+import type { Conversation, ModelProvider, ModelProviderInput, PluginToolCall } from '@antumi/protocol'
 import { agentDescriptor, AgentProfile, ALLOW_SITE_ALWAYS, branchSwitchMessage, ChatItem, PLUGIN_CHAT_CARDS_READ, parseProcessOwner, PROCESS_OWNER_ENV, PROTOCOL_VERSION } from '@antumi/protocol'
 import { MAX_FRAME_BYTES } from '@antumi/protocol/mobile'
 import * as chatCatalog from './chat-catalog'
@@ -2467,6 +2469,134 @@ describe('ConversationService', () => {
     await settle()
     for (const id of ['run', 'pr', 'skill', 'other']) expect(answered(id), id).toBe(false)
     expect(service.awaitsApproval(chat.id)).toBe(true)
+  })
+
+  describe('plugins asked before an agent acts', () => {
+    const REFUSED = { plugin: 'acme.guard', name: 'Guard', text: 'No pushes.' }
+    // What the plugins say, once say() is called; a call of `git status` matches none of them.
+    let say: (verdict: ToolVerdict) => void
+    let asked: PluginToolCall[]
+    let sent: string[]
+    beforeEach(() => {
+      asked = []
+      sent = []
+      service.setBeforeTool({
+        size: 1,
+        ask: (call) => {
+          asked.push(call)
+          return call.command === 'git status' ? null : new Promise((resolve) => { say = resolve })
+        },
+        sending: (plugin, _id, ref) => { sent.push(`${plugin} ${ref}`) }
+      })
+    })
+    const bash = (requestId: string, command = 'git push') => ({ type: 'control_request', request_id: requestId, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command }, tool_use_id: `toolu_${requestId}` } })
+    const card = (id: string) => service.chatPage(id).items.findLast((item) => item.kind === 'approval')
+    const replies = (sessionId: string) => daemon.written(sessionId).flatMap((frame) => {
+      const text = JSON.stringify(frame)
+      return text.includes('"control_response"') ? [text] : []
+    })
+
+    it('answers an open request with the refusal, which reads as the plugin\'s, to the agent and in a replayed chat', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      expect(asked).toEqual([{ conversationId: chat.id, kind: 'command', tool: 'Bash', title: 'git push', command: 'git push' }])
+      // Meanwhile it waits on the user, as any would.
+      expect(service.get(chat.id).chat).toMatchObject({ turn: 'awaiting', request: { requestId: 'r1' } })
+      say({ refusedBy: REFUSED, notes: [] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', refusedBy: REFUSED })
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+      expect(replies(chat.sessionId!)[0]).toContain('"behavior":"deny"')
+      expect(replies(chat.sessionId!)[0]).toContain('插件「Guard」拒绝了这次操作（git push），不是用户拒绝的。理由：No pushes.')
+      // Claude hears it in the answer, so nothing is sent, nor shown as the user's words.
+      expect(sent).toEqual([])
+      expect(service.chatPage(chat.id).items.filter((item) => item.kind === 'user')).toEqual([])
+      daemon.exit(chat.sessionId!, 0)
+      await settle()
+      service = serve()
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', refusedBy: REFUSED })
+    })
+
+    it('does nothing where the user answered first', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      await service.respond(chat.id, 'r1', { decision: 'allow' })
+      say({ refusedBy: REFUSED, notes: [] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: 'allowed' })
+      expect(card(chat.id)).not.toHaveProperty('refusedBy')
+      expect(replies(chat.sessionId!)).toHaveLength(1)
+    })
+
+    it('keeps a note on the card, which stays the user\'s to answer, and asks once', async () => {
+      const chat = await service.create('claude', [])
+      daemon.emit(chat.sessionId!, bash('r1'))
+      await settle()
+      say({ refusedBy: null, notes: [REFUSED] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: null, notes: [REFUSED] })
+      expect(service.get(chat.id).chat?.turn).toBe('awaiting')
+      expect(replies(chat.sessionId!)).toEqual([])
+      expect(asked).toHaveLength(1)
+      await service.respond(chat.id, 'r1', { decision: 'deny' })
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', notes: [REFUSED] })
+      expect(card(chat.id)).not.toHaveProperty('refusedBy')
+    })
+
+    it('holds an allow of a run nobody watches for the plugins, which waits on nobody meanwhile', async () => {
+      const chat = await service.create('claude', [], true, { permissionMode: 'bypass' })
+      service.markUnattended(chat.id, 'bypass', 'bypass')
+      daemon.emit(chat.sessionId!, bash('plain', 'git status'))
+      await settle()
+      expect(card(chat.id)).toMatchObject({ requestId: 'plain', resolution: 'allowed' })
+      for (const [id, verdict, resolution] of [['no', { refusedBy: REFUSED, notes: [] }, 'denied'], ['yes', { refusedBy: null, notes: [] }, 'allowed']] as const) {
+        daemon.emit(chat.sessionId!, bash(id))
+        await settle()
+        expect(card(chat.id)).toMatchObject({ requestId: id, resolution: null })
+        expect(service.get(chat.id).chat?.turn).toBe('running')
+        expect(service.get(chat.id).chat?.request).toBeUndefined()
+        expect(service.awaitsApproval(chat.id)).toBe(false)
+        say({ refusedBy: verdict.refusedBy, notes: [...verdict.notes] })
+        await settle()
+        expect(card(chat.id)).toMatchObject({ requestId: id, resolution })
+      }
+    })
+
+    it('asks nothing of what Antumi refuses or answers itself, of a plan or of a question', async () => {
+      const chat = await service.create('claude', [], true)
+      const ask = (id: string, tool: string, input: unknown) => daemon.emit(chat.sessionId!, { type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: tool, input, tool_use_id: `toolu_${id}` } })
+      ask('own', 'mcp__antumi__antumi_task_dispatch', {})
+      ask('plan', 'ExitPlanMode', { plan: '# Plan' })
+      ask('question', 'AskUserQuestion', { questions: [{ question: 'Which?', options: [{ label: 'A' }, { label: 'B' }] }] })
+      service.markUnattended(chat.id, 'acceptEdits', 'acceptEdits')
+      daemon.emit(chat.sessionId!, bash('refused'))
+      await settle()
+      expect(card(chat.id)).toMatchObject({ requestId: 'refused', resolution: 'denied' })
+      expect(asked).toEqual([])
+    })
+
+    it('tells an agent whose denial carries no reason in a message marked as the plugin\'s, into the turn', async () => {
+      const chat = await codexOpens(service.create('codex', []))
+      const sessionId = chat.sessionId!
+      daemon.reply = () => {}
+      await service.send(chat.id, 'release it')
+      daemon.emit(sessionId, { method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } })
+      daemon.emit(sessionId, { id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'cmd-1', command: 'git push', cwd: root } })
+      await settle()
+      expect(asked).toMatchObject([{ kind: 'command', tool: 'commandExecution', command: 'git push' }])
+      say({ refusedBy: REFUSED, notes: [] })
+      await settle()
+      expect(card(chat.id)).toMatchObject({ resolution: 'denied', refusedBy: REFUSED })
+      expect(sent).toHaveLength(1)
+      const steer = daemon.written(sessionId).filter((frame) => JSON.stringify(frame).includes('turn/steer'))
+      expect(steer).toHaveLength(1)
+      expect(JSON.stringify(steer[0])).toContain('不是用户拒绝的。理由：No pushes.')
+      daemon.emit(sessionId, { ...z.object({ id: z.unknown() }).parse(steer[0]), result: { turnId: 'turn-1' } })
+      await settle()
+      expect(service.chatPage(chat.id).items.findLast((item) => item.kind === 'user')?.id).toBe(`u:${sent[0]!.split(' ')[1]}`)
+    })
   })
 
   it('lets idle agents go for a start that finds no slot, the one idle longest first, never one awaiting the user', async () => {

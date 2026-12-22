@@ -8,6 +8,7 @@ import { PluginCommandArgs, type PluginCommandResult } from '../../protocol/src/
 import { PLUGIN_EVENT_DATA, type PluginEventData, type PluginEventName } from '../../protocol/src/plugin-events.js'
 import { isPluginHostMethod, MAX_PLUGIN_STORAGE_BYTES, PLUGIN_HOST_FEATURE, pluginHostSchemas, pluginJsonBytes, type PluginCallContext, type PluginHostAnswer, type PluginHostMethod, type PluginHostResult } from '../../protocol/src/plugin-host.js'
 import { PluginMentionResolved, PluginMentionResults, type PluginMentionItem } from '../../protocol/src/plugin-mentions.js'
+import type { PluginBeforeToolAnswer, PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
 import type { PluginPromptContextAnswer } from '../../protocol/src/plugin-prompt-context.js'
 import { acceptsValue, pluginSettingValues } from '../../protocol/src/plugin-settings.js'
 import { PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget } from '../../protocol/src/plugin-views.js'
@@ -50,6 +51,8 @@ export type TestPlugin = {
   searchMentions(source: string, query: string, conversationId?: string): Promise<PluginMentionItem[]>
   resolveMention(source: string, item: string, conversationId?: string): Promise<PluginMentionResolved>
   promptContext(message: PluginPromptContextMessage): Promise<PluginPromptContextAnswer>
+  // Asked whether or not the call matches the manifest, as promptContext is.
+  beforeTool(call: PluginToolCall): Promise<PluginBeforeToolAnswer>
   // name as the manifest has it, without the plugin's prefix an agent sees. The conversation reaches
   // the tool only with conversations:read, as from Antumi.
   tool(name: string, args?: Record<string, Json>, conversationId?: string): Promise<PluginToolResult>
@@ -133,6 +136,7 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     searchMentions: async (source, query, conversationId) => PluginMentionResults.parse(await run('mention', { action: 'search', source, query, conversationId })).items,
     resolveMention: async (source, item, conversationId) => PluginMentionResolved.parse(await run('mention', { action: 'resolve', source, item, conversationId })),
     promptContext: async (message) => run('context', message),
+    beforeTool: async (call) => run('beforeTool', call),
     tool: async (name, args = {}, conversationId) => run('tool', { name, args, ...(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ? { conversationId } : {}) })
   }
 }

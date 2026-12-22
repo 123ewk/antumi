@@ -9,6 +9,7 @@ export const PLUGIN_ACCESS_SCOPE_TEXT = {
   'conversations:read': { zh: '读取会话列表和状态', en: 'Read the conversation list and status' },
   'conversations:content': { zh: '读取会话内容', en: 'Read conversation content' },
   'conversations:send': { zh: '向智能体发消息，让它执行操作', en: 'Message agents, which can then act' },
+  'tools:refuse': { zh: '拦下智能体的操作', en: 'Block what agents are about to do' },
   'workspace:read': { zh: '读取代码改动和 PR', en: 'Read code changes and pull requests' },
   'sources:read': { zh: '读取任务来源的事项', en: 'Read items from task sources' },
   'agents:read': { zh: '读取智能体配置', en: 'Read agent configuration' },

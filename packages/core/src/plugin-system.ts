@@ -19,6 +19,7 @@ import { PluginHost } from './plugin-host'
 import { pluginModelMethods } from './plugin-model'
 import { pluginNotifyMethods, pluginReaders } from './plugin-notify'
 import type { PluginOrigins } from './plugin-origins'
+import { PluginBeforeTool } from './plugin-before-tool'
 import { PluginPromptContext } from './plugin-prompt-context'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginRoutineMethods } from './plugin-routines'
@@ -27,7 +28,7 @@ import { PluginService } from './plugin-service'
 import { PluginSettingsStore } from './plugin-settings'
 import { pluginSourceMethods } from './plugin-sources'
 import { pluginStorageMethods } from './plugin-storage'
-import { pluginTargetRefusal } from './plugin-targets'
+import { pluginTargetRefusal, pluginVisible } from './plugin-targets'
 import { pluginTaskMethods } from './plugin-tasks'
 import { pluginUsageMethods } from './plugin-usage'
 import { pluginRefreshMethods } from './plugin-view-refresh'
@@ -73,7 +74,7 @@ export type PluginHostDeps = {
   profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list'>
   projects: Pick<ProjectRegistry, 'recent'>
   chatSettings: Pick<ChatSettingsStore, 'current'>
-  conversations: Pick<ConversationService, 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog'>
+  conversations: Pick<ConversationService, 'setBeforeTool' | 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog'>
   sources: Pick<SourceService, 'list' | 'inbox'>
   pullRequests: Pick<PullRequestStore, 'list'>
   environment: Pick<EnvironmentService, 'current'>
@@ -110,6 +111,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
   // Events and schedules on their way to plugins (plugin-events.ts); made once the plugin service is.
   let events: PluginEvents | undefined
   let promptContext: PluginPromptContext | undefined
+  let beforeTool: PluginBeforeTool | undefined
   const data = new PluginData(path.join(home, 'plugin-data'))
   const settings = new PluginSettingsStore(path.join(home, 'plugin-settings.json'), deps.credentials)
   await settings.load()
@@ -129,6 +131,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       deps.listChanged(list)
       events?.rebuild()
       promptContext?.rebuild()
+      beforeTool?.rebuild()
       // A plugin turned off or removed takes its badges with it; all of them turned off together only
       // hides them, as clients show those of plugins that are on.
       badges.retain(new Set(list.filter((plugin) => plugin.ownEnabled ?? plugin.enabled).map((plugin) => plugin.id)))
@@ -144,9 +147,11 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         learned: () => {
           events?.rebuild()
           promptContext?.rebuild()
+          beforeTool?.rebuild()
         }
       },
-      promptContext: { paused: (id) => promptContext?.paused(id) ?? null, reset: (id) => promptContext?.reset(id) }
+      promptContext: { paused: (id) => promptContext?.paused(id) ?? null, reset: (id) => promptContext?.reset(id) },
+      beforeTool: { paused: (id) => beforeTool?.paused(id) ?? null, reset: (id) => beforeTool?.reset(id) }
     })
   await plugins.load()
   const started = new PluginEvents({
@@ -219,7 +224,21 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       })
       promptContext = context
       context.rebuild()
-      return { origins, badges, pages: started, promptContext: context }
+      // Plugins asked before an agent acts, in the conversations they may know of.
+      const hook = new PluginBeforeTool({
+        targets: () => plugins.beforeToolTargets(),
+        ask: (id, call, signal) => plugins.askBeforeTool(id, call, signal),
+        visible: (id) => { const conversation = deps.storedConversation(id); return conversation !== null && pluginVisible(conversation) },
+        limits, changed: () => plugins.refresh()
+      })
+      beforeTool = hook
+      hook.rebuild()
+      core.conversations.setBeforeTool({
+        get size() { return hook.size },
+        ask: (call) => hook.ask(call),
+        sending: (plugin, conversationId, ref) => origins.recordMessage(plugin, conversationId, ref)
+      })
+      return { origins, badges, pages: started, promptContext: context, beforeTool: hook }
     },
     // A turn that ended and a request that waits, as plugins hear of them. Neither reaches the plugin
     // whose own message started the turn. Looked at only where some plugin listens.

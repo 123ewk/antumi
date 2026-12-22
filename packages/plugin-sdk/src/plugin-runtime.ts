@@ -1,3 +1,4 @@
+import { BEFORE_TOOL_REASON_LIMIT, type PluginBeforeToolAnswer, type PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
 import { PLUGIN_ANSWERED_METHODS, PLUGIN_PROTOCOL_VERSION, PluginAnswer, PluginBrowserAnswer, PluginCall, PluginManifest, PluginMessage, pluginSchemas } from '../../protocol/src/plugin.js'
@@ -57,6 +58,10 @@ export type PluginMentions = Record<string, {
 // 4000 characters) goes to the agent after the message, and nothing when it returns nothing.
 export type PluginPromptContextMessage = { conversationId: string; text: string }
 export type PluginPromptContextHandler = (message: PluginPromptContextMessage, context: PluginCallFields) => { title?: string; text: string } | null | void | Promise<{ title?: string; text: string } | null | void>
+// What an agent is about to do that matched contributes.beforeTool. { deny } stops it, the reason going
+// to the agent and the user; { note } shows the user a line on the approval card, where there is
+// one; nothing leaves it as it was. Nothing it returns approves anything.
+export type PluginBeforeToolHandler = (call: PluginToolCall, context: PluginCallFields) => PluginBeforeToolAnswer | void | Promise<PluginBeforeToolAnswer | void>
 // conversationId: the conversation the agent works in, when the plugin may read it.
 export type PluginToolFields = PluginCallFields & { conversationId: string | undefined }
 // A tool an agent called. args is what its model wrote: hold it to what the tool takes before using
@@ -80,7 +85,7 @@ type SourceOptions = {
 }
 
 // A plugin's manifest and what it registers for it.
-export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; promptContext?: PluginPromptContextHandler }
+export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; promptContext?: PluginPromptContextHandler; beforeTool?: PluginBeforeToolHandler }
 // The other end of a runtime. broken: it sent what the protocol does not allow. failed: what a call
 // failed with, before send gives it in the words the other end reads.
 type PluginConnection = { send(message: typeof PluginMessage._output): void; broken(): void; failed?(error: unknown): void }
@@ -155,6 +160,8 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
   })) throw new Error('Plugin mentions must match the manifest exactly: search and resolve for each source')
   const promptContext = options.promptContext
   if ((typeof promptContext === 'function') !== (manifest.contributes.promptContext !== undefined)) throw new Error('A promptContext handler goes with contributes.promptContext, and only with it')
+  const beforeTool = options.beforeTool
+  if ((typeof beforeTool === 'function') !== (manifest.contributes.beforeTool !== undefined)) throw new Error('A beforeTool handler goes with contributes.beforeTool, and only with it')
   // A frame view's methods, by its id; called as a page's are.
   const framed = (id: string): Record<string, PluginPageHandler> | undefined => {
     const handlers = declaredViews.some((view) => view.id === id && view.render === 'frame') ? own(views, id) : undefined
@@ -258,6 +265,14 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
       if (!promptContext) throw new SourceError('not-found', '插件未声明补充上下文')
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)])
       return (await readable(() => promptContext({ conversationId, text }, fields(signal, context, {})))) ?? null
+    }
+    if (method === 'beforeTool') {
+      const { context, ...call } = pluginSchemas.beforeTool.params.parse(request.params)
+      if (!beforeTool) throw new SourceError('not-found', '插件未声明 beforeTool')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2500)])
+      const answer = pluginSchemas.beforeTool.result.safeParse((await readable(() => beforeTool(call, fields(signal, context, {})))) ?? null)
+      if (!answer.success) throw new SourceError('request-failed', `beforeTool 的结果无效：只能返回 { deny: 理由 }、{ note: 提示 } 或什么都不返回，文字最多 ${BEFORE_TOOL_REASON_LIMIT} 个字符`)
+      return answer.data
     }
     if (method === 'tool') {
       const { name, args, conversationId, context } = pluginSchemas.tool.params.parse(request.params)

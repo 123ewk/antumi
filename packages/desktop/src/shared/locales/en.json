@@ -4080,6 +4080,8 @@
     "agentWantsToRunInTheTerminal": "Agent wants to run {value1} in the terminal",
     "approvalNeeded": "Approval needed: {value1}",
     "whyAgentIsAsking": "Why Agent is asking: {value1}",
+    "pluginRefused": "The plugin “{name}” refused: {reason}",
+    "pluginNote": "Note from the plugin “{name}”: {text}",
     "runInATabInAntumiSTerminal": "Run in a tab in Antumi's terminal panel. You can see output and stop it anytime. {value1}",
     "directory": "Directory: {value1}",
     "denyWithAReason": "Deny with a reason",
@@ -8245,6 +8247,7 @@
     "view": "View",
     "mention": "@ reference",
     "tool": "Tool",
+    "beforeTool": "Check before acting",
     "context": "Message context",
     "handshake": "Load check",
     "login": "Sign in",
@@ -8318,6 +8321,16 @@
     "when": "When you send a message {condition}, it adds context ({label})",
     "paused": "Added context paused: it failed several times in a row, so Antumi stopped asking it. Last error: {error}",
     "resumed": "Added context resumed"
+  },
+  "PluginBeforeTool": {
+    "when": "Asked before an agent {actions}, and can stop it ({label})",
+    "whenMatching": "Asked before an agent {actions} {condition}, and can stop it ({label})",
+    "command": "runs a command",
+    "edit": "changes files",
+    "other": "uses another tool",
+    "or": " or ",
+    "paused": "No longer asked before agents act: it failed several times in a row, and what agents do goes ahead without it. Last error: {error}",
+    "resumed": "Asked before agents act again"
   },
   "PluginRecords": {
     "title": "No plugins are loaded: their records cannot be read",

@@ -2,6 +2,7 @@ import type { PluginBadges } from './plugin-badges'
 import type { PluginEvents } from './plugin-events'
 import type { PluginOrigins } from './plugin-origins'
 import { pluginPageEventMethods } from './plugin-page-events'
+import type { PluginBeforeTool } from './plugin-before-tool'
 import type { PluginPromptContext } from './plugin-prompt-context'
 import type { PluginService } from './plugin-service'
 import type { PluginTools } from './plugin-tools'
@@ -20,6 +21,8 @@ export type PluginRpcParts = {
   pages?: Pick<PluginEvents, 'subscribePage' | 'unsubscribePage' | 'dropClient'>
   // Context plugins add to a message a person sends (feature plugin-prompt-context).
   promptContext?: Pick<PluginPromptContext, 'prepare'>
+  // Plugins asked before an agent acts (feature plugin-before-tool), which ConversationService does.
+  beforeTool?: PluginBeforeTool
   // The tools plugins give agents (feature plugin-tools).
   tools?: Pick<PluginTools, 'list' | 'call' | 'probe'>
 }
@@ -34,6 +37,7 @@ export function pluginFeatureReady(feature: string, plugins: PluginService | und
     (feature !== 'plugin-badges' || Boolean(plugins?.hostReady() && parts?.badges)) &&
     (feature !== 'plugin-mentions' || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-tools' || Boolean(plugins?.hostReady() && parts?.tools)) &&
+    (feature !== 'plugin-before-tool' || Boolean(plugins?.hostReady() && parts?.beforeTool)) &&
     (feature !== 'plugin-prompt-context' || Boolean(plugins?.hostReady() && parts?.promptContext))
 }
 
@@ -68,6 +72,7 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.inspectDev': ({ path }) => pluginService().inspectDev(path),
     'plugins.resumeEvents': ({ id }) => pluginService().resumeEvents(id),
     'plugins.resumePromptContext': ({ id }) => pluginService().resumePromptContext(id),
+    'plugins.resumeBeforeTool': ({ id }) => pluginService().resumeBeforeTool(id),
     'plugins.reloadDev': ({ id }) => pluginService().reloadDev(id),
     'plugins.inspectVersion': ({ id, version }) => pluginService().inspectVersion(id, version),
     'plugins.rollback': ({ id, version, acceptAccess, approval }) => pluginService().rollback(id, version, acceptAccess, approval),

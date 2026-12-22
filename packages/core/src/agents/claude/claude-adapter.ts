@@ -25,6 +25,7 @@ export const claude: AgentAdapter = {
   session: { preassignedId: true, folderBound: true, nativeFork: 'any' },
   // Claude Code asks for MCP tools itself, under whatever mode the user set.
   mcpApproval: 'agent',
+  turns: { denialInReply: true },
   signedIn: claudeSignedIn,
   authentication: claudeAuthentication,
   usage: readClaudeUsage,

@@ -3803,6 +3803,8 @@ export interface MessageValues {
   "ChatRequestCards.agentWantsToRunInTheTerminal": { value1: unknown }
   "ChatRequestCards.approvalNeeded": { value1: unknown }
   "ChatRequestCards.whyAgentIsAsking": { value1: unknown }
+  "ChatRequestCards.pluginRefused": { name: unknown; reason: unknown }
+  "ChatRequestCards.pluginNote": { name: unknown; text: unknown }
   "ChatRequestCards.runInATabInAntumiSTerminal": { value1: unknown }
   "ChatRequestCards.directory": { value1: unknown }
   "ChatRequestCards.denyWithAReason": NoValues
@@ -7580,6 +7582,7 @@ export interface MessageValues {
   "PluginRuns.view": NoValues
   "PluginRuns.mention": NoValues
   "PluginRuns.tool": NoValues
+  "PluginRuns.beforeTool": NoValues
   "PluginRuns.context": NoValues
   "PluginRuns.handshake": NoValues
   "PluginRuns.login": NoValues
@@ -7641,6 +7644,14 @@ export interface MessageValues {
   "PluginPromptContext.when": { condition: unknown; label: unknown }
   "PluginPromptContext.paused": { error: unknown }
   "PluginPromptContext.resumed": NoValues
+  "PluginBeforeTool.when": { actions: unknown; label: unknown }
+  "PluginBeforeTool.whenMatching": { actions: unknown; condition: unknown; label: unknown }
+  "PluginBeforeTool.command": NoValues
+  "PluginBeforeTool.edit": NoValues
+  "PluginBeforeTool.other": NoValues
+  "PluginBeforeTool.or": NoValues
+  "PluginBeforeTool.paused": { error: unknown }
+  "PluginBeforeTool.resumed": NoValues
   "PluginRecords.title": NoValues
   "PluginRecords.broken": NoValues
   "PluginRecords.newer": NoValues

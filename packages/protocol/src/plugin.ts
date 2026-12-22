@@ -18,6 +18,7 @@ import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, Plug
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
 import { MAX_PLUGIN_STYLE_FILES } from './plugin-styles'
 import { MAX_PLUGIN_TOOLS, PluginTool, PluginToolArgs, PluginToolName, PluginToolResult, pluginToolsRecordName } from './plugin-tools'
+import { PluginBeforeToolAnswer, PluginBeforeToolDeclaration, PluginToolCall, BeforeToolKind, BEFORE_TOOL_SCOPES } from './plugin-before-tool'
 import { PluginPromptContextAnswer, PluginPromptContextDeclaration, PROMPT_CONTEXT_MESSAGE_LIMIT, PROMPT_CONTEXT_SCOPES } from './plugin-prompt-context'
 
 export const PLUGIN_PROTOCOL_VERSION = 1
@@ -138,6 +139,8 @@ export const PluginManifest = z.object({
     // Sources of `@` references in the composer, and context added to what the user sends (plugin-mentions.ts, plugin-prompt-context.ts).
     mentions: z.array(PluginMentionSource).max(MAX_PLUGIN_MENTION_SOURCES).refine((sources) => distinct(sources.map((source) => source.id))).optional(),
     promptContext: PluginPromptContextDeclaration.optional(),
+    // Asked before an agent acts, to refuse it or note something to the user (plugin-before-tool.ts).
+    beforeTool: PluginBeforeToolDeclaration.optional(),
     // Tools for the user's agents (plugin-tools.ts), taken in among the MCP servers.
     tools: z.array(PluginTool).max(MAX_PLUGIN_TOOLS).refine((tools) => distinct(tools.map((tool) => tool.name))).optional()
   }),
@@ -147,8 +150,8 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext, tools = [], mcpServers = [] } = manifest.contributes
-  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + (promptContext ? 1 : 0)
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext, beforeTool, tools = [], mcpServers = [] } = manifest.contributes
+  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + (promptContext ? 1 : 0) + (beforeTool ? 1 : 0)
   // One with nothing does nothing.
   if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
   if (coded + settings.length + tools.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: needsEntry })
@@ -160,6 +163,9 @@ export const PluginManifest = z.object({
   }
   for (const scope of promptContext ? PROMPT_CONTEXT_SCOPES : []) {
     if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'promptContext'], message: `promptContext needs ${scope} in access.antumi` })
+  }
+  for (const scope of beforeTool ? BEFORE_TOOL_SCOPES : []) {
+    if (!manifest.access?.antumi.some((grant) => grant.scope === scope)) context.addIssue({ code: 'custom', path: ['contributes', 'beforeTool'], message: `beforeTool needs ${scope} in access.antumi` })
   }
   if (pages.filter((page) => page.placement === 'settings').length > 1) context.addIssue({ code: 'custom', path: ['contributes', 'pages'], message: 'At most one page may be the settings page' })
   for (const view of views) if (pages.some((page) => page.id === view.id)) context.addIssue({ code: 'custom', path: ['contributes', 'views'], message: `View ${view.id} has the id of a page` })
@@ -306,7 +312,14 @@ export const PluginInfo = z.object({
   })).optional(),
   // Its prompt context failed too many times in a row, so core stopped asking it, as eventsPaused
   // says of events; plugins.resumePromptContext asks it again.
-  promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
+  promptContextPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  // What it is asked about before an agent acts (feature plugin-before-tool), read as loosely as
+  // promptContext; and that it failed too often, until plugins.resumeBeforeTool.
+  beforeTool: z.object({
+    label: PluginBeforeToolDeclaration.shape.label, translations: PluginBeforeToolDeclaration.shape.translations,
+    match: z.object({ kinds: z.array(BeforeToolKind), keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
+  }).optional().catch(undefined),
+  beforeToolPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.
@@ -363,7 +376,7 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
@@ -401,6 +414,8 @@ export const pluginMethods = {
   mention: { params: z.intersection(PluginMentionRequest, z.object({ context: PluginCallContext })), result: PluginMentionAnswer },
   // A matching message the user is sending, for context to add to it.
   context: { params: z.object({ conversationId: z.string().min(1).max(200), text: z.string().max(PROMPT_CONTEXT_MESSAGE_LIMIT), context: PluginCallContext }), result: PluginPromptContextAnswer },
+  // Something an agent is about to do that matches. No answer approves it.
+  beforeTool: { params: PluginToolCall.extend({ context: PluginCallContext }), result: PluginBeforeToolAnswer },
   // A tool an agent called. conversationId: the one it works in, only for a plugin that may read it.
   tool: { params: z.object({ name: PluginToolName, args: PluginToolArgs, conversationId: z.string().min(1).max(200).optional(), context: PluginCallContext }), result: PluginToolResult },
   fetch: {
@@ -415,7 +430,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })
