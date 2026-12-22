@@ -405,7 +405,7 @@ Available modes depend on the version, backend and model. Check **Settings → E
 | Linear | Personal API key |
 | ZenTao | RESTful API v1 URL (such as `https://zentao.company.com/zentao/api.php/v1`), token and product ID |
 
-For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [plugin development guide](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md).
+For a platform not in the plugin market, use **Install from another source** with a GitHub repository or a local ZIP. To write your own, see the [Writing a plugin](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.en.md).
 
 Going further, “item automation” can hand each new item to an agent you pick to analyze first; whether it gives only a conclusion or creates a task to fix it, and whether it writes the result back to the original item, is yours to decide; see [item automation](https://github.com/flyhero/antumi/blob/main/docs/SOURCE-AUTO-INVESTIGATION.md) (Chinese). A task source's token is kept in a file with mode 600, given only to its own source, and never returned to the interface or handed to an agent.
 

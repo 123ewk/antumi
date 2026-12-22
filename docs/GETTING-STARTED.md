@@ -405,7 +405,7 @@ worktree 里可能是 Agent 工作的唯一副本，所以 Antumi 只在你手�
 | Linear | 个人 API Key |
 | 禅道 | RESTful API v1 地址（如 `https://zentao.company.com/zentao/api.php/v1`）、Token、产品 ID |
 
-市场里没有的平台，可以在 **从其他位置安装** 填 GitHub 仓库或选本地 ZIP；想自己写一个，见 [插件开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
+市场里没有的平台，可以在 **从其他位置安装** 填 GitHub 仓库或选本地 ZIP；想自己写一个，见 [插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)。
 
 进一步：「事项自动化」可以让新来的事项先交给你选的智能体分析一遍，只给结论还是建任务去修、要不要把结果写回原事项，都由你定，见 [事项自动化](https://github.com/flyhero/antumi/blob/main/docs/SOURCE-AUTO-INVESTIGATION.md)。任务来源的 token 存在权限 600 的文件里，只交给对应的来源，不会返回给界面，也不会交给 Agent。
 

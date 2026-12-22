@@ -64,11 +64,11 @@ plugin.storage.get('lastRun')          // host.storage 存下的内容，测试�
 
 ## 独立构建和安装
 
-第一次开发可从 [完整开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 开始，包含模板引导、SDK 本地包、接口说明、本地联调、GitHub Release 和推荐申请。
+第一次开发从 [插件开发入门](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.md)（[English](https://github.com/flyhero/antumi/blob/main/docs/PLUGIN-DEVELOPMENT.en.md)）开始：选模板、开发模式调试、扫描自查、GitHub Release 和提交插件市场。字段和接口的完整说明见 [插件参考](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md)。
 
-参考主仓库 `templates/source-plugin`：使用 esbuild 把 SDK 和依赖一起打包。安装包根目录必须有 `manifest.json` 和入口文件，不包含 `node_modules`，安装时不执行脚本。
+参考主仓库 `templates/` 下的模板：使用 esbuild 把 SDK 和依赖一起打包。安装包根目录必须有 `manifest.json` 和入口文件，不包含 `node_modules`，安装时不执行脚本。
 
-在 Antumi「设置 → 插件」可以安装构建目录、ZIP 或 GitHub Release ZIP。目录安装会复制文件，修改源码后需要重新构建、增加插件版本并更新安装。
+在 Antumi「设置 → 插件」可以安装构建目录、ZIP 或 GitHub Release ZIP。目录安装会复制文件，改动后要重新构建、增加版本再装；开发时用「开发者模式」直接加载构建目录，重新构建后自动生效。
 
 ## 0.9.0 的 manifest 新字段
 
