@@ -3096,7 +3096,11 @@
     "availableToInstall": "可安装",
     "foundOnThisComputerButCannotRunIn": "在这台电脑上找到了，但还不能在 Antumi 里运行；命令能响应版本，不代表已登录或支持聊天。",
     "antumiSearchesTheseDirectoriesForCommands": "Antumi 在这些目录里找命令（{value1} 个）",
-    "pathUsedByCoreAndAgentsPlusCommon": "core 和外部智能体启动时用的 PATH，另外也会查常见目录里的 App。CLI 装在别处时，把它的目录加进 PATH 后重启 Antumi。"
+    "pathUsedByCoreAndAgentsPlusCommon": "core 和外部智能体启动时用的 PATH，另外也会查常见目录里的 App。CLI 装在别处时，把它的目录加进 PATH 后重启 Antumi。",
+    "startupTimeout": "启动超时",
+    "startupTimeoutHint": "留空时使用该 Agent 自带的启动时限；本机启动较慢时可调大，对之后启动的会话生效。",
+    "startupTimeoutDefault": "默认",
+    "startupTimeoutSeconds": "秒"
   },
   "ModelsUnavailable": {
     "text": "选不了模型：{reason}",

@@ -3096,7 +3096,11 @@
     "availableToInstall": "Disponível para instalar",
     "foundOnThisComputerButCannotRunIn": "Encontrado neste computador, mas ainda não pode ser executado em Antumi. Uma resposta de versão não confirma o login ou o suporte por chat.",
     "antumiSearchesTheseDirectoriesForCommands": "Antumi procura comandos nesses diretórios ({value1})",
-    "pathUsedByCoreAndAgentsPlusCommon": "PATH usado por agentes principais e externos, além de diretórios de aplicativos comuns. Se o seu CLI estiver em outro lugar, adicione seu diretório ao PATH e reinicie Antumi."
+    "pathUsedByCoreAndAgentsPlusCommon": "PATH usado por agentes principais e externos, além de diretórios de aplicativos comuns. Se o seu CLI estiver em outro lugar, adicione seu diretório ao PATH e reinicie Antumi.",
+    "startupTimeout": "Tempo limite de inicialização",
+    "startupTimeoutHint": "Deixe em branco para usar o limite integrado deste Agent. Aumente se ele demorar para iniciar nesta máquina; vale para as conversas iniciadas depois.",
+    "startupTimeoutDefault": "Padrão",
+    "startupTimeoutSeconds": "segundos"
   },
   "ModelsUnavailable": {
     "text": "Nenhum modelo para escolher: {reason}",

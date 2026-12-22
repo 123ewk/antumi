@@ -2942,6 +2942,10 @@ export interface MessageValues {
   "InstalledAgentsSettings.foundOnThisComputerButCannotRunIn": NoValues
   "InstalledAgentsSettings.antumiSearchesTheseDirectoriesForCommands": { value1: unknown }
   "InstalledAgentsSettings.pathUsedByCoreAndAgentsPlusCommon": NoValues
+  "InstalledAgentsSettings.startupTimeout": NoValues
+  "InstalledAgentsSettings.startupTimeoutHint": NoValues
+  "InstalledAgentsSettings.startupTimeoutDefault": NoValues
+  "InstalledAgentsSettings.startupTimeoutSeconds": NoValues
   "ModelsUnavailable.text": { reason: unknown }
   "ModelsUnavailable.openSettings": NoValues
   "ProblemDetail.view": NoValues

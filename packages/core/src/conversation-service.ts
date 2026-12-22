@@ -301,6 +301,7 @@ export class ConversationService {
   private claudeAutoCompactWindow: number | null = null
   private isolatedHistory: Record<string, boolean> = {}
   private agentDefaultModels: Partial<Record<AgentKind, AgentDefaultModel>> = {}
+  private agentStartTimeoutSeconds: Partial<Record<AgentKind, number>> = {}
   private knowledgeBase: KnowledgeBase | null = null
   private readonly worktreesRoot: WorktreeRoots | null
   private readonly retiring = new Set<string>()
@@ -480,7 +481,10 @@ export class ConversationService {
         this.store.endStage(stage.stageId, null)
         this.handleExit(sessionId, null)
       }
-    }, Date.now, wire)
+    }, Date.now, wire, (agent) => {
+      const seconds = this.agentStartTimeoutSeconds[agent]
+      return seconds === undefined ? undefined : seconds * 1000
+    })
   }
 
   // Takes effect in running chats at once: off pauses their suggestions and takes away the one
@@ -522,6 +526,15 @@ export class ConversationService {
   // Read at each start too.
   setKnowledgeBase(knowledgeBase: KnowledgeBase | null): void {
     this.knowledgeBase = knowledgeBase
+  }
+
+  // Read at each start: a per-agent startup timeout overrides the adapter's own wait.
+  setAgentStartTimeoutSeconds(timeouts: Partial<Record<AgentKind, number | null>>): void {
+    const next: Partial<Record<AgentKind, number>> = {}
+    for (const [kind, seconds] of Object.entries(timeouts)) {
+      if (isAgentKind(kind) && seconds != null) next[kind] = seconds
+    }
+    this.agentStartTimeoutSeconds = next
   }
 
   // Read at each start: applies to external agents when no conversation, profile or delegation
