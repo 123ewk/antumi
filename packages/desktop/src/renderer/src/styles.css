@@ -9586,7 +9586,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
   .chat-picker[data-flash] .chat-picker-trail svg { animation: none; }
   .chat-picker[data-kind='route'][data-flash] .chat-picker-value { animation: none; background: none; color: inherit; }
 }
-/* The model button's own menu: the list and, below it, only the speed. */
+/* The model button's own menu: the list and, below it, the model's efforts and speeds. */
 .menu:has(> .model-route-models) { display: flex; padding: 0; overflow: hidden; max-height: 420px; width: 340px; }
 .chat-picker[data-tone='bypass'] { color: var(--danger); }
 .chat-picker[data-tone='warning'] { color: var(--warning); }
