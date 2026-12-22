@@ -6278,7 +6278,8 @@
   "desktopBridge": {
     "thisClientCannotOpenFilesWithTheSystem": "This client cannot open files with the system",
     "thisClientCannotOpenFilesWithOtherApps": "This client cannot open files with other apps",
-    "putDroppedFailed": "Could not put the file on the server."
+    "putDroppedFailed": "Could not put the file on the server.",
+    "folderNeedsDesktop": "A browser cannot upload a folder. Add the files one by one, or use the desktop app."
   },
   "environmentText": {
     "installGitWithYourSystemPackageManager": "Install git with your system package manager",
@@ -6814,7 +6815,8 @@
     "subscriptionRemaining": "{value1}% left",
     "subscriptionEnds": "Ends {value1}",
     "keyAccount": "API key · {value1}",
-    "onAccount": "Runs on {value1}"
+    "onAccount": "Runs on {value1}",
+    "onWeb": "Accounts sign in on the computer that runs Antumi. If a sign-in page opens, it opens there."
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy plugins",
@@ -8545,5 +8547,63 @@
     "invalid": "Enter a valid HTTPS webhook URL for this platform.",
     "invalidSecret": "This platform does not use a signing secret.",
     "missing": "This webhook is no longer available."
+  },
+  "WebAccess": {
+    "title": "Web access",
+    "description": "Use this computer’s Antumi in a browser, here or from another computer.",
+    "loading": "Loading…",
+    "allow": "Allow web access",
+    "allowDescription": "Serves the interface on this computer only. Each browser signs in once with a link you create here.",
+    "warning": "A signed-in browser has full control, including opening a terminal. Sign in only on browsers you trust.",
+    "running": "Running on port {port}",
+    "starting": "Starting…",
+    "missingFiles": "Interface files missing",
+    "missingFilesHere": "The interface files of this version were not found. Reinstall Antumi, or run pnpm build when running from source.",
+    "sendingFiles": "Sending interface files…",
+    "sendFiles": "Send again",
+    "filesOtherVersion": "The backend is a different version from this app. Update the older one, then try again.",
+    "portDescription": "Default {port}. After a change, browsers sign in again.",
+    "origins": "External addresses",
+    "originsDescription": "Addresses of a reverse proxy or Tailscale that forwards to this port. They must start with https://, because browsers restrict pages opened over plain http from other computers.",
+    "originInvalid": "“{address}” must be an https:// address without a path, like https://antumi.example.com.",
+    "originsTooMany": "Up to {max} addresses",
+    "browsers": "Signed-in browsers",
+    "noBrowsers": "No browser has signed in.",
+    "addBrowser": "Add a browser",
+    "addBrowserDescription": "Creates a link that signs in one browser, once.",
+    "createLink": "Create sign-in link",
+    "newLink": "New link",
+    "linkExpires": "Expires in {minutes}:{seconds}. Works once.",
+    "linkExpired": "This link has expired. Create a new one.",
+    "copyLink": "Copy link",
+    "open": "Open",
+    "tunnel": "Antumi runs on a server. On the computer with the browser, run this command first and keep it running:",
+    "copyCommand": "Copy command",
+    "signedInAgo": "Signed in {ago}",
+    "revokeConfirm": "Revoke “{name}”? It disconnects now and needs a new link to sign in again.",
+    "thisBrowser": "This browser",
+    "signOut": "Sign out",
+    "signOutConfirm": "Sign out of Antumi in this browser? You need a new link from the desktop app to sign in again.",
+    "notifications": "Browser notifications",
+    "notificationsAsk": "Notifies you while this page is in the background.",
+    "notificationsAllowed": "Allowed. Choose what to be notified about under Notifications.",
+    "notificationsBlocked": "Blocked by the browser. Allow them for this site in the browser’s settings.",
+    "allowNotifications": "Allow notifications"
+  },
+  "WebPage": {
+    "title": "Sign in to Antumi",
+    "howTo": "In the Antumi desktop app, go to Settings → Web access and create a sign-in link. Open it here, or paste it below. A link works once and for a few minutes.",
+    "linkOrCode": "Sign-in link or code",
+    "signIn": "Sign in",
+    "signingIn": "Signing in…",
+    "refused": "This link has expired or was already used. Create a new one.",
+    "unreachable": "Can’t reach Antumi. Check that it is running with web access on, then try again.",
+    "ended": "This browser is no longer signed in. Create a new link to continue.",
+    "invalid": "This is not a sign-in link or code.",
+    "updated": "Antumi was updated. Reload to use the new version.",
+    "reload": "Reload",
+    "later": "Later",
+    "dropTooLarge": "Files over 100 MB cannot be uploaded.",
+    "dropFailed": "Could not upload the file."
   }
 }

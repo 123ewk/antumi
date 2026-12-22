@@ -25,6 +25,7 @@ When reading it:
 | Permission modes, is unattended work safe | Permissions and safety |
 | Pull tasks from GitHub, Jira, Linear, ZenTao | Task sources |
 | Phone, WeChat, away from the Wi‑Fi | On your phone |
+| Use it in a browser, or from another computer | In a browser |
 | Let colleagues ask on Slack, Feishu or DingTalk | Let colleagues ask on Slack, Feishu or DingTalk |
 | Scheduling, routines, split view, helper, handoff, export | Features |
 | Can't find a setting; keep conversations out of the original client; language, close behavior, launch at login, proxy, auto-archive | Settings reference |
@@ -409,6 +410,23 @@ For a platform not in the plugin market, use **Install from another source** wit
 
 Going further, “item automation” can hand each new item to an agent you pick to analyze first; whether it gives only a conclusion or creates a task to fix it, and whether it writes the result back to the original item, is yours to decide; see [item automation](https://github.com/flyhero/antumi/blob/main/docs/SOURCE-AUTO-INVESTIGATION.md) (Chinese). A task source's token is kept in a file with mode 600, given only to its own source, and never returned to the interface or handed to an agent.
 
+## In a browser
+
+**Optional, off by default.** Turned on, a browser can use the Antumi on this computer (or server) with the same interface as the desktop app: conversations, tasks, approvals, Git, files, the terminal and settings. The built-in browser, the pet and voice input need the desktop app. Pages are laid out for a computer's width; on a phone, use the app.
+
+1. In the desktop app's [**Settings → Web access**](antumi:settings/web-access), turn on **Allow web access**.
+2. Click **Create sign-in link** and open the link in the browser you want to sign in. It lasts 5 minutes and signs in one browser, once.
+
+A signed-in browser has full control, including opening a terminal, so sign in only on browsers you trust. Under **Signed-in browsers** you can **Revoke** each one, which disconnects it at once; one not used for 30 days expires by itself.
+
+From another computer, use one of these (Antumi never opens itself to the local network, so `http://IP` does not work):
+
+- **An SSH tunnel:** on the other computer, run `ssh -N -L 7840:127.0.0.1:7840 user@host`, keep it running, then open the sign-in link.
+- **Tailscale:** on the machine running Antumi, run `tailscale serve --bg 7840`, put the `https://….ts.net` address it gives under **External addresses**, then create a link.
+- **Your own reverse proxy:** forward an HTTPS domain to `127.0.0.1:7840`, with WebSocket support and the `Host` header kept, and put the domain under **External addresses** too.
+
+Do not put it on the public internet, with `tailscale funnel` for example.
+
 ## On your phone
 
 **Optional,** with Android, iOS and native HarmonyOS apps. Away from the computer, read conversations, answer requests, send messages and files, and create and start tasks to keep agents going. Agents still run on the computer; a phone disconnecting does not stop them. The Android and HarmonyOS apps are installed from GitHub Releases; the iOS app is in a public TestFlight beta.
@@ -704,6 +722,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | Let agents read a Markdown folder or Obsidian vault and take notes when asked; it can be read-only | [Settings → Knowledge base](antumi:settings/knowledge) |
 | Whether the browser shows itself when an agent opens a page; which sites are always allowed | [Settings → Browser](antumi:settings/browser) |
 | Pair a phone, reach the computer from outside, personal WeChat, phone push | [Settings → Phone](antumi:settings/mobile) |
+| Open Antumi in a browser, revoke a signed-in browser | [Settings → Web access](antumi:settings/web-access) |
 | Install, update or turn off skills | [Settings → Skills](antumi:settings/skills) |
 | Connect MCP servers and choose which agents may use them | Settings → MCP |
 | Move to another computer: export agents, teams, group-chat setups, chat commands, providers and MCP to a file, preview it on the other computer, then import | Settings → Transfer settings |

@@ -70,6 +70,10 @@
 
 手机不直接连 core。用户在 设置 → 手机 打开后，core 启动一个子进程「手机网关」（`core/src/gateway-main.ts`，打包后是 `gateway.mjs`），由它在私有地址上监听端口（默认 7820），用 Noise 协议做配对和端到端加密，再为每台手机开一个到 core 的本地连接，在 `system.hello` 里声明是哪台设备。授权在 core 里做：`rpc-server.ts` 在任何处理函数之前按 `MOBILE_METHODS`（protocol）检查方法和设备权限（查看 / 操作），只把 `MOBILE_NOTIFICATIONS` 发给手机。设备和设置存在 `mobile_devices` / `mobile_settings` 表，电脑的长期私钥在 `~/.antumi/mobile/key.json`（0600）。网关不是权限隔离：它以同一用户运行、拿着完整 token，只保持最小。设计、协议细节和取舍见 [MOBILE.md](MOBILE.md)。
 
+### 网页访问
+
+浏览器里用的是桌面端的同一份界面，也不直接连 core。用户在 设置 → 网页访问 打开后，core 启动子进程「网页网关」（`core/src/web-gateway-main.ts`，打包后是 `web-gateway.mjs`），只监听 `127.0.0.1`（默认 7840），提供界面文件、登录、预览页，并把 WebSocket 转发到 core。能调用什么由 core 按 `webMayCall`（protocol）在处理函数之前检查：除了改「谁能连进来」，和桌面端一样。渲染进程多一个入口 `web.html`，先装好浏览器版的 `window.antumi`（`renderer/src/web/bridge.ts`），再加载同一个 `main.tsx`；界面文件打包在 `Resources/renderer`，桌面窗口和网关读同一份。设计、登录和隔离见 [WEB.md](WEB.md)。
+
 ## 2. 任务模型
 
 ### 聊天平台
@@ -596,7 +600,7 @@ Claude Code 以 `claude -p --input-format stream-json --output-format stream-jso
 
   `show_preview` 与 Codex 交互预览均由 core 检查会话的工作区、项目、参考目录、独立产物目录和对应的 Codex 可视化目录。产物目录在 Antumi 的会话数据目录中，路径随工具说明提供。聊天卡片可在用户确认后为当前会话授权一个外部文件，授权在 core 重启后失效。桌面端通过每张卡片独立的 `antumi-agent-preview://` 来源读取主文件和资源，每次读取都经 core 校验；授权的外部页面只读取所选文件。旧 core 用原有预览协议。
 
-  HTML 文件预览会在原页面脚本之前注入媒体交互限制（`main/preview-html.ts`），不修改磁盘上的文件。未在预览内真实点击或按键时，移除 `<video>` / `<audio>` 的 `autoplay` 并拒绝脚本的 `play()`，原生自动播放也会暂停，包含静音媒体；悬停和脚本合成的点击不解锁。重新载入页面或进入会话后重新要求交互，HTML 的标准模式和已有脚本仍保留。
+  HTML 文件预览会在原页面脚本之前注入媒体交互限制（`protocol/src/preview-html.ts`），不修改磁盘上的文件。未在预览内真实点击或按键时，移除 `<video>` / `<audio>` 的 `autoplay` 并拒绝脚本的 `play()`，原生自动播放也会暂停，包含静音媒体；悬停和脚本合成的点击不解锁。重新载入页面或进入会话后重新要求交互，HTML 的标准模式和已有脚本仍保留。
 - **Codex 交互预览**：只在 descriptor 声明 `inlineVisualizations: codex` 的阶段回复里识别独占一行的 visualize 内容标记和 `::codex-inline-vis` 指令；代码示例保留原文，流式末尾未闭合的引用暂时隐藏。新 RPC `visualizations.read` 绑定会话与阶段，core 校验文件名、绝对路径、目录边界、符号链接和 5,000,000 字节上限；旧式裸文件名只在该 Codex 原生线程的可视化目录查找。项目中的片段由 core 读取，不要求桌面端与 core 在同一台机器。
   桌面端补上基础样式、主题、Lucide、轮播、页签和 Tweak 绑定，再把文档注册到 `antumi-visualization://` 的临时内存页面。主进程只保存和提供页面，不处理会话或读文件；页面按渲染进程归属释放。iframe 只有 `allow-scripts`，使用独立 CSP，资源限指定 CDN，不能访问本机网络、应用接口、其他框架或自行导航。普通 `antumi-preview` 策略不变。状态快照最多 16 KiB，按会话、阶段和路径保存在桌面端；预览发起后续消息须经用户确认。支持方案切换、参数调整、主题同步、自动高度、展开和刷新，不提供任意工具调用或下载桥接。
 - **聊天右键菜单**：选中文字可复制选区，未选中时可复制所在消息或工具内容，工具输出复制完整原文；代码块和网页链接各有复制操作。文件右键可预览、复制绝对／项目相对路径、在文件管理器中定位，以及用系统默认应用打开；系统打开只在选择该菜单项时发生。文件标签和滚动位置按会话分别保留在当前窗口，重启后不恢复。

@@ -6278,7 +6278,8 @@
   "desktopBridge": {
     "thisClientCannotOpenFilesWithTheSystem": "当前客户端不支持系统打开",
     "thisClientCannotOpenFilesWithOtherApps": "当前客户端不支持用其他应用打开",
-    "putDroppedFailed": "没能把文件放到服务器上。"
+    "putDroppedFailed": "没能把文件放到服务器上。",
+    "folderNeedsDesktop": "浏览器不能上传文件夹。请选择里面的文件，或在桌面端添加。"
   },
   "environmentText": {
     "installGitWithYourSystemPackageManager": "用系统的包管理器安装 git",
@@ -6814,7 +6815,8 @@
     "subscriptionRemaining": "剩余 {value1}%",
     "subscriptionEnds": "{value1} 到期",
     "keyAccount": "API Key · {value1}",
-    "onAccount": "在账号「{value1}」上运行"
+    "onAccount": "在账号「{value1}」上运行",
+    "onWeb": "账号登录在运行 Antumi 的电脑上。需要弹出登录页时，也会在那台电脑上打开。"
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy 插件",
@@ -8545,5 +8547,63 @@
     "invalid": "请填写该平台提供的 HTTPS Webhook 地址。",
     "invalidSecret": "此平台无需签名密钥。",
     "missing": "此 Webhook 已不可用。"
+  },
+  "WebAccess": {
+    "title": "网页访问",
+    "description": "在浏览器里使用这台电脑上的 Antumi，本机或其他电脑都可以。",
+    "loading": "正在读取…",
+    "allow": "允许网页访问",
+    "allowDescription": "只在本机提供界面。每个浏览器用这里生成的链接登录一次。",
+    "warning": "登录的浏览器拥有全部控制权，包括打开终端。只在你信任的浏览器上登录。",
+    "running": "正在运行，端口 {port}",
+    "starting": "正在启动…",
+    "missingFiles": "缺少界面文件",
+    "missingFilesHere": "没有找到这个版本的界面文件。请重新安装 Antumi；从源码运行时先执行 pnpm build。",
+    "sendingFiles": "正在发送界面文件…",
+    "sendFiles": "重新发送",
+    "filesOtherVersion": "后端和这个应用的版本不同。更新较旧的一方后再试。",
+    "portDescription": "默认 {port}。改动后，浏览器需要重新登录。",
+    "origins": "外部地址",
+    "originsDescription": "转发到这个端口的反向代理或 Tailscale 地址。必须以 https:// 开头，因为从其他电脑用 http 打开时，浏览器会限制页面功能。",
+    "originInvalid": "「{address}」要写成不带路径的 https:// 地址，例如 https://antumi.example.com。",
+    "originsTooMany": "最多 {max} 个地址",
+    "browsers": "已登录的浏览器",
+    "noBrowsers": "还没有浏览器登录。",
+    "addBrowser": "添加浏览器",
+    "addBrowserDescription": "生成一条登录链接，只能登录一个浏览器、用一次。",
+    "createLink": "生成登录链接",
+    "newLink": "换一条链接",
+    "linkExpires": "{minutes}:{seconds} 后失效，只能用一次。",
+    "linkExpired": "链接已失效，请重新生成。",
+    "copyLink": "复制链接",
+    "open": "打开",
+    "tunnel": "Antumi 运行在服务器上。先在要用浏览器的电脑上运行这条命令，并让它一直开着：",
+    "copyCommand": "复制命令",
+    "signedInAgo": "{ago}登录",
+    "revokeConfirm": "撤销「{name}」？它会马上断开，再次使用需要新的登录链接。",
+    "thisBrowser": "这个浏览器",
+    "signOut": "退出登录",
+    "signOutConfirm": "在这个浏览器里退出 Antumi？再次登录需要在桌面端生成新的链接。",
+    "notifications": "浏览器通知",
+    "notificationsAsk": "页面在后台时通知你。",
+    "notificationsAllowed": "已允许。通知内容在「通知」里设置。",
+    "notificationsBlocked": "被浏览器拦截了。请在浏览器设置里允许这个网站的通知。",
+    "allowNotifications": "允许通知"
+  },
+  "WebPage": {
+    "title": "登录 Antumi",
+    "howTo": "在 Antumi 桌面端打开 设置 → 网页访问，生成登录链接，用这个浏览器打开，或粘贴到下面。链接几分钟内有效，只能用一次。",
+    "linkOrCode": "登录链接或登录码",
+    "signIn": "登录",
+    "signingIn": "正在登录…",
+    "refused": "链接已失效或已经用过，请重新生成。",
+    "unreachable": "连不上 Antumi。请确认它正在运行并打开了网页访问，然后重试。",
+    "ended": "这个浏览器的登录已失效，请用新的链接登录。",
+    "invalid": "这不是登录链接或登录码。",
+    "updated": "Antumi 已更新，刷新后使用新版本。",
+    "reload": "刷新",
+    "later": "稍后",
+    "dropTooLarge": "不能上传超过 100 MB 的文件。",
+    "dropFailed": "文件上传失败。"
   }
 }

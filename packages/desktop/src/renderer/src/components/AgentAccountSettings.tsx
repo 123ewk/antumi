@@ -530,7 +530,7 @@ export function AgentAccountSettings() {
   )
   // Where accounts sign in, which on a machine this one has no path to (a server) is not this
   // computer: said before there are any too.
-  const serverNote = !filesHere() ? <p className="settings-note">{t('AgentAccounts.onServer')}</p> : null
+  const serverNote = !filesHere() ? <p className="settings-note">{t(window.antumi?.web ? 'AgentAccounts.onWeb' : 'AgentAccounts.onServer')}</p> : null
   if (!agents.length && !nativeAccounts.length && !pointsAccount) return <>{serverNote}<SettingsEmptyState icon={<PersonIcon />} title={t('SettingsPage.noAccountAgents')} actions={<button type="button" className="button" onClick={() => setSettingsOpen(true, 'agents')}>{t('SettingsPage.viewAgents')}</button>}>{t('SettingsPage.noAccountAgentsHint')}</SettingsEmptyState></>
   return (
     <div className="account-settings">

@@ -620,3 +620,12 @@
 .webhook-kinds { display: grid; gap: 8px; padding: 0; margin: 0; border: none; }
 .webhook-kinds legend { padding: 0 0 8px; }
 .webhook-fields input[type="checkbox"] { accent-color: var(--accent); }
+
+/* 设置 → 网页访问, which shares its rows with 设置 → 手机. */
+.web-access-warning { display: block; margin-top: 4px; color: var(--warning-text); }
+.web-access-links { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.web-access-links p { margin: 0; }
+.web-access-link { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.web-access-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.web-access-link-row a.button { text-decoration: none; }
+.web-access-address { overflow-wrap: anywhere; user-select: text; }

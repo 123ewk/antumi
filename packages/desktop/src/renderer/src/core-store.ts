@@ -12,7 +12,6 @@ import {
   USAGE_WINDOW_KINDS,
   connectRpc,
   CoreEndpoint,
-  coreUrl,
   PLUGIN_BADGES_READ,
   PLUGIN_CHECKINS_READ,
   PLUGIN_QUOTAS_READ,
@@ -105,14 +104,14 @@ import { focusBrowserTab, receiveBrowserTabs } from './browser-state'
 import type { InspectorTab } from './components/Inspector'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import type { TodoLocateTarget } from './todo-chat-locate'
-import { resolveCoreEndpoint } from './core-endpoint'
+import { resolveCoreEndpoint, rpcTarget } from './core-endpoint'
 import { connectionFailure } from './connection-failure'
 import { agentLabel, reasonText } from './labels'
 import { accountName } from './agent-accounts'
 import { askProjectTrust } from './project-trust'
 import { receiveTodos } from './conversation-todos'
 import { isPluginPanel, openUtilityPanel, pluginPanelKind, visibleUtilityPanelOrder, type PluginPanelKind, type UtilityPanelKind, type UtilityPanelsOpen } from './utility-panel-order'
-import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
+import { asOffered, closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-bridge'
 import type { PanelKind } from '../../shared/panel-window'
 import { exclusivePanels } from './side-panels'
 import { actionableItems, type ActionableItem } from './attention'
@@ -2597,9 +2596,9 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
             reject(new Error('superseded by newer core endpoint'))
           }
         })
-        const attempt = connectRpc(coreUrl(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ, PLUGIN_QUOTAS_READ, PLUGIN_CHECKINS_READ] : [])
+        const attempt = connectRpc(rpcTarget(endpoint), undefined, full ? [PLUGIN_NOTIFICATIONS_READ, PLUGIN_VIEWS_READ, PLUGIN_BADGES_READ, PLUGIN_CHAT_CARDS_READ, PLUGIN_PAGE_EVENTS_READ, PLUGIN_QUOTAS_READ, PLUGIN_CHECKINS_READ] : [])
         void attempt.then((late) => { if (aborted || mySeq !== connectionSeq) late.close() }, () => {})
-        const rpc = await Promise.race([attempt, connectAborted])
+        const rpc = asOffered(await Promise.race([attempt, connectAborted]))
         connectingEndpoint = null
         abortPendingConnect = null
         activeRpc = rpc
@@ -2751,7 +2750,7 @@ export function startCoreConnection(scope: 'app' | 'requests' | 'pet' = 'app'): 
         rpc.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => receiveChatItems(conversationId, items, replaceStage))
         rpc.on('conversations.chatDelta', ({ conversationId, stageId, itemId, append }) => receiveChatDelta(conversationId, stageId, itemId, append))
         if (full) rpc.on('browser.changed', ({ status }) => useCore.setState({ browser: status }))
-        if (full) rpc.on('browser.showTab', ({ tabId }) => showBrowserTab(tabId))
+        if (full && rpc.features.includes('browser')) rpc.on('browser.showTab', ({ tabId }) => showBrowserTab(tabId))
         if (full) rpc.on('system.awakeChanged', ({ status }) => useCore.setState({ awake: status }))
         if (full) rpc.on('system.chatSettingsChanged', ({ settings }) => {
           if (summariesLoaded) receiveChatSettings(rpc, settings)

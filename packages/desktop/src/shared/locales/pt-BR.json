@@ -6278,7 +6278,8 @@
   "desktopBridge": {
     "thisClientCannotOpenFilesWithTheSystem": "Este cliente não pode abrir arquivos com o sistema",
     "thisClientCannotOpenFilesWithOtherApps": "Este cliente não pode abrir arquivos com outros aplicativos",
-    "putDroppedFailed": "Não foi possível colocar o arquivo no servidor."
+    "putDroppedFailed": "Não foi possível colocar o arquivo no servidor.",
+    "folderNeedsDesktop": "O navegador não pode enviar uma pasta. Adicione os arquivos ou use o aplicativo para desktop."
   },
   "environmentText": {
     "installGitWithYourSystemPackageManager": "Instale o git com o gerenciador de pacotes do seu sistema",
@@ -6814,7 +6815,8 @@
     "subscriptionRemaining": "{value1}% restantes",
     "subscriptionEnds": "Termina {value1}",
     "keyAccount": "API tecla · {value1}",
-    "onAccount": "Funciona em {value1}"
+    "onAccount": "Funciona em {value1}",
+    "onWeb": "As contas entram no computador que executa o Antumi. Se uma página de acesso for aberta, ela aparecerá nele."
   },
   "WorkbuddyPlugins": {
     "title": "WorkBuddy plug-ins",
@@ -8545,5 +8547,63 @@
     "invalid": "Insira um webhook HTTPS válido URL para esta plataforma.",
     "invalidSecret": "Esta plataforma não usa segredo de assinatura.",
     "missing": "Este webhook não está mais disponível."
+  },
+  "WebAccess": {
+    "title": "Acesso pela web",
+    "description": "Use o Antumi deste computador em um navegador, aqui ou em outro computador.",
+    "loading": "Carregando…",
+    "allow": "Permitir acesso pela web",
+    "allowDescription": "Disponibiliza a interface somente neste computador. Cada navegador entra uma vez com um link criado aqui.",
+    "warning": "Um navegador conectado tem controle total, inclusive para abrir um terminal. Entre somente em navegadores de confiança.",
+    "running": "Em execução na porta {port}",
+    "starting": "Iniciando…",
+    "missingFiles": "Arquivos da interface ausentes",
+    "missingFilesHere": "Os arquivos da interface desta versão não foram encontrados. Reinstale o Antumi ou execute pnpm build se estiver usando o código-fonte.",
+    "sendingFiles": "Enviando os arquivos da interface…",
+    "sendFiles": "Enviar novamente",
+    "filesOtherVersion": "O back-end tem uma versão diferente deste aplicativo. Atualize o mais antigo e tente novamente.",
+    "portDescription": "Padrão: {port}. Após uma alteração, os navegadores precisam entrar novamente.",
+    "origins": "Endereços externos",
+    "originsDescription": "Endereços de um proxy reverso ou do Tailscale que encaminham para esta porta. Precisam começar com https://, pois os navegadores limitam páginas abertas por http em outros computadores.",
+    "originInvalid": "“{address}” deve ser um endereço https:// sem caminho, como https://antumi.example.com.",
+    "originsTooMany": "Até {max} endereços",
+    "browsers": "Navegadores conectados",
+    "noBrowsers": "Nenhum navegador entrou ainda.",
+    "addBrowser": "Adicionar um navegador",
+    "addBrowserDescription": "Cria um link que conecta um navegador, uma única vez.",
+    "createLink": "Criar link de acesso",
+    "newLink": "Novo link",
+    "linkExpires": "Expira em {minutes}:{seconds}. Funciona uma vez.",
+    "linkExpired": "Este link expirou. Crie outro.",
+    "copyLink": "Copiar link",
+    "open": "Abrir",
+    "tunnel": "O Antumi é executado em um servidor. No computador com o navegador, execute primeiro este comando e mantenha-o em execução:",
+    "copyCommand": "Copiar comando",
+    "signedInAgo": "Conectado {ago}",
+    "revokeConfirm": "Revogar “{name}”? Ele se desconecta agora e precisará de um novo link para entrar.",
+    "thisBrowser": "Este navegador",
+    "signOut": "Sair",
+    "signOutConfirm": "Sair do Antumi neste navegador? Para entrar de novo, será preciso criar um link no aplicativo para desktop.",
+    "notifications": "Notificações do navegador",
+    "notificationsAsk": "Avisa você enquanto esta página está em segundo plano.",
+    "notificationsAllowed": "Permitidas. Escolha sobre o que ser avisado em Notificações.",
+    "notificationsBlocked": "Bloqueadas pelo navegador. Permita-as para este site nas configurações do navegador.",
+    "allowNotifications": "Permitir notificações"
+  },
+  "WebPage": {
+    "title": "Entrar no Antumi",
+    "howTo": "No aplicativo Antumi para desktop, abra Configurações → Acesso pela web e crie um link de acesso. Abra-o aqui ou cole-o abaixo. O link funciona uma vez e por poucos minutos.",
+    "linkOrCode": "Link ou código de acesso",
+    "signIn": "Entrar",
+    "signingIn": "Entrando…",
+    "refused": "Este link expirou ou já foi usado. Crie outro.",
+    "unreachable": "Não foi possível acessar o Antumi. Verifique se ele está em execução com o acesso pela web ativado e tente novamente.",
+    "ended": "Este navegador não está mais conectado. Crie um novo link para continuar.",
+    "invalid": "Isto não é um link nem um código de acesso.",
+    "updated": "O Antumi foi atualizado. Recarregue para usar a nova versão.",
+    "reload": "Recarregar",
+    "later": "Mais tarde",
+    "dropTooLarge": "Não é possível enviar arquivos com mais de 100 MB.",
+    "dropFailed": "Não foi possível enviar o arquivo."
   }
 }

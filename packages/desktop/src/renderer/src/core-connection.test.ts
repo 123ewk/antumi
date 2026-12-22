@@ -11,7 +11,10 @@ vi.mock('@antumi/protocol', async (original) => ({
   ...await original<typeof import('@antumi/protocol')>(),
   connectRpc: vi.fn()
 }))
-vi.mock('./core-endpoint', () => ({ resolveCoreEndpoint: vi.fn(async () => ({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })) }))
+vi.mock('./core-endpoint', async (original) => ({
+  ...await original<typeof import('./core-endpoint')>(),
+  resolveCoreEndpoint: vi.fn(async () => ({ port: 1, token: 'test', pid: 1, protocolVersion: 20 }))
+}))
 
 import { inboxKey } from './source-inboxes'
 import { usePluginBadges } from './plugin-badges'
@@ -72,6 +75,7 @@ describe('core connection startup', () => {
     vi.mocked(connectRpc).mockReset()
     vi.mocked(resolveCoreEndpoint).mockReset()
     vi.mocked(resolveCoreEndpoint).mockResolvedValue({ port: 1, token: 'test', pid: 1, protocolVersion: 20 })
+    vi.stubGlobal('window', {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     useCore.setState(useCore.getInitialState(), true)
   })
