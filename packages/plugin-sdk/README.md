@@ -39,6 +39,29 @@ runSourcePlugin({ manifest, sources: [source] })
 
 stdout 专供协议使用；日志使用 stderr（例如 `console.error`），同样不得输出凭据。每个进程只执行握手及其后的一个操作，登录的所有问答共享这个进程；不要依赖跨操作的内存状态。
 
+## 测试插件：`@antumi/plugin-sdk/testing`
+
+需要比 0.15.1 新的 SDK。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里按真实的协议调用插件，不起子进程，也不依赖测试框架：
+
+```ts
+import { testPlugin } from '@antumi/plugin-sdk/testing'
+
+const plugin = testPlugin({
+  manifest, commands,
+  answers: { 'tasks.list': () => ({ tasks: [], total: 3 }) },
+  settings: { greeting: 'hi' }, locale: 'en'
+})
+await plugin.command('count')          // 返回 Antumi 会收下的结果，或抛出它会收到的错误
+plugin.calls                           // [{ method: 'tasks.list', params: { … } }]
+plugin.storage.get('lastRun')          // host.storage 存下的内容，测试也可以先填
+```
+
+- `answers` 按宿主方法写回答，类型来自协议的方法表，参数和结果都按真实的 schema 检查。抛出 `PluginHostError` 表示拒绝。插件用到却没有回答的方法，会让这次调用失败并指出方法名。
+- manifest 没有声明的范围、不存在的方法、一次调用里过多的请求，以和 Antumi 相同的 `PluginHostError` 拒绝；`storage.*` 自带内存实现，大小限制相同。
+- 其他选项：`settings`、`secrets`、`locale`、`dataDir`、`browser`、`signal`。调用方法：`event`、`schedule`、`command`、`page`、`view`、`searchMentions`、`resolveMention`、`promptContext`。
+
+完整说明，包括它不检查什么，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「测试后台」。
+
 ## 独立构建和安装
 
 第一次开发可从 [完整开发指南](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 开始，包含模板引导、SDK 本地包、接口说明、本地联调、GitHub Release 和推荐申请。
@@ -172,7 +195,7 @@ pnpm verify:plugin-sdk
 
 构建从 `packages/protocol` 生成所需声明，并把运行时代码打包；发布包不依赖私有 workspace 包。协议定义只在 `packages/protocol` 修改，不编辑生成的 `dist`。
 
-`verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
+`verify:plugin-sdk` 把 SDK 打成 tgz，在仓库之外安装到模板项目，验证 NodeNext 类型（包含声明文件检查）、测试入口、测试、构建和实际进程通信；运行需要访问依赖仓库。外置插件 ZIP 可用 `pnpm exec tsx scripts/verify-source-plugin.ts /path/plugin.zip` 验证解压、版本兼容和宿主加载，不访问用户数据或平台账号。
 
 SDK 发布在 npm 的 `@antumi/plugin-sdk`，`@antumi` 这个 scope 属于 npm 上的 `antumi` 组织。发布前执行全仓库检查和独立包验证，再用 `pnpm --filter @antumi/plugin-sdk pack` 打包（它会把 `catalog:` 换成实际版本），用 `npm publish <tgz> --access public` 发布：npm 自己处理两步验证，在没有交互终端的环境里 `pnpm publish` 会在验证这一步失败。同一个版本号只能发布一次，改了内容就升版本。要在发布前试用改动，可以把 tgz 放进插件仓库的 `vendor/`，以 `file:vendor/<文件名>` 依赖它。
 

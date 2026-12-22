@@ -15,6 +15,10 @@
     "./page": {
       "types": "./dist/types/plugin-sdk/src/page-bridge.d.ts",
       "import": "./dist/page.js"
+    },
+    "./testing": {
+      "types": "./dist/types/plugin-sdk/src/testing.d.ts",
+      "import": "./dist/testing.js"
     }
   },
   "files": [
