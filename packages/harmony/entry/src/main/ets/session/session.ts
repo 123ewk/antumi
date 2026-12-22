@@ -12,6 +12,7 @@ import type { SocketFactory } from '../link/socket'
 import { appendChatText, chatItemKey, mergeChatItems, parseCachedChatItem, parseChatItems, prependChatItems, replaceChatStage } from '../model/chat'
 import type { ChatImage, ChatItem } from '../model/chat'
 import { parseCachedConversation, parseConversation } from '../model/conversation'
+import { parseAccounts } from '../model/accounts'
 import { USAGE_WINDOW_KINDS, parseProvider, parseUsage } from '../model/usage'
 import { isGit, parseCatalog, readyAgents } from '../model/start'
 import { parseTask } from '../model/task'
@@ -32,6 +33,7 @@ import type { AgentCall, TaskCall } from '../model/handed-out'
 import { parseTodoGroups } from '../model/todos'
 import type { TodoGroup } from '../model/todos'
 import type { StartModel } from '../model/start'
+import type { AgentAccounts } from '../model/accounts'
 import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
@@ -154,6 +156,9 @@ export class Session {
   // The computer's model providers (no keys) and each agent's usage limits; usage null until read.
   providers: ModelProvider[] = []
   usage: AgentUsage[] | null = null
+  // Each agent's accounts (mobile-accounts); null until read, or where the computer cannot say.
+  accounts: AgentAccounts | null = null
+  private accountsRevision: number = 0
   // The computer's saved agents (agent-mobile) and routines (mobile-routines): null until it says,
   // or where it cannot.
   agents: AgentProfile[] | null = null
@@ -376,6 +381,7 @@ export class Session {
     this.tasks = new Map<string, Task>()
     this.providers = []
     this.usage = null
+    this.accounts = null
     this.agents = null
     this.routines = null
     this.disabledAgents = null
@@ -568,6 +574,15 @@ export class Session {
         this.changed()
       })
     }
+    if (features.indexOf('mobile-accounts') >= 0) {
+      on('mobile.accountsChanged', (params: JsonValue) => {
+        const accounts = parseAccounts(params)
+        if (accounts === null) return
+        this.accountsRevision += 1
+        this.accounts = accounts
+        this.changed()
+      })
+    }
     if (features.indexOf('mobile-disabled-agents') >= 0 || features.indexOf('default-permission-mode') >= 0) {
       on('mobile.chatDefaultsChanged', (params: JsonValue) => {
         if (!isRecord(params)) return
@@ -713,7 +728,7 @@ export class Session {
     } catch (error) {
       if (this.rpc === rpc) this.tell(failureText(asError(error)))
     }
-    await Promise.all([this.loadUsage(rpc), this.loadRoutines(rpc), this.loadChatDefaults(rpc)])
+    await Promise.all([this.loadUsage(rpc), this.loadAccounts(rpc), this.loadRoutines(rpc), this.loadChatDefaults(rpc)])
     // Apart from the rest too: the list of conversations does not wait on the agents.
     await this.loadAgents(rpc)
   }
@@ -1001,6 +1016,23 @@ export class Session {
     }
   }
 
+  // A change told while the list is on its way is newer than the list.
+  private async loadAccounts(rpc: RpcClient): Promise<void> {
+    if (!this.hasFeature('mobile-accounts')) {
+      if (this.rpc === rpc) this.accounts = null
+      return
+    }
+    const revision = this.accountsRevision
+    try {
+      const accounts = parseAccounts(await rpc.call('mobile.accounts', {}))
+      if (this.rpc !== rpc || revision !== this.accountsRevision || accounts === null) return
+      this.accounts = accounts
+      this.changed()
+    } catch (error) {
+      console.error(`[antumi] accounts not read: ${asError(error).message}`)
+    }
+  }
+
   private providersOf(list: JsonValue[]): ModelProvider[] {
     const out: ModelProvider[] = []
     for (const raw of list) {
@@ -1021,6 +1053,16 @@ export class Session {
     if (changed === null) return
     this.conversations.set(id, changed)
     this.changed()
+  }
+
+  // The account a conversation runs on from its next start, null for the active one; an idle agent
+  // restarts on it. Whether the computer took it; a refusal is told as a notice.
+  async switchAccount(id: string, account: string | null): Promise<boolean> {
+    const changed = parseConversation(await this.call('conversations.setAccount', { id: id, account: account }))
+    if (changed === null) return false
+    this.conversations.set(id, changed)
+    this.changed()
+    return true
   }
 
   private saveCacheSoon(): void {
@@ -1090,11 +1132,12 @@ export class Session {
   // The models an agent offers a new chat, on a provider where one is given; null when the computer
   // cannot say, and the start then takes the agent's own. A failed provider lookup never falls
   // back to the agent's own models.
-  async agentModels(agent: string, provider: string | null): Promise<StartModel[] | null> {
+  async agentModels(agent: string, provider: string | null, account: string | null = null): Promise<StartModel[] | null> {
     const rpc = this.rpc
     if (rpc === null) return null
     const params: JsonRecord = { agent: agent }
     if (provider !== null) params['modelProvider'] = provider
+    else if (account !== null) params['account'] = account
     try {
       return parseCatalog(await rpc.call('conversations.chatCatalog', params))
     } catch {
@@ -1120,6 +1163,7 @@ export class Session {
       agent: options.agent, projectPaths: options.projectPaths, deferStart: true, allowBypass: true, permissionMode: options.permissionMode
     }
     if (options.modelProvider !== null) params['modelProvider'] = options.modelProvider
+    else if (options.account !== null) params['account'] = options.account
     if (options.model !== null) params['model'] = options.model
     if (options.effort !== null) params['effort'] = options.effort
     if (options.serviceTier !== null) params['serviceTier'] = options.serviceTier
@@ -1925,6 +1969,8 @@ export interface StartOptions {
   modelProvider: string | null
   model: string | null
   effort: string | null
+  // The account picked for it (mobile-accounts); null follows the agent's active one.
+  account: string | null
   // Codex's speed tier where one was picked (chat-service-tier); null for its own default.
   serviceTier: string | null
 }

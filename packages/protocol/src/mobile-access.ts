@@ -42,6 +42,8 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'mobile.revoke': 'view',
   'mobile.setOfflineAlerts': 'view',
   'mobile.chatDefaults': 'view',
+  // Names and which is active; adding, signing in and switching the active one stay on the computer.
+  'mobile.accounts': 'view',
   'conversations.respond': 'operate',
   // An agent's home conversation, only where it has one: opening one anew stays on the computer.
   'agentProfiles.openHome': 'operate',
@@ -61,6 +63,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   'conversations.continue': 'operate',
   'conversations.setOption': 'operate',
   'conversations.setModelProvider': 'operate',
+  'conversations.setAccount': 'operate',
   // A free conversation only, as on the computer (core refuses a task's chat).
   'conversations.handoff': 'operate',
   'conversations.setArchived': 'operate',
@@ -97,6 +100,7 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
 
 export const MOBILE_NOTIFICATIONS: ReadonlySet<RpcNotificationName> = new Set<RpcNotificationName>([
   'mobile.chatDefaultsChanged',
+  'mobile.accountsChanged',
   'modelProviders.changed',
   'conversations.changed',
   'conversations.workFailed',

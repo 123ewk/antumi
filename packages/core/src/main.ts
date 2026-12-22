@@ -42,7 +42,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdir, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
-import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
+import { isPluginToolsServer, agentCallOpen, antumiToolsOff, handedOutItems, channelPlatform, isLocked, latestStartedAgent, mobileAccounts, coreUrl, untrustedSource, SOURCE_REPORT_LIMIT, isStartRef, AGENT_KINDS, agentReadiness, backendChoice, agentDescriptor, agentQuestionCallIds, agentResultCallIds, providerEndpoint, PROTOCOL_VERSION, sourceExecutors, quotaVerdict, sameProjectColors, usageAccount, usageReadable, type AgentAuthentication, type AgentKind, type AgentUsage, type ChatItem, type ChatSettings, type Task, type SourceTaskProposal } from '@antumi/protocol'
 import packageJson from '../package.json' with { type: 'json' }
 import { removeCoreEndpoint, antumiPaths, writeCoreEndpoint } from '@antumi/protocol/node'
 import { adapterOf } from './agents'
@@ -966,7 +966,10 @@ const accounts = new AgentAccountStore(paths.agentAccounts, paths.agentAccountHo
   },
   usageIdentityChanged: (agent, id, signedIn, readToken) => usage.invalidateIdentity(agent, id, signedIn, readToken),
   quotaRestored: (agent) => schedules.quotaRestored(agent),
-  changed: (list) => server?.broadcast('accounts.changed', { accounts: list }),
+  changed: (list) => {
+    server?.broadcast('accounts.changed', { accounts: list })
+    server?.broadcast('mobile.accountsChanged', mobileAccounts(list))
+  },
   duplicate: (agent, same) => server?.broadcast('accounts.notice', { kind: 'duplicate', agent, same }),
   checkinChanged: (agent, id, status) => server?.broadcast('accounts.checkinChanged', { agent, id, status }),
   checkinWanted: (agent) => agent === workbuddy.agent ? workbuddy.checkinWanted() : wakeSignInCheckins(agent),

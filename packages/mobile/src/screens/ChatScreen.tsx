@@ -17,8 +17,9 @@ import { ChoiceList, Sheet } from '../components/sheet'
 import { Chip, DRAG_DISMISSES_KEYBOARD, EmptyState, KeyboardLift, Muted, Screen, confirmTap, tap, useKeyboardCovers } from '../components/ui'
 import { t } from '../i18n'
 import { ProviderChoice, useStartOptions } from '../components/pickers'
-import { switchProvider } from '../session'
+import { switchAccount, switchProvider } from '../session'
 import { agentName, effortDetail, effortName, modeName, where } from '../labels'
+import { accountChoices } from '../account-choice'
 import { serviceTierChoices, serviceTierName } from '../service-tier'
 import { pop, push, useNavigation } from '../navigation'
 import { canHandOff, canOperate, cancelQueued, EMPTY_DRAFT, interrupt, isCurrentPairing, loadOlder, releaseQueued, restoreDelivery, synchronizeDelivery, submitDraft, setDraft, setDraftText, setOption, unwatch, uploadFile, useSession, viewsOnly, watch } from '../session'
@@ -245,6 +246,14 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
   // rows under the user's finger do not move while it lasts.
   const updating = switching || locks.note === 'optionsUpdating'
   const standing = optionLocks(conversation, live, false, memberMode).note
+  const signedIn = useSession((s) => s.accounts)
+  const accounts = conversation.modelProvider || conversation.helperOf || conversation.squadRunId || conversation.parentConversationId
+    ? null : accountChoices(signedIn, agent, next?.account)
+  const pickAccount = (value: string) => {
+    if (value === accounts?.current) return
+    setSaving((count) => count + 1)
+    void switchAccount(id, value || null).finally(() => setSaving((count) => count - 1))
+  }
   const note = standing && standing !== 'optionsUpdating' ? t(standing) : null
   const pick = (option: ChatOption) => (value: string) => {
     setPicked((current) => ({ ...current, [option]: value }))
@@ -270,6 +279,12 @@ function OptionsSheet({ conversation, state, handoff, onClose }: { conversation:
       <ProviderChoice agent={agent} value={conversation.modelProvider ?? null}
         disabled={switching || Boolean(conversation.profile || conversation.helperOf || conversation.squadRunId || conversation.parentConversationId || conversation.workspaceReadOnly || conversation.discussionId || conversation.starting || conversation.archivedAt) || Boolean(conversation.sessionId && conversation.chat?.turn !== 'idle')}
         onChange={(provider) => Alert.alert(t('provider'), t('providerSwitchConfirm'), [{ text: t('back'), style: 'cancel' }, { text: t('switchProvider'), onPress: () => void switchProvider(id, provider) }])} />
+      {accounts ? (
+        <>
+          <ChoiceList title={t('account')} choices={accounts.choices} current={accounts.current} onPick={pickAccount} disabled={locks.model} />
+          <Muted>{t('accountKeptHint')}</Muted>
+        </>
+      ) : null}
       {state ? (
         <>
           <ChoiceList title={t('permissionMode')} choices={modes.map((mode) => ({ value: mode, label: modeName(agent, mode) }))} current={permissionMode} onPick={pick('permissionMode')} disabled={locks.permissionMode} />

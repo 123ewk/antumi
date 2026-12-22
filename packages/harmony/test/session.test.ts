@@ -1,8 +1,9 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import type { AgentCall, AgentProfile, AgentUsage, AgentWork, ChatItem, Conversation, Environment, ModelProvider, RoutineSummary, RpcParams, ScheduledRun, Task, TaskCall, TodoGroup } from '@antumi/protocol'
+import type { AgentCall, AgentProfile, AgentUsage, AgentWork, ChatItem, Conversation, Environment, MobileAccounts, ModelProvider, RoutineSummary, RpcParams, ScheduledRun, Task, TaskCall, TodoGroup } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
 import { Session, readCache, type SessionStore } from '../entry/src/main/ets/session/session'
+import { accountChoices, activeAccount } from '../entry/src/main/ets/model/accounts'
 import { conversationWaiting } from '../entry/src/main/ets/model/conversation'
 import { listed } from '../entry/src/main/ets/model/listed-conversations'
 import { latestState, openRequest } from '../entry/src/main/ets/model/chat'
@@ -431,6 +432,41 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(phone.conversations.get(ID)?.modelProvider).toBe('custom-942a7d')
   })
 
+  it('reads the accounts, follows their changes, and keeps one for a conversation', async () => {
+    const accounts = (active: string): MobileAccounts => ({ accounts: [{ agent: 'codex', id: 'default', name: null, signedIn: true }, { agent: 'codex', id: 'work', name: 'Work', signedIn: true }], active: { codex: active } })
+    const asked: unknown[] = []
+    const other = await startComputer({
+      'conversations.list': () => [conversation({ agent: 'codex' })], 'usage.list': () => [], 'tasks.list': () => [],
+      'mobile.accounts': () => accounts('default'),
+      'conversations.chatCatalog': (params) => { asked.push(params); return null },
+      'conversations.setAccount': (params) => {
+        asked.push(params)
+        return conversation({ agent: 'codex', chatOptions: { permissionMode: null, model: null, effort: null, account: params.account } })
+      },
+      'conversations.create': (params) => { asked.push(params); throw new Rejection('stop-here') }
+    }, null, ['mobile-accounts'])
+    const phone = session()
+    try {
+      const pairing = await other.mobile.beginPairing()
+      const done = phone.pair(pairing.uri, () => {})
+      await until(() => other.mobile.status().pairing?.request ?? undefined)
+      other.mobile.confirmPairing(pairing.id, 'operate')
+      expect(await done).toBeNull()
+      await until(() => (phone.accounts !== null && phone.conversations.size > 0 ? true : undefined))
+      expect(accountChoices(phone.accounts, 'codex', null)?.choices.map((each) => each.value)).toEqual(['', 'default', 'work'])
+      other.server.broadcast('mobile.accountsChanged', accounts('work'))
+      await until(() => (activeAccount(phone.accounts, 'codex') === 'work' ? true : undefined))
+      expect(await phone.switchAccount(ID, 'work')).toBe(true)
+      expect(phone.conversations.get(ID)?.nextAccount).toBe('work')
+      await phone.agentModels('codex', null, 'work')
+      await phone.startConversation({ agent: 'codex', projectPaths: ['/p'], worktree: false, text: 'hi', images: [], files: [], permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: 'work', serviceTier: null })
+      expect(asked).toMatchObject([{ id: ID, account: 'work' }, { agent: 'codex', account: 'work' }, { agent: 'codex', account: 'work' }])
+    } finally {
+      phone.close()
+      await other.close()
+    }
+  })
+
   it('switches between paired computers, keeping each one\'s own state, and forgets one', async () => {
     const store = new MemoryStore()
     const phone = session(store)
@@ -498,7 +534,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(catalogs).toEqual(['codex:', 'claude:custom-942a7d'])
     const id = await phone.startConversation({
       agent: 'codex', projectPaths: ['/Users/me/web', '/Users/me/api'], worktree: true, text: 'fix the login',
-      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null, serviceTier: 'priority'
+      images: [{ id: PICTURE_ID, width: 640, height: 480 }], files: [], permissionMode: 'acceptEdits', modelProvider: null, model: 'gpt', effort: null, account: null, serviceTier: 'priority'
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sent.length === 1 ? true : undefined))
@@ -1446,7 +1482,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     order.length = 0
     const id = await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: null, serviceTier: null
     })
     expect(id).toBe(NEW_ID)
     await until(() => (sends.length === 2 ? true : undefined))
@@ -1457,7 +1493,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = true
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '读这个', images: [], files: [{ name: 'spec.pdf', read: () => bytes }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', 'upload spec.pdf', `delete ${NEW_ID}`])
     expect(phone.notice).not.toBeNull()
@@ -1466,7 +1502,7 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     failCommit = false
     expect(await phone.startConversation({
       agent: 'claude', projectPaths: ['/Users/me/web'], worktree: false, text: '', images: [], files: [{ name: 'gone.pdf', read: () => { throw new Error('revoked') } }],
-      permissionMode: 'ask', modelProvider: null, model: null, effort: null, serviceTier: null
+      permissionMode: 'ask', modelProvider: null, model: null, effort: null, account: null, serviceTier: null
     })).toBeNull()
     expect(order).toEqual(['create', `delete ${NEW_ID}`])
     expect(phone.notice).toBe(STRINGS.get('file_pick_failed'))

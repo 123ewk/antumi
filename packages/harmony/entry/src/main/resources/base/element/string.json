@@ -1165,6 +1165,30 @@
       "value": "服务商"
     },
     {
+      "name": "account",
+      "value": "账号"
+    },
+    {
+      "name": "active_account",
+      "value": "当前账号"
+    },
+    {
+      "name": "active_account_detail",
+      "value": "跟随电脑的当前账号（%s）"
+    },
+    {
+      "name": "own_account",
+      "value": "本机账号"
+    },
+    {
+      "name": "account_signed_out",
+      "value": "未登录"
+    },
+    {
+      "name": "account_kept_hint",
+      "value": "选定账号后，这个会话只用它，额度用完也不会自动换到别的账号。"
+    },
+    {
       "name": "own_configuration",
       "value": "沿用本机配置"
     },

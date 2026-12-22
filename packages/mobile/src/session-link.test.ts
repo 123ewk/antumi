@@ -2695,6 +2695,39 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     }
   })
 
+  it('reads the accounts, follows their changes, and keeps one for a conversation', async () => {
+    const list = (active: string) => ({ accounts: [{ agent: 'codex', id: 'default', name: null, signedIn: true }, { agent: 'codex', id: 'work', name: 'Work', signedIn: true }], active: { codex: active } })
+    const sent: { method: string; params: unknown }[] = []
+    const rpc = createRpcClient((frame) => {
+      const { id, method, params } = JSON.parse(frame)
+      sent.push({ method, params })
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', id, result: method === 'mobile.accounts' ? list('default') : method === 'conversations.chatCatalog' ? null : [] }))
+    })
+    const base = link()
+    vi.mocked(loadComputers).mockResolvedValueOnce([computer])
+    transport.mockResolvedValueOnce({ ...base.connection, ...rpc, welcome: { ...base.connection.welcome, features: ['mobile-accounts'] } })
+    await session.boot()
+    try {
+      await vi.waitFor(() => expect(session.useSession.getState().accounts).toEqual(list('default')))
+      rpc.receive(JSON.stringify({ jsonrpc: '2.0', method: 'mobile.accountsChanged', params: list('work') }))
+      expect(session.useSession.getState().accounts?.active.codex).toBe('work')
+      await session.agentCatalog('codex', null, 'work')
+      expect(sent.at(-1)).toEqual({ method: 'conversations.chatCatalog', params: { agent: 'codex', account: 'work' } })
+      await session.switchAccount('c1', 'work')
+      expect(sent.at(-1)).toEqual({ method: 'conversations.setAccount', params: { id: 'c1', account: 'work' } })
+    } finally { await session.disconnect() }
+    expect(sent.filter((each) => each.method === 'mobile.accounts')).toHaveLength(1)
+
+    // An older computer is not asked.
+    const legacy = link()
+    transport.mockResolvedValueOnce(legacy.connection)
+    await session.connect(computer.key)
+    await vi.waitFor(() => expect(session.useSession.getState().status).toBe('online'))
+    expect(legacy.call.mock.calls.map((each: unknown[]) => each[0])).not.toContain('mobile.accounts')
+    expect(session.useSession.getState().accounts).toBeNull()
+    await session.disconnect()
+  })
+
   it('syncs the computer\'s default permission mode on refresh and live updates, skipping older computers', async () => {
     const rpc = createRpcClient((frame) => {
       const { id, method } = JSON.parse(frame)

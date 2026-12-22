@@ -98,6 +98,13 @@ describe('the phone allowlist', () => {
     for (const method of ['terminals.open', 'files.read', 'git.execute', 'mobile.setProjectRoot', 'accounts.list', 'tasks.delete', 'modelProviders.previewCcSwitch', 'modelProviders.importCcSwitch', 'modelProviders.refreshQuota', 'todos.checkMany'] as const) {
       expect(mobileMayCall(method, 'operate'), method).toBe(false)
     }
+    // Accounts: a phone reads their names and keeps one for a conversation; the rest is the computer's.
+    expect(mobileMayCall('mobile.accounts', 'view')).toBe(true)
+    expect(mobileMayCall('conversations.setAccount', 'view')).toBe(false)
+    expect(mobileMayCall('conversations.setAccount', 'operate')).toBe(true)
+    for (const method of ['accounts.activate', 'accounts.add', 'accounts.remove', 'accounts.login', 'accounts.setAutoSwitch'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
+    expect(MOBILE_NOTIFICATIONS.has('mobile.accountsChanged')).toBe(true)
+    expect(MOBILE_NOTIFICATIONS.has('accounts.changed')).toBe(false)
     expect(CORE_FEATURES).toContain('todo-batch-check')
     expect(rpcSchemas['todos.checkMany'].params.parse({ items: [{ conversationId: 'c1', groupId: 'g1', itemId: 'i1' }], done: true })).toEqual({
       items: [{ conversationId: 'c1', groupId: 'g1', itemId: 'i1' }],
