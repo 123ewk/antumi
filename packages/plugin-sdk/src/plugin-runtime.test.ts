@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream'
 import { z } from 'zod'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PluginManifest, PluginMessage } from '../../protocol/src/plugin'
-import { runPlugin, runSourcePlugin, type PluginBeforeToolHandler, type PluginPages } from './plugin-runtime'
+import { runPlugin, runSourcePlugin, type PluginBeforeToolHandler, type PluginPages, type PluginQuotaHandler } from './plugin-runtime'
 import { SourceError } from './source-error'
 import { PluginError } from './plugin-error'
 import type { SourcePlugin } from './source-plugin'
@@ -351,7 +351,7 @@ describe('plugin SDK host channel', () => {
   it('says in its handshake which new methods it answers', async () => {
     const h = hostHarness({ events: { 'plugin.installed': () => {} }, schedules: { sync: () => {} }, commands: { run: () => {} } })
     await h.run('schedule', { id: 'sync', context: callContext })
-    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool'], events: ['plugin.installed'] } })
+    expect(h.messages[0]).toMatchObject({ type: 'result', id: 'hello', result: { features: ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota'], events: ['plugin.installed'] } })
   })
 
   it('answers host.has from what core says, or the methods of a core that does not', async () => {
@@ -476,7 +476,7 @@ const pageEventsManifest = PluginManifest.parse({
   ...manifest,
   contributes: { pages: [{ id: 'live', label: 'Live', entry: 'live/index.html' }], events: ['plugin.installed', 'plugin.updated'] }
 })
-function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'beforeTool'>) {
+function composerHarness(manifestFor: PluginManifest, handlers: Pick<Parameters<typeof runPlugin>[0], 'pages' | 'events' | 'mentions' | 'promptContext' | 'beforeTool' | 'quotas'>) {
   const input = new PassThrough()
   const output = new PassThrough()
   const messages: (typeof PluginMessage._output)[] = []
@@ -537,6 +537,23 @@ describe('plugin SDK beforeTool', () => {
     expect(await run(() => ({ note: 'careful' }))).toMatchObject({ result: { note: 'careful' } })
     expect(await run(() => {})).toMatchObject({ result: null })
     expect(await run(() => JSON.parse('{"allow":true}'))).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringContaining('beforeTool 的结果无效') } })
+  })
+})
+
+describe('plugin SDK quotas', () => {
+  const quoting = PluginManifest.parse({ ...manifest, contributes: { quotas: [{ id: 'plan', title: 'Plan' }] } })
+  const run = (plan: PluginQuotaHandler) => composerHarness(quoting, { quotas: { plan } }).run('quota', { id: 'plan', context: callContext })
+
+  it('match the manifest exactly', () => {
+    expect(() => composerHarness(quoting, {})).toThrow('quotas must match the manifest exactly')
+    expect(() => composerHarness(manifest, { quotas: { plan: () => ({}) } })).toThrow('quotas must match the manifest exactly')
+  })
+
+  it('answers a reading, and says what is wrong with one that is not', async () => {
+    expect(await run(() => ({ wallet: { balance: ' $2 ' } }))).toEqual({ type: 'result', id: 'call', result: { wallet: { balance: '$2' } } })
+    expect(await run(() => ({ windows: [{ windowMinutes: 300, usedPercent: 5, resetsAt: 1_800_000_000 }] }))).toMatchObject({ type: 'error', error: { code: 'request-failed', message: expect.stringMatching(/^额度读数无效：windows\.0\.resetsAt: .*milliseconds/) } })
+    expect(await run(() => ({}))).toMatchObject({ type: 'error', error: { message: expect.stringContaining('额度读数无效：reading: ') } })
+    expect(await run(() => { throw new Error('exit 1') })).toMatchObject({ type: 'error', error: { message: 'exit 1' } })
   })
 })
 

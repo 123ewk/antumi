@@ -19,7 +19,6 @@ import {
   type AgentKind,
   type AgentUsage,
   type GlobalResets,
-  type ModelProvider,
   type ProviderPlanUsage,
   type QuotaAdvice,
   type QuotaReading,
@@ -36,7 +35,9 @@ import { agentLabel } from '../labels'
 import { usePreferences, type Preferences } from '../preferences'
 import { adviceText, alternativeAgent, lighterWorkStep, paceText, spacedText } from '../quota-advice-text'
 import { clearsText, elapsedPercent, formatClock, formatDuration, globalResetText, percentText, resetText, shownPercent, SPEND_OUTCOME_TEXT, spendNote, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
+import { shownPluginQuotas, usePluginQuotas } from '../plugin-quotas'
 import { AgentIcon, CheckIcon, InfoIcon, WarningIcon } from './icons'
+import { PluginIconMark } from './PluginIconMark'
 import { ProviderMark } from './ProviderMark'
 import { Spinner } from './Spinner'
 import { forecastRunsOut, useQuotaForecasts } from '../quota-forecast'
@@ -522,7 +523,7 @@ function UsageCard({ usage, accounts, accountLabel, now, advice, alternative, sh
       {usage.subscription && <UsageFact label={t('AgentAccounts.subscription')} value={subscriptionText(usage.subscription)} />}
       {usage.windows.map((window) => (
         <UsageWindowRow
-          key={`${window.kind}-${window.model}`}
+          key={`${window.kind}-${window.windowMinutes}-${window.model}`}
           window={window}
           now={now}
           display={display}
@@ -560,7 +561,7 @@ function SegmentWindows({ windows }: { windows: readonly UsageWindow[] }) {
         </span>
       )}
       {windows.map((window, index) => (
-        <span key={`${window.kind}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
+        <span key={`${window.kind}-${window.windowMinutes}-${window.model}`} className="usage-window" data-level={usageLevel(window.usedPercent)}>
           {index > 0 && <span className="usage-separator">·</span>}
           {windowLabel(window)} {percentText(window, display)}
         </span>
@@ -651,8 +652,9 @@ function UsageSegment({ usage, now }: { usage: AgentUsage; now: number }) {
   )
 }
 
-// A model provider's plan, read with its key: the same segment and card, without an account's extras.
-function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvider; usage: ProviderPlanUsage; now: number }) {
+// A model provider's plan, read with its key, or a quota a plugin reads: the same segment and card,
+// without an account's extras.
+function PlanUsageSegment({ name, mark, usage, now }: { name: string; mark: ReactNode; usage: ProviderPlanUsage; now: number }) {
   const display = usePreferences((s) => s.usageDisplay)
   const showPace = usePreferences((s) => s.quotaAdvice)
   const [refreshing, refresh] = useRefreshing()
@@ -660,15 +662,15 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
   const error = planErrorText(usage)
   const title = (
     <>
-      {provider.name}
+      {name}
       {usage.plan && <span className="muted"> · {usage.plan}</span>}
     </>
   )
   return (
     <>
       <button type="button" className="usage-segment" data-stale={usage.status === 'error' || undefined} {...triggerProps}>
-        <span className="usage-agent" role="img" aria-label={provider.name}>
-          <ProviderMark preset={provider.preset} />
+        <span className="usage-agent" role="img" aria-label={name}>
+          {mark}
         </span>
         <SegmentWindows windows={inlineWindows(usage.windows)} />
         {usage.wallet && <span className="usage-window">{walletText(usage.wallet)}</span>}
@@ -680,7 +682,7 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
       </button>
       {anchor && createPortal(
         <UsageCardFrame
-          label={t('UsageBar.usageQuota', { value1: provider.name })}
+          label={t('UsageBar.usageQuota', { value1: name })}
           title={title}
           timed={timedWindows(usage.windows, now)}
           frame={{ anchor, id: cardId, cardRef: card, onEnter: keepOpen, onLeave: hide, onRefresh: refresh, refreshing }}
@@ -690,7 +692,7 @@ function ProviderUsageSegment({ provider, usage, now }: { provider: ModelProvide
           {usage.wallet?.toppedUp && <UsageFact label={t('UsageBar.toppedUpBalance')} value={usage.wallet.toppedUp} />}
           {usage.wallet?.granted && <UsageFact label={t('UsageBar.grantedBalance')} value={usage.wallet.granted} />}
           {usage.windows.map((window) => (
-            <UsageWindowRow key={`${window.kind}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
+            <UsageWindowRow key={`${window.kind}-${window.windowMinutes}-${window.model}`} window={window} now={now} display={display} showPace={showPace} forecast={undefined} advice={[]} alternative={null} />
           ))}
         </UsageCardFrame>,
         document.body
@@ -705,6 +707,9 @@ export function UsageBar() {
   const visible = usePreferences((s) => s.showUsage)
   const hidden = usePreferences((s) => s.hiddenUsageAgents)
   const hiddenProviders = usePreferences((s) => s.hiddenUsageProviders)
+  const readings = usePluginQuotas((s) => s.quotas)
+  const plugins = useCore((s) => s.plugins)
+  const hiddenQuotas = usePreferences((s) => s.hiddenUsagePluginQuotas)
   const now = useNow(60_000)
 
   if (!visible) {
@@ -715,6 +720,7 @@ export function UsageBar() {
     const plan = provider.planUsage
     return plan && !hiddenProviders.includes(provider.id) && (plan.status === 'error' || usagePresentable(plan)) ? [{ provider, plan }] : []
   })
+  const quotas = shownPluginQuotas(readings, plugins).filter(({ key }) => !hiddenQuotas.includes(key))
   // An older core has no usage methods: no agent segment rather than a dead one.
   const known = usage === null ? [] : AGENT_KINDS.map((agent) => usage[agent]).filter((entry) => entry !== undefined)
   const selected = known.filter((entry) => !hidden.includes(entry.agent))
@@ -723,9 +729,9 @@ export function UsageBar() {
   // even with nothing read yet: its warning is what tells the user to sign in again.
   const shown = selected.filter((entry) => entry.status === 'error' || usagePresentable(entry))
   const signedOut = selected.filter((entry) => entry.status === 'signed-out')
-  const loading = usage !== null && known.length === 0 && plans.length === 0
+  const loading = usage !== null && known.length === 0 && plans.length === 0 && quotas.length === 0
   const signInHint = shown.length === 0 && signedOut.length > 0
-  if (!loading && !signInHint && shown.length === 0 && plans.length === 0) return null
+  if (!loading && !signInHint && shown.length === 0 && plans.length === 0 && quotas.length === 0) return null
 
   return (
     <div className="statusbar-group" aria-label={t('UsageBar.agentUsageQuota')}>
@@ -737,7 +743,10 @@ export function UsageBar() {
         <UsageSegment key={entry.agent} usage={entry} now={now} />
       ))}
       {plans.map(({ provider, plan }) => (
-        <ProviderUsageSegment key={provider.id} provider={provider} usage={plan} now={now} />
+        <PlanUsageSegment key={provider.id} name={provider.name} mark={<ProviderMark preset={provider.preset} />} usage={plan} now={now} />
+      ))}
+      {quotas.map(({ key, name, icon, usage }) => (
+        <PlanUsageSegment key={key} name={name} mark={<PluginIconMark icon={icon} />} usage={usage} now={now} />
       ))}
     </div>
   )

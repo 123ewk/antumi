@@ -15,6 +15,7 @@ vi.mock('./core-endpoint', () => ({ resolveCoreEndpoint: vi.fn(async () => ({ po
 
 import { inboxKey } from './source-inboxes'
 import { usePluginBadges } from './plugin-badges'
+import { usePluginQuotas } from './plugin-quotas'
 
 const terminal = { id: '00000001-0000-4000-8000-000000000000', sessionId: 'shell', cwd: '/project', title: 'shell', createdAt: 0 }
 
@@ -332,6 +333,22 @@ describe('core connection startup', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(useCore.getState().connection).toBe('connected')
     expect(usePluginBadges.getState().index['task:t1']).toEqual([badge])
+  })
+
+  it('takes the plugin quotas core holds, and a change over an older listing', async () => {
+    const quota = (id: string) => ({ plugin: 'demo', id, usage: { status: 'ok', windows: [], plan: null, error: null, updatedAt: 1 } })
+    let finish = () => {}
+    const rpc = core((method, reply) => {
+      if (method === 'plugins.quotas') finish = () => reply({ quotas: [quota('old')] })
+      else reply([])
+    }, ['plugin-quotas'])
+    vi.mocked(connectRpc).mockResolvedValue(rpc)
+    startCoreConnection()
+    await vi.advanceTimersByTimeAsync(0)
+    notify(rpc, 'plugins.quotasChanged', { quotas: [quota('new')] })
+    finish()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(usePluginQuotas.getState().quotas).toEqual([quota('new')])
   })
 
   it('keeps a provider change over a late startup snapshot', async () => {

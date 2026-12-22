@@ -17,6 +17,7 @@ import { PluginIcon } from './plugin-icon'
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
+import { MAX_PLUGIN_QUOTAS, PluginQuotaDeclaration, PluginQuotaId, PluginQuotaReading } from './plugin-quotas'
 import { MAX_PLUGIN_STYLE_FILES } from './plugin-styles'
 import { MAX_PLUGIN_TOOLS, PluginTool, PluginToolArgs, PluginToolName, PluginToolResult, pluginToolsRecordName } from './plugin-tools'
 import { PluginBeforeToolAnswer, PluginBeforeToolDeclaration, PluginToolCall, BeforeToolKind, BEFORE_TOOL_SCOPES } from './plugin-before-tool'
@@ -103,7 +104,7 @@ export const SERVED_CONTRIBUTION_KINDS: readonly PluginContributionKind[] = ['ma
 export const PluginContributionKind = z.enum(PLUGIN_CONTRIBUTION_KINDS)
 export type PluginContributionKind = z.infer<typeof PluginContributionKind>
 const MAX_CONTRIBUTIONS = 16
-const needsEntry = 'Sources, pages, settings, events, schedules, commands, views, mentions, prompt context and tools need an entry'
+const needsEntry = 'Sources, pages, settings, events, schedules, commands, views, mentions, prompt context, quotas and tools need an entry'
 export const PluginManifest = z.object({
   id: PluginId,
   version: PluginVersion,
@@ -137,6 +138,8 @@ export const PluginManifest = z.object({
     promptContext: PluginPromptContextDeclaration.optional(),
     // Asked before an agent acts, to refuse it or note something to the user (plugin-before-tool.ts).
     beforeTool: PluginBeforeToolDeclaration.optional(),
+    // Plan windows and balances it reads (plugin-quotas.ts).
+    quotas: z.array(PluginQuotaDeclaration).max(MAX_PLUGIN_QUOTAS).refine((quotas) => distinct(quotas.map((quota) => quota.id))).optional(),
     // Tools for the user's agents (plugin-tools.ts), taken in among the MCP servers.
     tools: z.array(PluginTool).max(MAX_PLUGIN_TOOLS).refine((tools) => distinct(tools.map((tool) => tool.name))).optional()
   }),
@@ -146,8 +149,8 @@ export const PluginManifest = z.object({
   browserSites: z.array(PluginBrowserSite).max(8).refine((sites) => new Set(sites.map((site) => site.id)).size === sites.length).optional(),
   env: z.array(z.string().regex(/^[A-Z_][A-Z0-9_]*$/)).max(32).default([])
 }).superRefine((manifest, context) => {
-  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext, beforeTool, tools = [], mcpServers = [] } = manifest.contributes
-  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + (promptContext ? 1 : 0) + (beforeTool ? 1 : 0)
+  const { sources, pages, settings = [], events = [], schedules = [], commands = [], menus = {}, views = [], mentions = [], promptContext, beforeTool, quotas = [], tools = [], mcpServers = [] } = manifest.contributes
+  const coded = sources.length + pages.length + events.length + schedules.length + commands.length + views.length + mentions.length + quotas.length + (promptContext ? 1 : 0) + (beforeTool ? 1 : 0)
   // One with nothing does nothing.
   if (coded + pluginContributions(manifest).length === 0) context.addIssue({ code: 'custom', path: ['contributes'], message: 'A plugin must contribute something' })
   if (coded + settings.length + tools.length > 0 && !manifest.entry) context.addIssue({ code: 'custom', path: ['entry'], message: needsEntry })
@@ -242,6 +245,7 @@ export const PluginUpdate = z.object({
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
 const PluginToolLabel = PluginTool.pick({ name: true, title: true, description: true, translations: true, readOnly: true })
+const PluginQuotaLabel = PluginQuotaDeclaration.extend({ icon: PluginIcon.optional().catch(undefined) })
 export const PluginInfo = z.object({
   // enabled: whether it is on now. ownEnabled: its own switch, said only while every plugin is turned
   // off (PluginsState.allOff), when enabled is false for all of them.
@@ -316,7 +320,12 @@ export const PluginInfo = z.object({
     label: PluginBeforeToolDeclaration.shape.label, translations: PluginBeforeToolDeclaration.shape.translations,
     match: z.object({ kinds: z.array(BeforeToolKind), keywords: z.array(z.string()).optional(), pattern: z.string().optional() })
   }).optional().catch(undefined),
-  beforeToolPaused: z.object({ error: z.string().max(500), at: z.number() }).optional()
+  beforeToolPaused: z.object({ error: z.string().max(500), at: z.number() }).optional(),
+  // The quotas it reads (feature plugin-quotas), read as leniently as views.
+  quotas: z.array(z.unknown()).transform((quotas) => quotas.flatMap((quota) => {
+    const parsed = PluginQuotaLabel.safeParse(quota)
+    return parsed.success ? [parsed.data] : []
+  })).optional()
 })
 export type PluginInfo = z.infer<typeof PluginInfo>
 // A package as plugins.inspect reads it before anything is installed, so the user sees what it asks for.
@@ -373,7 +382,7 @@ const Settings = z.record(z.string(), z.string())
 export const PluginPageMethod = z.string().min(1).max(64)
 // What the plugin's SDK answers beyond the methods every plugin has, named after the methods
 // (handshake result features): core calls none of them on a plugin that did not say so.
-export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool'] as const
+export const PLUGIN_ANSWERED_METHODS = ['event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota'] as const
 export const pluginMethods = {
   // features (core to plugin): what core offers, such as browser-sessions and host-api; (plugin to
   // core): the methods of PLUGIN_ANSWERED_METHODS it answers.
@@ -416,6 +425,8 @@ export const pluginMethods = {
   context: { params: z.object({ conversationId: z.string().min(1).max(200), text: z.string().max(PROMPT_CONTEXT_MESSAGE_LIMIT), context: PluginCallContext }), result: PluginPromptContextAnswer },
   // Something an agent is about to do that matches. No answer approves it.
   beforeTool: { params: PluginToolCall.extend({ context: PluginCallContext }), result: PluginBeforeToolAnswer },
+  // One of the plugin's quotas, read now.
+  quota: { params: z.object({ id: PluginQuotaId, context: PluginCallContext }), result: PluginQuotaReading },
   // A tool an agent called. conversationId: the one it works in, only for a plugin that may read it.
   tool: { params: z.object({ name: PluginToolName, args: PluginToolArgs, conversationId: z.string().min(1).max(200).optional(), context: PluginCallContext }), result: PluginToolResult },
   fetch: {
@@ -430,7 +441,7 @@ export type PluginParams<M extends PluginMethod> = z.output<(typeof pluginMethod
 export type PluginResult<M extends PluginMethod> = z.output<(typeof pluginMethods)[M]['result']>
 export const PluginCall = z.object({
   type: z.literal('call'), id: z.string(),
-  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool']),
+  method: z.enum(['handshake', 'normalizeSettings', 'normalizeKey', 'envCredential', 'login', 'list', 'fetch', 'comments', 'image', 'transitions', 'transition', 'comment', 'page', 'event', 'schedule', 'command', 'view', 'mention', 'context', 'tool', 'beforeTool', 'quota']),
   params: z.unknown()
 })
 export const PluginAnswer = z.object({ type: z.literal('answer'), id: z.string(), value: z.string() })

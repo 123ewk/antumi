@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { PLUGIN_BADGES_READ, agentReadiness, quotaTarget, type AgentKind, type AgentUsage, type ChatItem, type Conversation, type PluginInfo, type PullRequestLink, type QuotaAlert, type Task } from '@antumi/protocol'
+import { PLUGIN_BADGES_READ, PLUGIN_QUOTAS_READ, agentReadiness, quotaTarget, type AgentKind, type AgentUsage, type ChatItem, type Conversation, type PluginInfo, type PullRequestLink, type QuotaAlert, type Task } from '@antumi/protocol'
 import type { AgentAccountStore } from './agent-accounts'
 import type { AgentProfileService } from './agent-profile-service'
 import type { AttachmentStore } from './attachment-store'
@@ -21,6 +21,7 @@ import { pluginNotifyMethods, pluginReaders } from './plugin-notify'
 import type { PluginOrigins } from './plugin-origins'
 import { PluginBeforeTool } from './plugin-before-tool'
 import { PluginPromptContext } from './plugin-prompt-context'
+import { PluginQuotas } from './plugin-quotas'
 import { PluginRateLimits } from './plugin-rate-limits'
 import { pluginRoutineMethods } from './plugin-routines'
 import type { PluginRpcParts } from './plugin-rpc-handlers'
@@ -95,6 +96,8 @@ export type PluginHostDeps = {
 
 export type PluginSystem = {
   readonly service: PluginService
+  // Read from start on, which main calls once core listens.
+  readonly quotas: Pick<PluginQuotas, 'start' | 'refresh'>
   // Second phase: the host's method groups that call services made after the plugins load, and
   // prompt context. Returns what the RPC layer reads.
   attachHost(deps: PluginHostDeps): PluginRpcParts
@@ -117,6 +120,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
   let events: PluginEvents | undefined
   let promptContext: PluginPromptContext | undefined
   let beforeTool: PluginBeforeTool | undefined
+  let quotas: PluginQuotas | undefined
   const data = new PluginData(path.join(home, 'plugin-data'))
   const settings = new PluginSettingsStore(path.join(home, 'plugin-settings.json'), deps.credentials)
   await settings.load()
@@ -137,6 +141,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
       events?.rebuild()
       promptContext?.rebuild()
       beforeTool?.rebuild()
+      quotas?.sync()
       // A plugin turned off or removed takes its badges with it; all of them turned off together only
       // hides them, as clients show those of plugins that are on.
       badges.retain(new Set(list.filter((plugin) => plugin.ownEnabled ?? plugin.enabled).map((plugin) => plugin.id)))
@@ -153,6 +158,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
           events?.rebuild()
           promptContext?.rebuild()
           beforeTool?.rebuild()
+          quotas?.sync()
         }
       },
       promptContext: { paused: (id) => promptContext?.paused(id) ?? null, reset: (id) => promptContext?.reset(id) },
@@ -165,6 +171,11 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
   })
   events = started
   started.rebuild()
+  const quotaReads = new PluginQuotas({
+    targets: () => plugins.quotaTargets(), read: (id, quota, signal) => plugins.readQuota(id, quota, signal),
+    changed: (list) => { for (const client of pluginReaders(deps.clients(), PLUGIN_QUOTAS_READ)) client.notify('plugins.quotasChanged', { quotas: list }) }
+  })
+  quotas = quotaReads
   // Listeners that raise nothing until the events exist, so they are set only now.
   sources.setArrivals({
     listening: () => started.listening('source.itemArrived'),
@@ -184,6 +195,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
 
   return {
     service: plugins,
+    quotas: quotaReads,
     attachHost(core: PluginHostDeps): PluginRpcParts {
       const { chatSettings, profiles } = core
       // A plugin's reads and writes of Antumi's own data (plugin-host-records.ts), each group under its
@@ -254,7 +266,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         ask: (call) => hook.ask(call),
         sending: (plugin, conversationId, ref) => origins.recordMessage(plugin, conversationId, ref)
       })
-      return { origins, badges, pages: started, promptContext: context, beforeTool: hook }
+      return { origins, badges, quotas: quotaReads, pages: started, promptContext: context, beforeTool: hook }
     },
     // A turn that ended and a request that waits, as plugins hear of them. Neither reaches the plugin
     // whose own message started the turn. Looked at only where some plugin listens.
@@ -307,6 +319,7 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
     },
     async close() {
       started.close()
+      await quotaReads.stop()
       await plugins.close()
       await badges.close()
     }

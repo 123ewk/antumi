@@ -27,7 +27,7 @@ describe('testPlugin calls', () => {
         pages: [{ id: 'main', label: 'Main', entry: 'page/index.html' }],
         views: [{ id: 'panel', slot: 'panel', title: 'Panel', render: 'declarative' }, { id: 'frame', slot: 'overview', title: 'Frame', render: 'frame', entry: 'frame/index.html' }],
         mentions: [{ id: 'issues', label: 'Issues' }], promptContext: { label: 'Extra', match: { keywords: ['issue'] } },
-        beforeTool: { label: 'Pushes', match: { kinds: ['command'] } }
+        beforeTool: { label: 'Pushes', match: { kinds: ['command'] } }, quotas: [{ id: 'plan', title: 'Plan' }]
       }, { access: access('tasks:read', 'conversations:content', 'conversations:send', 'tools:refuse') }),
       events: { 'task.created': (event) => { seen.push(event) } },
       schedules: { daily: () => { seen.push('daily') } },
@@ -36,7 +36,8 @@ describe('testPlugin calls', () => {
       views: { panel: ({ target }) => ({ children: [{ type: 'detail', markdown: target?.id ?? 'none' }] }), frame: { load: () => 1 } },
       mentions: { issues: { search: (query, { conversationId }) => [{ id: '1', title: `${query} ${conversationId}` }], resolve: (item) => ({ title: item, text: 'body' }) } },
       promptContext: ({ text }) => text === 'nothing' ? null : { text: `about ${text}` },
-      beforeTool: ({ command }) => command === 'git push' ? { deny: 'no pushes' } : undefined
+      beforeTool: ({ command }) => command === 'git push' ? { deny: 'no pushes' } : undefined,
+      quotas: { plan: ({ locale }) => ({ plan: locale, windows: [{ windowMinutes: 300, usedPercent: 20 }] }) }
     })
     await plugin.event('task.created', { taskId: 't1' }, 5)
     await plugin.schedule('daily')
@@ -54,6 +55,7 @@ describe('testPlugin calls', () => {
     const call = { conversationId: 'c1', kind: 'command', tool: 'Bash', title: 'push' } as const
     expect(await plugin.beforeTool({ ...call, command: 'git push' })).toEqual({ deny: 'no pushes' })
     expect(await plugin.beforeTool({ ...call, command: 'ls' })).toBeNull()
+    expect(await plugin.quota('plan')).toEqual({ plan: 'zh-CN', windows: [{ windowMinutes: 300, usedPercent: 20 }] })
   })
 
   it('calls a tool as an agent\'s call reaches it, and tells what the agent would read', async () => {

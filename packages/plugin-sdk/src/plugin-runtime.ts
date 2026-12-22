@@ -1,6 +1,7 @@
 import { BEFORE_TOOL_REASON_LIMIT, type PluginBeforeToolAnswer, type PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
 import { createInterface } from 'node:readline'
 import type { Readable, Writable } from 'node:stream'
+import type { ZodError } from 'zod'
 import { PLUGIN_ANSWERED_METHODS, PLUGIN_PROTOCOL_VERSION, PluginAnswer, PluginBrowserAnswer, PluginCall, PluginManifest, PluginMessage, pluginSchemas } from '../../protocol/src/plugin.js'
 import { PluginBrowserRequest, PluginBrowserResult } from '../../protocol/src/plugin-browser.js'
 import { PLUGIN_HOST_FEATURE, PluginHostAnswer, type PluginCallContext } from '../../protocol/src/plugin-host.js'
@@ -9,6 +10,7 @@ import type { PluginCommandArgs, PluginCommandResult } from '../../protocol/src/
 import type { PluginView, PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import type { PluginMentionItem, PluginMentionResolved } from '../../protocol/src/plugin-mentions.js'
 import { PLUGIN_TOOL_TEXT_LIMIT, type PluginToolArgs, type PluginToolResult } from '../../protocol/src/plugin-tools.js'
+import type { PluginQuotaReading } from '../../protocol/src/plugin-quotas.js'
 import { LoginNotice, LoginPrompt } from '../../protocol/src/source.js'
 import { SourceError, sourceProblem } from './source-error.js'
 import type { LoginSession, SourcePlugin } from './source-plugin.js'
@@ -68,10 +70,15 @@ export type PluginToolFields = PluginCallFields & { conversationId: string | und
 // it. The text returned, or thrown as an error, is what the agent reads.
 export type PluginToolHandler = (args: PluginToolArgs, context: PluginToolFields) => string | PluginToolResult | Promise<string | PluginToolResult>
 export type PluginTools = Record<string, PluginToolHandler>
+// A quota Antumi reads every 15 minutes, by its id: what is left now, as plan windows, a balance or both.
+export type PluginQuotaHandler = (context: PluginCallFields) => PluginQuotaReading | Promise<PluginQuotaReading>
+export type PluginQuotas = Record<string, PluginQuotaHandler>
 type Handlers = Readonly<Record<string, unknown>>
 const own = <T>(handlers: Readonly<Record<string, T>>, name: string): T | undefined => Object.hasOwn(handlers, name) ? handlers[name] : undefined
 // Registered handlers must be exactly the declared ones, as pages are.
 const matches = (handlers: Handlers, declared: readonly string[]) => new Set(declared).size === declared.length && Object.keys(handlers).length === declared.length && declared.every((name) => typeof own(handlers, name) === 'function')
+// What is wrong with a result, for the author to read.
+const issuesOf = (error: ZodError, whole: string) => error.issues.slice(0, 3).map((issue) => `${issue.path.join('.') || whole}: ${issue.message}`).join('; ')
 // Events may be fewer than declared: one only the plugin's pages hear needs no handler, and core
 // starts no process for it once the handshake says so.
 const within = (handlers: Handlers, declared: readonly string[]) => Object.keys(handlers).every((name) => declared.includes(name) && typeof own(handlers, name) === 'function')
@@ -85,7 +92,7 @@ type SourceOptions = {
 }
 
 // A plugin's manifest and what it registers for it.
-export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; promptContext?: PluginPromptContextHandler; beforeTool?: PluginBeforeToolHandler }
+export type PluginRegistration = { manifest: unknown; sources?: readonly SourcePlugin[]; pages?: PluginPages; events?: PluginEvents; schedules?: PluginSchedules; commands?: PluginCommands; views?: PluginViews; mentions?: PluginMentions; tools?: PluginTools; quotas?: PluginQuotas; promptContext?: PluginPromptContextHandler; beforeTool?: PluginBeforeToolHandler }
 // The other end of a runtime. broken: it sent what the protocol does not allow. failed: what a call
 // failed with, before send gives it in the words the other end reads.
 type PluginConnection = { send(message: typeof PluginMessage._output): void; broken(): void; failed?(error: unknown): void }
@@ -146,6 +153,8 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
   if (!matches(commands, (manifest.contributes.commands ?? []).map((command) => command.id))) throw new Error('Plugin commands must match the manifest exactly')
   const tools = options.tools ?? {}
   if (!matches(tools, (manifest.contributes.tools ?? []).map((tool) => tool.name))) throw new Error('Plugin tools must match the manifest exactly')
+  const quotas = options.quotas ?? {}
+  if (!matches(quotas, (manifest.contributes.quotas ?? []).map((quota) => quota.id))) throw new Error('Plugin quotas must match the manifest exactly')
   const views: PluginViews = options.views ?? {}
   const declaredViews = manifest.contributes.views ?? []
   if (Object.keys(views).length !== declaredViews.length || declaredViews.some((view) => {
@@ -250,8 +259,17 @@ export function pluginRuntime(options: PluginRegistration & Pick<SourceOptions, 
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)])
       const view = pluginSchemas.view.result.safeParse(await readable(() => handler(fields(signal, context, { target }))))
       // Said here, where the author reads it, rather than as a broken message.
-      if (!view.success) throw new SourceError('request-failed', `视图无效：${view.error.issues.slice(0, 3).map((issue) => `${issue.path.join('.') || 'view'}: ${issue.message}`).join('; ')}`)
+      if (!view.success) throw new SourceError('request-failed', `视图无效：${issuesOf(view.error, 'view')}`)
       return view.data
+    }
+    if (method === 'quota') {
+      const { id, context } = pluginSchemas.quota.params.parse(request.params)
+      const handler = own(quotas, id)
+      if (typeof handler !== 'function') throw new SourceError('not-found', '插件未声明这个额度')
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(28_000)])
+      const reading = pluginSchemas.quota.result.safeParse(await readable(() => handler(fields(signal, context, {}))))
+      if (!reading.success) throw new SourceError('request-failed', `额度读数无效：${issuesOf(reading.error, 'reading')}`)
+      return reading.data
     }
     if (method === 'mention') {
       const asked = pluginSchemas.mention.params.parse(request.params)

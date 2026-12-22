@@ -592,7 +592,7 @@ runPlugin({
 
 | 字段 | 说明 |
 |---|---|
-| `signal` | 这次调用的取消信号，网络请求都要传下去。事件、定时、命令和工具的处理函数最多 55 秒（页面方法 30 秒），超时或 Antumi 取消时触发 |
+| `signal` | 这次调用的取消信号，网络请求都要传下去。事件、定时、命令和工具的处理函数最多 55 秒（页面方法 30 秒，套餐额度 28 秒），超时或 Antumi 取消时触发 |
 | `host` | 回头调用 Antumi 的入口，见下 |
 | `settings`、`secrets` | 见上一节 |
 | `locale` | 用户的界面语言，BCP 47 标签（`zh-CN`、`en`、`pt-BR`…）；按它挑文字用 `pickText`，见[翻译](#翻译) |
@@ -1010,6 +1010,90 @@ runPlugin({
 
 Claude Code 不请求批准的操作，靠它自己的钩子问到 Antumi（用 2.1.354 实测）。钩子在会话的 Claude Code 进程启动时登记：启动后才安装或启用的插件、更新后新增的类别，在这个进程里只能拦到它请求批准的操作，下次启动后才拦得到全部；启动后停用的插件立刻不再问。被拒绝的操作在会话里显示为已拒绝，写明是哪个插件和理由。Antumi 的后台不在运行时（比如正在更新），Claude Code 会停在这一步等它回来，最多 10 分钟，再久它会自己放弃这次操作并告诉智能体没有执行。
 
+### 套餐额度
+
+需要 SDK 0.17.0。`contributes.quotas` 让插件读出一份额度（套餐窗口、余额，或两样都有），Antumi 把它显示在底部状态栏和「设置 → 用量额度」里，和内置的 Agent、服务商额度并排。适合 Antumi 自己读不到的套餐：本地代理后面的模型、只有命令行工具或内部接口能查的余额。
+
+下面的插件运行厂商的命令行工具 `plan-cli usage --json`，把输出换成读数：
+
+```json
+{
+  "id": "acme.gateway-plan",
+  "version": "1.0.0",
+  "name": "网关套餐",
+  "engines": { "antumi": ">=0.23.4-beta.3 <1.0.0" },
+  "contributes": {
+    "quotas": [{
+      "id": "plan",
+      "title": "网关套餐",
+      "translations": { "en": { "title": "Gateway plan" } },
+      "icon": { "path": "M4 13a6 6 0 1 1 12 0M10 13l3-4" }
+    }],
+    "settings": [{ "key": "token", "type": "secret", "label": "访问令牌", "required": true }]
+  },
+  "entry": { "runtime": "node", "main": "main.mjs" },
+  "env": ["HOME", "USERPROFILE", "APPDATA"],
+  "access": { "antumi": [], "network": [], "files": [], "processes": ["plan-cli"] }
+}
+```
+
+```ts
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+const run = promisify(execFile)
+
+runPlugin({
+  manifest,
+  quotas: {
+    async plan({ secrets, signal }) {
+      let output: string
+      try {
+        output = (await run('plan-cli', ['usage', '--json'], { env: { ...process.env, PLAN_TOKEN: secrets.token }, signal, timeout: 20_000, maxBuffer: 1024 * 1024 })).stdout
+      } catch { throw new PluginError('plan-cli 没有给出额度，请在终端运行 plan-cli usage 看看') }
+      // {"plan":"Pro","fiveHour":{"used":12,"limit":50,"resetsAt":"2026-12-22T10:00:00Z"},"balance":"¥32.50"}
+      const usage = JSON.parse(output)
+      return {
+        plan: usage.plan,
+        windows: [{
+          windowMinutes: 300,
+          usedPercent: Math.min(100, usage.fiveHour.used / usage.fiveHour.limit * 100),
+          resetsAt: Date.parse(usage.fiveHour.resetsAt)
+        }],
+        wallet: { balance: usage.balance }
+      }
+    }
+  }
+})
+```
+
+**声明**。`id` 小写字母开头，只含小写字母、数字和连字符，最多 32 个字符；`title` 最多 64 个字符，可以翻译；`icon` 是线条或实心图标，不写就用插件自己的。一个插件最多 4 项，`quotas` 的处理函数和声明一一对应。它不读 Antumi 的任何数据，所以不用在 `access.antumi` 里写范围。
+
+**读数**。窗口和余额至少有一样：
+
+| 字段 | 说明 |
+|---|---|
+| `plan` | 套餐名，最多 120 个字符，可以不写 |
+| `windows` | 最多 20 个窗口，`windowMinutes` 和 `model` 都相同的不能有两个 |
+| `windows[].windowMinutes` | 窗口多长，单位分钟：5 小时是 300，一天 1440，一周 10080，一个月 43200。界面按它给窗口起名，其他长度直接显示时长，如「1 小时 30 分」 |
+| `windows[].usedPercent` | 已用的百分比，0 到 100。接口给的是剩余时自己换算 |
+| `windows[].resetsAt` | 何时重置，Unix **毫秒**；写成秒会被当成无效读数。不知道就不写或写 `null` |
+| `windows[].model` | 只限某个模型的窗口写模型名。它用到接近上限时才出现在状态栏上，平时在悬停卡片里 |
+| `wallet` | `{ balance }`，余额，1 到 60 个字符，带上单位，按原样显示，Antumi 不计算 |
+
+**什么时候读**。插件启用、更新、改了设置后立刻读一次，之后每 15 分钟一次；用户点「立即刷新」时也读，30 秒内不重复。每次读取连同等进程名额最多 30 秒，`signal` 在运行 28 秒时触发，要传给请求或子进程。所有插件的额度同时最多读 2 个。必填的设置没填时不读；没有启用的插件声明额度时，不留定时器。
+
+**出错时**。处理函数抛错、超时或读数无效，界面保留上次的数字并标出刷新失败，原因写在插件的[运行记录](#使用)里（密钥已遮住）。读数只在内存里，停用或卸载插件后消失，重启后重新读。用户可以在「设置 → 用量额度」里逐项不让它显示在状态栏；手机上看不到。插件读的额度不参与 Antumi 的额度提醒，也不影响 Agent 能不能启动。
+
+运行命令行工具时注意：
+
+- **写进访问清单**：运行的每个程序都要列在 `access.processes` 里，自己发请求则把站点列在 `access.network` 里。用 `execFile` 和参数数组，不要拼成一条命令交给 shell。
+- **环境变量**：插件进程只有 `PATH` 和 manifest 的 `env` 里列出的变量，子进程继承的也只有这些。命令行工具多半靠 `HOME`（Windows 上是 `USERPROFILE`、`APPDATA`）找到自己的登录信息，要列进去。
+- **Windows**：用 npm 装的命令是 `.cmd` 脚本，`execFile` 不经 shell 运行不了它，会报 `ENOENT` 或 `EINVAL`。改为用 `process.execPath` 运行它背后的 JS 文件，或者直接请求接口。不要为此打开 `shell: true`。
+- **凭据**：放进 `type: "secret"` 的设置项，通过环境变量或标准输入交给子进程，不要写在参数里（本机其他进程看得到参数），也不要写进错误消息。
+
 ### 插件数据
 
 两样，都归这个插件，放在 `ANTUMI_HOME/plugin-data/<插件 ID>/` 下：
@@ -1067,7 +1151,7 @@ await plugin.event('task.statusChanged', { taskId: 't1', before: 'running', afte
 expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } })
 ```
 
-- **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
+- **调用**：`event`、`schedule`、`command`、`page`（也用于自绘视图的方法）、`view`、`searchMentions`、`resolveMention`、`promptContext`、`beforeTool`、`tool`、`quota`，每个对应 Antumi 叫起后台的一次调用，返回 Antumi 会收下的结果。处理函数抛错或结果不合规时抛出 `SourceError`，`code` 和 `message` 就是 Antumi 会收到的，原来的错误在 `cause` 里。
 - **宿主**：先按 manifest 检查，没声明访问清单或缺范围是 `access-denied`，没有的方法是 `unknown-method`，一次调用超过 64 个请求是 `rate-limited`，和真实的一样由插件自己处理。通过检查的交给 `answers`；抛出 `PluginHostError` 表示拒绝。
 - **不同版本的 Antumi**：默认有全部宿主方法。`hostMethods` 给一个列表，就只有这几个；`'unsaid'` 是还不报方法列表的旧版本，`'none'` 是没有宿主接口的更旧版本。`host.has` 和调用的结果都跟着变，用来测插件在旧版本上怎么退让。
 - **测试写错了会直接失败**：插件用到的方法没有写回答、回答不符合协议、回答函数抛出别的错误，这次调用都以说明原因的错误失败，插件里的 `catch` 吞不掉。
@@ -1081,7 +1165,7 @@ expect(plugin.calls.at(-1)).toEqual({ method: 'tasks.get', params: { id: 't1' } 
 写插件前先知道这些还不能做：
 
 - 没有独立的命令面板，也不能给插件命令绑快捷键；命令只从搜索面板、菜单、标题栏和输入框的按钮、斜杠命令和视图里的按钮触发。
-- 手机上看不到插件，也看不到它的面板、卡片、徽标和 `@` 引用，也不能从手机运行插件命令。
+- 手机上看不到插件，也看不到它的面板、卡片、徽标、额度和 `@` 引用，也不能从手机运行插件命令。
 - 界面位置只有[插件界面](#插件界面视图徽标和聊天卡片)列出的几个，加上标题栏和输入框的[按钮](#按钮)；任务列表里没有位置，也不能改输入框里的文字。
 - 插件不能批准智能体的操作，也不能回答它的提问（可以[拒绝](#在智能体动手前拦下)），不能改会话的权限模式，不能读密钥和用户在内置浏览器里的内容。
 - 事件不保证送达，也不跨重启保留。
@@ -1104,6 +1188,8 @@ SDK 0.11.0 在此之上加了视图、引用来源、补充上下文和页面订
 给智能体的工具（`tools`）要 SDK 0.16.0，`runPlugin` 多一个可选参数 `tools`。只带工具的插件，不认识它的旧 Antumi 会拒绝安装；还带别的内容的可以装上，只是没有工具，所以 `engines.antumi` 要写成带这个功能的版本。
 
 在智能体动手前拦下（`beforeTool`）同样要 SDK 0.16.0。旧 Antumi 不认识范围 `tools:refuse`，会拒绝安装用它的插件。
+
+套餐额度（`quotas`）要 SDK 0.17.0，`runPlugin` 多一个可选参数 `quotas`。只带额度的插件，不认识它的旧 Antumi 会拒绝安装；还带别的内容的可以装上，只是不显示额度，所以 `engines.antumi` 要写成带这个功能的版本。反过来，声明了额度、却用旧 SDK 打包的插件不处理这个调用，Antumi 不显示它的额度，也不当成出错。
 
 ## 插件界面：视图、徽标和聊天卡片
 
@@ -1599,7 +1685,7 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `icon` | 否 | 插件市场、市场详情、「设置 → 插件」里名字前的图标，带任务来源的插件在来源出现的地方（来源设置、收件箱、会话）也用它。三种写法：<br>**线条**，规则和[页面的 `icon`](#插件页面) 相同：一条 SVG 路径，用界面的文字颜色画，最多 2048 字符，只接受路径指令和数字，不接受 SVG 标记或图片地址；在 `0 0 20 20` 坐标中描边，1.6px、圆角端点。<br>**实心**：加 `"fill": true`，在 `0 0 24 24` 坐标中填充，和常见品牌图标库（如 Simple Icons）的画法一致，平台的单色 logo 可以直接放进来。<br>**原版 logo**（SDK 0.14.0 起）：`{ "file": "icon.svg" }`，指向包里的一个 `.svg` 或 `.png`（扩展名小写），路径规则同其他包内文件，最多 16 KiB，只能用在插件顶层的 `icon`，页面不行；`file` 单独写，不能和 `path`、`fill` 同用。它按文件原本的颜色显示、不随界面重新着色，所以请直接用平台官方的原版 logo，不要自己改色。安装、检查和加载时 Antumi 读这个文件：PNG 要以 PNG 签名开头；SVG 要是 UTF-8 文本（可带 BOM，不含 NUL），在可选的 `<?xml …?>` 声明、注释和空白之后第一个元素是 `<svg`，并且整个文件里（包括 `<title>`、`<desc>`，不分大小写）不能有：`<script`（带前缀的如 `<svg:script` 也算）、`foreignObject`、`<image`、任何 `on…=` 事件属性、不是指向文件内 `#id` 的 `href` / `xlink:href` 或 `url(…)`、DOCTYPE 或 `<!ENTITY`、CSS 的 `@import`、反斜杠。不合规则时整个包无效、装不上，错误里写明原因；插件市场的扫描用同一套规则。旧版 Antumi 不认识这种写法，会因此拒绝整个 manifest，所以用它的插件要把 `engines.antumi` 设为支持它的版本。logo 的商标归各自的所有者。<br>不写时显示通用的插件图标；上架后市场索引会抄下它（原版 logo 抄成文件内容的 data URL），旧版 Antumi 在市场里读不懂的图标只是不显示 |
 | `engines.antumi` | 是 | 已验证的 Antumi 版本范围（semver 范围，含预发布）；不满足时拒绝安装 |
 | `contributes` | 是 | 见下表，至少要有一项贡献 |
-| `entry` | 有来源、页面、设置、事件、定时、命令、视图、`@` 引用来源、补充上下文、`beforeTool` 或工具时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |
+| `entry` | 有来源、页面、设置、事件、定时、命令、视图、`@` 引用来源、补充上下文、`beforeTool`、套餐额度或工具时必填 | `{ "runtime": "node", "main": "包内 JS 文件" }`，入口必须是 `.js`、`.mjs` 或 `.cjs`；只带数据的包省略它 |
 | `access` | 否 | [访问清单](#访问清单) |
 | `browserSites` | 否 | 页面后台可用的站点登录，最多 8 项，见[站点登录](#站点登录sdk-030) |
 | `env` | 否 | 环境变量白名单，最多 32 项 |
@@ -1620,16 +1706,17 @@ CSS 经过和导入主题同样的安全处理：字体、字号、宽度、变�
 | `mentions` | 4 | 输入框 `@` 的引用来源，见[引用来源](#引用来源) |
 | `promptContext` | 1 项（是一个对象，不是列表） | 给匹配的消息补充上下文，要 `conversations:content` 和 `conversations:send`，见[发送前补充上下文](#发送前补充上下文) |
 | `beforeTool` | 1 项（是一个对象，不是列表） | 智能体动手前先问，要 `conversations:content` 和 `tools:refuse`，见[在智能体动手前拦下](#在智能体动手前拦下) |
+| `quotas` | 4 | 套餐窗口和余额，见[套餐额度](#套餐额度) |
 | `tools` | 16 | 给智能体的工具，见[给智能体的工具](#给智能体的工具) |
 | `markdownThemes`、`palettes` | 各 8 | Markdown 主题和界面配色文件，见[主题和配色](#主题和配色) |
 
-有来源、页面、设置、事件、定时、命令、视图、引用来源、补充上下文、`beforeTool` 或工具的包必须有 `entry`，入口里的代码依赖预先打包；只有 `settings` 和 `menus` 不算贡献，它们要配合来源、页面、事件、定时、命令、视图、引用来源、补充上下文、`beforeTool`、工具或数据贡献。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
+有来源、页面、设置、事件、定时、命令、视图、引用来源、补充上下文、`beforeTool`、套餐额度或工具的包必须有 `entry`，入口里的代码依赖预先打包；只有 `settings` 和 `menus` 不算贡献，它们要配合来源、页面、事件、定时、命令、视图、引用来源、补充上下文、`beforeTool`、套餐额度、工具或数据贡献。包的限制：整个包最大 32 MiB，最多 2048 个文件及目录；安装时不执行脚本、不安装依赖；不接受符号链接、原生二进制或越界路径；只接受这些文件类型：`.js .mjs .cjs .json .md .txt .map .html .css .svg .png .jpg .jpeg .webp .gif .py .sh .ts .yaml .yml .toml .csv .xml`，以及名为 `LICENSE` 或 `NOTICE` 的文件。
 
 core 使用 `process.execPath` 和 argv 启动入口，不经过 shell。环境只包含 manifest 白名单、`PATH` 和宿主固定的 `ELECTRON_RUN_AS_NODE=1`；禁止声明 `NODE_*`、`ELECTRON_*`、动态链接器变量及 `ANTUMI_HOME`。环境凭据在启用时读取并缓存；修改运行环境后重启 core 或重新启用插件。
 
 ### 翻译
 
-插件声明的文字（名称和说明、页面、设置项、命令、视图、`@` 引用来源、补充上下文、`beforeTool`、工具、访问清单的理由、配色名，以及来源的设置和登录提示）按惯例用中文写，这是原文。翻译可以不写；写的话放在同一处的 `translations` 里，按语言分开，每种语言都可选，字段和长度上限与原文相同：
+插件声明的文字（名称和说明、页面、设置项、命令、视图、`@` 引用来源、补充上下文、`beforeTool`、套餐额度、工具、访问清单的理由、配色名，以及来源的设置和登录提示）按惯例用中文写，这是原文。翻译可以不写；写的话放在同一处的 `translations` 里，按语言分开，每种语言都可选，字段和长度上限与原文相同：
 
 ```json
 {
@@ -1670,7 +1757,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 {"type":"result","id":"call","result":{}}
 ```
 
-方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`，以及界面、输入框的 `view`（取一个视图）、`mention`（搜索或取回一个引用）、`context`（补充上下文），还有 `tool`（智能体调用的一个工具）和 `beforeTool`（智能体动手前的一次询问）。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
+方法为 `handshake`、`normalizeSettings`、`normalizeKey`、`envCredential`、`login`、`list`、`fetch`，以及可选的 `comments`、`image`、`transitions`、`transition`、`comment`，和页面、后台的 `page`、`event`、`schedule`、`command`，以及界面、输入框的 `view`（取一个视图）、`mention`（搜索或取回一个引用）、`context`（补充上下文），还有 `tool`（智能体调用的一个工具）、`beforeTool`（智能体动手前的一次询问）和 `quota`（读一份额度）。`fetch` 返回文本快照和可选图片（见下文）。`envCredential` 读取进程自己的环境，返回凭据或 `null`，不得索取完整宿主环境。
 
 仅 `login` 期间允许反向消息：
 
@@ -1683,7 +1770,7 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 每次只能有一个待回答问题，prompt ID 不重复。失败返回 `{"type":"error","id":"call","error":{"code":"auth-failed","message":"登录失败"}}`，错误码来自现有 `SourceFailure`。
 
-握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool` 这些调用期间可以发反向消息，登录和来源方法期间不行；它有哪些宿主方法写在握手参数的 `hostMethods` 里，旧 core 不带这个字段：
+握手里 core 可以声明它提供的功能（`features`），插件也用 `features` 说它会处理哪些方法（`event`、`schedule`、`command`，以及 `view`、`mention`、`context`、`tool`、`beforeTool`、`quota`）：core 不会向没说会处理的插件发这些调用。握手结果里还可以带 `events`，列出后台实际处理的事件（SDK 0.11.0 起）：manifest 里声明了、却只有页面要听的事件不在其中，core 就不会为它叫起进程。core 声明 `host-api` 时，插件在 `page`、`event`、`schedule`、`command`、`view`、`mention`、`context`、`tool`、`beforeTool`、`quota` 这些调用期间可以发反向消息，登录和来源方法期间不行；它有哪些宿主方法写在握手参数的 `hostMethods` 里，旧 core 不带这个字段：
 
 ```json
 {"type":"host","id":"host-1","method":"tasks.get","params":{"id":"…"}}
@@ -1693,9 +1780,9 @@ const notice = pickText({ 'zh-CN': '已同步', en: 'Synced', 'pt-BR': 'Sincroni
 
 core 只接受协议里方法表（`packages/protocol/src/plugin-host.ts`）里的方法，每个都按访问清单检查；一个进程同时最多 4 个未完成的宿主请求，一次调用最多 64 个。这些调用的 `params` 里还带 `context`：设置、密钥、语言和数据目录。
 
-所有插件加起来同时最多 12 个进程（空闲的插件进程一个约占 50 到 60 MB），多出来的排队。有人或 Agent 在等的调用先走：页面、命令、视图、引用、补充上下文、工具、智能体动手前的询问、取单个事项和图片、写回来源；事件、定时、来源同步、取评论和加载时的握手在后台跑，最多占 5 个，其余 7 个始终留给前一类。登录在等用户操作，不占名额。排队的时间算在这次调用自己的时限里，取消时立即离开队伍；没轮到就超时的调用不启动进程，也不计入「连续失败就暂停」。各插件原有的同时运行上限照旧。
+所有插件加起来同时最多 12 个进程（空闲的插件进程一个约占 50 到 60 MB），多出来的排队。有人或 Agent 在等的调用先走：页面、命令、视图、引用、补充上下文、工具、智能体动手前的询问、取单个事项和图片、写回来源；事件、定时、来源同步、取评论、读额度和加载时的握手在后台跑，最多占 5 个，其余 7 个始终留给前一类。登录在等用户操作，不占名额。排队的时间算在这次调用自己的时限里，取消时立即离开队伍；没轮到就超时的调用不启动进程，也不计入「连续失败就暂停」。各插件原有的同时运行上限照旧。
 
-握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时、命令和工具调用最多 60 秒，取视图 20 秒、引用 5 秒、补充上下文和 `beforeTool` 3 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
+握手 5 秒超时；普通调用最多 120 秒，页面、事件、定时、命令和工具调用最多 60 秒，取视图 20 秒、引用 5 秒、补充上下文和 `beforeTool` 3 秒，读额度 30 秒，来源同步 20 秒、规范化 20 秒、环境凭据 10 秒；登录整体最多 15 分钟，单个问题沿用现有 5 分钟等待。除 `fetch` 为 72 MiB 外，输出上限 8 MiB；非法消息、进程退出、取消和超时均结束调用。宿主终止不响应的进程，旧 generation 的结果不得写入来源或任务数据。
 
 ## 来源图片
 

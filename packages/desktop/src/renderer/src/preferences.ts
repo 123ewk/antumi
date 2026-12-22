@@ -111,6 +111,8 @@ const Preferences = z.object({
   hiddenUsageAgents: z.array(AgentKind).catch([]),
   // Model providers (by id) whose plan usage stays off the status bar.
   hiddenUsageProviders: z.array(z.string()).catch([]),
+  // Quotas plugins read (plugin id/quota id) that stay off the status bar.
+  hiddenUsagePluginQuotas: z.array(z.string()).catch([]),
   // Off, nothing is said when the window is not in front; the dock count stays.
   notifications: z.boolean().catch(true),
   pauseBackgroundAnimations: z.boolean().catch(true),

@@ -1,7 +1,8 @@
 import { rcompare } from 'semver'
-import { type PluginBeforeToolAnswer, type PluginToolCall, type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
+import { type PluginBeforeToolAnswer, type PluginToolCall, type PluginApproval, type PluginView, type PluginViewTarget, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPromptContextAnswer, type PluginQuotaReading, type PluginCommandArgs, type PluginCommandResult, type PluginSettingsChange, type PluginSettingsState, type InterfaceLanguage, type PluginEvent, type PluginInfo, type PluginInspection, type PluginManifest, type PluginMarket, type PluginPageFiles, type PluginRunLog, type PluginInstallSource, pluginContributions, type PluginStyleFiles, type PluginsState, type RecommendedPlugin } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { PluginCalls, type PluginBeforeToolTarget, type PluginPromptContextTarget } from './plugin-calls'
+import type { PluginQuotaTarget } from './plugin-quotas'
 import type { PluginContributor } from './plugin-contributor'
 import { PluginContributions } from './plugin-contributions'
 import type { PluginData } from './plugin-data'
@@ -166,12 +167,13 @@ export class PluginService {
 
   // What the manifest declares to run in its backend, each left out when there is none.
   private declared(manifest: PluginManifest) {
-    const { settings = [], events = [], schedules = [], commands = [], menus, views = [], mentions = [], promptContext, beforeTool, tools = [] } = manifest.contributes
+    const { settings = [], events = [], schedules = [], commands = [], menus, views = [], mentions = [], promptContext, beforeTool, quotas = [], tools = [] } = manifest.contributes
     return {
       ...(views.length > 0 ? { views } : {}),
       ...(mentions.length > 0 ? { mentions } : {}),
       ...(promptContext ? { promptContext } : {}),
       ...(beforeTool ? { beforeTool } : {}),
+      ...(quotas.length > 0 ? { quotas } : {}),
       ...(tools.length > 0 ? { tools } : {}),
       ...(settings.length > 0 ? { settings } : {}),
       ...(events.length > 0 ? { events } : {}),
@@ -330,6 +332,14 @@ export class PluginService {
 
   askPromptContext(id: string, conversationId: string, text: string, signal: AbortSignal): Promise<PluginPromptContextAnswer> {
     return this.calls.askPromptContext(id, conversationId, text, signal)
+  }
+
+  quotaTargets(): PluginQuotaTarget[] {
+    return this.calls.quotaTargets()
+  }
+
+  readQuota(id: string, quota: string, signal: AbortSignal): Promise<PluginQuotaReading> {
+    return this.calls.readQuota(id, quota, signal)
   }
 
   beforeToolTargets(): PluginBeforeToolTarget[] {

@@ -10,6 +10,7 @@ import { isPluginHostMethod, MAX_PLUGIN_STORAGE_BYTES, PLUGIN_HOST_FEATURE, PLUG
 import { PluginMentionResolved, PluginMentionResults, type PluginMentionItem } from '../../protocol/src/plugin-mentions.js'
 import type { PluginBeforeToolAnswer, PluginToolCall } from '../../protocol/src/plugin-before-tool.js'
 import type { PluginPromptContextAnswer } from '../../protocol/src/plugin-prompt-context.js'
+import type { PluginQuotaReading } from '../../protocol/src/plugin-quotas.js'
 import { acceptsValue, pluginSettingValues } from '../../protocol/src/plugin-settings.js'
 import { PLUGIN_VIEW_LIMITS, pluginViewProblem, type PluginView, type PluginViewTarget } from '../../protocol/src/plugin-views.js'
 import { resolveUiLocale } from '../../protocol/src/localization.js'
@@ -59,6 +60,7 @@ export type TestPlugin = {
   // name as the manifest has it, without the plugin's prefix an agent sees. The conversation reaches
   // the tool only with conversations:read, as from Antumi.
   tool(name: string, args?: Record<string, Json>, conversationId?: string): Promise<PluginToolResult>
+  quota(id: string): Promise<PluginQuotaReading>
   // Every host call that reached Antumi, refused ones included, in order and across calls.
   readonly calls: { method: string; params: unknown }[]
   // The plugin's stored data, kept across calls: fill it before one, read it after.
@@ -141,6 +143,7 @@ export function testPlugin(options: TestPluginOptions): TestPlugin {
     resolveMention: async (source, item, conversationId) => PluginMentionResolved.parse(await run('mention', { action: 'resolve', source, item, conversationId })),
     promptContext: async (message) => run('context', message),
     beforeTool: async (call) => run('beforeTool', call),
+    quota: async (id) => run('quota', { id }),
     tool: async (name, args = {}, conversationId) => run('tool', { name, args, ...(manifest.access?.antumi.some((grant) => grant.scope === 'conversations:read') ? { conversationId } : {}) })
   }
 }

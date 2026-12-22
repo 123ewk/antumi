@@ -3,7 +3,7 @@ import { t } from '../i18n'
 import { usePreferences } from '../preferences'
 import { percentText, resetText, shownPercent, subscriptionText, useNow, walletText, windowLabel } from '../usage-format'
 
-// An agent's reading or a provider's plan. authExpired: what a refused credential reads as, where
+// An agent's reading, a provider's plan or a plugin's quota. authExpired: what a refused credential reads as, where
 // signing in again is not the fix (a provider's key).
 export function SettingsQuotaReadout({ usage, authExpired }: { usage: (QuotaReading & { error: string | null }) | undefined; authExpired?: string }) {
   const display = usePreferences((s) => s.usageDisplay)
@@ -35,7 +35,7 @@ export function SettingsQuotaReadout({ usage, authExpired }: { usage: (QuotaRead
         const valueLabel = display === 'remaining' ? percentText(window, display) : t('AgentQuota.used', { used: Math.round(window.usedPercent) })
         const resetting = window.resetsAt !== null && window.resetsAt <= now
         return (
-          <div className="settings-quota-window" key={`${window.kind}/${window.model}`} data-level={usageLevel(window.usedPercent)}>
+          <div className="settings-quota-window" key={`${window.kind}/${window.windowMinutes}/${window.model}`} data-level={usageLevel(window.usedPercent)}>
             <span>{windowLabel(window)}</span>
             {resetting ? <span className="settings-quota-note">{t('UsageBar.resettingSoon')}</span> : <>
               <meter min={0} max={100} value={shownPercent(window, display)} aria-label={`${windowLabel(window)} ${valueLabel}`} />

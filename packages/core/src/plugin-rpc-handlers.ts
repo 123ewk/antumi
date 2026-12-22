@@ -5,6 +5,7 @@ import type { PluginOrigins } from './plugin-origins'
 import { pluginPageEventMethods } from './plugin-page-events'
 import type { PluginBeforeTool } from './plugin-before-tool'
 import type { PluginPromptContext } from './plugin-prompt-context'
+import type { PluginQuotas } from './plugin-quotas'
 import type { PluginService } from './plugin-service'
 import type { PluginTools } from './plugin-tools'
 import { Rejection } from './rejection'
@@ -18,6 +19,8 @@ export type PluginRpcParts = {
   origins?: Pick<PluginOrigins, 'decorate'>
   // The badges plugins put on tasks and conversations (feature plugin-badges).
   badges?: Pick<PluginBadges, 'list'>
+  // The quotas plugins read (feature plugin-quotas).
+  quotas?: Pick<PluginQuotas, 'list'>
   // Live events for a visible plugin page (feature plugin-page-events).
   pages?: Pick<PluginEvents, 'subscribePage' | 'unsubscribePage' | 'dropClient'>
   // Context plugins add to a message a person sends (feature plugin-prompt-context).
@@ -36,6 +39,7 @@ export function pluginFeatureReady(feature: string, plugins: PluginService | und
     (!['plugin-host', 'plugin-settings', 'plugin-events', 'plugin-commands', 'plugin-views', 'plugin-chat-cards'].includes(feature) || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-page-events' || Boolean(plugins?.hostReady() && parts?.pages)) &&
     (feature !== 'plugin-badges' || Boolean(plugins?.hostReady() && parts?.badges)) &&
+    (feature !== 'plugin-quotas' || Boolean(plugins?.hostReady() && parts?.quotas)) &&
     (feature !== 'plugin-mentions' || Boolean(plugins?.hostReady())) &&
     (feature !== 'plugin-tools' || Boolean(plugins?.hostReady() && parts?.tools)) &&
     (feature !== 'plugin-before-tool' || Boolean(plugins?.hostReady() && parts?.beforeTool)) &&
@@ -107,6 +111,10 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.badges': () => {
       if (!badges) throw new Rejection('plugins-unavailable')
       return { badges: badges.list() }
+    },
+    'plugins.quotas': () => {
+      if (!parts?.quotas) throw new Rejection('plugins-unavailable')
+      return { quotas: parts.quotas.list() }
     }
   }
 }

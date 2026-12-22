@@ -7555,6 +7555,7 @@ export interface MessageValues {
   "PluginEvents.sourceItemArrived": NoValues
   "PluginEvents.sourceCommentArrived": NoValues
   "PluginEvents.quotaAlert": NoValues
+  "PluginEvents.quotas": { titles: unknown }
   "PluginEvents.installed": NoValues
   "PluginEvents.updated": NoValues
   "PluginEvents.uninstalling": NoValues
@@ -7588,6 +7589,7 @@ export interface MessageValues {
   "PluginRuns.mention": NoValues
   "PluginRuns.tool": NoValues
   "PluginRuns.beforeTool": NoValues
+  "PluginRuns.quota": NoValues
   "PluginRuns.context": NoValues
   "PluginRuns.handshake": NoValues
   "PluginRuns.login": NoValues

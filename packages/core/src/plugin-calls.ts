@@ -1,6 +1,6 @@
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
 import path from 'node:path'
-import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
+import { resolveUiLocale, type PluginBeforeToolAnswer, type PluginBeforeToolDeclaration, type PluginToolCall, PLUGIN_VIEW_LIMITS, pluginViewProblem, MAX_PLUGIN_PAGE_BYTES, MAX_PLUGIN_PAGE_PARAMS, type PluginCallContext, type PluginCommandArgs, type PluginCommandResult, type PluginEvent, type PluginManifest, type PluginMentionAnswer, type PluginTool, type PluginToolArgs, type PluginToolResult, type PluginMentionRequest, type PluginPageFiles, type PluginPromptContextAnswer, type PluginPromptContextDeclaration, type PluginQuotaReading, type PluginStyleFiles, type PluginView, type PluginViewTarget, type InterfaceLanguage } from '@antumi/protocol'
 import type { BrowserService } from './browser-service'
 import { pluginBrowserRequest } from './plugin-browser'
 import { PluginCallSlots } from './plugin-call-slots'
@@ -10,6 +10,7 @@ import type { PluginHost } from './plugin-host'
 import { packagePath } from './plugin-package'
 import { masked } from './plugin-runs'
 import type { PluginHostAccess, PluginProcess } from './plugin-process'
+import type { PluginQuotaTarget } from './plugin-quotas'
 import type { PluginRegistry } from './plugin-registry'
 import type { PluginSettingsStore } from './plugin-settings'
 import { readStyleFiles } from './plugin-style-files'
@@ -38,13 +39,13 @@ export type CallRegistry = Pick<PluginRegistry, 'root' | 'plugins' | 'find' | 'i
 export type PluginCallsOptions = {
   host?: PluginHost
   data?: Pick<PluginData, 'refresh' | 'filesDirectory'>
-  settings?: Pick<PluginSettingsStore, 'values' | 'secrets'>
+  settings?: Pick<PluginSettingsStore, 'values' | 'secrets' | 'missing'>
   targets?: (manifest: PluginManifest, target: PluginViewTarget) => string | null
   browser?: Pick<BrowserService, 'pluginSession'>
 }
 
 // What runs in an enabled plugin's files once loaded: its pages and their calls, its style files,
-// and its backend's views, commands, mentions, tools, prompt context, events and schedules, each checked
+// and its backend's views, commands, mentions, tools, prompt context, quotas, events and schedules, each checked
 // against its manifest and bounded per plugin. It only reads the registry, but for the last
 // interface language a client used.
 export class PluginCalls {
@@ -291,6 +292,24 @@ export class PluginCalls {
         if (this.toolCalls.get(id)?.idle) this.toolCalls.delete(id)
       }
     }
+  }
+
+  // The quotas of the enabled plugins, told apart as promptContextTargets does, less those of one
+  // that still lacks a setting it requires.
+  quotaTargets(): PluginQuotaTarget[] {
+    const store = this.settings
+    return this.registry.plugins.flatMap(({ manifest }) => {
+      const { quotas = [], settings = [] } = manifest.contributes
+      const process = quotas.length > 0 && this.enabledManifest(manifest.id) ? this.registry.process(manifest.id) : undefined
+      if (!store || !process || (process.announced && !process.announced.includes('quota')) || store.missing(manifest.id, settings)) return []
+      const given = JSON.stringify([store.values(manifest.id, settings), store.secrets(manifest.id)])
+      return quotas.map(({ id }) => ({ plugin: manifest.id, id, process, settings: given }))
+    })
+  }
+
+  // One of those read; PluginQuotas bounds it with signal.
+  readQuota(id: string, quota: string, signal: AbortSignal): Promise<PluginQuotaReading> {
+    return this.backendCall(id, (runtime, context, host) => runtime.call('quota', { id: quota, context }, signal, undefined, undefined, host))
   }
 
   deliverEvents(id: string, events: PluginEvent[], signal?: AbortSignal): Promise<void> {

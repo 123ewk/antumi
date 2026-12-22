@@ -13,7 +13,7 @@ const MIN_SECRET = 4
 const MASK = '•••'
 
 const NAMES: { [M in PluginMethod]: (params: PluginParams<M>) => string | undefined } = {
-  page: (params) => params.method, command: (params) => params.id, view: (params) => params.id, schedule: (params) => params.id,
+  page: (params) => params.method, command: (params) => params.id, view: (params) => params.id, schedule: (params) => params.id, quota: (params) => params.id,
   event: (params) => [...new Set(params.events.map((event) => event.name))].join(', '), mention: (params) => params.source,
   tool: (params) => params.name, beforeTool: (params) => params.tool, context: () => undefined, handshake: () => undefined,
   envCredential: (params) => params.source, normalizeSettings: (params) => params.source, normalizeKey: (params) => params.source, login: (params) => params.source,
