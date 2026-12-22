@@ -15,12 +15,17 @@ export function mergePosts(known: readonly DiscussionPost[], incoming: readonly 
 // Names every member at once: each answers now, rather than all in the next round as an unnamed post does.
 export const EVERYONE = '所有人'
 
+// Chinese input methods type a full-width @, as long as the plain one.
+function plainAt(text: string): string {
+  return text.replaceAll('＠', '@')
+}
+
 // The names the composer's @ picks members by, longest first so a name that starts another wins.
 export function mentionedMembers(text: string, members: readonly Pick<Discussion['members'][number], 'id' | 'name'>[]): string[] {
-  if (text.includes(`@${EVERYONE}`) || /@everyone\b/i.test(text)) return members.map((member) => member.id)
+  let rest = plainAt(text)
+  if (rest.includes(`@${EVERYONE}`) || /@everyone\b/i.test(rest)) return members.map((member) => member.id)
   const sorted = [...members].sort((a, b) => b.name.length - a.name.length)
   const found = new Set<string>()
-  let rest = text
   for (const member of sorted) {
     const tag = `@${member.name}`
     if (rest.includes(tag)) {
@@ -31,11 +36,12 @@ export function mentionedMembers(text: string, members: readonly Pick<Discussion
   return members.filter((member) => found.has(member.id)).map((member) => member.id)
 }
 
-// The @ being typed at the caret: where it starts and what follows it, while that is one word.
+// The @ being typed at the caret: where it starts and what follows it, while that is one word. Chinese
+// puts no space before it; after a letter or digit it is an address.
 export function mentionQuery(text: string, caret: number): { start: number; query: string } | null {
-  const before = text.slice(0, caret)
+  const before = plainAt(text.slice(0, caret))
   const at = before.lastIndexOf('@')
-  if (at < 0 || (at > 0 && !/\s/.test(before[at - 1] ?? ''))) return null
+  if (at < 0 || /[\w.+-]/.test(before[at - 1] ?? '')) return null
   const query = before.slice(at + 1)
   return /\s/.test(query) ? null : { start: at, query }
 }
