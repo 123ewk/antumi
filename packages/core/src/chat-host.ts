@@ -119,7 +119,8 @@ type Live = ChatStage & {
   freshStderr: boolean
   requestExpiry?: { at: number; timer: ReturnType<typeof setTimeout> }
   watch: TurnWatch | null
-  silence: { ref: string; timer: ReturnType<typeof setTimeout>; noticed: boolean } | null
+  silentSince: number | null
+  silence: { ref: string; timer: ReturnType<typeof setTimeout>; noticed: boolean; since: number } | null
   pendingReceipts: Set<string>
   // Messages sent into a turn for it alone that the agent has neither taken nor refused yet, by
   // ref, with when each went.
@@ -274,6 +275,7 @@ export class ChatHost {
       lastActive: records.at(-1)?.at ?? this.now(),
       freshStderr: records.length === 0,
       watch: null,
+      silentSince: null,
       silence: null,
       pendingReceipts,
       steers,
@@ -409,6 +411,11 @@ export class ChatHost {
 
   turnStartedAt(conversationId: string): number | null {
     return this.liveOf(conversationId)?.turnStartedAt ?? null
+  }
+
+  // Publish only the existing silence warning, never a timeout inferred from turn length.
+  silentSince(conversationId: string): number | null {
+    return this.liveOf(conversationId)?.silentSince ?? null
   }
 
   doing(conversationId: string): ConversationDoing | null {
@@ -1310,6 +1317,7 @@ export class ChatHost {
     live.turnStartedAt = turnStartedAt
     const progress = changed.deltas.length > 0 || changed.items.some((item) => item.kind === 'assistant' || item.kind === 'reasoning' || item.kind === 'tool' || item.kind === 'approval' || item.kind === 'question' || (item.kind === 'notice' && item.id !== `silent:${live.driver.activeTurnRef?.()}`))
     this.watchSilence(live, progress)
+    const silentSince = live.silence?.noticed ? live.silence.since : null
     const diagnostic = live.driver.items.drain()
     const items = [...changed.items, ...diagnostic.items]
     const deltas = changed.deltas
@@ -1331,8 +1339,9 @@ export class ChatHost {
     const doing = activity === 'running' ? JSON.stringify(doingOf(live.driver)) : ''
     const between = betweenTurns(live.driver)
     const steering = this.steerState(live)
-    if (activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering || turnStartChanged || previousTurn !== live.lastTurn) {
+    if (silentSince !== live.silentSince || activity !== live.activity || suggestion !== live.suggestion || requests !== live.requests || doing !== live.doing || between !== live.betweenTurns || steering !== live.steering || turnStartChanged || previousTurn !== live.lastTurn) {
       live.steering = steering
+      live.silentSince = silentSince
       live.activity = activity
       live.suggestion = suggestion
       live.requests = requests
@@ -1479,7 +1488,7 @@ export class ChatHost {
       this.flush(live)
     }, SILENCE_NOTICE_MS)
     timer.unref()
-    live.silence = { ref, timer, noticed: false }
+    live.silence = { ref, timer, noticed: false, since: at }
   }
 
   private watchPrompt(live: Live, ref: string, timeout: number, noticeAfter?: number): void {
