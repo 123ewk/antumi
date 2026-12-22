@@ -1552,8 +1552,9 @@ button.task-tag:hover {
   --window-brand-end: calc(var(--window-brand-left) + 92px);
 }
 
+/* In the screen's points, as the traffic lights are: they do not follow the page's zoom. */
 [data-titlebar='inset'] {
-  --window-brand-left: 92px;
+  --window-brand-left: calc(92px / var(--window-zoom, 1));
   --window-brand-height: var(--titlebar-height);
 }
 

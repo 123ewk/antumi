@@ -97,7 +97,10 @@ declare global {
       browserOccluded?(occluded: boolean): Promise<unknown>
       browserSnapshot?(): Promise<unknown>
       syncPanelShortcuts?(settings: ShortcutSettings): void
-      // Moves the traffic lights to the lower title bar; absent from a main older than the renderer.
+      // The page's zoom (View menu); absent from a main older than the renderer.
+      zoomFactor?(): number
+      // Puts the traffic lights in the middle of the title bar, the lower one or not, at the page's
+      // zoom; absent from a main older than the renderer.
       compactTitleBar?(compact: boolean): void
       // Bookmarks to import, read by main; absent from a main older than the renderer.
       bookmarkSources?(): Promise<unknown>
@@ -175,6 +178,22 @@ export function applyTitleBar(): void {
       delete root.dataset.fullscreen
     }
   })
+  followZoom(root)
+}
+
+// The traffic lights keep their size and place as the page zooms: the stylesheet needs the zoom to
+// leave them their room, and main to keep them in the middle of the row. A zoom resizes the page.
+function followZoom(root: HTMLElement): void {
+  let zoom = 1
+  const update = () => {
+    const next = window.antumi?.zoomFactor?.() ?? 1
+    if (next === zoom) return
+    zoom = next
+    root.style.setProperty('--window-zoom', String(zoom))
+    compactTitleBar(compactBar)
+  }
+  update()
+  window.addEventListener('resize', update)
 }
 
 // The version of the app that runs; null outside Electron or from an older main.
@@ -560,7 +579,10 @@ export function syncPanelShortcuts(settings: ShortcutSettings): void {
   window.antumi?.syncPanelShortcuts?.(settings)
 }
 
+let compactBar = false
+
 export function compactTitleBar(compact: boolean): void {
+  compactBar = compact
   window.antumi?.compactTitleBar?.(compact)
 }
 

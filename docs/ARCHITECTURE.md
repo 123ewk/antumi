@@ -838,6 +838,7 @@ PenguinHarness（`penguin`）不说 ACP，但本机服务提供 Agent API（AMSP
 
 - **窗口**：透明无边框的 NSPanel，`status` 层级才盖得住菜单栏，`enableLargerThanScreen` 让 macOS 允许窗口进菜单栏区域，`y` 取 `display.bounds.y`。
 - **刘海尺寸**：Electron 不知道刘海。`popup-placement.ts` 用内置屏的宽高比识别带刘海的 MacBook（以 14 寸的 1512×982、刘海 185×32 为基准，容差 1%），按屏幕宽度等比缩放，所以缩放档位和 13/15/16 寸都能对上；没有刘海的 Mac 屏幕画成浮岛，常驻时只在有东西可说时出现，免得顶上挂一粒黑点。主进程通过 `antumi:request-popup-geometry` 把 `{ island, notch }` 告诉页面，页面在 `:root` 上标 `data-island`，内容从 `--notch-height` 以下开始，岛的底色是 `--notch`，不随配色变。
+- **不随界面缩放**：Chromium 按页面记缩放级别，所有窗口加载的是同一个页面，所以岛和桌面宠物的窗口在加载前调 `fixed-zoom.ts` 的 `keepActualSize`，始终按屏幕的点绘制。主窗口缩放时红绿灯不变，页面用 `--window-zoom` 给它留位置，主进程按缩放后的标题栏高度把它居中（`traffic-lights.ts`）。
 - **点击穿透**：岛的窗口默认 `setIgnoreMouseEvents(true, { forward: true })`，鼠标移动仍转发给页面；页面在指针进入岛时发 `antumi:request-popup-interactive`，指针离开且卡片里没有焦点时放开，所以岛旁边的菜单栏照常可点，正在卡片里打字时移开鼠标也不丢键盘。
 - **输入法候选窗**：页面经 `antumi:request-popup-composing` 报告组字状态。macOS 自带拼音在 Chromium 中的候选窗层级低于菜单栏，组字时岛临时切到 `floating`，让候选窗盖住卡片，这时菜单栏也会盖住岛的顶部。组字结束、输入框失焦或卡片收起时恢复 `status`。
 - **两种模式**（设置 → 通知）：「需要我时弹出」和以前一样，主窗口失焦时来了请求才出现，落在鼠标所在的屏幕，主窗口回到前台就收起。「始终」时主进程让窗口常驻内置屏（合盖时主屏，显示器增减时重新落位），页面折叠成刘海的高度：左耳是在跑的 Agent 标志，右耳是「等你 N」或「N 在跑」，什么都没有时和刘海一样大，看不见。指针移上去展开：有等待的请求就是请求卡片，没有就是在跑的 Agent 列表，点一行回到主窗口对应的聊天。
