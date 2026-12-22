@@ -513,7 +513,8 @@
     "labelValue": "{label}: {value}",
     "clauseSeparator": ", ",
     "semicolonSeparator": "; ",
-    "parenthesized": " ({text})"
+    "parenthesized": " ({text})",
+    "holdsOtherWorktrees": "Has other worktrees inside. Clean those first"
   },
   "AgentCoordinator": {
     "workMode": "How it works",
@@ -6232,7 +6233,17 @@
     "cleaningRow": "Cleaning…",
     "cleanedRow": "Cleaned",
     "notCleaned": "Not cleaned: {reason}",
-    "freed": "Freed {size}"
+    "freed": "Cleaned, up to {size} freed",
+    "elsewhere": "Other locations",
+    "elsewhereNote": "Made by an agent or by you, outside the worktree location, agents’ own folders and temporary folders",
+    "storage": "Your own in the worktree location",
+    "storageNote": "In the worktree location, but not made by Antumi",
+    "agentFolder": "Agents’ own folders",
+    "agentFolderNote": "Made by an agent for its subtasks",
+    "temp": "Temporary folders",
+    "tempNote": "Mostly left by one-off checks or reviews",
+    "othersTotal": "{count} more not made by Antumi · {size} used{counting, select, yes { (still calculating)} other {}} · not selected by default, never cleaned automatically",
+    "externalCaution": "{count} of them {count, plural, one {was} other {were}} not made by Antumi, and an agent may be working there. Check first{recent, plural, =0 {} one { (# touched in the last 24 hours)} other { (# touched in the last 24 hours)}}."
   },
   "chatSurface": {
     "uncommittedProjectChangesMayIncludeYourOwnClick": "Uncommitted project changes may include your own; click to view in inspector"
@@ -6497,7 +6508,8 @@
     "readOnlyPlanningCheckout": "Read-only planning checkout",
     "sameTree": "Contents match {commit} on {into}",
     "commitsNotMergedInto": "{count} {count, plural, one {commit} other {commits}} outside the history of {into}",
-    "mergedInto": "Merged into {into}"
+    "mergedInto": "Merged into {into}",
+    "holdsOtherWorktrees": "{count, plural, one {# other worktree} other {# other worktrees}} inside"
   },
   "InboxIssueDetail": {
     "view": "View",
@@ -7080,7 +7092,10 @@
     "cleanUpUnusedWorktrees": "Clean up unused worktrees automatically",
     "description": "Worktrees of archived or deleted conversations, of deleted tasks, and of completed tasks and delegations whose changes are merged are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay.",
     "after": "Clean up after",
-    "days": "after {each} {each, plural, one {day} other {days}}"
+    "days": "after {each} {each, plural, one {day} other {days}}",
+    "all": "All worktrees",
+    "allDescription": "Worktrees of your recent projects by where they came from, including those agents made elsewhere.",
+    "open": "View"
   },
   "WorktreeRootSettings": {
     "label": "Worktree location",

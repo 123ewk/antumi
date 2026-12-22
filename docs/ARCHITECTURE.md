@@ -462,7 +462,7 @@ GitHub 在 设置 → 任务来源 → GitHub 中登录，登录时输入 Person
 ### 清理 worktree
 
 
-worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明它什么都没留下时才自己清理（见下文「自动清理」），其余的都由你决定。积累下来的 worktree 在状态栏右下角可以看到：一共几个、占多大空间、几个可以清理，点开是 worktree 页面，按能不能清理分组列出 worktree 存放位置下的每一个（默认 `~/.antumi/worktrees/`，改过位置的话新旧位置都列）：
+worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明它什么都没留下时才自己清理（见下文「自动清理」），其余的都由你决定。积累下来的 worktree 在状态栏右下角可以看到：一共几个、占多大空间、几个可以清理，点开（或在设置 → 会话里点「全部 worktree」的「查看」）是 worktree 页面，按能不能清理分组列出 worktree 存放位置下的每一个（默认 `~/.antumi/worktrees/`，改过位置的话新旧位置都列）：
 
 - **可以清理**：任务已完成或已废弃，或会话已归档，没有未提交的改动。
 - **找不到任务**：任务或会话删了，worktree 还在；干净的也可以清理。
@@ -472,6 +472,19 @@ worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明�
 在独立 worktree 里做的开发委派留下的 worktree 也列在这里，标「委派」，写明是哪个主会话的；委派结束后按同样的规则清理，分支留给主会话合并。
 
 每行显示任务、分支、提交和 origin 默认分支相比的情况（比如「3 个提交还没合进 origin/main」）以及大小，大小在后台统计。可以清理的默认全选，确认后清理：只删 worktree 目录，**分支和提交都保留**，之后在这个任务上继续修改时，Antumi 从分支重建 worktree；被 `.gitignore` 忽略的文件（如 `node_modules`、`.env`）会一起删除。清理前 Antumi 会对每一个重新检查一遍，删除时不带 `--force`，有变化的会留下并说明原因。已完成、已废弃任务的「⋯」菜单和右键菜单里也有「清理 worktree」。
+
+**不是 Antumi 建的 worktree**（core 声明 `external-worktrees`，`worktrees.list` 的 `external`，`external-worktrees.ts`）：智能体常自己跑 `git worktree add`，建在哪都有。worktree 页面打开时，core 对最近项目所在的仓库各问一次 `git worktree list`，把不是 Antumi 建的也列出来，按位置（`ManagedWorktree.place`）分组排在后面：
+
+- **其他位置**（`elsewhere`）：不在下面三处，标黄。
+- **存放位置里自己建的**（`storage`）：在用户选的存放位置里，但不是 Antumi 按短 id 建的。
+- **智能体的隔离目录**（`agent`）：descriptor 的 `worktreeDir`，目前是 Claude Code 的 `.claude/worktrees`。
+- **临时目录**（`temp`）：系统临时目录和 `/tmp`。
+
+它们默认不勾选，也从不自动清理：智能体可能从别的目录的会话里进来干活，Antumi 看不出来。确认框会写明选了几个这样的、其中几个 24 小时内动过。能不能清理按同样的规则（`checkCleanWorktree`），分支保留。只有带 `external` 时才返回，旧客户端不会把它们当成可清理的默认勾上；状态栏的数量不含它们，页面没打开时不查。大小每 6 小时重算一次。
+
+**里面还有别的 worktree**（`ManagedWorktree.nested`）：智能体在一个 worktree 里又建了自己的隔离目录时，那个目录通常被 Git 忽略，`git worktree remove` 会连同里面没提交的改动一起删掉。所以同一仓库还有别的 worktree 在它里面时不能清理（`worktree-nested`），先清里面的。
+
+macOS 上 pnpm 从仓库克隆文件（APFS clone），多个目录共用磁盘块，而 Node 读不到这一点，所以占用会偏大，清理后显示的是「最多释放」。
 
 **同时删除已合并的分支**（core 声明 `worktree-branch-clean`，`worktrees.clean` 的 `deleteBranch`）：worktree 页面清理所选时，选中的有任务分支才在确认框里出现「同时尝试删除已合并的本地任务分支」，默认不勾。只考虑已完成或已废弃任务自己的分支（不含规划副本、会话和委派的），合并的依据只有两种：任务关联的 PR 已合并，且 PR 的 head 就是分支当前的提交（squash 合并也算）；没有 PR 时，分支当前提交是任务记录的起点（`TaskRepo.start.ref`）的祖先。列表上按 origin 默认分支算的「未合并」和文件树相同都不算依据，起点是 HEAD 或找不到时保留（`no-base`）。还有归档会话取出时要检出这条分支（`cleaned_worktrees` 里记着它，或归档会话还在这个目录里）、未结束的任务要从它拉分支时也保留。检查在删目录之前做，目录删掉后再查一遍：起点仍包含这个提交、`git worktree list` 里没有别处检出它，然后 `update-ref -d refs/heads/<分支> <检查时的提交>` 删除，分支在这期间动过就删不掉。远端分支不动。每条分支的结果（`WorktreeCleanResult.branch`）显示在页面顶部，保留的写明原因，未确认合并的写明按哪条分支判断的。删掉分支后继续这个任务，会从起点重新拉一条同名分支。
 
@@ -484,7 +497,7 @@ worktree 可能是 Agent 工作的唯一副本，所以 Antumi 只在能证明�
 - **已完成或已废弃的任务**：任务和 worktree 都这么多天没动过，工作已合并（分支合进了任务的起点分支或 origin 默认分支，或关联 PR 已合并且 head 就是当前提交），没有状态为打开或还没读到状态的 PR，也没有未结束的任务依赖它。清理后任务页看不到改动，继续任务时从分支重建。
 - **已结束的委派和团队成员**：结束后这么多天没动过，当前提交已在别的分支上（主会话合并过，或本来就没有新提交）；只推送了它自己的分支不算。
 
-规划用的不在此列；任何别的会话（包括群聊成员、小队成员这类不进列表的）还没归档、还在用这个目录的也跳过。另外多一条：被 `.gitignore` 忽略的文件里，只要有既不在项目配置的复制列表里、也不是安装或构建产物（`node_modules`、`dist`、`.venv`、`*.log` 等，见 `worktree-leftovers.ts`）的，就不自动清理，因为那可能是你自己放进去、别处没有的文件；这种手动清理时照常会删。
+规划用的、上面按位置分组列出的不在此列（建在默认存放位置里的一律按 Antumi 的处理）；任何别的会话（包括群聊成员、小队成员这类不进列表的）还没归档、还在用这个目录的也跳过。另外多一条：被 `.gitignore` 忽略的文件里，只要有既不在项目配置的复制列表里、也不是安装或构建产物（`node_modules`、`dist`、`.venv`、`*.log` 等，见 `worktree-leftovers.ts`）的，就不自动清理，因为那可能是你自己放进去、别处没有的文件；这种手动清理时照常会删。
 
 ### Git 分支管理
 

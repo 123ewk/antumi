@@ -216,6 +216,7 @@ const REASON_TEXT: Record<string, string> = localized(() => ({
   'worktree-unreadable': t('labels.cannotReadItsGitStatus'),
   'worktree-dirty': t('labels.hasUncommittedChanges'),
   'worktree-alone': t('labels.hasCommitsNotReachableFromAnotherReference'),
+  'worktree-nested': t('labels.holdsOtherWorktrees'),
   'worktree-not-found': t('labels.worktreeNotFoundItMayHaveBeenDeleted'),
   'worktree-in-use': t('labels.agentIsWorkingInThisDirectory'),
   'uncommitted-changes': t('labels.commitOrStashUncommittedChangesFirst'),

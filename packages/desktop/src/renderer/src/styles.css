@@ -10545,6 +10545,7 @@ div.inspector-empty > p { margin: 0 0 8px; }
 .worktrees-empty { padding: 24px 0; }
 .worktree-group + .worktree-group { margin-top: 18px; }
 .worktree-group-title { display: flex; align-items: baseline; gap: 4px; margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--text); }
+.worktree-group[data-place='elsewhere'] .worktree-group-title .muted { color: var(--warning); }
 .worktree-group-title .link-button { margin-left: 8px; font-size: 12px; }
 .worktree-list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .worktree-row { display: grid; grid-template-columns: 20px minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 64px auto; grid-template-areas: 'check main branch state size actions'; gap: 12px; align-items: center; padding: 8px 12px; font-size: 13px; }

@@ -284,7 +284,7 @@ A task that has run has **Create PR** in its header, opening the branch as a pul
 
 ### Cleaning up a worktree
 
-A worktree may hold the only copy of an agent's work, so Antumi removes one only when you clean it, or when it is sure nothing is in it: no changes, no commit that no branch contains, and no ignored files that would need rebuilding. Removal is without force and the branch is kept. Worktrees of archived conversations, and of completed tasks and delegations whose changes are merged, are cleaned by that standard after 7 days by default. The worktree cleanup page shows each worktree's state, and a cleanup can also delete the branches already merged.
+A worktree may hold the only copy of an agent's work, so Antumi removes one only when you clean it, or when it is sure nothing is in it: no changes, no commit that no branch contains, and no ignored files that would need rebuilding. Removal is without force and the branch is kept. Worktrees of archived conversations, and of completed tasks and delegations whose changes are merged, are cleaned by that standard after 7 days by default. The worktree cleanup page shows each worktree's state, including those agents made elsewhere on their own (cleaned only by hand), and a cleanup can also delete the branches already merged.
 
 ### Running several tasks at once
 

@@ -505,6 +505,7 @@ export interface MessageValues {
   "labels.clauseSeparator": NoValues
   "labels.semicolonSeparator": NoValues
   "labels.parenthesized": { text: unknown }
+  "labels.holdsOtherWorktrees": NoValues
   "AgentCoordinator.workMode": NoValues
   "AgentCoordinator.hands": NoValues
   "AgentCoordinator.coordinates": NoValues
@@ -5718,6 +5719,16 @@ export interface MessageValues {
   "WorktreeManager.cleanedRow": NoValues
   "WorktreeManager.notCleaned": { reason: unknown }
   "WorktreeManager.freed": { size: unknown }
+  "WorktreeManager.elsewhere": NoValues
+  "WorktreeManager.elsewhereNote": NoValues
+  "WorktreeManager.storage": NoValues
+  "WorktreeManager.storageNote": NoValues
+  "WorktreeManager.agentFolder": NoValues
+  "WorktreeManager.agentFolderNote": NoValues
+  "WorktreeManager.temp": NoValues
+  "WorktreeManager.tempNote": NoValues
+  "WorktreeManager.othersTotal": { count: unknown; size: unknown; counting: string }
+  "WorktreeManager.externalCaution": { count: number | string; recent: number }
   "chatSurface.uncommittedProjectChangesMayIncludeYourOwnClick": NoValues
   "markdownLivePreview.clickToOpen": { PRIMARY_KEY_LABEL: unknown }
   "conversationState.justNow": NoValues
@@ -5925,6 +5936,7 @@ export interface MessageValues {
   "worktreeGroups.sameTree": { commit: unknown; into: unknown }
   "worktreeGroups.commitsNotMergedInto": { count: number | string; into: unknown }
   "worktreeGroups.mergedInto": { into: unknown }
+  "worktreeGroups.holdsOtherWorktrees": { count: number }
   "InboxIssueDetail.view": NoValues
   "InboxIssueDetail.original": NoValues
   "InboxIssueDetail.previous": NoValues
@@ -6466,6 +6478,9 @@ export interface MessageValues {
   "WorktreeCleanSettings.description": NoValues
   "WorktreeCleanSettings.after": NoValues
   "WorktreeCleanSettings.days": { each: number | string }
+  "WorktreeCleanSettings.all": NoValues
+  "WorktreeCleanSettings.allDescription": NoValues
+  "WorktreeCleanSettings.open": NoValues
   "WorktreeRootSettings.label": NoValues
   "WorktreeRootSettings.description": NoValues
   "WorktreeRootSettings.default": NoValues

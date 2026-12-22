@@ -572,4 +572,48 @@ describe('WorktreeService', () => {
     git(member, 'push', '-q', 'origin', 'antumi/b1')
     expect(await worktrees.idle(later())).toEqual([])
   })
+
+  it('lists the projects\' other worktrees only when asked, by where they are, and cleans one asked for', async () => {
+    const own = worktree('d')
+    const temp = path.join(dir, 'temp')
+    const add = (at: string, branch: string) => {
+      git(app, 'worktree', 'add', '-q', '-b', branch, at, 'origin/main')
+      return realpathSync(at)
+    }
+    const agent = add(path.join(app, '.claude', 'worktrees', 'agent-1'), 'agent')
+    const thrown = add(path.join(temp, 'check', 'app'), 'check')
+    const beside = add(path.join(dir, 'app-fix'), 'fix')
+    const dirty = add(path.join(dir, 'app-dirty'), 'dirty')
+    writeFileSync(path.join(dirty, 'new'), 'mine')
+    const gone = add(path.join(dir, 'app-gone'), 'gone')
+    rmSync(gone, { recursive: true })
+    const held = { id: id('c'), projectPaths: [path.join(realpathSync(dirty), 'packages')], archivedAt: null, updatedAt: 1 }
+    const worktrees = new WorktreeService(root, hooks, () => {}, { list: () => [held] }, undefined, undefined,
+      // The same repository by two of its folders, and one git cannot read.
+      { recent: () => [app, beside, path.join(dir, 'nowhere')], tempDirs: [realpathSync(temp)] })
+    expect((await worktrees.list()).map((each) => [each.path, each.place])).toEqual([[own, undefined]])
+    expect(new Map((await worktrees.list(undefined, true)).map((each) => [realpathSync(each.path), each.place]))).toEqual(new Map([
+      [realpathSync(own), undefined], [agent, 'agent'], [thrown, 'temp'], [beside, 'elsewhere'], [dirty, 'elsewhere']
+    ]))
+    expect((await worktrees.list(undefined, true)).find((each) => realpathSync(each.path) === dirty)).toMatchObject({ conversationId: held.id, changes: 1 })
+    // Never of Antumi's own accord.
+    expect(await worktrees.idle(later())).toEqual([own])
+    expect((await worktrees.clean([beside, dirty, app])).map((result) => [result.removed, result.reason])).toEqual([
+      [true, null], [false, 'conversation-open'], [false, 'worktree-not-found']
+    ])
+    expect([beside, dirty, app].map(existsSync)).toEqual([false, true, true])
+    expect(git(app, 'branch', '--list', 'fix')).toContain('fix')
+  })
+
+  it('keeps a worktree with another inside it, which git would delete with the ignored folder it is in', async () => {
+    const outer = worktree('d')
+    writeFileSync(path.join(app, '.git', 'info', 'exclude'), '.claude/worktrees/\n')
+    const inner = path.join(outer, '.claude', 'worktrees', 'agent-1')
+    git(outer, 'worktree', 'add', '-q', '-b', 'agent', inner, 'origin/main')
+    writeFileSync(path.join(inner, 'new'), 'mine')
+    const worktrees = service()
+    expect((await worktrees.list())[0]).toMatchObject({ path: outer, changes: 0, nested: 1 })
+    expect(await worktrees.clean([outer])).toEqual([{ path: outer, removed: false, reason: 'worktree-nested' }])
+    expect(existsSync(path.join(inner, 'new'))).toBe(true)
+  })
 })

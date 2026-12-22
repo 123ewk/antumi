@@ -513,7 +513,8 @@
     "labelValue": "{label}: {value}",
     "clauseSeparator": ", ",
     "semicolonSeparator": "; ",
-    "parenthesized": " ({text})"
+    "parenthesized": " ({text})",
+    "holdsOtherWorktrees": "Há outros worktrees dentro. Limpe-os primeiro"
   },
   "AgentCoordinator": {
     "workMode": "Como funciona",
@@ -6232,7 +6233,17 @@
     "cleaningRow": "Limpeza…",
     "cleanedRow": "Limpo",
     "notCleaned": "Não limpo: {reason}",
-    "freed": "Libertado {size}"
+    "freed": "Limpo, até {size} liberados",
+    "elsewhere": "Outros locais",
+    "elsewhereNote": "Criados por um agente ou por você, fora do local dos worktrees, das pastas próprias dos agentes e das pastas temporárias",
+    "storage": "Seus no local dos worktrees",
+    "storageNote": "No local dos worktrees, mas não criados pelo Antumi",
+    "agentFolder": "Pastas próprias dos agentes",
+    "agentFolderNote": "Criados por um agente para suas subtarefas",
+    "temp": "Pastas temporárias",
+    "tempNote": "Em geral deixados por verificações ou revisões pontuais",
+    "othersTotal": "Mais {count} não criados pelo Antumi · {size} em uso{counting, select, yes { (ainda calculando)} other {}} · não selecionados por padrão, nunca limpos automaticamente",
+    "externalCaution": "{count} {count, plural, one {deles não foi criado} other {deles não foram criados}} pelo Antumi, e um agente pode estar trabalhando ali. Verifique antes{recent, plural, =0 {} one { (# alterado nas últimas 24 horas)} other { (# alterados nas últimas 24 horas)}}."
   },
   "chatSurface": {
     "uncommittedProjectChangesMayIncludeYourOwnClick": "As alterações não confirmadas no projeto podem incluir as suas próprias; clique para visualizar no inspetor"
@@ -6497,7 +6508,8 @@
     "readOnlyPlanningCheckout": "Check-out de planejamento somente leitura",
     "sameTree": "Correspondência de conteúdo {commit} em {into}",
     "commitsNotMergedInto": "{count} {count, plural, one {commit} other {commits}} fora da história de {into}",
-    "mergedInto": "Fundido em {into}"
+    "mergedInto": "Fundido em {into}",
+    "holdsOtherWorktrees": "{count, plural, one {# outro worktree} other {# outros worktrees}} dentro"
   },
   "InboxIssueDetail": {
     "view": "Visualizar",
@@ -7080,7 +7092,10 @@
     "cleanUpUnusedWorktrees": "Limpe worktrees não utilizado automaticamente",
     "description": "Os worktrees de conversas arquivadas ou excluídas, de tarefas excluídas e de tarefas concluídas e delegações cujas alterações foram mescladas são limpos no vencimento. Aqueles com alterações não confirmadas, commits não encontrados em nenhum outro lugar ou arquivos ignorados pelo usuário são mantidos. As branches sempre permanecem.",
     "after": "Limpe depois",
-    "days": "depois de {each} {each, plural, one {dia} other {dias}}"
+    "days": "depois de {each} {each, plural, one {dia} other {dias}}",
+    "all": "Todos os worktrees",
+    "allDescription": "Worktrees dos seus projetos recentes por origem, incluindo os que agentes criaram em outros locais.",
+    "open": "Ver"
   },
   "WorktreeRootSettings": {
     "label": "Localização da árvore de trabalho",

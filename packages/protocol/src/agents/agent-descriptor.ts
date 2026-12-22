@@ -16,6 +16,8 @@ export type AgentDescriptor = {
   translations?: { en: Partial<Pick<AgentDescriptor, 'label' | 'modes' | 'backendNames' | 'environment' | 'usageWhere' | 'nativePlanRun' | 'accountKeys' | 'accountSites' | 'accountCheckin' | 'nativeCheckin'>> }
   // The command the user runs themselves, to sign in or refresh its credentials.
   cli: string
+  // Where it makes worktrees of its own (for its subagents), inside a project; `/` between folders.
+  worktreeDir?: string
   // How Antumi delivers start-up instructions to this agent. Unset means 'first-message'
   // (prepended silently to the first non-command turn on the wire).
   instructionDelivery?: InstructionDelivery

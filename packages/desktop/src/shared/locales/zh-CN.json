@@ -513,7 +513,8 @@
     "labelValue": "{label}：{value}",
     "clauseSeparator": "，",
     "semicolonSeparator": "；",
-    "parenthesized": "（{text}）"
+    "parenthesized": "（{text}）",
+    "holdsOtherWorktrees": "里面还有别的 worktree，请先清理它们"
   },
   "AgentCoordinator": {
     "workMode": "工作方式",
@@ -6232,7 +6233,17 @@
     "cleaningRow": "正在清理…",
     "cleanedRow": "已清理",
     "notCleaned": "未清理：{reason}",
-    "freed": "已释放 {size}"
+    "freed": "已清理，最多释放 {size}",
+    "elsewhere": "其他位置",
+    "elsewhereNote": "不在存放位置、智能体的隔离目录或临时目录里，由智能体或你自己建的",
+    "storage": "存放位置里自己建的",
+    "storageNote": "在 worktree 存放位置里，但不是 Antumi 建的",
+    "agentFolder": "智能体的隔离目录",
+    "agentFolderNote": "智能体给它的子任务建的",
+    "temp": "临时目录",
+    "tempNote": "多是一次性的检查或审阅留下的",
+    "othersTotal": "另有 {count} 个不是 Antumi 建的 · 占用 {size}{counting, select, yes {（还在统计）} other {}} · 默认不选，也不会自动清理",
+    "externalCaution": "其中 {count} 个不是 Antumi 建的，可能有智能体正在里面工作，请先确认{recent, plural, =0 {} other {（# 个在 24 小时内动过）}}。"
   },
   "chatSurface": {
     "uncommittedProjectChangesMayIncludeYourOwnClick": "项目里还没提交的改动，也可能有你自己的；点开检查器看"
@@ -6497,7 +6508,8 @@
     "readOnlyPlanningCheckout": "规划用的只读副本",
     "sameTree": "内容与 {into} 的 {commit} 一致",
     "commitsNotMergedInto": "{count} 个提交不在 {into} 的历史中",
-    "mergedInto": "已合进 {into}"
+    "mergedInto": "已合进 {into}",
+    "holdsOtherWorktrees": "里面还有 {count} 个 worktree"
   },
   "InboxIssueDetail": {
     "view": "查看",
@@ -7080,7 +7092,10 @@
     "cleanUpUnusedWorktrees": "自动清理用不上的 worktree",
     "description": "已归档、已删除的会话，已删除的任务，以及改动已合并的已完成任务和委派，它们的 worktree 到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。",
     "after": "清理时间",
-    "days": "{each} 天后"
+    "days": "{each} 天后",
+    "all": "全部 worktree",
+    "allDescription": "按来源列出最近项目的 worktree，包括智能体在别处建的。",
+    "open": "查看"
   },
   "WorktreeRootSettings": {
     "label": "worktree 存放位置",
