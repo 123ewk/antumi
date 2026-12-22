@@ -3956,6 +3956,7 @@ export interface MessageValues {
   "ConversationList.noGrouping": NoValues
   "ConversationList.agent": NoValues
   "ConversationList.runStatus": NoValues
+  "ConversationList.month": NoValues
   "ConversationList.recentActivity": NoValues
   "ConversationList.created": NoValues
   "ConversationList.manualOrder": NoValues
