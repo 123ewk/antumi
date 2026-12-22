@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -149,8 +149,12 @@ describe('a chat invoking a team', () => {
     expect((await calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other')).id).toBe(call.id)
     await expect(calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other', [], undefined, [repo])).rejects.toMatchObject({ reason: 'invalid-params' })
 
+    // A path through a symlink names the same project, for a retry as for a new call.
+    const link = path.join(root, 'link'); symlinkSync(other, link, 'junction')
+    expect((await calls.dispatch(parent.id, squad.id, 'Deploy control', 'only-other', [], undefined, [link])).id).toBe(call.id)
+
     // Multi-project selection deduplicates in order and makes the first selected project primary.
-    const ordered = await calls.dispatch(parent.id, squad.id, 'Cross repo', 'ordered', [], undefined, [`${other}${path.sep}`, repo, other])
+    const ordered = await calls.dispatch(parent.id, squad.id, 'Cross repo', 'ordered', [], undefined, [link, repo, other])
     expect(ordered.sources.filter((source) => !source.reference).map((source) => source.path)).toEqual([other, repo])
     expect(taskService.get(ordered.taskId).repos.filter((entry) => !entry.reference).map((entry) => entry.path)).toEqual([other, repo])
 
@@ -162,7 +166,7 @@ describe('a chat invoking a team', () => {
     expect(repos.find((entry) => entry.path === reference)).toMatchObject({ reference: true, worktreePath: null })
 
     // Projects outside the conversation, read-only references (even when also listed in projectPaths), and non-Git projects are rejected without creating tasks.
-    await expect(calls.dispatch(parent.id, squad.id, 'Escape', 'outside', [], undefined, [outside])).rejects.toMatchObject({ reason: 'squad-call-project' })
+    await expect(calls.dispatch(parent.id, squad.id, 'Escape', 'outside', [], undefined, [outside])).rejects.toMatchObject({ reason: 'squad-call-project', message: expect.stringContaining(`可选：${repo}、${other}`) })
     await expect(calls.dispatch(parent.id, squad.id, 'Write ref', 'ref-proj', [], undefined, [reference])).rejects.toMatchObject({ reason: 'squad-call-project' })
     await expect(calls.dispatch(parent.id, squad.id, 'Non git', 'plain-proj', [], undefined, [plain])).rejects.toMatchObject({ reason: 'worktree-not-git' })
     expect(tasks.list()).toHaveLength(2)
