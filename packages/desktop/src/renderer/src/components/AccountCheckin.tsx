@@ -45,7 +45,7 @@ export function AccountCheckinRow({ account }: { account: AgentAccount }) {
     setFeedback('')
     const result = await claimAccountCheckin(agent, id)
     if (signal?.aborted) return
-    if (result && result.outcome !== 'failed') setStatus(result.status)
+    if (result && (result.outcome !== 'failed' || result.status.dayBlocked)) setStatus(result.status)
     setFeedback(checkinOutcomeText(result, agent))
     setClaiming(false)
   }

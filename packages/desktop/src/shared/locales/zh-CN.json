@@ -6684,6 +6684,7 @@
     "checkinSignInMissing": "登录后可以查询签到",
     "checkinSignInExpired": "登录已过期，请重新登录这个账号后再查",
     "checkinSignInClaimExpired": "签到失败：登录已过期，请重新登录这个账号",
+    "checkinDayBlocked": "今天签到失败，已暂停今日重试并自动关闭每天自动签到，请待更新或排查后再开启",
     "browserSignIn": "在浏览器里登录",
     "browserSignInAgain": "重新在浏览器里登录",
     "browserOpen": "打开登录页",

@@ -68,4 +68,13 @@ describe('the account page’s check-in words', () => {
     expect(checkinOutcomeText({ outcome: 'failed', credit: null, status: failed })).toBe('签到失败，可重试（服务错误码 5000）')
     expect(checkinOutcomeText(null)).toBe('签到失败，可重试')
   })
+  it('pauses retries for the rest of the day when a service trips dayBlocked, and uses Doubao copy', () => {
+    const dayBlocked = status({ state: 'error', error: 'request-failed', serviceCode: 710010702, dayBlocked: true })
+    expect(checkinStatusText(dayBlocked, now, 'doubao')).toBe('今天签到失败，已暂停今日重试并自动关闭每天自动签到，请待更新或排查后再开启（服务错误码 710010702）')
+    expect(checkinOutcomeText({ outcome: 'failed', credit: null, status: dayBlocked }, 'doubao')).toBe('今天签到失败，已暂停今日重试并自动关闭每天自动签到，请待更新或排查后再开启（服务错误码 710010702）')
+    expect(canClaimCheckin(dayBlocked, now)).toBe(false)
+    expect(canRetryCheckin(dayBlocked, now)).toBe(false)
+    expect(checkinStatusText(status({ state: 'available', blocked: 'device-missing' }), now, 'doubao')).toBe('今日未签到 · 要先在这台电脑上安装并打开一次豆包桌面端才能签到')
+    expect(checkinStatusText(status({ state: 'unsupported', day: null, unsupported: 'sign-in' }), now, 'doubao')).toBe('当前系统暂不支持读取豆包 CLI 登录态进行签到（目前仅支持 Windows）')
+  })
 })

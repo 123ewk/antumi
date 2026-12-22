@@ -62,6 +62,42 @@ describe('account settings availability', () => {
     expect(render()).not.toContain('>登录</button>')
   })
 
+  it('shows Doubao native account with balance and opt-in daily check-in controls', () => {
+    const doubaoCheck = { ...check('doubao', 'ok'), nativeAccountLogin: true as const, signedIn: true }
+    const usage: AgentUsage = {
+      agent: 'doubao',
+      account: 'default',
+      status: 'ok',
+      plan: '免费体验',
+      error: null,
+      updatedAt: Date.now(),
+      resetCredits: null,
+      windows: [],
+      wallet: { balance: '9865', hasCredits: true, unlimited: false }
+    }
+    useCore.setState({
+      rpc: { features: ['account-checkin-status', 'account-own-checkin'] } as never,
+      environment: { ...environment, checks: [doubaoCheck] },
+      accounts: { accounts: [account('doubao', { label: '我的豆包', signedIn: true, plan: '免费体验', checkin: false })], active: {}, autoSwitch: true, checkinAgents: [] },
+      accountUsage: [usage]
+    })
+    const offHtml = render()
+    expect(offHtml).toContain('aria-label="豆包"')
+    expect(offHtml).toContain('我的豆包')
+    expect(offHtml).toContain('启用豆包签到')
+    expect(offHtml).toContain('9865')
+    expect(offHtml).toContain('aria-haspopup="menu"')
+    expect(offHtml).not.toContain('添加豆包账号')
+    expect(offHtml).not.toContain('今日签到')
+
+    useCore.setState({
+      accounts: { accounts: [account('doubao', { signedIn: true, plan: '免费体验', checkin: false })], active: {}, autoSwitch: true, checkinAgents: ['doubao'] }
+    })
+    const onHtml = render()
+    expect(onHtml).toContain('今日签到')
+    expect(onHtml).toContain('每天自动签到')
+  })
+
   it('waits for installation checks before offering sign-in', () => {
     useCore.setState({ environment: null })
     expect(render()).toContain('正在读取账号')

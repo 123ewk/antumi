@@ -78,7 +78,9 @@ export const AccountCheckin = z.object({
   // no device id the service accepts, or its id already claimed a day today (another account's). Absent when it can.
   blocked: z.enum(['device-missing', 'device-used']).optional(),
   // Of an unsupported one: its sign-in, not its site, has none to read (accountCheckin.signInUnsupported). Absent otherwise.
-  unsupported: z.enum(['sign-in']).optional()
+  unsupported: z.enum(['sign-in']).optional(),
+  // Today's claim failed on a service whose failed write may consume the day's eligibility (Doubao's): retries are paused until tomorrow.
+  dayBlocked: z.literal(true).optional()
 })
 export type AccountCheckin = z.infer<typeof AccountCheckin>
 

@@ -6684,6 +6684,7 @@
     "checkinSignInMissing": "Sign in to read the check-in",
     "checkinSignInExpired": "The sign-in has expired; sign in to this account again, then read it again",
     "checkinSignInClaimExpired": "Could not check in: the sign-in has expired; sign in to this account again",
+    "checkinDayBlocked": "Check-in failed today; retries are paused and daily auto check-in has been turned off until you re-enable it",
     "browserSignIn": "Sign in in the browser",
     "browserSignInAgain": "Sign in in the browser again",
     "browserOpen": "Open the sign-in page",

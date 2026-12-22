@@ -81,12 +81,29 @@ export type CreditsAuth = { origin: string; token: string; userId: string; clien
 // Null fields are unknown to the service or absent from its response. blocked: an open day this computer cannot claim, for a
 // service that checks the device a claim comes from (AccountCheckin.blocked).
 export type CheckinBlock = NonNullable<AccountCheckin['blocked']>
-export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null; blocked?: CheckinBlock }
+export type CheckinReading = {
+  active: boolean | null
+  checkedIn: boolean | null
+  streakDays: number | null
+  blocked?: CheckinBlock
+  dayBlocked?: { serviceCode?: number }
+}
 
 // Claiming today: `already-claimed`, the refusals and a device that cannot claim it are answers, not failures.
 export type CheckinClaim =
   | { claimed: true; credit: number | null; streakDays: number | null }
   | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' | CheckinBlock }
+
+// For an agent without multi-account folders whose own sign-in still has a daily check-in (Doubao's).
+export type OwnCheckinSupport = {
+  timezone: string
+  status(auth: CreditsAuth): Promise<CheckinReading | null>
+  claim(auth: CreditsAuth): Promise<CheckinClaim>
+  auth(home: string | undefined): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null>
+  // Non-decrypting stable user id of the current sign-in so switching accounts updates the UI toggle immediately.
+  identity?(): Promise<string | null>
+  retryAfter?(error: unknown): number | undefined
+}
 
 export type AccountSupport = {
   // false for an agent with no account of the user's own (WorkBuddy): nothing starts on it, since its CLI would run on another
@@ -299,6 +316,8 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
+  // Daily check-in for a single-account agent that has no managed account folders (Doubao's).
+  readonly ownCheckin?: OwnCheckinSupport
   nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.

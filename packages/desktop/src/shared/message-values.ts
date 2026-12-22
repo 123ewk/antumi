@@ -6103,6 +6103,7 @@ export interface MessageValues {
   "AgentAccounts.checkinSignInMissing": NoValues
   "AgentAccounts.checkinSignInExpired": NoValues
   "AgentAccounts.checkinSignInClaimExpired": NoValues
+  "AgentAccounts.checkinDayBlocked": NoValues
   "AgentAccounts.browserSignIn": NoValues
   "AgentAccounts.browserSignInAgain": NoValues
   "AgentAccounts.browserOpen": NoValues

@@ -39,7 +39,9 @@ export function checkinStatusText(status: AccountCheckin | null | undefined, now
     case 'ended': return t('AgentAccounts.checkinEnded')
     case 'unsupported': return (status.unsupported === 'sign-in' && agent && agentDescriptor(agent, getLocale()).accountCheckin?.signInUnsupported) || t('AgentAccounts.checkinUnsupported')
     case 'missing': return t(withSignIn(agent) ? 'AgentAccounts.checkinSignInMissing' : 'AgentAccounts.checkinMissing')
-    case 'error': return withErrorCodes(t(status.error !== 'auth-expired' ? 'AgentAccounts.checkinFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInExpired' : 'AgentAccounts.checkinAuthExpired'), status)
+    case 'error':
+      if (status.dayBlocked) return withErrorCodes(t('AgentAccounts.checkinDayBlocked'), status)
+      return withErrorCodes(t(status.error !== 'auth-expired' ? 'AgentAccounts.checkinFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInExpired' : 'AgentAccounts.checkinAuthExpired'), status)
   }
 }
 
@@ -48,7 +50,7 @@ export function canClaimCheckin(status: AccountCheckin | null | undefined, now: 
 }
 
 export function canRetryCheckin(status: AccountCheckin | null | undefined, now: number): boolean {
-  return (status === null || status?.state === 'error') && !checkinDayChanged(status, now)
+  return (status === null || (status?.state === 'error' && !status.dayBlocked)) && !checkinDayChanged(status, now)
 }
 
 export function checkinOutcomeText(result: AccountCheckinClaim | null, agent?: AgentKind): string {
@@ -61,6 +63,8 @@ export function checkinOutcomeText(result: AccountCheckinClaim | null, agent?: A
     case 'event-ended': return t('AgentAccounts.checkinEnded')
     case 'device-missing':
     case 'device-used': return blockedText(result.outcome, agent)
-    case 'failed': return withErrorCodes(t(result.status.error !== 'auth-expired' ? 'AgentAccounts.checkinClaimFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInClaimExpired' : 'AgentAccounts.checkinClaimExpired'), result.status)
+    case 'failed':
+      if (result.status.dayBlocked) return withErrorCodes(t('AgentAccounts.checkinDayBlocked'), result.status)
+      return withErrorCodes(t(result.status.error !== 'auth-expired' ? 'AgentAccounts.checkinClaimFailed' : withSignIn(agent) ? 'AgentAccounts.checkinSignInClaimExpired' : 'AgentAccounts.checkinClaimExpired'), result.status)
   }
 }

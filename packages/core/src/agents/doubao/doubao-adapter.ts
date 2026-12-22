@@ -3,6 +3,9 @@ import type { AcpDialect } from '../acp/acp-dialect'
 import type { AgentCommand } from '../../agent-command'
 import { probeChatCatalog } from '../../chat-catalog'
 import { AcpDriver } from '../acp/acp-driver'
+import { doubaoLoginCommand, hasDoubaoCredentials, readDoubaoActiveUserId } from './doubao-auth'
+import { doubaoCheckinAuth, doubaoCheckinStatus, doubaoClaimCheckin } from './doubao-checkin'
+import { readDoubaoUsage } from './doubao-usage'
 
 // Doubao CLI (@bytedance/doubao-cli) speaks ACP on `doubao acp serve`. Tool approval is its
 // _permissions config option, apart from its session modes; the model and its reasoning effort are
@@ -50,6 +53,16 @@ export const doubao: AgentAdapter = {
   // before Antumi's MCP tools too.
   mcpApproval: 'agent',
   optionsFromState: true,
+  signedIn: () => hasDoubaoCredentials(),
+  nativeAccountLogin: doubaoLoginCommand,
+  usage: readDoubaoUsage,
+  ownCheckin: {
+    timezone: 'Asia/Shanghai',
+    status: doubaoCheckinStatus,
+    claim: doubaoClaimCheckin,
+    auth: (home) => doubaoCheckinAuth(home),
+    identity: () => readDoubaoActiveUserId()
+  },
   maintenance: { packageName: '@bytedance/doubao-cli' },
   installation: (platform) => doubaoSupported(platform) ? { agent: 'doubao', shell: platform === 'win32' ? 'powershell' : 'bash', command: 'npm install -g @bytedance/doubao-cli' } : null,
   installWithoutApplication: true,

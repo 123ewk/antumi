@@ -346,11 +346,34 @@ function SignInLink({ agent, id, onGone }: { agent: AgentKind; id: string; onGon
   )
 }
 
-function NativeAccount({ agent, signedIn }: { agent: AgentKind; signedIn: boolean | null }) {
+function NativeAccount({ agent, signedIn, account, checkinEnabled }: {
+  agent: AgentKind
+  signedIn: boolean | null
+  account?: AgentAccount
+  checkinEnabled: boolean
+}) {
   const [starting, setStarting] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const [terminalId, setTerminalId] = useState<string | null>(null)
+  const [reloginCount, setReloginCount] = useState(0)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const [menu, setMenu] = useState<MenuPoint | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const terminal = useCore((s) => s.terminals.find((each) => each.id === terminalId))
-  const signingIn = terminal && !terminal.exited
+  const signingIn = Boolean(terminal && !terminal.exited)
+  const wasSigningIn = useRef(false)
+  useEffect(() => {
+    if (wasSigningIn.current && !signingIn) setReloginCount((count) => count + 1)
+    wasSigningIn.current = signingIn
+  }, [signingIn])
+  const ownCheckinSupported = useAccountOwnCheckinSupported()
+  const ownCheckin = agentDescriptor(agent, getLocale()).accountCheckin
+  const effectiveSignedIn = account ? (accountAuthState(account) === 'checking' ? signedIn : account.signedIn) : signedIn
+  const signInCheckin = Boolean(ownCheckin) && ownCheckinSupported && checkinEnabled && effectiveSignedIn === true && Boolean(account)
+  const summaryAccount: AgentAccount = account ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, signedIn: effectiveSignedIn === true, createdAt: 0 }
+  const displayName = account ? accountName(account) : t('AgentAccounts.own')
+  const hasMenu = Boolean(account) || (effectiveSignedIn === true && !signingIn)
   const login = async () => {
     setStarting(true)
     try {
@@ -360,27 +383,74 @@ function NativeAccount({ agent, signedIn }: { agent: AgentKind; signedIn: boolea
       setStarting(false)
     }
   }
+  const toggleCheckin = async (on: boolean) => {
+    setBusy(true)
+    try {
+      await setAccountCheckin(agent, DEFAULT_ACCOUNT, on)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const rename = async (event: FormEvent) => {
+    event.preventDefault()
+    if (renaming === null) return
+    setBusy(true)
+    try {
+      await renameAccount(agent, DEFAULT_ACCOUNT, renaming.trim() || null)
+      setRenaming(null)
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
     <section className="account-agent-group" aria-label={agentLabel(agent)}>
       <header className="account-agent-heading">
         <h3><AgentIcon agent={agent} />{agentLabel(agent)}</h3>
       </header>
       <div className="settings-card">
+        <CheckinEnable agent={agent} enabled={checkinEnabled} />
         <article className="account-entry">
           <div className="account-entry-main">
-            <div className="agent-row-head">
-              <span className="settings-row-label">{t('AgentAccounts.own')}</span>
-              <span className="environment-pill" data-level={signedIn ? 'ok' : 'warning'} aria-live="polite">
-                {t(signedIn === null ? 'InstalledAgentsSettings.signInUnknown' : signedIn ? 'InstalledAgentsSettings.signedIn' : 'InstalledAgentsSettings.notSignedIn')}
-              </span>
+            <div className="settings-row-text">
+              <div className="agent-row-head">
+                <span className="settings-row-label">{displayName}</span>
+                <span className="environment-pill" data-level={effectiveSignedIn ? 'ok' : 'warning'} aria-live="polite">
+                  {t(effectiveSignedIn === null ? 'InstalledAgentsSettings.signInUnknown' : effectiveSignedIn ? 'InstalledAgentsSettings.signedIn' : 'InstalledAgentsSettings.notSignedIn')}
+                </span>
+              </div>
+              {summaryAccount.plan ? <p className="settings-row-description">{summaryAccount.plan}</p> : null}
             </div>
             <div className="account-entry-actions">
-              {signingIn && <button type="button" className="button ghost" onClick={() => showTerminal(terminal.id)}>{t('AgentAccounts.signInTerminal')}</button>}
-              {signedIn !== true && !signingIn && <button type="button" className="button" disabled={starting} onClick={() => void login()}>
+              {signingIn && terminal && <button type="button" className="button ghost" onClick={() => showTerminal(terminal.id)}>{t('AgentAccounts.signInTerminal')}</button>}
+              {effectiveSignedIn !== true && !signingIn && <button type="button" className="button" disabled={starting} onClick={() => void login()}>
                 {t(starting ? 'AgentAccounts.startingSignIn' : 'AgentAccounts.signIn')}
               </button>}
+              {hasMenu && <>
+                <button type="button" className="icon-button" ref={trigger} disabled={busy || starting} aria-label={t('SettingsPage.manageNamedAccount', { name: displayName })} aria-haspopup="menu" aria-expanded={menu !== null} onClick={(event) => {
+                  const box = event.currentTarget.getBoundingClientRect()
+                  setMenu(menu ? null : { x: box.right, y: box.bottom + 4 })
+                }}><MoreIcon /></button>
+                {menu && <ContextMenu at={menu} align="end" trigger={trigger.current} label={t('SettingsPage.manageNamedAccount', { name: displayName })} onClose={closeMenu}>
+                  {effectiveSignedIn === true && !signingIn && <button type="button" role="menuitem" className="menu-item" onClick={() => { closeMenu(); void login() }}>{t('AgentAccounts.signInAgain')}</button>}
+                  {account && <button type="button" role="menuitem" className="menu-item" onClick={() => { closeMenu(); setRenaming(account.label ?? '') }}>{t('AgentAccounts.rename')}</button>}
+                </ContextMenu>}
+              </>}
             </div>
           </div>
+          {effectiveSignedIn === true && <UsageSummary account={summaryAccount} />}
+          {signInCheckin && account && <AccountCheckinRow key={reloginCount} account={account} />}
+          {signInCheckin && ownCheckin && account && <SettingsRow
+            label={t('AgentAccounts.creditsCheckin')}
+            description={ownCheckin.hint}
+            control={(labelId) => <Toggle labelId={labelId} checked={Boolean(account.checkin)} disabled={busy} onChange={(on) => void toggleCheckin(on)} />}
+          />}
+          {renaming !== null && (
+            <form className="chat-command-actions" onSubmit={(event) => void rename(event)}>
+              <input className="input" aria-label={t('AgentAccounts.namePlaceholder')} autoFocus value={renaming} maxLength={60} placeholder={t('AgentAccounts.namePlaceholder')} onChange={(event) => setRenaming(event.target.value)} />
+              <button type="button" className="button ghost" onClick={() => setRenaming(null)}>{t('ChatCommandSettings.cancel')}</button>
+              <button type="submit" className="button primary" disabled={busy}>{t('FileEditor.save')}</button>
+            </form>
+          )}
           {signingIn && <>
             <p className="settings-note" role="status">{t('AgentAccounts.signInHint')}</p>
             <SignInLink agent={agent} id={DEFAULT_ACCOUNT} />
@@ -560,7 +630,15 @@ export function AgentAccountSettings() {
           </div>
         </section>
       })}
-      {nativeAccounts.map(({ agent, signedIn }) => <NativeAccount key={agent} agent={agent} signedIn={signedIn} />)}
+      {nativeAccounts.map(({ agent, signedIn }) => (
+        <NativeAccount
+          key={agent}
+          agent={agent}
+          signedIn={signedIn}
+          account={accounts.accounts.find((each) => each.agent === agent && each.id === DEFAULT_ACCOUNT)}
+          checkinEnabled={accounts.checkinAgents?.includes(agent) ?? false}
+        />
+      ))}
       {agents.some((agent) => agentDescriptor(agent).accountPlugins) && <WorkbuddyPluginsPanel />}
       {agents.length > 0 && <details className="settings-disclosure"><summary>{t('SettingsPage.accountSwitchingHelp')}</summary><p>{t('AgentAccounts.intro')}</p></details>}
     </div>
