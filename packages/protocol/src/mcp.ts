@@ -78,11 +78,17 @@ export type McpProbe = z.infer<typeof McpProbe>
 // the name Antumi would give it, and, where it cannot, why not. Its secret values stay where they
 // are until it is imported, which core reads again.
 export const McpImportSource = AgentKind
+// What that configuration holds, for showing only: McpTransport's limits are on what Antumi keeps,
+// and here one entry past them would fail the whole list.
+const McpImportTransport = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('stdio'), command: z.string(), args: z.array(z.string()), cwd: z.string().nullable(), envKeys: z.array(z.string()) }),
+  z.object({ type: z.literal('http'), url: z.string(), headerKeys: z.array(z.string()) })
+])
 export const McpImportCandidate = z.object({
   source: McpImportSource,
   name: z.string(),
   suggestedName: McpServerName.nullable(),
-  transport: McpTransport,
+  transport: McpImportTransport,
   problem: z.string().nullable()
 })
 export type McpImportCandidate = z.infer<typeof McpImportCandidate>
