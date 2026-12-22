@@ -5553,7 +5553,7 @@ describe('ConversationService', () => {
       await service.send(created.id, 'routine says ABC-1')
       const host = pluginConversationMethods({
         chats: service, origins: { recordMessage() {}, forgetMessage() {}, messagePlugin: () => null }, profiles: { saved: () => null, heldMode: async () => null },
-        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits()
+        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits(), interrupt: async () => {}, archiveQuestion: async () => null
       })
       const manifest = { id: 'other.plugin', version: '1.0.0', engines: { antumi: '*' }, contributes: { sources: [], pages: [] }, env: [] }
       await host['conversations.send']!({ id: created.id, text: 'plugin says ABC-1' }, { manifest, signal: AbortSignal.timeout(5000) })
@@ -5562,6 +5562,27 @@ describe('ConversationService', () => {
       })
       expect(prepare).not.toHaveBeenCalled()
       expect(ask).not.toHaveBeenCalled()
+    })
+
+    it('lets a plugin rename, stop and archive one under the rules the user has', async () => {
+      const created = await service.create('claude', [])
+      await service.settled(created.id)
+      daemon.reply = () => {}
+      await service.send(created.id, 'long work')
+      const host = pluginConversationMethods({
+        chats: service, origins: { recordMessage() {}, forgetMessage() {}, messagePlugin: () => null }, profiles: { saved: () => null, heldMode: async () => null },
+        settings: () => ({}), recentProjects: () => [], limits: new PluginRateLimits(), interrupt: (id) => service.interrupt(id), archiveQuestion: async () => null
+      })
+      const manifest = { id: 'other.plugin', version: '1.0.0', engines: { antumi: '*' }, contributes: { sources: [], pages: [] }, access: { antumi: [{ scope: 'conversations:read' as const }], network: [], files: [], processes: [] }, env: [] }
+      const caller = { manifest, signal: AbortSignal.timeout(5000) }
+      expect(await host['conversations.rename']!({ id: created.id, title: 'Release' }, caller)).toMatchObject({ ok: true, conversation: { title: 'Release', state: 'running' } })
+      expect(service.get(created.id).titleLocked).toBe(true)
+      expect(await host['conversations.archive']!({ id: created.id }, caller)).toMatchObject({ ok: false, reason: 'chat-busy' })
+      expect(await host['conversations.interrupt']!({ id: created.id }, caller)).toMatchObject({ ok: true })
+      daemon.emit(created.sessionId!, { type: 'result', subtype: 'success', terminal_reason: 'aborted_streaming' })
+      await service.settled(created.id)
+      expect(await host['conversations.archive']!({ id: created.id }, caller)).toMatchObject({ ok: true, conversation: { archived: true, state: 'stopped' } })
+      expect(await host['conversations.interrupt']!({ id: created.id }, caller)).toMatchObject({ ok: false, reason: 'no-turn' })
     })
 
     it('costs a length check when no plugin declares prompt context', async () => {

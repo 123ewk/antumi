@@ -125,6 +125,10 @@ core 在远程机器上时，`files` 和 `processes` 指的是那台机器，界
 | `routines:run` | 运行例程 | `routines.run` |
 | `model:quick` | 使用你的模型额度 | `model.ask` |
 | `notify` | 发送通知 | `notify` |
+| `conversations:manage` | 归档、改名和中断会话 | `conversations.archive`、`conversations.rename`、`conversations.interrupt` |
+| `tasks:edit` | 修改还没开始的任务 | `tasks.update` |
+
+最后两个范围比 Antumi 0.23.4-beta.2 新，更早的 Antumi 不认识它们，会拒绝整个 manifest，所以用到的插件要把 `engines.antumi` 写成认识它们的版本。
 
 不要求范围的：键值存储 `storage.*`，视图和徽标的 `ui.refresh`、`ui.setBadge`、`ui.clearBadge`（给任务或会话放徽标要能读它，见[徽标](#徽标)），以及插件自己的 `plugin.installed`、`plugin.updated`、`plugin.uninstalling`。发送前补充上下文（[`promptContext`](#发送前补充上下文)）要同时有 `conversations:content` 和 `conversations:send` 两个范围。方法和事件的细节见[宿主方法](#宿主方法)和[事件](#事件)。
 
@@ -629,7 +633,7 @@ runPlugin({
 | `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
 | `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
 
-写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 一律以 `conversation-unavailable` 拒绝。
+写操作被 Antumi 按用户自己点同一处时的规则拒绝，不是错误：结果是 `{ ok: false, reason, message }`，`reason` 是 Antumi 给用户看的那个原因码，`message` 是一句话。写代码要两种结果都处理。插件读不到的对象（没有对应的读范围，也不是插件自己建的），拒绝时不说它是什么：`tasks.start`、`tasks.complete`、`tasks.update` 一律以 `task-unavailable` 拒绝（任务不存在也一样），`conversations.send`、`chat.card` 和归档、改名、中断一律以 `conversation-unavailable` 拒绝。
 
 每次调用里的限制：同时最多 4 个未完成的宿主请求（SDK 会替你排队，多发的等前面的完成）；整次调用最多 64 个宿主请求，超过的直接以 `rate-limited` 失败；整次调用不能超过 60 秒。处理函数返回前，所有宿主请求都要等完，否则这次调用算失败。
 
@@ -645,11 +649,15 @@ runPlugin({
 | `tasks.create` | 新建任务 | `tasks:write` | 标题最多 200 字符，说明最多 20,000；`projects` 只能是用户已经打开过的项目（最多 10 个）；可交给一个智能体或一个已保存的智能体（二选一），都不给则等用户挑 |
 | `tasks.start` | 启动任务 | `tasks:write` | 和用户不选任何选项直接启动一样，用任务或它的已保存智能体已有的模式；返回任务的 `id` 和 `status`，有 `tasks:read` 时另带整个 `task` |
 | `tasks.complete` | 把评审中的任务验收为完成 | `tasks:write` | 只在用户也能这样做的时候；返回同 `tasks.start` |
+| `tasks.update` | 改一个还没开始的任务的标题、说明 | `tasks:edit` | `title`（最多 200 字符）和 `details`（最多 20,000）至少给一个，别的字段改不了；任务已经开始，或正在启动，以 `not-pending` 拒绝；返回同 `tasks.start` |
 | `conversations.list` | 列出会话 | `conversations:read` | 默认只列没有归档的、不属于任务的会话；`tasks` 加上任务里的，`archived: true` 只列已归档的；聊天平台的会话、小助手会话和委派、团队、群聊成员的会话不列，按 ID 读、设徽标、开视图、通知跳转也一律当作不存在（`not-found`） |
 | `conversations.get` | 读一个会话的标题和状态 | `conversations:read` | 不含对话内容 |
 | `conversations.items` | 分页读会话里说过的话 | `conversations:content` | 最新的在最后；`limit` 最多 100（默认 50），一页最多约 256 KiB；文字每条最多 16,000 字符并标 `truncated`；工具调用只给摘要和最多 1000 字符的节选；没有推理过程，图片只给张数 |
 | `conversations.create` | 新开一个会话 | `conversations:send` | 项目同样限于用户已打开过的；智能体和已保存的智能体二选一；不能指定模式、模型和账号 |
 | `conversations.send` | 向会话发一条消息 | `conversations:send` | 最多 16,000 字符；任务里的会话、已归档的、聊天平台的、自动分析的会话一律拒绝；返回这条消息的 `ref` |
+| `conversations.archive` | 归档一个会话 | `conversations:manage` | 有 `conversations:read` 时返回带 `conversation`，下面两个也一样；智能体还在工作（`chat-busy`）、任务里的会话（`task-conversation`）等用户自己也归档不了的一律拒绝，另见下文；没有取消归档和删除 |
+| `conversations.rename` | 给会话改名 | `conversations:manage` | 最多 200 字符；改过之后 Antumi 不再自动起名，和用户自己改名一样 |
+| `conversations.interrupt` | 停下会话正在进行的一轮 | `conversations:manage` | 和用户点「停止」一样，这一轮派出去的委派也一起停，正在等的审批和提问作废；没有进行中的一轮时以 `no-turn` 拒绝 |
 | `workspace.changes` | 一个任务或会话的代码改动 | `workspace:read` | 每个项目最多 500 个文件，超出标 `truncated` |
 | `workspace.diff` | 一个文件的 diff | `workspace:read` | 最多 256 KiB |
 | `workspace.pullRequest` | 任务的 PR | `workspace:read` | 状态、检查、是否可合并 |
@@ -676,6 +684,7 @@ runPlugin({
 **写操作怎么管。** 插件的写操作走用户自己点按钮时的同一条路，不另开后门：
 
 - 同样的检查。任务只能在用户也能移动的时候移动，有依赖没完成的任务启动不了，聊天平台管着的会话发不了消息。被拒绝时，结果是上面说的 `{ ok: false, reason, message }`。
+- 要先问用户的，插件做不了。归档会话时，桌面端会先问要不要停下智能体留下的命令、要不要清理会话的 worktree；插件没法替用户回答，所以这两种情况以 `terminals-running`、`worktree-kept` 拒绝，由用户自己归档。
 - 用户的权限模式。插件发的消息进入会话当时的模式；它新开的会话用用户给新会话选的模式（交给已保存的智能体时，用那个智能体的）。插件不能指定模式，也不能要求「全部放行」。
 - 从不无人值守。插件发的消息或开的会话，智能体之后要问的审批和问题都等用户回答；Antumi 不替用户批准任何事，插件也没有回答审批的方法。
 - 留下来源标记。插件建的任务、开的会话和发的消息都记着是哪个插件，界面上标明来自它，用户一眼看得出哪些不是自己做的。
@@ -686,6 +695,9 @@ runPlugin({
 | 发消息（`conversations.send`，也包括 `chat.card`） | 30 |
 | 新开会话（`conversations.create`） | 10 |
 | 建任务（`tasks.create`） | 60 |
+| 改任务（`tasks.update`） | 60 |
+| 归档和改名（`conversations.archive`、`conversations.rename` 合计） | 60 |
+| 中断一轮（`conversations.interrupt`） | 30 |
 | 小模型提问（`model.ask`） | 60 |
 | 发通知（`notify`） | 10 |
 | 运行例程（`routines.run`） | 10 |

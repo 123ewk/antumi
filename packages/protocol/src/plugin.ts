@@ -6,7 +6,7 @@ import { LoginNotice, LoginPrompt, SettingField, SourceId, SourceIssue, SourcePr
 import { TextTranslations, translationsOf } from './localization'
 import { WritebackRuleHints, WritebackType } from './source-writeback-rules'
 import { PluginBrowserRequest, PluginBrowserResult, PluginBrowserSite } from './plugin-browser'
-import { PluginAccess, PluginAccessAdded } from './plugin-access'
+import { PluginAccess, PluginAccessAdded, readableAccess, readableAccessAdded } from './plugin-access'
 import { ChatCommandFields } from './chat-commands'
 import { McpServerName } from './mcp'
 import { PluginSettingField } from './plugin-settings'
@@ -235,7 +235,7 @@ export const PluginUpdate = z.object({
   error: z.string().nullable(),
   // What the available version asks for beyond the installed one (code and MCP servers included);
   // updating to it needs the user's approval of it.
-  accessAdded: PluginAccessAdded.optional()
+  accessAdded: readableAccessAdded.optional()
 })
 export type PluginUpdate = z.infer<typeof PluginUpdate>
 
@@ -252,7 +252,7 @@ export const PluginInfo = z.object({
   name: PluginManifest.shape.name, description: PluginManifest.shape.description, translations: PluginManifest.shape.translations,
   // A bad one from a newer core costs the icon, never the plugin's row.
   icon: PluginDisplayIcon.optional().catch(undefined),
-  access: PluginAccess.optional(),
+  access: readableAccess.optional(),
   // Whether the package holds code (pluginHasCode): a backend, or an MCP script an agent runs. A
   // package of data alone has none, and Antumi starts no process for it.
   code: z.boolean().optional(),

@@ -12,7 +12,7 @@ import type { ModelProviderStore } from './model-providers'
 import { pluginAgentMethods } from './plugin-agents'
 import { PluginBadges, pluginBadgeMethods } from './plugin-badges'
 import { pluginCardMethods } from './plugin-chat-cards'
-import { pluginChatItem, pluginConversationMethods } from './plugin-conversations'
+import { archiveQuestion, pluginChatItem, pluginConversationMethods } from './plugin-conversations'
 import { PluginData } from './plugin-data'
 import { PluginEvents } from './plugin-events'
 import { PluginHost } from './plugin-host'
@@ -44,7 +44,10 @@ import type { SourceUpdates } from './source-updates'
 import type { SquadService } from './squad-service'
 import { taskUserActs, type TaskUserActDeps } from './task-user-acts'
 import type { TaskService } from './task-service'
+import type { TerminalService } from './terminal-service'
+import { stopTurn } from './turn-stop'
 import type { UsageAnalytics } from './usage-analytics'
+import type { WorktreeService } from './worktree-service'
 
 // What the plugin system reads of core when it starts. Main's own stores, passed narrow.
 export type PluginStartDeps = {
@@ -67,13 +70,15 @@ export type PluginStartDeps = {
 
 // What the host's later method groups read, once the services they call exist.
 export type PluginHostDeps = {
-  tasks: Pick<TaskService, 'list' | 'find' | 'create' | 'changes' | 'diff'> & TaskUserActDeps['tasks']
-  automatic: TaskUserActDeps['automatic']
-  squads: Pick<SquadService, 'complete' | 'list'>
-  profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list'>
+  tasks: Pick<TaskService, 'list' | 'find' | 'create' | 'update' | 'changes' | 'diff'> & TaskUserActDeps['tasks']
+  automatic(): { takeover(id: string): void; cancelRepairReply(id: string): void } | null | undefined
+  squads: Pick<SquadService, 'complete' | 'list' | 'busy' | 'roster' | 'control'>
+  profiles: Pick<AgentProfileService, 'saved' | 'heldMode' | 'list' | 'cancel' | 'cancelForParent'>
   projects: Pick<ProjectRegistry, 'recent'>
   chatSettings: Pick<ChatSettingsStore, 'current'>
-  conversations: Pick<ConversationService, 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog'>
+  conversations: Pick<ConversationService, 'list' | 'get' | 'chatPage' | 'attend' | 'continue' | 'send' | 'create' | 'startModesFor' | 'rename' | 'setArchived' | 'interrupt' | 'delegatesOf' | 'addPluginCard' | 'changes' | 'diff' | 'chatCatalog'>
+  terminals: Pick<TerminalService, 'list'>
+  worktrees: Pick<WorktreeService, 'list'>
   sources: Pick<SourceService, 'list' | 'inbox'>
   pullRequests: Pick<PullRequestStore, 'list'>
   environment: Pick<EnvironmentService, 'current'>
@@ -186,9 +191,19 @@ export async function startPlugins(deps: PluginStartDeps): Promise<PluginSystem>
         create: (fields, plugin) => core.tasks.create(fields, undefined, undefined, plugin),
         start: (id) => taskActs.start(id, false),
         complete: (id) => taskActs.move(id, 'done'),
+        update: async (id, fields) => taskActs.takeover(id, () => core.tasks.update({ id, ...fields })),
+        started: (task) => core.tasks.isLaunching(task.id) || core.squads.busy(task.id),
         limits
       }))
-      host.register(pluginConversationMethods({ chats: core.conversations, origins, profiles, settings: () => chatSettings.current(), recentProjects: () => core.projects.recent(), limits }))
+      host.register(pluginConversationMethods({
+        chats: core.conversations, origins, profiles, settings: () => chatSettings.current(), recentProjects: () => core.projects.recent(), limits,
+        // As rpc-handlers' conversations.interrupt.
+        interrupt: async (id) => {
+          core.automatic()?.cancelRepairReply(id)
+          await stopTurn({ conversations: core.conversations, profiles, squads: core.squads }, id)
+        },
+        archiveQuestion: (id) => archiveQuestion({ delegatesOf: (ids) => core.conversations.delegatesOf(ids), terminals: () => core.terminals.list(), worktrees: (ids) => core.worktrees.list(ids) }, id)
+      }))
       host.register(pluginWorkspaceMethods({
         task: (id) => core.tasks.find(id), conversation: (id) => core.conversations.get(id),
         taskChanges: (id) => core.tasks.changes(id), taskDiff: (id, project, file) => core.tasks.diff(id, project, file),

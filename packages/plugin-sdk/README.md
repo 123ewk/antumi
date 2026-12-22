@@ -210,6 +210,17 @@ runPlugin({
 
 manifest 的写法、审批和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「给智能体的工具」。
 
+## 0.15.1 之后：管理会话和修改任务
+
+`host.call` 多了四个方法：`conversations.archive`、`conversations.rename`、`conversations.interrupt`（要 `conversations:manage`）和 `tasks.update`（要 `tasks:edit`，只改还没开始的任务的标题和说明）。和其他写操作一样，Antumi 不肯做时返回 `{ ok: false, reason, message }`，不抛错：
+
+```ts
+const archived = await host.call('conversations.archive', { id })
+if (!archived.ok) return { notice: archived.message }
+```
+
+旧 Antumi 不认识这两个新范围，装不上声明了它们的插件，所以要把 `engines.antumi` 设为带这个功能的版本。
+
 ## 维护与发布 SDK
 
 在 Antumi 主仓库运行：

@@ -1,3 +1,4 @@
+import { PLUGIN_SCOPES_READ, withFirstScopes, type PluginInfo } from '@antumi/protocol'
 import type { PluginBadges } from './plugin-badges'
 import type { PluginEvents } from './plugin-events'
 import type { PluginOrigins } from './plugin-origins'
@@ -6,7 +7,7 @@ import type { PluginPromptContext } from './plugin-prompt-context'
 import type { PluginService } from './plugin-service'
 import type { PluginTools } from './plugin-tools'
 import { Rejection } from './rejection'
-import type { RpcHandlers } from './rpc-server'
+import type { Connection, RpcHandlers } from './rpc-server'
 
 const OK = { ok: true } as const
 
@@ -37,6 +38,11 @@ export function pluginFeatureReady(feature: string, plugins: PluginService | und
     (feature !== 'plugin-prompt-context' || Boolean(plugins?.hostReady() && parts?.promptContext))
 }
 
+// A plugin as this client can read it: one from before the later access scopes gets it without them.
+export function pluginInfoFor(client: Pick<Connection, 'reads'>, info: PluginInfo): PluginInfo {
+  return client.reads?.has(PLUGIN_SCOPES_READ) ? info : withFirstScopes(info)
+}
+
 // The plugins.* and pluginTools.* methods, merged into core's handler table.
 export function pluginRpcHandlers(plugins: PluginService | undefined, parts: PluginRpcParts | undefined): Pick<RpcHandlers, PluginRpcMethod> {
   const pageEvents = parts?.pages && pluginPageEventMethods(parts.pages)
@@ -54,20 +60,20 @@ export function pluginRpcHandlers(plugins: PluginService | undefined, parts: Plu
     'plugins.installRecommended': ({ id }) => pluginService().installRecommended(id),
     'plugins.market': ({ refresh }) => pluginService().market(refresh),
     'plugins.installMarket': ({ id, acceptAccess, approval }) => pluginService().installMarket(id, acceptAccess, approval),
-    'plugins.list': () => pluginService().list(),
+    'plugins.list': (_params, connection) => pluginService().list().map((info) => pluginInfoFor(connection, info)),
     'plugins.state': () => pluginService().state(),
     'plugins.runs': ({ id }) => pluginService().runs(id),
     'plugins.setAllOff': ({ off }) => pluginService().setAllOff(off),
-    'plugins.checkUpdates': ({ refresh }) => pluginService().checkUpdates(refresh),
+    'plugins.checkUpdates': async ({ refresh }, connection) => (await pluginService().checkUpdates(refresh)).map((info) => pluginInfoFor(connection, info)),
     'plugins.install': ({ source, acceptAccess, approval }) => pluginService().install(source, acceptAccess, approval),
     'plugins.inspect': ({ source }) => pluginService().inspect(source),
     'plugins.githubPackages': ({ repository }) => pluginService().githubPackages(repository),
     'plugins.update': ({ id, acceptAccess, approval }) => pluginService().update(id, acceptAccess, approval),
-    'plugins.setEnabled': ({ id, enabled }) => pluginService().setEnabled(id, enabled),
+    'plugins.setEnabled': async ({ id, enabled }, connection) => pluginInfoFor(connection, await pluginService().setEnabled(id, enabled)),
     'plugins.installDev': ({ path }) => pluginService().installDev(path),
     'plugins.inspectDev': ({ path }) => pluginService().inspectDev(path),
-    'plugins.resumeEvents': ({ id }) => pluginService().resumeEvents(id),
-    'plugins.resumePromptContext': ({ id }) => pluginService().resumePromptContext(id),
+    'plugins.resumeEvents': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumeEvents(id)),
+    'plugins.resumePromptContext': async ({ id }, connection) => pluginInfoFor(connection, await pluginService().resumePromptContext(id)),
     'plugins.reloadDev': ({ id }) => pluginService().reloadDev(id),
     'plugins.inspectVersion': ({ id, version }) => pluginService().inspectVersion(id, version),
     'plugins.rollback': ({ id, version, acceptAccess, approval }) => pluginService().rollback(id, version, acceptAccess, approval),

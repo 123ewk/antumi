@@ -15,7 +15,9 @@ export const PLUGIN_ACCESS_SCOPE_TEXT = {
   'usage:read': { zh: '读取用量', en: 'Read usage' },
   'routines:run': { zh: '运行例程', en: 'Run routines' },
   'model:quick': { zh: '使用你的模型额度', en: 'Use your model quota' },
-  'notify': { zh: '发送通知', en: 'Send notifications' }
+  'notify': { zh: '发送通知', en: 'Send notifications' },
+  'conversations:manage': { zh: '归档、改名和中断会话', en: 'Archive, rename and interrupt conversations' },
+  'tasks:edit': { zh: '修改还没开始的任务', en: 'Edit tasks that have not started' }
 } as const satisfies Record<PluginAccessScope, { zh: string; en: string }>
 
 export function pluginAccessScopeText(scope: PluginAccessScope, locale: UiLocale): string {

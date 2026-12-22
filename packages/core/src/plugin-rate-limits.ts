@@ -11,6 +11,11 @@ export const PLUGIN_RATE_LIMITS = {
   promptContext: 120,
   conversation: 10,
   task: 60,
+  // An edit of a task (tasks.update), or a conversation renamed or put away.
+  taskEdit: 60,
+  conversationEdit: 60,
+  // A turn stopped, which throws away work under way.
+  interrupt: 30,
   model: 60,
   notification: 10,
   routine: 10,
