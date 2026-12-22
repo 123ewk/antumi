@@ -57,7 +57,7 @@ export class UsageFetchError extends Error {
   constructor(
     readonly code: UsageFailure,
     message: string,
-    readonly details?: { httpStatus?: number; serviceCode?: number; dayBlocked?: true }
+    readonly details?: { httpStatus?: number; serviceCode?: number }
   ) {
     super(message)
   }

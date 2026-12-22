@@ -327,45 +327,5 @@ describe('the daily check-in, claimed for accounts the user turned it on for', (
       // Looked at again within the hour, as a signed-out account is.
       expect(vi.getTimerCount()).toBe(1)
     })
-
-    it('settles the day and turns off auto check-in without retrying when a claim throws a dayBlocked error (but not on auth-expired)', async () => {
-      const seen: Array<{ id: string; reading?: unknown }> = []
-      const disabled: string[] = []
-      let claims = 0
-      const checkins = new AccountCheckins({
-        accounts: () => [on('a')],
-        status: async () => ({ active: true, checkedIn: false, streakDays: 0 }),
-        claim: async () => {
-          claims += 1
-          throw new UsageFetchError('request-failed', '今日已暂停重试', { serviceCode: 710010702, dayBlocked: true })
-        },
-        seen: (id, _auth, payload) => { if ('reading' in payload) seen.push({ id, reading: payload.reading }) },
-        disableAutoCheckin: (id) => { disabled.push(id) },
-        note: () => {},
-        now: () => at(2),
-        timezone: 'Asia/Shanghai',
-        expired: ''
-      })
-      await checkins.run()
-      await checkins.run()
-      expect(claims).toBe(1)
-      expect(disabled).toEqual(['a'])
-      expect(seen.at(-1)?.reading).toMatchObject({ dayBlocked: { serviceCode: 710010702 } })
-
-      // auth-expired pauses on the expired token without permanently disabling auto check-in.
-      const authDisabled: string[] = []
-      const authCheckins = new AccountCheckins({
-        accounts: () => [on('b')],
-        status: async () => ({ active: true, checkedIn: false, streakDays: 0 }),
-        claim: async () => { throw new UsageFetchError('auth-expired', '登录已过期', { httpStatus: 401 }) },
-        disableAutoCheckin: (id) => { authDisabled.push(id) },
-        note: () => {},
-        now: () => at(2),
-        timezone: 'Asia/Shanghai',
-        expired: '登录已过期'
-      })
-      await authCheckins.run()
-      expect(authDisabled).toEqual([])
-    })
   })
 })

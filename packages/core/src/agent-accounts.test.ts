@@ -82,7 +82,6 @@ describe('AgentAccountStore', () => {
     vi.stubEnv('QODERCN_CLI_BIN', '')
     vi.stubEnv('QODER_CONFIG_DIR', path.join(root, 'own-qoder'))
     vi.stubEnv('QODERCN_CONFIG_DIR', path.join(root, 'own-qodercn'))
-    vi.stubEnv('LOCALAPPDATA', path.join(root, 'local-app-data'))
     vi.spyOn(os, 'homedir').mockReturnValue(root)
     signIns = []
     exits = []
@@ -101,7 +100,7 @@ describe('AgentAccountStore', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
-  it('lists the user’s own account of each agent that has accounts or own check-in, active until another is picked', async () => {
+  it('lists the user’s own account of each agent that has accounts, active until another is picked', async () => {
     const accounts = store()
     await accounts.load()
     expect(accounts.list()).toMatchObject({

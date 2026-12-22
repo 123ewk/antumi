@@ -154,6 +154,8 @@ declare global {
       voiceEnsurePermission?(): Promise<unknown>
       voiceTranscribe?(request: unknown): Promise<unknown>
       voiceOpenExternal?(url: string): Promise<unknown>
+      // Opens the Doubao desktop app where the user does its check-in; absent from a main older than the renderer.
+      openDoubaoApp?(): Promise<unknown>
       onVoiceInstallState?(listener: (state: unknown) => void): () => void
     }
   }
@@ -827,4 +829,9 @@ export function onDesktopPetAction(listener: (value: DesktopPetAction) => void):
 
 export function onDesktopPetMainState(listener: (alive: boolean) => void): () => void {
   return window.antumi?.onDesktopPetMainState?.(listener) ?? (() => {})
+}
+
+// Opens the Doubao desktop app (Windows only) where the user does the check-in themselves; false where it cannot.
+export async function openDoubaoApp(): Promise<boolean> {
+  return (await window.antumi?.openDoubaoApp?.().catch(() => false)) === true
 }

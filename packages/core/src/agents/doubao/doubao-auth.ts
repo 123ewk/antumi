@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { access, readdir, readFile } from 'node:fs/promises'
+import { access, readdir, readFile, stat } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
@@ -218,12 +218,6 @@ export async function resolveActiveDoubaoUserId(loginRoot: string): Promise<stri
   return candidates.length === 1 ? candidates[0]! : null
 }
 
-export async function readDoubaoActiveUserId(deps: Pick<DoubaoAuthDeps, 'platform' | 'env' | 'home' | 'loginRoot'> = {}): Promise<string | null> {
-  const platform = deps.platform ?? process.platform
-  const root = deps.loginRoot ?? doubaoCliLoginRoot(deps.env, platform, deps.home)
-  return resolveActiveDoubaoUserId(root)
-}
-
 // Fast, non-decrypting sign-in presence check for environment checks and the Accounts page.
 export async function hasDoubaoCredentials(deps: Pick<DoubaoAuthDeps, 'platform' | 'env' | 'home' | 'loginRoot'> = {}): Promise<boolean | null> {
   const platform = deps.platform ?? process.platform
@@ -238,18 +232,41 @@ export async function doubaoLoginCommand(): Promise<AccountAuthCommand> {
   return { command: 'doubao', args: ['login'], env: { DOUBAO_CLI_NO_UPDATE_CHECK: '1' } }
 }
 
+type SessionCacheEntry = {
+  root: string
+  userId: string
+  deviceKey: string
+  sessionKey: string
+  session: DoubaoCliSession
+}
+
+// Usage and check-in status poll every so often: decrypt again only when the CLI rewrote device or session.
+type Unprotect = (cipher: Buffer, entropy: string) => Promise<Buffer>
+const sessionCaches = new WeakMap<Unprotect, SessionCacheEntry>()
+
+function fileKey(info: { mtimeMs: number; size: number }): string {
+  return `${info.mtimeMs}:${info.size}`
+}
+
 export async function readDoubaoCliSession(deps: DoubaoAuthDeps = {}): Promise<DoubaoCliSession | 'unsupported-sign-in' | null> {
   const platform = deps.platform ?? process.platform
   if (platform !== 'win32') return 'unsupported-sign-in'
   const root = deps.loginRoot ?? doubaoCliLoginRoot(deps.env, platform, deps.home)
   const userId = await resolveActiveDoubaoUserId(root)
   if (!userId) return null
-  const [deviceRaw, sessionRaw] = await Promise.all([
-    readFile(path.join(root, 'device')).catch(() => null),
-    readFile(path.join(root, userId, 'session')).catch(() => null)
-  ])
-  if (!deviceRaw || !sessionRaw) return null
+  const devicePath = path.join(root, 'device')
+  const sessionPath = path.join(root, userId, 'session')
+  const [deviceStat, sessionStat] = await Promise.all([stat(devicePath).catch(() => null), stat(sessionPath).catch(() => null)])
+  if (!deviceStat || !sessionStat) return null
+  const deviceKey = fileKey(deviceStat)
+  const sessionKey = fileKey(sessionStat)
   const unprotect = deps.unprotect ?? dpapiUnprotectWindows
+  const cached = sessionCaches.get(unprotect)
+  if (cached && cached.root === root && cached.userId === userId && cached.deviceKey === deviceKey && cached.sessionKey === sessionKey) {
+    return cached.session
+  }
+  const [deviceRaw, sessionRaw] = await Promise.all([readFile(devicePath).catch(() => null), readFile(sessionPath).catch(() => null)])
+  if (!deviceRaw || !sessionRaw) return null
   const devicePlain = await unprotectDcsw1(deviceRaw, deviceEntropy(), unprotect)
   const deviceId = parseDeviceId(devicePlain)
   const sessionPlain = await unprotectDcsw1(sessionRaw, sessionEntropy(deviceId, userId), unprotect)
@@ -257,5 +274,7 @@ export async function readDoubaoCliSession(deps: DoubaoAuthDeps = {}): Promise<D
   const sessionToken = cookies.sessionid || cookies.sessionid_ss || ''
   if (!sessionToken) return null
   const cookieHeader = Object.entries(cookies).map(([name, value]) => `${name}=${value}`).join('; ')
-  return { userId, deviceId, cookies, cookieHeader, sessionToken }
+  const session: DoubaoCliSession = { userId, deviceId, cookies, cookieHeader, sessionToken }
+  sessionCaches.set(unprotect, { root, userId, deviceKey, sessionKey, session })
+  return session
 }

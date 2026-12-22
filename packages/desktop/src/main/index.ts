@@ -775,6 +775,18 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
   return true
 })
 
+// Opens the Doubao desktop app through its own registered URL scheme (Windows only): the user does the
+// check-in there, Antumi never sends the write request.
+ipcMain.handle('antumi:open-doubao-app', async (event) => {
+  if (!validVoiceSender(event) || process.platform !== 'win32') return false
+  try {
+    await shell.openExternal('doubaoapp://')
+    return true
+  } catch {
+    return false
+  }
+})
+
 ipcMain.handle('antumi:core-endpoint', () => {
   // Not while an update stops core to replace its files.
   if (updater?.current().status !== 'installing') backend.restoreCore()

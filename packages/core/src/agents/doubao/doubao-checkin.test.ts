@@ -1,7 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { UsageFetchError } from '../../usage-source'
 import {
@@ -14,15 +13,8 @@ import {
   unprotectDcsw1,
   type DoubaoCliSession
 } from './doubao-auth'
-import {
-  attachDoubaoContext,
-  doubaoCheckinAuth,
-  doubaoCheckinStatus,
-  doubaoClaimCheckin,
-  type DoubaoHttpResponse
-} from './doubao-checkin'
-import { extractBdmsFromPak, resolveDoubaoDesktopConfig, type DoubaoDesktopConfig } from './doubao-desktop'
-import { signDoubaoUrl } from './doubao-signer'
+import { readDoubaoCheckinStatus, type DoubaoHttpResponse } from './doubao-checkin'
+import { resolveDoubaoClientVersions } from './doubao-client-versions'
 import { parseDoubaoQuotaSummary, readDoubaoUsage } from './doubao-usage'
 
 let dir: string
@@ -47,62 +39,29 @@ function encodeField(text: string): Buffer {
   return align4(Buffer.concat([len, body]))
 }
 
-function buildDataPackV5(resources: Array<{ id: number; data: Buffer }>): Buffer {
-  const header = Buffer.alloc(12)
-  header.writeUInt32LE(5, 0)
-  header.writeUInt16LE(resources.length, 8)
-  const tableLen = (resources.length + 1) * 6
-  const table = Buffer.alloc(tableLen)
-  let offset = 12 + tableLen
-  for (let i = 0; i < resources.length; i++) {
-    const entry = resources[i]!
-    table.writeUInt16LE(entry.id, i * 6)
-    table.writeUInt32LE(offset, i * 6 + 2)
-    offset += entry.data.length
-  }
-  table.writeUInt16LE(0, resources.length * 6)
-  table.writeUInt32LE(offset, resources.length * 6 + 2)
-  return Buffer.concat([header, table, ...resources.map((each) => each.data)])
-}
-
-function fakeSession(): DoubaoCliSession {
+function fakeSession(deviceId = '2000098765'): DoubaoCliSession {
   return {
     userId: '1000012345',
-    deviceId: '2000098765',
+    deviceId,
     cookies: { sessionid: 'sess-token-1', sid_tt: 'sid-1' },
     cookieHeader: 'sessionid=sess-token-1; sid_tt=sid-1',
     sessionToken: 'sess-token-1'
   }
 }
 
-function fakeDesktop(): DoubaoDesktopConfig {
-  return {
-    params: {
-      aid: '582478',
-      device_id: '3000011111',
-      web_id: '4000022222',
-      tea_uuid: '3000011111',
-      fp: 'verify_3000011111',
-      pc_version: '2.40.20',
-      doubao_pc_version: '2.40.20',
-      chromium_version: '147.0.7727.149',
-      version_code: '20800'
-    },
-    userAgent: 'Mozilla/5.0 Chrome/147.0.0.0 SamanthaDoubao/2.40.20',
-    chromiumMajor: '147',
-    pcVersion: '2.40.20',
-    sdkVersion: '1.0.1.20-alpha.08',
-    sdkSource: '/* mock bdms */ window.bdms = { init() {} };'
-  }
+const versions = async () => ({ pcVersion: '9.8.7', runtimeVersion: '6.5.4' })
+
+function jsonResponse(body: unknown, status = 200): DoubaoHttpResponse {
+  return { status, json: async () => body }
 }
 
-function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): DoubaoHttpResponse {
-  const map = new Map(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]))
-  return {
-    status,
-    headers: { get: (name) => map.get(name.toLowerCase()) ?? null },
-    json: async () => body
-  }
+function writeLogin(root: string, userId: string, deviceId: string, cookie = 'sess-1'): void {
+  mkdirSync(path.join(root, userId), { recursive: true })
+  writeFileSync(path.join(root, 'account'), JSON.stringify({ format: 1, user_id: userId }))
+  const devicePlain = Buffer.concat([Buffer.alloc(8), encodeField(deviceId)])
+  const sessionPlain = Buffer.concat([encodeField('sessionid'), encodeField(cookie), encodeField('.doubao.com')])
+  writeFileSync(path.join(root, 'device'), Buffer.concat([Buffer.from('DCSW1'), devicePlain]))
+  writeFileSync(path.join(root, userId, 'session'), Buffer.concat([Buffer.from('DCSW1'), sessionPlain]))
 }
 
 describe('Doubao CLI auth parsing', () => {
@@ -125,12 +84,7 @@ describe('Doubao CLI auth parsing', () => {
 
   it('reads Windows CLI session via injected unprotect and returns unsupported-sign-in off Windows', async () => {
     const root = path.join(dir, 'doubao-cli-pc-login')
-    mkdirSync(path.join(root, '1000012345'), { recursive: true })
-    writeFileSync(path.join(root, 'account'), JSON.stringify({ format: 1, user_id: '1000012345' }))
-    const devPlain = Buffer.concat([Buffer.alloc(8), encodeField('2000098765')])
-    const sessPlain = Buffer.concat([encodeField('sessionid'), encodeField('sess-1'), encodeField('.doubao.com')])
-    writeFileSync(path.join(root, 'device'), Buffer.concat([Buffer.from('DCSW1'), devPlain]))
-    writeFileSync(path.join(root, '1000012345', 'session'), Buffer.concat([Buffer.from('DCSW1'), sessPlain]))
+    writeLogin(root, '1000012345', '2000098765')
 
     expect(await hasDoubaoCredentials({ platform: 'win32', loginRoot: root })).toBe(true)
     expect(await hasDoubaoCredentials({ platform: 'win32', loginRoot: path.join(dir, 'missing') })).toBe(false)
@@ -149,81 +103,23 @@ describe('Doubao CLI auth parsing', () => {
     expect(session).toMatchObject({ userId: '1000012345', deviceId: '2000098765', sessionToken: 'sess-1' })
     expect(await readDoubaoCliSession({ platform: 'darwin', loginRoot: root })).toBe('unsupported-sign-in')
   })
-})
 
-describe('Doubao desktop DataPack v5 extraction and param resolution', () => {
-  it('extracts gzipped bdms.js from biz.pak manifest and resolves desktop params without hardcoded fallbacks', async () => {
-    const appDir = path.join(dir, 'Application', 'app')
-    const userDataDir = path.join(dir, 'User Data')
-    const pakPath = path.join(appDir, 'local_webcontents', 'biz', 'biz.pak')
-    mkdirSync(path.dirname(pakPath), { recursive: true })
-    mkdirSync(path.join(userDataDir, 'sdk_storage', 'log'), { recursive: true })
-
-    const sdkBody = '/* V 1.0.1.20-alpha.08 */ if(!window.bdms){window.bdms={init(){}};}'
-    const manifest = Buffer.from(JSON.stringify({
-      entries: [
-        { id: 10, path: 'stable/1.0.0.46/bdms.js' },
-        { id: 11, path: 'stable/1.0.1.20-alpha.08/bdms.js' }
-      ]
-    }))
-    writeFileSync(pakPath, buildDataPackV5([
-      { id: 1, data: manifest },
-      { id: 10, data: gzipSync(Buffer.from('/* old */ window.bdms={};')) },
-      { id: 11, data: gzipSync(Buffer.from(sdkBody)) }
-    ]))
-    writeFileSync(path.join(appDir, 'manifest.json'), JSON.stringify({ version: '2.41.5' }))
-    writeFileSync(path.join(userDataDir, 'Last Version'), '148.0.1000.12')
-    writeFileSync(path.join(userDataDir, 'Local State'), JSON.stringify({ aha: { device: { device_id: '9876543210123456' } } }))
-    writeFileSync(
-      path.join(userDataDir, 'sdk_storage', 'log', 'saman_frontend_2026.1221.0.log'),
-      'req https://www.doubao.com/alice/user/launch?aid=582478&version_code=20900&device_id=9876543210123456&web_id=7777888899990000&pc_version=2.41.5'
-    )
-
-    const extracted = await extractBdmsFromPak(pakPath)
-    expect(extracted).toEqual({ version: '1.0.1.20-alpha.08', source: sdkBody })
-
-    const resolved = await resolveDoubaoDesktopConfig({ appDir, userDataDir, bizPakPath: pakPath })
-    expect(resolved).toMatchObject({
-      pcVersion: '2.41.5',
-      chromiumMajor: '148',
-      sdkVersion: '1.0.1.20-alpha.08',
-      params: {
-        device_id: '9876543210123456',
-        web_id: '7777888899990000',
-        version_code: '20900',
-        fp: 'verify_9876543210123456'
-      }
-    })
-
-    // Without Local State or client logs providing a real device_id, resolution must return null (never fabricate one).
-    const emptyUserData = path.join(dir, 'Empty User Data')
-    mkdirSync(emptyUserData, { recursive: true })
-    expect(await resolveDoubaoDesktopConfig({ appDir, userDataDir: emptyUserData, bizPakPath: pakPath })).toBeNull()
-  })
-})
-
-describe('Doubao isolated bdms signer', () => {
-  it('runs the SDK in an isolated Node child process and returns the URL with a_bogus appended', async () => {
-    const mockSdk = `
-      window.bdms = {
-        init() {
-          const origOpen = XMLHttpRequest.prototype.open;
-          const origSend = XMLHttpRequest.prototype.send;
-          XMLHttpRequest.prototype.open = function(m, u, a) { this.__u = u; this.__m = m; return origOpen.call(this, m, u, a); };
-          XMLHttpRequest.prototype.send = function(b) {
-            this._url = this.__u + '&a_bogus=signed_' + String(b).length;
-            return origSend.call(this, b);
-          };
-        }
-      };
-    `
-    const signed = await signDoubaoUrl({
-      sdkSource: mockSdk,
-      url: 'https://www.doubao.com/alice/ug/campaign/landing/checkin?aid=582478',
-      body: '{"scene":"pc_incentive_task_mvp_v3"}',
-      userAgent: 'Mozilla/5.0 Chrome/147.0.0.0 SamanthaDoubao/2.40.20'
-    })
-    expect(signed).toBe('https://www.doubao.com/alice/ug/campaign/landing/checkin?aid=582478&a_bogus=signed_36')
+  it('decrypts again only when device or session files change', async () => {
+    const root = path.join(dir, 'doubao-cli-pc-login')
+    writeLogin(root, '1000012345', '2000098765')
+    let calls = 0
+    const unprotect = async (cipher: Buffer): Promise<Buffer> => {
+      calls += 1
+      return cipher
+    }
+    await readDoubaoCliSession({ platform: 'win32', loginRoot: root, unprotect })
+    expect(calls).toBe(2)
+    await readDoubaoCliSession({ platform: 'win32', loginRoot: root, unprotect })
+    expect(calls).toBe(2)
+    writeLogin(root, '1000012345', '2000098765', 'sess-2-longer')
+    const refreshed = await readDoubaoCliSession({ platform: 'win32', loginRoot: root, unprotect })
+    expect(refreshed).toMatchObject({ sessionToken: 'sess-2-longer' })
+    expect(calls).toBe(4)
   })
 })
 
@@ -244,100 +140,118 @@ describe('Doubao quota balance reading', () => {
     })
   })
 
-  it('returns signed-out when CLI session is missing and empty reading on unsupported platforms', async () => {
+  it('returns signed-out when CLI session is missing and no reading on unsupported platforms', async () => {
     expect(await readDoubaoUsage(undefined, undefined, { readSession: async () => null })).toEqual({ signedIn: false })
-    expect(await readDoubaoUsage(undefined, undefined, { readSession: async () => 'unsupported-sign-in' })).toEqual({ signedIn: true, windows: [], plan: null })
+    expect(await readDoubaoUsage(undefined, undefined, { readSession: async () => 'unsupported-sign-in' })).toEqual({ signedIn: false })
+  })
+
+  it('uses only the CLI device id for the balance request', async () => {
+    let called: { url: string; headers: Record<string, string>; body: string } | null = null
+    const reading = await readDoubaoUsage(undefined, undefined, {
+      readSession: async () => fakeSession('2000098765'),
+      fetchJson: async (url, headers, body) => {
+        called = { url, headers, body }
+        return { code: 0, data: { quota_remaining_amount: 42, current_subscription: null } }
+      }
+    })
+    expect(reading).toMatchObject({ signedIn: true, wallet: { balance: '42' } })
+    expect(called).not.toBeNull()
+    const url = new URL(called!.url)
+    expect(url.pathname).toBe('/alice/commerce/sale/subscription/quota/summary/')
+    expect(url.searchParams.get('device_id')).toBe('2000098765')
+    expect(called!.headers.Cookie).toContain('sessionid=sess-token-1')
+    expect(called!.body).toBe('{}')
   })
 })
 
-describe('Doubao daily check-in and same-day write circuit breaker', () => {
-  it('marks open day as device-missing when local Doubao desktop app is absent', async () => {
-    const auth = await doubaoCheckinAuth(undefined, {
+describe('Doubao read-only check-in status', () => {
+  it('reads launch then campaign detail with the CLI device id and never sends a write request', async () => {
+    const calls: Array<{ url: string; body: string; headers: Record<string, string> }> = []
+    const status = await readDoubaoCheckinStatus({
+      resolveVersions: versions,
+      readSession: async () => fakeSession('2000098765'),
+      fetch: async (url, init) => {
+        calls.push({ url, body: init.body, headers: init.headers })
+        if (url.includes('/alice/user/launch')) {
+          return jsonResponse({ code: 0, data: { ug_campaign_info: { campaign_group_code: 'group-1' } } })
+        }
+        return jsonResponse({ code: 0, data: { tasks: [{ campaign_code: 'daily_signin', daily_checkin: { checked_in_today: true, continuous_days: 2 } }] } })
+      }
+    })
+    expect(status).toEqual({ active: true, checkedIn: true, streakDays: 2 })
+    expect(calls.map((each) => new URL(each.url).pathname)).toEqual(['/alice/user/launch', '/alice/ug/campaign/v3/detail/'])
+    expect(JSON.parse(calls[0]!.body)).toEqual({ aid: '582478' })
+    expect(JSON.parse(calls[1]!.body)).toEqual({ campaign_group_code: 'group-1' })
+    const params = new URL(calls[1]!.url).searchParams
+    expect(params.get('device_id')).toBe('2000098765')
+    expect(params.get('pc_version')).toBe('9.8.7')
+    expect(params.get('runtime_version')).toBe('6.5.4')
+    expect(calls[1]!.headers.Cookie).toContain('sessionid=sess-token-1')
+    expect(calls.every((each) => !/landing|checkin/.test(new URL(each.url).pathname))).toBe(true)
+  })
+
+  it('reports an open day as not checked in', async () => {
+    const status = await readDoubaoCheckinStatus({
+      resolveVersions: versions,
       readSession: async () => fakeSession(),
-      resolveDesktop: async () => null
+      fetch: async (url) => url.includes('/alice/user/launch')
+        ? jsonResponse({ code: 0, data: {} })
+        : jsonResponse({ code: 0, data: { tasks: [{ campaign_code: 'daily_signin', daily_checkin: { checked_in_today: false, continuous_days: 0 } }] } })
     })
-    expect(auth).not.toBeNull()
-    expect(typeof auth).toBe('object')
-    const fetch = vi.fn(async (url: string) => {
-      if (url.includes('/alice/user/launch')) return jsonResponse({ code: 0, data: { ug_campaign_info: { campaign_group_code: 'pc_incentive_task_mvp_v3' } } })
-      return jsonResponse({ code: 0, data: { tasks: [{ campaign_code: 'daily_signin', daily_checkin: { checked_in_today: false, continuous_days: 0 } }] } })
-    })
-    const status = await doubaoCheckinStatus(auth as Exclude<typeof auth, string | null>, { stateFile: path.join(dir, 'state.json'), fetch })
-    expect(status).toEqual({ active: true, checkedIn: false, streakDays: 0, blocked: 'device-missing' })
-    expect(await doubaoClaimCheckin(auth as Exclude<typeof auth, string | null>, { stateFile: path.join(dir, 'state.json'), fetch })).toEqual({ claimed: false, reason: 'device-missing' })
+    expect(status).toEqual({ active: true, checkedIn: false, streakDays: 0 })
   })
 
-  it('runs launch -> detail -> landing/get -> signed report -> signed checkin -> confirm with msToken forwarding', async () => {
-    const auth = attachDoubaoContext({ origin: 'https://www.doubao.com', token: 'sess-token-1', userId: '1000012345' }, { session: fakeSession(), desktop: fakeDesktop() })
-    const calls: Array<{ url: string; body: string }> = []
-    let detailCalls = 0
-    const fetch = vi.fn(async (url: string, init: { body: string }) => {
-      calls.push({ url, body: init.body })
-      if (url.includes('/alice/user/launch')) return jsonResponse({ code: 0, data: { ug_campaign_info: { campaign_group_code: 'pc_incentive_task_mvp_v3' } } }, 200, { 'x-ms-token': 'ms-1' })
-      if (url.includes('/alice/ug/campaign/v3/detail/')) {
-        detailCalls += 1
-        return jsonResponse({ code: 0, data: { tasks: [{ campaign_code: 'daily_signin', daily_checkin: { checked_in_today: detailCalls > 1, continuous_days: detailCalls > 1 ? 1 : 0 } }] } }, 200, { 'x-ms-token': 'ms-2' })
-      }
-      if (url.includes('/alice/ug/campaign/landing/get')) {
-        return jsonResponse({ code: 0, data: { landing_cards: [{ task_code: 'daily_signin', card_id: 'card-1', buttons: [{ button_id: 'checkin' }] }] } }, 200, { 'x-ms-token': 'ms-3' })
-      }
-      if (url.includes('/alice/ug/campaign/landing/report')) return jsonResponse({ code: 0 }, 200, { 'x-ms-token': 'ms-4' })
-      if (url.includes('/alice/ug/campaign/landing/checkin')) {
-        return jsonResponse({ code: 0, data: { checked_in: true, continuous_days: 1, reward_amount: 400 } })
-      }
-      return jsonResponse({}, 404)
-    })
-    const sign = vi.fn(async (req: { url: string; body: string }) => `${req.url}&a_bogus=ab_${req.body.length}`)
-    const claim = await doubaoClaimCheckin(auth, { stateFile: path.join(dir, 'state.json'), fetch, sign })
-    expect(claim).toEqual({ claimed: true, credit: 400, streakDays: 1 })
-    expect(sign).toHaveBeenCalledTimes(2)
-    expect(calls.map((c) => new URL(c.url).pathname)).toEqual([
-      '/alice/user/launch',
-      '/alice/ug/campaign/v3/detail/',
-      '/alice/ug/campaign/landing/get',
-      '/alice/ug/campaign/landing/report',
-      '/alice/ug/campaign/landing/checkin',
-      '/alice/user/launch',
-      '/alice/ug/campaign/v3/detail/'
-    ])
-    const checkinCall = calls[4]!
-    expect(checkinCall.url).toContain('msToken=ms-4')
-    expect(checkinCall.url).toContain('a_bogus=')
-    expect(checkinCall.body).toBe('{"scene":"pc_incentive_task_mvp_v3"}')
+  it('returns null without a session and maps signed-out and HTTP failures to UsageFetchError', async () => {
+    const fetch = vi.fn()
+    expect(await readDoubaoCheckinStatus({ readSession: async () => null, resolveVersions: versions, fetch })).toBeNull()
+    expect(await readDoubaoCheckinStatus({ readSession: async () => 'unsupported-sign-in', resolveVersions: versions, fetch })).toBe('unsupported-sign-in')
+    await expect(readDoubaoCheckinStatus({ readSession: async () => fakeSession(), resolveVersions: versions, fetch: async () => jsonResponse({ code: 10003, msg: 'signed out' }) }))
+      .rejects.toMatchObject({ code: 'auth-expired', details: { serviceCode: 10003 } })
+    await expect(readDoubaoCheckinStatus({ readSession: async () => fakeSession(), resolveVersions: versions, fetch: async () => jsonResponse({}, 503) }))
+      .rejects.toMatchObject({ code: 'request-failed', details: { httpStatus: 503 } })
   })
 
-  it('persists a same-day circuit breaker after 710010702 and blocks further writes until the next Shanghai day', async () => {
-    const stateFile = path.join(dir, 'state.json')
-    const day1 = Date.parse('2026-12-21T04:30:00Z') // 2026-12-21 12:30 Asia/Shanghai
-    const day2 = Date.parse('2026-12-22T04:30:00Z') // 2026-12-22 12:30 Asia/Shanghai
-    const auth = attachDoubaoContext({ origin: 'https://www.doubao.com', token: 'sess-token-1', userId: '1000012345' }, { session: fakeSession(), desktop: fakeDesktop() })
-    let checkinWrites = 0
-    const fetch = vi.fn(async (url: string) => {
-      if (url.includes('/alice/user/launch')) return jsonResponse({ code: 0, data: { ug_campaign_info: { campaign_group_code: 'pc_incentive_task_mvp_v3' } } })
-      if (url.includes('/alice/ug/campaign/v3/detail/')) return jsonResponse({ code: 0, data: { tasks: [{ campaign_code: 'daily_signin', daily_checkin: { checked_in_today: false, continuous_days: 0 } }] } })
-      if (url.includes('/alice/ug/campaign/landing/get')) return jsonResponse({ code: 0, data: { landing_cards: [] } })
-      if (url.includes('/alice/ug/campaign/landing/checkin')) {
-        checkinWrites += 1
-        return jsonResponse({ code: 710010702, msg: '系统错误', data: {} })
-      }
-      return jsonResponse({}, 404)
-    })
-    const sign = vi.fn(async (req: { url: string }) => `${req.url}&a_bogus=test`)
+  it('fails clearly when the detail has no daily check-in task', async () => {
+    await expect(readDoubaoCheckinStatus({
+      resolveVersions: versions,
+      readSession: async () => fakeSession(),
+      fetch: async (url) => url.includes('/alice/user/launch')
+        ? jsonResponse({ code: 0, data: {} })
+        : jsonResponse({ code: 0, data: { tasks: [] } })
+    })).rejects.toBeInstanceOf(UsageFetchError)
+  })
+})
 
-    const err1 = await doubaoClaimCheckin(auth, { stateFile, now: () => day1, fetch, sign }).catch((e: unknown) => e)
-    expect(err1).toBeInstanceOf(UsageFetchError)
-    expect(err1).toMatchObject({ code: 'request-failed', details: { serviceCode: 710010702, dayBlocked: true } })
-    expect(checkinWrites).toBe(1)
+describe('Doubao desktop client protocol versions', () => {
+  it('reads pc_version and runtime_version from the local desktop manifest and frontend log', async () => {
+    const appDir = path.join(dir, 'Application', 'app')
+    const logDir = path.join(dir, 'User Data', 'sdk_storage', 'log')
+    mkdirSync(appDir, { recursive: true })
+    mkdirSync(logDir, { recursive: true })
+    writeFileSync(path.join(appDir, 'manifest.json'), JSON.stringify({ version: '4.5.6' }))
+    writeFileSync(path.join(logDir, 'saman_frontend_2026.0101.0.log'), 'GET /alice/user/launch?aid=582478&pc_version=4.5.6&runtime_version=7.8.9&end=1')
+    expect(await resolveDoubaoClientVersions({ platform: 'win32', appDir, logDir })).toEqual({ pcVersion: '4.5.6', runtimeVersion: '7.8.9' })
+    expect(await resolveDoubaoClientVersions({ platform: 'darwin', appDir, logDir })).toBeNull()
+  })
 
-    // Same day status surfaces dayBlocked, and a second claim issues zero write requests.
-    const status = await doubaoCheckinStatus(auth, { stateFile, now: () => day1, fetch })
-    expect(status).toEqual({ active: true, checkedIn: false, streakDays: 0, dayBlocked: { serviceCode: 710010702 } })
-    const err2 = await doubaoClaimCheckin(auth, { stateFile, now: () => day1, fetch, sign }).catch((e: unknown) => e)
-    expect(err2).toMatchObject({ code: 'request-failed', details: { serviceCode: 710010702, dayBlocked: true } })
-    expect(checkinWrites).toBe(1)
+  it('falls back to the log pc_version and returns null without a usable runtime version', async () => {
+    const appDir = path.join(dir, 'app')
+    const logDir = path.join(dir, 'log')
+    mkdirSync(appDir, { recursive: true })
+    mkdirSync(logDir, { recursive: true })
+    writeFileSync(path.join(logDir, 'saman_frontend_2026.0102.0.log'), '?pc_version=1.2.3&runtime_version=2.3.4')
+    expect(await resolveDoubaoClientVersions({ platform: 'win32', appDir, logDir })).toEqual({ pcVersion: '1.2.3', runtimeVersion: '2.3.4' })
+    writeFileSync(path.join(logDir, 'saman_frontend_2026.0103.0.log'), '?pc_version=1.2.3')
+    expect(await resolveDoubaoClientVersions({ platform: 'win32', appDir: path.join(dir, 'missing-app'), logDir })).toEqual({ pcVersion: '1.2.3', runtimeVersion: '2.3.4' })
+  })
 
-    // Next Shanghai day automatically lifts the block.
-    const statusNextDay = await doubaoCheckinStatus(auth, { stateFile, now: () => day2, fetch })
-    expect(statusNextDay).toEqual({ active: true, checkedIn: false, streakDays: 0 })
+  it('refuses to query status when the desktop client versions are unknown', async () => {
+    const fetch = vi.fn()
+    await expect(readDoubaoCheckinStatus({
+      readSession: async () => fakeSession(),
+      resolveVersions: async () => null,
+      fetch
+    })).rejects.toMatchObject({ code: 'request-failed' })
+    expect(fetch).not.toHaveBeenCalled()
   })
 })

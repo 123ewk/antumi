@@ -20,8 +20,6 @@ export type CheckinDeps = {
   note(account: string, text: string, changed: boolean): void
   // What the service said of the account's day, for the account page to show without asking again.
   seen?(account: string, auth: CreditsAuth, seen: { reading: CheckinReading | null } | { claim: CheckinClaim }): void
-  // Turns off daily auto check-in when a non-auth claim failure indicates the protocol/script may be broken.
-  disableAutoCheckin?(account: string): Promise<void> | void
   now(): number
   // The service's day: the one a China account's check-in is counted in.
   timezone: string
@@ -46,7 +44,7 @@ const AUTH_TIMEOUT_MS = 30_000
 
 // Only while the check-in is known to run, today's is known not to be claimed, and this computer can claim it.
 export function checkinDue(status: CheckinReading | null): boolean {
-  return status !== null && status.active === true && status.checkedIn === false && !status.blocked && !status.dayBlocked
+  return status !== null && status.active === true && status.checkedIn === false && !status.blocked
 }
 
 export function claimNote(claim: CheckinClaim): string {
@@ -187,10 +185,7 @@ export class AccountCheckins {
         // Done already today, open but not this computer's to claim, or not running: nothing to claim. The first two settle the
         // day; one that is not running is asked again at the next run, since it may open.
         if (status?.checkedIn) this.settled.set(id, settled)
-        else if (status?.dayBlocked) {
-          this.settled.set(id, settled)
-          this.deps.note(id, '今日签到已暂停重试，明天再试', false)
-        } else if (status?.blocked) {
+        else if (status?.blocked) {
           this.settled.set(id, settled)
           this.deps.note(id, claimNote({ claimed: false, reason: status.blocked }), false)
         }
@@ -212,21 +207,6 @@ export class AccountCheckins {
         this.refused.set(id, auth.token)
         return
       }
-      if (error instanceof UsageFetchError && error.details?.dayBlocked) {
-        this.settled.set(id, settled)
-        this.retryAt.delete(id)
-        this.deps.seen?.(id, auth, {
-          reading: {
-            active: true,
-            checkedIn: false,
-            streakDays: null,
-            dayBlocked: error.details.serviceCode !== undefined ? { serviceCode: error.details.serviceCode } : {}
-          }
-        })
-        await this.deps.disableAutoCheckin?.(id)
-        this.deps.note(id, error.message, false)
-        return
-      }
       this.retryAt.set(id, { userId: auth.userId, at: this.deps.now() + (this.deps.retryAfter?.(error) ?? RETRY_AFTER_MS) })
     }
   }
@@ -239,13 +219,12 @@ const CHECKIN_AFTER_MS = 30_000
 // back wakes an agent's check-in when one of its accounts is turned on.
 export function startSignInCheckins(deps: {
   // Asked late: the account store is made after what this is given to.
-  accounts(): Pick<AgentAccountStore, 'list' | 'claimsCheckin' | 'checkinClaimAuth' | 'recordCheckin' | 'disableOwnCheckin'>
+  accounts(): Pick<AgentAccountStore, 'list' | 'claimsCheckin' | 'checkinClaimAuth' | 'recordCheckin'>
   balanceChanged(agent: AgentKind, account: string): void
 }): (agent: AgentKind) => void {
   const started = new Map<AgentKind, AccountCheckins>()
   for (const agent of AGENT_KINDS) {
-    const adapter = adapterOf(agent)
-    const checkin = adapter.accounts?.checkin ?? adapter.ownCheckin
+    const checkin = adapterOf(agent).accounts?.checkin
     if (!agentDescriptor(agent).accountCheckin || !checkin) continue
     const checkins = new AccountCheckins({
       accounts: () => deps.accounts().list().accounts.filter((account) => account.agent === agent).map((account) => ({
@@ -256,7 +235,6 @@ export function startSignInCheckins(deps: {
       status: checkin.status,
       claim: checkin.claim,
       seen: (id, auth, seen) => deps.accounts().recordCheckin(agent, id, auth, seen),
-      disableAutoCheckin: (id) => deps.accounts().disableOwnCheckin(agent, id),
       note: (id, text, changed) => {
         console.log(`[antumi-core] ${agent} check-in ${id}: ${text}`)
         if (changed) deps.balanceChanged(agent, id)

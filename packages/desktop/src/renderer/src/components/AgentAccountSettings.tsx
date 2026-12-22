@@ -1,12 +1,12 @@
 import { getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, DEFAULT_ACCOUNT, accountAuthState, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind } from '@antumi/protocol'
-import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCheckinEnabled, setAccountCredits, setAccountKey, clearAccountCredits, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountOwnCheckinSupported, useAccountKeysSupported, useCore } from '../core-store'
+import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCheckinEnabled, setAccountCredits, setAccountKey, clearAccountCredits, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountNativeCheckinSupported, useAccountOwnCheckinSupported, useAccountKeysSupported, useCore } from '../core-store'
 import { accountName, accountsOf } from '../agent-accounts'
 import { filesHere } from '../desktop-bridge'
 import { agentLabel } from '../labels'
 import { SettingsQuotaReadout } from './SettingsQuotaReadout'
-import { AccountCheckinRow } from './AccountCheckin'
+import { AccountCheckinRow, NativeAccountCheckinRow } from './AccountCheckin'
 import { accountDetail } from './AccountPicker'
 import { SettingsEmptyState } from './SettingsEmptyState'
 import { FIRST_LOOK_MS, SEARCH_MS, START as POLL_START, WATCH_MS, afterLook, type PollState } from './sign-in-link-poll'
@@ -347,12 +347,7 @@ function SignInLink({ agent, id, onGone }: { agent: AgentKind; id: string; onGon
   )
 }
 
-function NativeAccount({ agent, signedIn, account, checkinEnabled }: {
-  agent: AgentKind
-  signedIn: boolean | null
-  account?: AgentAccount
-  checkinEnabled: boolean
-}) {
+function NativeAccount({ agent, signedIn, account }: { agent: AgentKind; signedIn: boolean | null; account?: AgentAccount }) {
   const [starting, setStarting] = useState(false)
   const [busy, setBusy] = useState(false)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -368,10 +363,8 @@ function NativeAccount({ agent, signedIn, account, checkinEnabled }: {
     if (wasSigningIn.current && !signingIn) setReloginCount((count) => count + 1)
     wasSigningIn.current = signingIn
   }, [signingIn])
-  const ownCheckinSupported = useAccountOwnCheckinSupported()
-  const ownCheckin = agentDescriptor(agent, getLocale()).accountCheckin
+  const nativeCheckinSupported = useAccountNativeCheckinSupported()
   const effectiveSignedIn = account ? (accountAuthState(account) === 'checking' ? signedIn : account.signedIn) : signedIn
-  const signInCheckin = Boolean(ownCheckin) && ownCheckinSupported && checkinEnabled && effectiveSignedIn === true && Boolean(account)
   const summaryAccount: AgentAccount = account ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, signedIn: effectiveSignedIn === true, createdAt: 0 }
   const displayName = account ? accountName(account) : t('AgentAccounts.own')
   const hasMenu = Boolean(account) || (effectiveSignedIn === true && !signingIn)
@@ -382,14 +375,6 @@ function NativeAccount({ agent, signedIn, account, checkinEnabled }: {
       if (started) setTerminalId(started.id)
     } finally {
       setStarting(false)
-    }
-  }
-  const toggleCheckin = async (on: boolean) => {
-    setBusy(true)
-    try {
-      await setAccountCheckin(agent, DEFAULT_ACCOUNT, on)
-    } finally {
-      setBusy(false)
     }
   }
   const rename = async (event: FormEvent) => {
@@ -409,7 +394,6 @@ function NativeAccount({ agent, signedIn, account, checkinEnabled }: {
         <h3><AgentIcon agent={agent} />{agentLabel(agent)}</h3>
       </header>
       <div className="settings-card">
-        <CheckinEnable agent={agent} enabled={checkinEnabled} />
         <article className="account-entry">
           <div className="account-entry-main">
             <div className="settings-row-text">
@@ -439,12 +423,7 @@ function NativeAccount({ agent, signedIn, account, checkinEnabled }: {
             </div>
           </div>
           {effectiveSignedIn === true && <UsageSummary account={summaryAccount} />}
-          {signInCheckin && account && <AccountCheckinRow key={reloginCount} account={account} />}
-          {signInCheckin && ownCheckin && account && <SettingsRow
-            label={t('AgentAccounts.creditsCheckin')}
-            description={ownCheckin.hint}
-            control={(labelId) => <Toggle labelId={labelId} checked={Boolean(account.checkin)} disabled={busy} onChange={(on) => void toggleCheckin(on)} />}
-          />}
+          {effectiveSignedIn === true && nativeCheckinSupported && <NativeAccountCheckinRow key={reloginCount} agent={agent} />}
           {renaming !== null && (
             <form className="chat-command-actions" onSubmit={(event) => void rename(event)}>
               <input className="input" aria-label={t('AgentAccounts.namePlaceholder')} autoFocus value={renaming} maxLength={60} placeholder={t('AgentAccounts.namePlaceholder')} onChange={(event) => setRenaming(event.target.value)} />
@@ -567,7 +546,6 @@ export function AgentAccountSettings() {
           agent={agent}
           signedIn={signedIn}
           account={accounts.accounts.find((each) => each.agent === agent && each.id === DEFAULT_ACCOUNT)}
-          checkinEnabled={accounts.checkinAgents?.includes(agent) ?? false}
         />
       ))}
       {agents.length > 0 && <details className="settings-disclosure"><summary>{t('SettingsPage.accountSwitchingHelp')}</summary><p>{t('AgentAccounts.intro')}</p></details>}

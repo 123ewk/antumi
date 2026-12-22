@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { fetchUsageJson, UsageFetchError, type UsageReading } from '../../usage-source'
+import { buildDoubaoHeaders, buildDoubaoRequestContext, DOUBAO_ORIGIN } from './doubao-api'
 import { readDoubaoCliSession, type DoubaoCliSession } from './doubao-auth'
-import { buildDoubaoHeaders, buildReadOnlyRequestContext, resolveDoubaoDesktopConfig, type DoubaoDesktopConfig } from './doubao-desktop'
 
-const ORIGIN = 'https://www.doubao.com'
 const QUOTA_SUMMARY = '/alice/commerce/sale/subscription/quota/summary/'
 const SIGNED_OUT_CODES = new Set([10003, 100001, 100005, 710010101])
 
@@ -59,20 +58,18 @@ export function parseDoubaoQuotaSummary(raw: unknown): UsageReading | null {
 
 export type DoubaoUsageDeps = {
   readSession?: () => Promise<DoubaoCliSession | 'unsupported-sign-in' | null>
-  resolveDesktop?: () => Promise<DoubaoDesktopConfig | null>
   fetchJson?: (url: string, headers: Record<string, string>, body: string) => Promise<unknown>
 }
 
 export async function readDoubaoUsage(_home?: string, _account?: unknown, deps: DoubaoUsageDeps = {}): Promise<UsageReading> {
   const session = await (deps.readSession ?? readDoubaoCliSession)().catch(() => null)
   if (session === null) return { signedIn: false }
-  // Quietly return no readings on platforms where Doubao CLI credentials are not readable yet.
-  if (session === 'unsupported-sign-in') return { signedIn: true, windows: [], plan: null }
-  const desktop = await (deps.resolveDesktop ?? resolveDoubaoDesktopConfig)().catch(() => null)
-  const ctx = buildReadOnlyRequestContext(session.deviceId, desktop)
+  // Platforms where the CLI's sign-in cannot be read yet report nothing rather than an empty reading.
+  if (session === 'unsupported-sign-in') return { signedIn: false }
+  const ctx = buildDoubaoRequestContext(session.deviceId)
   const query = new URLSearchParams({ ...ctx.params, web_tab_id: randomUUID() })
-  const url = `${ORIGIN}${QUOTA_SUMMARY}?${query.toString()}`
-  const headers = buildDoubaoHeaders(session.cookieHeader, ctx.userAgent, ctx.chromiumMajor)
+  const url = `${DOUBAO_ORIGIN}${QUOTA_SUMMARY}?${query.toString()}`
+  const headers = buildDoubaoHeaders(session.cookieHeader)
   const fetchJson = deps.fetchJson ?? ((target, hdrs, body) => fetchUsageJson(target, hdrs, body, 15_000, 'doubao'))
   const raw = await fetchJson(url, headers, '{}')
   const reading = parseDoubaoQuotaSummary(raw)

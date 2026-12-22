@@ -3,8 +3,8 @@ import type { AcpDialect } from '../acp/acp-dialect'
 import type { AgentCommand } from '../../agent-command'
 import { probeChatCatalog } from '../../chat-catalog'
 import { AcpDriver } from '../acp/acp-driver'
-import { doubaoLoginCommand, hasDoubaoCredentials, readDoubaoActiveUserId } from './doubao-auth'
-import { doubaoCheckinAuth, doubaoCheckinStatus, doubaoClaimCheckin } from './doubao-checkin'
+import { doubaoLoginCommand, hasDoubaoCredentials } from './doubao-auth'
+import { DOUBAO_CHECKIN_TIMEZONE, readDoubaoCheckinStatus } from './doubao-checkin'
 import { readDoubaoUsage } from './doubao-usage'
 
 // Doubao CLI (@bytedance/doubao-cli) speaks ACP on `doubao acp serve`. Tool approval is its
@@ -56,12 +56,9 @@ export const doubao: AgentAdapter = {
   signedIn: () => hasDoubaoCredentials(),
   nativeAccountLogin: doubaoLoginCommand,
   usage: readDoubaoUsage,
-  ownCheckin: {
-    timezone: 'Asia/Shanghai',
-    status: doubaoCheckinStatus,
-    claim: doubaoClaimCheckin,
-    auth: (home) => doubaoCheckinAuth(home),
-    identity: () => readDoubaoActiveUserId()
+  nativeCheckin: {
+    timezone: DOUBAO_CHECKIN_TIMEZONE,
+    status: () => readDoubaoCheckinStatus()
   },
   maintenance: { packageName: '@bytedance/doubao-cli' },
   installation: (platform) => doubaoSupported(platform) ? { agent: 'doubao', shell: platform === 'win32' ? 'powershell' : 'bash', command: 'npm install -g @bytedance/doubao-cli' } : null,

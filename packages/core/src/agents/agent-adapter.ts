@@ -81,28 +81,19 @@ export type CreditsAuth = { origin: string; token: string; userId: string; clien
 // Null fields are unknown to the service or absent from its response. blocked: an open day this computer cannot claim, for a
 // service that checks the device a claim comes from (AccountCheckin.blocked).
 export type CheckinBlock = NonNullable<AccountCheckin['blocked']>
-export type CheckinReading = {
-  active: boolean | null
-  checkedIn: boolean | null
-  streakDays: number | null
-  blocked?: CheckinBlock
-  dayBlocked?: { serviceCode?: number }
-}
+export type CheckinReading = { active: boolean | null; checkedIn: boolean | null; streakDays: number | null; blocked?: CheckinBlock }
 
 // Claiming today: `already-claimed`, the refusals and a device that cannot claim it are answers, not failures.
 export type CheckinClaim =
   | { claimed: true; credit: number | null; streakDays: number | null }
   | { claimed: false; reason: 'already-claimed' | 'not-eligible' | 'event-ended' | CheckinBlock }
 
-// For an agent without multi-account folders whose own sign-in still has a daily check-in (Doubao's).
-export type OwnCheckinSupport = {
+// Today's check-in of a single-account agent that only reads it from its own sign-in and never claims
+// it (Doubao's): null where it is not signed in, and a CheckinReading that may have active true.
+export type NativeCheckinSupport = {
   timezone: string
-  status(auth: CreditsAuth): Promise<CheckinReading | null>
-  claim(auth: CreditsAuth): Promise<CheckinClaim>
-  auth(home: string | undefined): Promise<CreditsAuth | 'unsupported' | 'unsupported-sign-in' | null>
-  // Non-decrypting stable user id of the current sign-in so switching accounts updates the UI toggle immediately.
-  identity?(): Promise<string | null>
-  retryAfter?(error: unknown): number | undefined
+  // 'unsupported-sign-in' where this computer cannot read the agent's sign-in for it.
+  status(): Promise<CheckinReading | 'unsupported-sign-in' | null>
 }
 
 export type AccountSupport = {
@@ -316,8 +307,8 @@ export interface AgentAdapter {
   authentication?(home?: string): Promise<AgentAuthentication>
   readonly usage?: UsageSource
   readonly accounts?: AccountSupport
-  // Daily check-in for a single-account agent that has no managed account folders (Doubao's).
-  readonly ownCheckin?: OwnCheckinSupport
+  // Read-only daily check-in status for a single-account agent without managed account folders (Doubao's).
+  readonly nativeCheckin?: NativeCheckinSupport
   nativeAccountLogin?(): Promise<AccountAuthCommand>
   // The folders of the user's own Agent Skills it loads by itself, wherever it runs: shown beside
   // Antumi's library, never changed.
