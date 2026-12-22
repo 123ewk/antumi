@@ -19,12 +19,22 @@ try {
   const { version } = JSON.parse(await readFile(path.join(sdk, 'package.json'), 'utf8'))
   const archive = path.join(directory, `antumi-plugin-sdk-${version}.tgz`)
   command(['pack', '--out', archive], sdk)
-  const consumer = path.join(directory, 'consumer')
-  await cp(path.join(root, 'templates/source-plugin'), consumer, { recursive: true })
-  const metadata = path.join(consumer, 'package.json')
-  const pkg = JSON.parse(await readFile(metadata, 'utf8'))
-  pkg.dependencies['@antumi/plugin-sdk'] = `file:${archive}`
-  await writeFile(metadata, JSON.stringify(pkg, null, 2))
+  // A copy of a template that depends on the packed SDK rather than npm's.
+  const copy = async (template, name) => {
+    const target = path.join(directory, name)
+    await cp(path.join(root, 'templates', template), target, { recursive: true, filter: (file) => !['node_modules', 'dist'].includes(path.basename(file)) })
+    const metadata = path.join(target, 'package.json')
+    const pkg = JSON.parse(await readFile(metadata, 'utf8'))
+    pkg.dependencies['@antumi/plugin-sdk'] = `file:${archive}`
+    await writeFile(metadata, JSON.stringify(pkg, null, 2))
+    return target
+  }
+  for (const template of ['event-plugin', 'view-plugin']) {
+    const target = await copy(template, template)
+    command(['install', '--ignore-scripts'], target)
+    for (const step of ['typecheck', 'test', 'build']) command(['run', step], target)
+  }
+  const consumer = await copy('source-plugin', 'consumer')
   const configFile = path.join(consumer, 'tsconfig.json')
   const config = JSON.parse(await readFile(configFile, 'utf8'))
   config.compilerOptions.skipLibCheck = false
