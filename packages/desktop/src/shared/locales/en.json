@@ -7078,7 +7078,7 @@
   },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "Clean up unused worktrees automatically",
-    "description": "Worktrees of archived or deleted conversations and of deleted tasks are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay.",
+    "description": "Worktrees of archived or deleted conversations, of deleted tasks, and of completed tasks and delegations whose changes are merged are cleaned up once due. One with uncommitted changes, commits found nowhere else, or ignored files of your own is kept. Branches always stay.",
     "after": "Clean up after",
     "days": "after {each} {each, plural, one {day} other {days}}"
   },

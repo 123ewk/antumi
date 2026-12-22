@@ -7078,7 +7078,7 @@
   },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "自动清理用不上的 worktree",
-    "description": "已归档、已删除的会话和已删除任务的 worktree，到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。",
+    "description": "已归档、已删除的会话，已删除的任务，以及改动已合并的已完成任务和委派，它们的 worktree 到期后自动清理。有未提交的改动、只在那里的提交，或你自己放的被忽略文件时会保留。分支始终保留。",
     "after": "清理时间",
     "days": "{each} 天后"
   },

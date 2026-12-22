@@ -148,9 +148,9 @@ export const ChatSettings = z.object({
   // Free conversations idle this many days are archived; null is off, the default. Nullable so a
   // client can turn it off through a partial update. Older cores omit it.
   autoArchiveDays: z.number().int().min(1).max(365).nullable().optional(),
-  // The worktrees of archived and deleted conversations, and of deleted tasks, are cleaned this many
-  // days on when they provably hold nothing: no change, no commit only they hold, no ignored file
-  // setup would not make again. Branches stay. null is off. Older cores omit it.
+  // The worktrees of archived and deleted conversations, of deleted tasks, and of finished tasks and
+  // delegations whose work is merged, are cleaned this many days on when they provably hold nothing:
+  // no change, no commit only they hold, no ignored file setup would not make again. Branches stay. null is off. Older cores omit it.
   worktreeCleanDays: z.number().int().min(1).max(365).nullable().optional(),
   // The folder new worktrees are laid out under; null is the default under Antumi's home
   // (system.hello's worktreesDefault). Ones laid out before a change stay where they are. Nullable

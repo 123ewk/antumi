@@ -7078,7 +7078,7 @@
   },
   "WorktreeCleanSettings": {
     "cleanUpUnusedWorktrees": "Limpe worktrees não utilizado automaticamente",
-    "description": "Os worktrees de conversas arquivadas ou excluídas e de tarefas excluídas são limpos no vencimento. Aqueles com alterações não confirmadas, commits não encontrados em nenhum outro lugar ou arquivos ignorados pelo usuário são mantidos. As branches sempre permanecem.",
+    "description": "Os worktrees de conversas arquivadas ou excluídas, de tarefas excluídas e de tarefas concluídas e delegações cujas alterações foram mescladas são limpos no vencimento. Aqueles com alterações não confirmadas, commits não encontrados em nenhum outro lugar ou arquivos ignorados pelo usuário são mantidos. As branches sempre permanecem.",
     "after": "Limpe depois",
     "days": "depois de {each} {each, plural, one {dia} other {dias}}"
   },

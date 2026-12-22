@@ -1709,7 +1709,7 @@ describe('reusable agent roles and delegated work', () => {
       const call = await profiles.dispatch(parentId, developer.id, 'Edit', 'e', 'worktree')
       await waitFor(() => store.call(call.id).state === 'running')
       expect(profiles.callOpen(call.id)).toBe(true)
-      expect(profiles.worktreeCalls()).toEqual([{ dir: store.call(call.id).worktree!.dir, id: call.id, parentId, conversationId: call.conversationId, open: true }])
+      expect(profiles.worktreeCalls()).toEqual([{ dir: store.call(call.id).worktree!.dir, id: call.id, parentId, conversationId: call.conversationId, open: true, endedAt: expect.any(Number) }])
       await expect(profiles.confirmCallClosed(call.id)).rejects.toMatchObject({ reason: 'delegation-open' })
       await profiles.cancel(parentId, call.id)
       expect(store.call(call.id)).toMatchObject({ state: 'cancelled', worktree: { outcome: { commits: 0, changes: 0 } } })

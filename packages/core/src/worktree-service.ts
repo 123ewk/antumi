@@ -35,18 +35,21 @@ export type WorktreeTasks = {
 export type WorktreeConversations = {
   list(): Pick<Conversation, 'id' | 'taskId' | 'projectPaths' | 'chat' | 'agentCallId' | 'parentConversationId' | 'archivedAt' | 'updatedAt'>[]
   // Each delegation's worktree as the call records it: the member's conversation may not exist yet.
-  callWorktrees?(): { dir: string; id: string; parentId: string; conversationId: string; open: boolean }[]
+  callWorktrees?(): CallWorktree[]
   // Refuses, in the call's own order, if it was taken up since the list was read.
   confirmCallClosed?(callId: string): Promise<void>
   // Told once the folder is actually gone, never before.
   worktreeRemoved?(callId: string): Promise<void>
   // Every conversation, group members and squads' included, by the folders it works in.
-  all?(): Pick<Conversation, 'projectPaths' | 'archivedAt'>[]
+  all?(): Pick<Conversation, 'id' | 'taskId' | 'agentCallId' | 'squadRunId' | 'projectPaths' | 'archivedAt'>[]
   // An archived conversation's worktree is gone; taking a conversation that worked there out lays it out again.
   worktreeCleaned?(worktree: CleanedWorktree): void
   // Whether an archived conversation would lay a worktree out again on this branch of `repo`.
   archivedWorktrees?(repo: string, branch: string): boolean
 }
+
+// endedAt: when the call last changed, once it is over.
+export type CallWorktree = { dir: string; id: string; parentId: string; conversationId: string; open: boolean; endedAt: number }
 
 type Folder = { dir: string; shortId: string; planning: boolean }
 
@@ -182,6 +185,13 @@ async function diskUsage(root: string): Promise<number | null> {
     if (entry.seen >= entry.nlink) total += entry.size
   }
   return Number(total)
+}
+
+// Whether a branch other than the worktree's own, here or on a remote, has the commit it has out:
+// the caller merged it, or there was nothing to merge.
+async function heldElsewhere({ path: dir, branch }: ManagedWorktree): Promise<boolean> {
+  const refs = await gitOrNull(dir, ['for-each-ref', '--contains', 'HEAD', '--format=%(refname)', 'refs/heads', 'refs/remotes'])
+  return refs?.split('\n').some((ref) => !branch || (ref !== `refs/heads/${branch}` && ref.replace(/^refs\/remotes\/[^/]+\//, '') !== branch)) ?? false
 }
 
 export class WorktreeService {
@@ -333,24 +343,50 @@ export class WorktreeService {
     return head ? { dir: await realpath(worktree.path).catch(() => worktree.path), repo, branch: worktree.branch, head } : null
   }
 
-  // The worktrees to clean of Antumi's own accord: no task's, planning checkout's or delegation's, but
-  // an archived conversation's put away before `before`, or one left by a deleted task or
-  // conversation untouched since then; and only if it provably holds nothing, ignored files included.
+  // The worktrees to clean of Antumi's own accord, untouched since `before`: an archived
+  // conversation's, one left by a deleted task or conversation, and a finished task's or an ended
+  // delegation's once its work is merged. Only if it provably holds nothing, ignored files included;
+  // never a planning checkout.
   async idle(before: number): Promise<string[]> {
     const archivedAt = new Map(this.conversations.list().map((conversation) => [conversation.id, conversation.archivedAt]))
-    const all = this.conversations.all?.() ?? this.conversations.list()
+    const all = this.conversations.all?.() ?? this.conversations.list().map((conversation) => ({ ...conversation, squadRunId: null }))
+    const tasks = this.tasks.list()
+    const calls = new Map((this.conversations.callWorktrees?.() ?? []).map((call) => [call.id, call]))
     const idle: string[] = []
     for (const worktree of await this.inspectAll()) {
-      if (worktree.taskId || worktree.planning || worktree.agentCall) continue
-      const since = worktree.conversationId ? (worktree.conversationArchived ? archivedAt.get(worktree.conversationId) : null) : worktree.touchedAt
-      if (since == null || since > before || checkCleanWorktree(worktree, null)) continue
-      // Nor one a conversation the list leaves out still works in.
+      if (worktree.planning) continue
+      const task = worktree.taskId ? tasks.find((each) => each.id === worktree.taskId) ?? null : null
+      const call = worktree.agentCall ? calls.get(worktree.agentCall.id) : undefined
+      if ((worktree.taskId && !task) || (worktree.agentCall && !call)) continue
+      const since = task || call ? Math.max(task?.updatedAt ?? 0, call?.endedAt ?? 0, worktree.touchedAt)
+        : worktree.conversationId ? (worktree.conversationArchived ? archivedAt.get(worktree.conversationId) : null) : worktree.touchedAt
+      if (since == null || since > before || checkCleanWorktree(worktree, task)) continue
+      // Nor one a conversation the list leaves out still works in. The finished work's own does not
+      // count, nor does a member another conversation manages: cleaning refuses while either is at work.
       const real = await realpath(worktree.path).catch(() => worktree.path)
-      if (all.some((conversation) => conversation.archivedAt == null && conversation.projectPaths.includes(real))) continue
+      const finished = (conversation: (typeof all)[number]) => call ? conversation.id === call.conversationId
+        : task !== null && (conversation.taskId === task.id || Boolean(conversation.agentCallId || conversation.squadRunId))
+      if (all.some((conversation) => conversation.archivedAt == null && conversation.projectPaths.includes(real) && !finished(conversation))) continue
+      if (task && !(await this.taskMerged(worktree, task, tasks))) continue
+      if (call && !(await heldElsewhere(worktree))) continue
       if ((await keptLeftovers(worktree.path, worktree.repo))?.length !== 0) continue
       idle.push(worktree.path)
     }
     return idle
+  }
+
+  // Whether a finished task's work in this worktree went in: into the branch it started from, by its
+  // pull request, or into origin's default branch. Not while a pull request of it is open, or a task
+  // still to do builds on it.
+  private async taskMerged(worktree: ManagedWorktree, task: Task, tasks: readonly Task[]): Promise<boolean> {
+    const { branch } = worktree
+    const project = task.repos.find((repo) => !repo.reference && repo.branch === branch && repo.worktreePath && sameWorktreePath(repo.worktreePath, worktree.path))
+    if (!branch || !project) return false
+    if (tasks.some((each) => each.status !== 'done' && each.status !== 'abandoned' && each.dependsOn.includes(task.id))) return false
+    const links = this.pullRequests(task.id).filter((link) => sameWorktreePath(link.repoPath, project.path) && link.headBranch === branch)
+    if (links.some((link) => link.status?.state !== 'merged' && link.status?.state !== 'closed')) return false
+    if (worktree.unmerged?.count === 0) return true
+    return !('deleted' in await proveWorktreeBranch(worktree.path, branch, project.start, project.startRef, links))
   }
 
   // `wanted` picks by what is known before git is asked, as asking git of every worktree is slow.
