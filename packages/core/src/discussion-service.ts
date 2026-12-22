@@ -61,7 +61,7 @@ const DISCUSSION_SELECT = `SELECT id, title, topic, format, requirements, projec
 const MEMBER_SELECT = `SELECT id, discussion_id AS discussionId, conversation_id AS conversationId, agent, model_provider AS modelProvider, model, effort,
   permission_mode AS permissionMode, profile_id AS profileId, name, role, position, removed_at AS removedAt FROM discussion_members`
 const POST_SELECT = `SELECT id, discussion_id AS discussionId, sequence, round, member_id AS memberId, kind, text, mentions,
-  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings, skipped, error, stage, version, verdict,
+  topic, initial, attachments, delivery, reply_to AS replyTo, delivered, state, model_settings, skipped, error, stage, version, verdict, ref,
   created_at AS createdAt, updated_at AS updatedAt FROM discussion_posts`
 
 type PostAttachments = Pick<DiscussionPost, 'images' | 'files'>
@@ -73,7 +73,7 @@ type Delivery = { text: string; sources: string[]; textOnly?: boolean }
 type PendingAsk = { post: DiscussionPost; member: DiscussionMember; delivery: Delivery }
 type StoredPost = DiscussionPost & { delivered: string[]; delivery: Delivery | null; replyTo: string | null; initial: boolean }
 type PostFields = Pick<DiscussionPost, 'round' | 'memberId' | 'kind' | 'text' | 'mentions' | 'state'>
-  & Partial<Pick<StoredPost, 'topic' | 'initial' | 'stage' | 'version' | 'verdict' | 'images' | 'files' | 'delivery' | 'replyTo' | 'modelSettings'>> & { ref?: string }
+  & Partial<Pick<StoredPost, 'topic' | 'initial' | 'stage' | 'version' | 'verdict' | 'images' | 'files' | 'delivery' | 'replyTo' | 'modelSettings' | 'ref'>>
 // What a turn is asked as: in a review, the stage and draft version it writes, and which of the
 // posts it has not seen it may see.
 type Ask = Pick<DiscussionPost, 'stage' | 'version'> & { visible?: (post: DiscussionPost) => boolean }

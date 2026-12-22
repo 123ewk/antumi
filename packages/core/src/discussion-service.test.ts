@@ -688,7 +688,7 @@ describe('DiscussionService', () => {
       // Two at once, then one more once Bob is busy with it.
       const [first, raced] = await Promise.all([send(), send()])
       expect(raced).toEqual(first)
-      expect(first).not.toHaveProperty('ref')
+      expect(first.ref).toBe(ref)
       await until(() => prompts(discussion, 'Bob').length === 3)
       expect(await send()).toEqual(first)
       await expect(discussions.post(discussion.id, 'Bob, why?', [bob.id], {}, randomUUID())).rejects.toMatchObject({ reason: 'discussion-member-busy' })
