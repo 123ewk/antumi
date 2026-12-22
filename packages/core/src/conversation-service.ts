@@ -931,6 +931,7 @@ export class ConversationService {
     if (!(await lstat(directory)).isDirectory()) throw new Rejection('visualization-path-invalid')
     return directory
   }
+  latestMessages(id: string, limit: number): ConversationMessage[] { this.get(id); return this.store.latestMessages(id, limit) }
   messages(id: string): ConversationMessage[] { this.get(id); return this.store.messages(id) }
 
   // What the agent answered to the message sent with this ref: its final reply as recorded; failing

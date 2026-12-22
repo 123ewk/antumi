@@ -86,6 +86,7 @@ import { pluginFeatureReady, pluginRpcHandlers, type PluginRpcParts } from './pl
 import { TranslationService } from './translation-service'
 import { FormatSuggestions } from './discussion-format-suggestion'
 import { AgentDrafts } from './agent-profile-draft'
+import { PromptEnhancer } from './prompt-enhancer'
 import { fetchAgentMarkdown } from './agent-markdown-url'
 import { listAgentMarkdown } from './agent-markdown-folder'
 import { DanmakuService } from './danmaku-service'
@@ -378,6 +379,7 @@ export function createRpcHandlers(
   }) : null
   const formatSuggestions = new FormatSuggestions(quick)
   const agentDrafts = new AgentDrafts(quick, (id, agent) => conversations.quickProviderFor(id, agent))
+  const promptEnhancer = new PromptEnhancer(quick, conversations)
   const danmaku = danmakuCorpus ? new DanmakuService({
     quick,
     corpus: danmakuCorpus,
@@ -701,6 +703,7 @@ export function createRpcHandlers(
     },
     ...pluginRpcHandlers(plugins, pluginParts),
     'agentProfiles.draft': (ask) => agentDrafts.draft(ask),
+    'prompts.enhance': (ask) => promptEnhancer.enhance(ask),
     'agentProfiles.fetchMarkdown': ({ url }) => fetchAgentMarkdown(url),
     'agentProfiles.listMarkdown': ({ url }) => listAgentMarkdown(url),
     'agentProfiles.list': (_params, connection) => profileService().list().filter((profile) => readsAgent(connection, profile.agent)),

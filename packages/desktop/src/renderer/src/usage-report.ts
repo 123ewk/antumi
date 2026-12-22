@@ -127,7 +127,8 @@ export function createDashboardLoader(deps: DashboardLoaderDeps = {}) {
             timeZone,
             ...(active.features.includes('small-model-stats') ? { includeSmallModels: true, includeTitleCosts: true } : {}),
             ...(active.features.includes('agent-memory-review') ? { includeMemoryCosts: true } : {}),
-            ...(active.features.includes('danmaku') ? { includeDanmakuCosts: true } : {})
+            ...(active.features.includes('danmaku') ? { includeDanmakuCosts: true } : {}),
+            ...(active.features.includes('prompt-enhance') ? { includePromptEnhanceCosts: true } : {})
           })).then((stats) => {
             if (!stats) {
               if (cachedStats?.promise === promise) cachedStats = null

@@ -1,4 +1,4 @@
-import { ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
+import { MAX_ENHANCE_REQUIREMENTS, ModelProviderId, AgentKind, ChatPermissionMode, ConversationSort, PROJECT_COLORS, TranslateLanguage } from '@antumi/protocol'
 import { z } from 'zod'
 import { create } from 'zustand'
 import { BACKDROPS, BACKDROP_MODES, BACKDROP_SCOPES, BACKDROP_FITS } from './backdrops'
@@ -229,6 +229,9 @@ const Preferences = z.object({
   // The model each agent does small jobs with (helpers, translation, commit messages), where
   // the user picked one; otherwise its cheapest.
   quickModels: z.partialRecord(AgentKind, z.string().min(1)).catch({}),
+  // The composer's enhance button, and how the user wants messages rewritten.
+  promptEnhance: z.boolean().catch(true),
+  promptEnhanceRequirements: z.string().max(MAX_ENHANCE_REQUIREMENTS).catch(''),
   // Whether a new helper is given the main conversation's latest messages: as last chosen.
   helperContext: z.boolean().catch(false)
 })

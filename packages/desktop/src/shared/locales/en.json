@@ -1280,6 +1280,21 @@
     "waitingForOwnWriterCard": "Waiting for other edits in this conversation to finish",
     "writerEditing": "{name} editing {dirs}"
   },
+  "PromptEnhance": {
+    "settingDescription": "Show the enhance button in the composer. It rewrites your message with the small model chosen below.",
+    "requirements": "Enhancement requirements",
+    "requirementsDescription": "Optional. Added to the built-in rules each time a message is enhanced.",
+    "requirementsPlaceholder": "For example: always write in English; list acceptance criteria at the end",
+    "tooLong": "Too long to enhance: {max} characters at most",
+    "enhance": "Enhance prompt",
+    "hint": "Enhance prompt: rewrite it more clearly with a small model",
+    "enhancing": "Enhancing… click to cancel",
+    "undo": "Enhanced. Click to restore your original",
+    "unchanged": "This message is already clear; nothing was changed.",
+    "failed": "Could not enhance the message: {detail}",
+    "unsupported": "None of the AI tools on this computer can enhance prompts.",
+    "dismiss": "Dismiss"
+  },
   "ChatDelivery": {
     "sending": "Sending…",
     "failedSummary": "Send failed",

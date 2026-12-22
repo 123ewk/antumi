@@ -1280,6 +1280,21 @@
     "waitingForOwnWriterCard": "Aguardando a conclusão de outras edições nesta conversa",
     "writerEditing": "{name} edição {dirs}"
   },
+  "PromptEnhance": {
+    "settingDescription": "Mostra o botão de melhorar no campo de mensagem. Ele reescreve a mensagem com o modelo pequeno escolhido abaixo.",
+    "requirements": "Requisitos de melhoria",
+    "requirementsDescription": "Opcional. Adicionado às regras internas sempre que uma mensagem é melhorada.",
+    "requirementsPlaceholder": "Por exemplo: escreva sempre em inglês; liste os critérios de aceitação no final",
+    "tooLong": "Texto longo demais para melhorar: no máximo {max} caracteres",
+    "enhance": "Melhorar prompt",
+    "hint": "Melhorar prompt: reescreva com mais clareza usando um modelo pequeno",
+    "enhancing": "Melhorando… clique para cancelar",
+    "undo": "Prompt melhorado. Clique para restaurar o original",
+    "unchanged": "Esta mensagem já está clara; nada foi alterado.",
+    "failed": "Não foi possível melhorar a mensagem: {detail}",
+    "unsupported": "Nenhuma das ferramentas de IA neste computador pode melhorar prompts.",
+    "dismiss": "Dispensar"
+  },
   "ChatDelivery": {
     "sending": "Enviando…",
     "failedSummary": "Falha no envio",

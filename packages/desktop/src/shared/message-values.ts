@@ -1226,6 +1226,19 @@ export interface MessageValues {
   "DelegationDelivery.waitingForDirectoryCard": NoValues
   "DelegationDelivery.waitingForOwnWriterCard": NoValues
   "DelegationDelivery.writerEditing": { name: unknown; dirs: unknown }
+  "PromptEnhance.settingDescription": NoValues
+  "PromptEnhance.requirements": NoValues
+  "PromptEnhance.requirementsDescription": NoValues
+  "PromptEnhance.requirementsPlaceholder": NoValues
+  "PromptEnhance.tooLong": { max: unknown }
+  "PromptEnhance.enhance": NoValues
+  "PromptEnhance.hint": NoValues
+  "PromptEnhance.enhancing": NoValues
+  "PromptEnhance.undo": NoValues
+  "PromptEnhance.unchanged": NoValues
+  "PromptEnhance.failed": { detail: unknown }
+  "PromptEnhance.unsupported": NoValues
+  "PromptEnhance.dismiss": NoValues
   "ChatDelivery.sending": NoValues
   "ChatDelivery.failedSummary": NoValues
   "ChatDelivery.unconfirmed": NoValues

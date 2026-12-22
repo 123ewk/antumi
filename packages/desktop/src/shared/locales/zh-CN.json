@@ -1280,6 +1280,21 @@
     "waitingForOwnWriterCard": "等待当前会话其他委派完成后自动回传",
     "writerEditing": "{name} 正在修改 {dirs}"
   },
+  "PromptEnhance": {
+    "settingDescription": "在输入框右下角显示增强按钮，用下面「轻量任务用的模型」改写消息。",
+    "requirements": "增强要求",
+    "requirementsDescription": "可选。每次增强时附加在内置规则之后。",
+    "requirementsPlaceholder": "例如：一律用英文；结尾列出验收标准",
+    "tooLong": "内容太长，最多增强 {max} 字",
+    "enhance": "增强提示词",
+    "hint": "增强提示词：用小模型把它改写得更清楚",
+    "enhancing": "正在增强…点击取消",
+    "undo": "已增强，点击恢复原文",
+    "unchanged": "这条消息已经够清楚，没有改动。",
+    "failed": "没能增强：{detail}",
+    "unsupported": "这台电脑上的 AI 工具都不支持增强提示词。",
+    "dismiss": "关闭提示"
+  },
   "ChatDelivery": {
     "sending": "发送中…",
     "failedSummary": "发送失败",

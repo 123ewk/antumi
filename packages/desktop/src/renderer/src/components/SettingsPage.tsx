@@ -20,6 +20,7 @@ import { modeLabel } from './ChatOptionsBar'
 import { detectedAgents, useInstalledAgents } from '../installed-agents'
 import { PluginSettings } from './PluginSettings'
 import { InstalledAgentsSettings } from './InstalledAgentsSettings'
+import { PromptEnhanceSettings } from './PromptEnhanceSettings'
 import { TitleNamingSettings } from './TitleNamingSettings'
 import { AutoArchiveSettings } from './AutoArchiveSettings'
 import { WorktreeCleanSettings } from './WorktreeCleanSettings'
@@ -607,6 +608,7 @@ function ConversationGeneralSettings() {
       <WorktreeCleanSettings />
       <PullRequestSettings />
       <TranslationRows />
+      <PromptEnhanceSettings />
       <SettingsRow
         label={t('SettingsPage.modelForQuickTasks_1609')}
         description={t('SettingsPage.useThisAgentSModelForTranslationCommit')}
@@ -1050,7 +1052,7 @@ const CONVERSATION_SECTION: Section = localized(() => ({
     t('SettingsPage.chinese'), t('SettingsPage.english'), 'english', t('SettingsPage.japanese'),
     t('SettingsPage.korean'), t('SettingsPage.autoTranslate'), t('SettingsPage.original'),
     t('SettingsPage.translation'), t('AgentModelPicker.model'), t('SettingsPage.quick'),
-    t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), 'haiku'
+    t('ConversationBranches.commitMessage'), t('DiscussionView.summary'), t('PromptEnhance.enhance'), t('PromptEnhance.requirements'), 'prompt', 'haiku'
   ],
   Icon: ChatIcon,
   Body: ConversationGeneralSettings

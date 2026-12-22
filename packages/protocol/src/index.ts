@@ -144,3 +144,4 @@ export * from './agent-proxy-policy'
 
 export * from './wechat-remote'
 export * from './danmaku'
+export * from './prompt-enhance'
