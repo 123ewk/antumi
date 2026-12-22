@@ -221,6 +221,10 @@ if (!archived.ok) return { notice: archived.message }
 
 旧 Antumi 不认识这两个新范围，装不上声明了它们的插件，所以要把 `engines.antumi` 设为带这个功能的版本。
 
+## 0.15.1 之后：按钮
+
+manifest 的 `contributes.menus` 多了 `titlebar` 和 `composer`，把命令放成标题栏和输入框的按钮；命令多了可选的 `icon`，写法同页面的图标。`commands` 的处理函数不变：从输入框按钮运行时 `args.target` 是那个会话，从标题栏按钮运行时没有目标。旧 Antumi 忽略这些。
+
 ## 0.15.1 之后：`host.has`
 
 `host.has('方法名')` 说这个 Antumi 有没有某个宿主方法，不用真的调用。Antumi 在握手里报它有哪些；不报的旧版本，SDK 按它们都有的那些方法回答；没有宿主接口时一律是 `false`。它不管范围：没声明范围的方法也可能是 `true`，调用时仍以 `access-denied` 拒绝。

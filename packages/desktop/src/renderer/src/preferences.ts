@@ -45,6 +45,8 @@ const Preferences = z.object({
   // A palette a plugin ships (plugin:<plugin id>:<palette id>), worn instead of `palette` while its
   // plugin is on. Null, and in storage from before plugins shipped any, the palette above shows.
   pluginPalette: z.string().regex(PLUGIN_PALETTE_SELECTION).nullable().catch(null),
+  // Plugins whose title bar and composer buttons the user put away, by id.
+  hiddenPluginButtons: z.array(z.string()).catch([]),
   projectColors: z.record(z.string(), z.enum(PROJECT_COLORS)).catch({}),
   // The letters each project was given when it first showed up, by projectColorKey.
   projectMarks: z.record(z.string(), ProjectMark).catch({}),

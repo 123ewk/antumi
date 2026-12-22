@@ -7598,6 +7598,11 @@ export interface MessageValues {
   "PluginUninstall.keepHint": NoValues
   "PluginUninstall.delete": NoValues
   "PluginUninstall.deleteHint": NoValues
+  "PluginButtons.group": NoValues
+  "PluginButtons.of": { title: unknown; plugin: unknown }
+  "PluginButtons.all": NoValues
+  "PluginButtons.hide": NoValues
+  "PluginButtons.show": NoValues
   "PluginCommands.ran": { title: unknown }
   "PluginCommands.failed": { plugin: unknown; title: unknown; message: unknown }
   "PluginCommands.running": { title: unknown }

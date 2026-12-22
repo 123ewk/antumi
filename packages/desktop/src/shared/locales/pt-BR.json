@@ -8266,6 +8266,13 @@
     "delete": "Exclua os dados",
     "deleteHint": "Não pode ser desfeito"
   },
+  "PluginButtons": {
+    "group": "Botões de plugins",
+    "of": "{title} ({plugin})",
+    "all": "Todos os botões de plugins",
+    "hide": "Ocultar seus botões",
+    "show": "Mostrar seus botões"
+  },
   "PluginCommands": {
     "ran": "Executei “{title}”",
     "failed": "{plugin}: “{title}” não foi executado: {message}",

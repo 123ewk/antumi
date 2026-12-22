@@ -13,6 +13,7 @@ import { PluginSettingField } from './plugin-settings'
 import { MAX_PLUGIN_EVENT_BATCH, PLUGIN_EVENT_SCOPES, PLUGIN_EVENTS, PluginEvent, PluginEventName } from './plugin-events'
 import { PluginSchedule, PluginScheduleId } from './plugin-schedules'
 import { PLUGIN_MENU_PLACES, PluginCommand, PluginCommandId, PluginCommandResult, PluginMenus } from './plugin-commands'
+import { PluginIcon } from './plugin-icon'
 import { PluginCallContext, PluginHostRequest } from './plugin-host'
 import { MAX_PLUGIN_VIEWS, PluginView, PluginViewDeclaration, PluginViewId, PluginViewTarget } from './plugin-views'
 import { MAX_PLUGIN_MENTION_SOURCES, PluginMentionAnswer, PluginMentionRequest, PluginMentionSource } from './plugin-mentions'
@@ -36,11 +37,6 @@ export const PluginSource = z.object({ id: SourceId, name: z.string().min(1).max
 // A page the plugin draws itself, which the desktop shows in a sandboxed frame. entry is its HTML,
 // in a directory of its own inside the package: everything in that directory is served to the frame.
 export const PluginPageId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)
-// One SVG path in the host's text colour, never plugin-supplied markup or a remote image: a package
-// stays text the market's scan reads, and nothing is fetched to show it. A stroke on a 20px grid, or
-// with fill, a solid shape on the 24px grid brand marks come on (Simple Icons), so one drops in as is.
-export const PluginIcon = z.object({ path: z.string().min(1).max(2048).regex(/^[Mm][MmLlHhVvCcSsQqTtAaZz0-9eE+.,\s-]+$/), fill: z.boolean().optional() })
-export type PluginIcon = z.infer<typeof PluginIcon>
 // A platform's own logo in its own colours, never recoloured: an .svg or .png in the package, on
 // the plugin's top-level icon only. Core checks the file when it reads the package (an SVG may carry
 // no script, event handler or reference outside itself) and hands clients its bytes as a data URL.
@@ -273,7 +269,8 @@ export const PluginInfo = z.object({
   settings: z.array(PluginSettingField).optional(),
   events: z.array(PluginEventName).optional(),
   schedules: z.array(PluginSchedule).optional(),
-  commands: z.array(PluginCommand).optional(),
+  // An icon this version cannot read costs the icon, not the listing.
+  commands: z.array(PluginCommand.extend({ icon: PluginIcon.optional().catch(undefined) })).optional(),
   menus: PluginMenus.optional(),
   // Its panels and overview cards (feature plugin-views), absent when it declares none. A client
   // leaves out one it cannot read (a slot a newer core adds) rather than the whole listing.
