@@ -252,6 +252,7 @@ export class ConfigTransferService {
         smallModel: provider.smallModel,
         agents: provider.agents,
         headers,
+        codexWebSocket: provider.codexWebSocket,
         smallJobs: provider.smallJobs,
         newApiThreshold: provider.newApiThreshold
       }
@@ -955,6 +956,7 @@ function providerInput(provider: ConfigTransferModelProvider, id: string | null,
     apiKey: null,
     // Left out keeps this home's headers; cleared where the address changed. Names travel only.
     headers: previous ? undefined : {},
+    codexWebSocket: provider.codexWebSocket,
     smallJobs: provider.smallJobs,
     newApiThreshold: provider.newApiThreshold
   }

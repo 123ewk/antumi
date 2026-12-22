@@ -212,6 +212,8 @@ CNB 检查来自确切 head SHA 的 `/-/git/commit-statuses/{sha}`，未知状�
 
 **会话速度档**（core 声明 `chat-service-tier`）：普通 Codex 会话也能选速度档。`conversations.create` 可带 `serviceTier`，`conversations.setOption` 多一个选项 `serviceTier`，存进该 Agent 的模型设置（`{ model, effort, serviceTier }`），聊天状态项和 `chatOptions` 带出当前档位。回合之间切换时，档位随下一轮的 `turn/start` 交给 Codex（作用于这一轮及之后），用 `thread/settings/updated` 回报的档位显示。Codex 对任何档位都照单全收并回报，所以 core 和驱动只按当前模型 `model/list` 列出的档位校验，不以回报判断是否可用。换到不提供该档位的模型时退回 Standard，换到不列档位的模型时清掉，免得下次启动通不过确认。存了档位的会话启动时仍须 Codex 确认（同委派）。
 
+**服务商 WebSocket**（core 声明 `provider-codex-websocket`）。提供 Responses 接口的服务商可在「高级」里开启 Codex WebSocket，默认关闭。普通会话和委派在启动 Codex 时按服务商传入 `supports_websockets=true`，连接和回退由 Codex 处理。服务商的连通性测试仍使用 HTTP，不验证 WebSocket 握手。
+
 **服务商 Fast**（core 声明 `provider-codex-fast`）。在提供 Responses 接口的服务商里按模型勾选 Fast（`ProviderModel.fast`）。Codex 用服务商的声明校验速度档，并把 `priority` 写进启动用的模型目录，包括自定义模型名，否则 CLI 可能省略请求的 `service_tier`。会话选「跟随默认」时，`setOption` 传 `inherit` 清掉已存档位，下轮用 `null` 撤销线程覆盖。委派未指定时不存档位。服务商是否实际加速、如何计费由服务商决定。
 
 Claude Code 的快速模式走同一套：`initialize` 回的模型行带 `supportsFastMode` 的，驱动给它列一个 `fast`（Fast）档，Standard 即 `default`；当前档位取自 `fast_mode_state`（`on`、`cooldown` 为 Fast）和用户的切换。切换是回合之间发 `apply_flag_settings { fastMode }`，和推理强度同一条控制请求，不写用户的设置文件。

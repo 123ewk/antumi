@@ -33,6 +33,7 @@ const Saved = z.object({
   agents: z.array(AgentKind),
   // Absent in files written before them: none, and small jobs on the provider.
   headers: ProviderHeaders.optional(),
+  codexWebSocket: z.boolean().optional(),
   smallJobs: ProviderSmallJobs.optional(),
   newApiThreshold: NewApiThreshold.optional(),
   keyRef: z.string().nullable(),
@@ -254,9 +255,10 @@ export class ModelProviderStore {
         defaultModel: follows && input.defaultModel === preset.defaultModel ? null : input.defaultModel,
         smallModel: follows && input.smallModel === preset.smallModel ? null : input.smallModel,
         agents,
-        // An older client sends neither: what was saved stays.
+        // An older client omits these: what was saved stays.
         newApiThreshold: input.newApiThreshold === undefined ? previous?.newApiThreshold : input.newApiThreshold,
         headers: input.headers ?? previous?.headers ?? {},
+        codexWebSocket: Boolean(endpoints.openai?.responsesUrl && (input.codexWebSocket ?? previous?.codexWebSocket)),
         smallJobs: input.smallJobs ?? previous?.smallJobs ?? 'provider',
         keyRef, revision, createdAt: previous?.createdAt ?? now, updatedAt: now
       }

@@ -6010,6 +6010,7 @@ export interface MessageValues {
   "ModelProviderSettings.modelId": NoValues
   "ModelProviderSettings.modelLabel": NoValues
   "ModelProviderSettings.efforts": NoValues
+  "ModelProviderSettings.webSocketHint": NoValues
   "ModelProviderSettings.fastHint": NoValues
   "ModelProviderSettings.images": NoValues
   "ModelProviderSettings.newModel": NoValues
