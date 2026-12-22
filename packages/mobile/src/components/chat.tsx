@@ -541,15 +541,12 @@ export function QuestionDock({ item, conversation }: { item: Question; conversat
     setBusy(true)
     void respond(conversation.id, item.requestId, 'allow', { answers }).finally(() => setBusy(false))
   }
-  // Asked in passing, a question with nothing to pick is answered by a message from the composer,
-  // so the dock only shows it in full.
-  const unpickable = item.questions.some((question) => question.options.length === 0 && !allowsFreeText(question))
   const open = conversation.chat?.request?.requestId === item.requestId ? conversation.chat.request.open : undefined
   if (folded) return <FoldedDock icon={<StatusGlyph status="waiting" />} label={t('asksYou')} summary={item.questions[0]?.question ?? ''} />
   return (
     <DockCard>
       <DockKicker icon={<StatusGlyph status="waiting" />} label={t('asksYou')} open={open} />
-      {item.async ? <Text style={[type.caption, { color: theme.textMuted }]}>{t(unpickable ? 'asyncQuestionReplyBelow' : 'asyncQuestion')}</Text> : null}
+      {item.async ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('asyncQuestion')}</Text> : null}
       <DockBody ref={body} measure={measure}>
       {item.questions.map((question) => (
         <View key={question.id} style={styles.question} onLayout={(event) => { tops.current[question.id] = event.nativeEvent.layout.y }}>
@@ -585,7 +582,7 @@ export function QuestionDock({ item, conversation }: { item: Question; conversat
         </View>
       ))}
       </DockBody>
-      {canOperate() && !(item.async && unpickable) ? (
+      {canOperate() ? (
         <Button label={t('submitAnswer')} kind="primary" busy={busy} disabled={!complete} wide onPress={submit} />
       ) : viewsOnly() ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('viewOnly')}</Text> : null}
     </DockCard>

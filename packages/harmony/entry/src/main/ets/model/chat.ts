@@ -311,12 +311,14 @@ function questionOf(record: JsonRecord): Question | null {
       options.push({ id: textOrNull(option['id']), label: textOf(option['label'], ''), description: textOrNull(option['description']) })
     }
     const rawFreeText = entry['freeTextField']
+    // A cached entry says it outright: its field is null both when free text is off and when it goes under the id.
+    const cachedAllowed = entry['freeTextAllowed']
     questions.push({
       id: textOf(entry['id'], ''),
       header: textOf(entry['header'], ''),
       question: textOf(entry['question'], ''),
       multiSelect: flagOf(entry['multiSelect']),
-      freeTextAllowed: rawFreeText !== false,
+      freeTextAllowed: typeof cachedAllowed === 'boolean' ? cachedAllowed : rawFreeText !== false,
       freeTextField: textOrNull(rawFreeText),
       options: options
     })

@@ -66,6 +66,7 @@ describe('the HarmonyOS chat model', () => {
       { freeTextAllowed: false, freeTextField: null },
       { freeTextAllowed: true, freeTextField: null }
     ])
+    expect(parseCachedChatItem(JSON.parse(JSON.stringify(item)))).toEqual(item)
     const answers = collectQuestionAnswers(
       item!.question!.questions,
       new Map<string, string[]>([['q1', ['A']], ['q2', ['A']]]),
