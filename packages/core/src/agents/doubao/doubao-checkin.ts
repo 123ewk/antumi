@@ -8,8 +8,8 @@ import { readDoubaoCliSession, type DoubaoCliSession } from './doubao-auth'
 import { resolveDoubaoClientVersions, type DoubaoClientVersions } from './doubao-client-versions'
 
 // Doubao daily check-in status, read-only: launch -> campaign detail uses the local Doubao CLI sign-in
-// (Windows DPAPI, read-only) and the CLI's own device id. No signed request, no desktop app files and
-// no claim: the user checks in in the Doubao desktop app.
+// (Windows DPAPI, read-only) and the CLI's own device id, with the version of the local desktop app. No
+// signed request and no claim: the user checks in in the Doubao desktop app.
 
 const TIMEZONE = 'Asia/Shanghai'
 const DEFAULT_GROUP = 'pc_incentive_task_mvp_v3'
@@ -89,12 +89,12 @@ async function postReadOnly(session: DoubaoCliSession, versions: DoubaoClientVer
   return parsed.data
 }
 
-export async function readDoubaoCheckinStatus(deps: DoubaoCheckinDeps = {}): Promise<CheckinReading | 'unsupported-sign-in' | null> {
+export async function readDoubaoCheckinStatus(deps: DoubaoCheckinDeps = {}): Promise<CheckinReading | 'unsupported-sign-in' | 'device-missing' | null> {
   const session = await (deps.readSession ?? readDoubaoCliSession)()
   if (session === 'unsupported-sign-in') return 'unsupported-sign-in'
   if (!session) return null
   const versions = await (deps.resolveVersions ?? resolveDoubaoClientVersions)()
-  if (!versions) throw new UsageFetchError('request-failed', '未找到本机豆包桌面端，无法查询今日签到状态')
+  if (!versions) return 'device-missing'
   const launch = await postReadOnly(session, versions, LAUNCH_PATH, { aid: DOUBAO_AID }, deps)
   const group = LaunchData.safeParse(launch.data).data?.ug_campaign_info?.campaign_group_code?.trim() || DEFAULT_GROUP
   const detail = await postReadOnly(session, versions, DETAIL_PATH, { campaign_group_code: group }, deps)

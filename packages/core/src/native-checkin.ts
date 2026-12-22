@@ -17,6 +17,7 @@ export async function readNativeCheckinStatus(agent: AgentKind, now: number = Da
   try {
     const reading = await checkin.status()
     if (reading === 'unsupported-sign-in') return { state: 'unsupported', day: null, timezone, streakDays: null, error: null, checkedAt: now, unsupported: 'sign-in' }
+    if (reading === 'device-missing') return { state: 'unsupported', day: null, timezone, streakDays: null, error: null, checkedAt: now, blocked: 'device-missing' }
     if (!reading) return { state: 'missing', day: null, timezone, streakDays: null, error: null, checkedAt: now }
     if (reading.checkedIn === true || (reading.checkedIn === false && reading.active === true)) {
       return {

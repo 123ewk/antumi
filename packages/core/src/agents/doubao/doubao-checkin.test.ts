@@ -13,6 +13,7 @@ import {
   unprotectDcsw1,
   type DoubaoCliSession
 } from './doubao-auth'
+import { doubao } from './doubao-adapter'
 import { readDoubaoCheckinStatus, type DoubaoHttpResponse } from './doubao-checkin'
 import { resolveDoubaoClientVersions } from './doubao-client-versions'
 import { parseDoubaoQuotaSummary, readDoubaoUsage } from './doubao-usage'
@@ -145,6 +146,15 @@ describe('Doubao quota balance reading', () => {
     expect(await readDoubaoUsage(undefined, undefined, { readSession: async () => 'unsupported-sign-in' })).toEqual({ signedIn: false })
   })
 
+  it('reports a sign-in it cannot decrypt as a failed reading, not a sign-out', async () => {
+    await expect(readDoubaoUsage(undefined, undefined, { readSession: async () => { throw new Error('dpapi') } }))
+      .rejects.toMatchObject({ code: 'request-failed' })
+  })
+
+  it('has a balance to read only on Windows', () => {
+    expect(Boolean(doubao.usage)).toBe(process.platform === 'win32')
+  })
+
   it('uses only the CLI device id for the balance request', async () => {
     let called: { url: string; headers: Record<string, string>; body: string } | null = null
     const reading = await readDoubaoUsage(undefined, undefined, {
@@ -245,13 +255,13 @@ describe('Doubao desktop client protocol versions', () => {
     expect(await resolveDoubaoClientVersions({ platform: 'win32', appDir: path.join(dir, 'missing-app'), logDir })).toEqual({ pcVersion: '1.2.3', runtimeVersion: '2.3.4' })
   })
 
-  it('refuses to query status when the desktop client versions are unknown', async () => {
+  it('says the desktop app is missing, asking nothing, when its versions are unknown', async () => {
     const fetch = vi.fn()
-    await expect(readDoubaoCheckinStatus({
+    expect(await readDoubaoCheckinStatus({
       readSession: async () => fakeSession(),
       resolveVersions: async () => null,
       fetch
-    })).rejects.toMatchObject({ code: 'request-failed' })
+    })).toBe('device-missing')
     expect(fetch).not.toHaveBeenCalled()
   })
 })

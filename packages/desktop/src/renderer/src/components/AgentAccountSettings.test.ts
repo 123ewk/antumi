@@ -98,6 +98,22 @@ describe('account settings availability', () => {
     expect(html).not.toContain('启用豆包签到')
   })
 
+  it('keeps the Doubao sign-in unknown where core cannot tell, and shows no balance line where none is read', () => {
+    const doubaoCheck = { ...check('doubao', 'ok'), nativeAccountLogin: true as const, signedIn: null }
+    useCore.setState({
+      environment: { ...environment, checks: [doubaoCheck] },
+      accounts: { accounts: [account('doubao', { signedIn: false, authState: 'failed' })], active: {}, autoSwitch: true },
+      accountUsage: []
+    })
+    expect(render()).not.toContain('未登录')
+    useCore.setState({
+      environment: { ...environment, checks: [{ ...doubaoCheck, signedIn: true }] },
+      accounts: { accounts: [account('doubao', { signedIn: true })], active: {}, autoSwitch: true }
+    })
+    expect(render()).toContain('已登录')
+    expect(render()).not.toContain('settings-quota-note')
+  })
+
   it('waits for installation checks before offering sign-in', () => {
     useCore.setState({ environment: null })
     expect(render()).toContain('正在读取账号')

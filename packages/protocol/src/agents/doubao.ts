@@ -24,10 +24,12 @@ export const doubao: AgentDescriptor = {
     verifyNativeModels: true,
     signIn: '在终端运行 doubao login'
   },
-  usageWhere: '在 设置 → 账号 或底栏查看',
+  usageWhere: '在豆包中查看',
   proxyPolicy: 'noProxy',
   nativeCheckin: {
-    signInUnsupported: '当前系统暂不支持读取豆包 CLI 登录态查看签到状态（目前仅支持 Windows）'
+    signInUnsupported: '当前系统暂不支持读取豆包 CLI 登录态查看签到状态（目前仅支持 Windows）',
+    deviceMissing: '安装豆包桌面端并打开一次后，可以在这里查看今日签到',
+    appUrl: 'doubaoapp://'
   },
   translations: {
     en: {
@@ -38,9 +40,11 @@ export const doubao: AgentDescriptor = {
         bypass: { label: 'Allow all', description: 'Run tools without asking for approval' }
       },
       environment: { role: 'Runs the local Doubao CLI through doubao acp serve.', install, verifyNativeModels: true, signIn: 'Run doubao login in a terminal' },
-      usageWhere: 'Check in Settings → Accounts or the status bar',
+      usageWhere: 'Check in Doubao',
       nativeCheckin: {
-        signInUnsupported: 'Doubao check-in status is currently readable on Windows only'
+        signInUnsupported: 'Doubao check-in status is currently readable on Windows only',
+        deviceMissing: 'Install the Doubao desktop app and open it once to see today’s check-in here',
+        appUrl: 'doubaoapp://'
       }
     }
   }

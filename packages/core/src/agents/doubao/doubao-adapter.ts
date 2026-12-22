@@ -55,7 +55,8 @@ export const doubao: AgentAdapter = {
   optionsFromState: true,
   signedIn: () => hasDoubaoCredentials(),
   nativeAccountLogin: doubaoLoginCommand,
-  usage: readDoubaoUsage,
+  // The CLI's sign-in is only readable on Windows: elsewhere there is no usage to show, not a signed-out one.
+  ...(process.platform === 'win32' ? { usage: readDoubaoUsage } : {}),
   nativeCheckin: {
     timezone: DOUBAO_CHECKIN_TIMEZONE,
     status: () => readDoubaoCheckinStatus()

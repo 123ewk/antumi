@@ -92,8 +92,9 @@ export type CheckinClaim =
 // it (Doubao's): null where it is not signed in, and a CheckinReading that may have active true.
 export type NativeCheckinSupport = {
   timezone: string
-  // 'unsupported-sign-in' where this computer cannot read the agent's sign-in for it.
-  status(): Promise<CheckinReading | 'unsupported-sign-in' | null>
+  // 'unsupported-sign-in' where this computer cannot read the agent's sign-in for it, 'device-missing' where it lacks the
+  // app the status is read with.
+  status(): Promise<CheckinReading | 'unsupported-sign-in' | 'device-missing' | null>
 }
 
 export type AccountSupport = {

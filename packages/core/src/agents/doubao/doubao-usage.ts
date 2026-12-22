@@ -62,10 +62,11 @@ export type DoubaoUsageDeps = {
 }
 
 export async function readDoubaoUsage(_home?: string, _account?: unknown, deps: DoubaoUsageDeps = {}): Promise<UsageReading> {
-  const session = await (deps.readSession ?? readDoubaoCliSession)().catch(() => null)
-  if (session === null) return { signedIn: false }
-  // Platforms where the CLI's sign-in cannot be read yet report nothing rather than an empty reading.
-  if (session === 'unsupported-sign-in') return { signedIn: false }
+  // A sign-in that is there but cannot be decrypted is a failed reading, not a sign-out.
+  const session = await (deps.readSession ?? readDoubaoCliSession)().catch(() => {
+    throw new UsageFetchError('request-failed', '无法读取豆包 CLI 登录态')
+  })
+  if (session === null || session === 'unsupported-sign-in') return { signedIn: false }
   const ctx = buildDoubaoRequestContext(session.deviceId)
   const query = new URLSearchParams({ ...ctx.params, web_tab_id: randomUUID() })
   const url = `${DOUBAO_ORIGIN}${QUOTA_SUMMARY}?${query.toString()}`

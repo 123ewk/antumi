@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AccountCheckin, AgentAccount, AgentKind } from '@antumi/protocol'
 import { t } from '../i18n'
-import { accountCheckinStatus, claimAccountCheckin, nativeAccountCheckinStatus, showError, useCore } from '../core-store'
+import { accountCheckinStatus, claimAccountCheckin, nativeAccountCheckinStatus, refreshUsage, showError, useCore } from '../core-store'
 import { canClaimCheckin, canRetryCheckin, checkinDayChanged, checkinOutcomeText, checkinStatusText } from '../account-checkin'
-import { openDoubaoApp } from '../desktop-bridge'
+import { openCheckinApp } from '../desktop-bridge'
 import { agentLabel } from '../labels'
 import { useNow } from '../usage-format'
 import { SettingsRow } from './SettingsControls'
@@ -93,12 +93,33 @@ export function NativeAccountCheckinRow({ agent }: { agent: AgentKind }) {
     })
   }, [agent, reading])
 
-  if (status?.state === 'unsupported') return null
+  // The day is checked in, or the app installed, outside Antumi: asked again when the user comes back to the window, the
+  // balance with it once the day is done.
+  const awaiting = status?.state === 'available' || status?.blocked === 'device-missing'
+  useEffect(() => {
+    if (!awaiting) return
+    const signal = lifetime.current
+    let asking = false
+    const again = () => {
+      if (asking) return
+      asking = true
+      void nativeAccountCheckinStatus(agent).then((result) => {
+        asking = false
+        if (signal?.aborted || !result || result.state === 'error') return
+        setStatus(result)
+        if (result.state === 'checked-in') void refreshUsage()
+      })
+    }
+    window.addEventListener('focus', again)
+    return () => window.removeEventListener('focus', again)
+  }, [agent, awaiting])
+
+  if (status?.state === 'unsupported' && status.blocked !== 'device-missing') return null
 
   const openApp = async () => {
     setOpening(true)
     try {
-      if (!await openDoubaoApp()) showError(t('AgentAccounts.checkinOpenAppFailed', { value1: agentLabel(agent) }))
+      if (!await openCheckinApp(agent)) showError(t('AgentAccounts.checkinOpenAppFailed', { value1: agentLabel(agent) }))
     } finally {
       setOpening(false)
     }

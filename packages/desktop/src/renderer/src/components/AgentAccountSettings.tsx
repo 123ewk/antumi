@@ -364,7 +364,9 @@ function NativeAccount({ agent, signedIn, account }: { agent: AgentKind; signedI
     wasSigningIn.current = signingIn
   }, [signingIn])
   const nativeCheckinSupported = useAccountNativeCheckinSupported()
-  const effectiveSignedIn = account ? (accountAuthState(account) === 'checking' ? signedIn : account.signedIn) : signedIn
+  // While the account's own check runs or could not tell, what the environment check says stands, unknown included.
+  const authState = account && accountAuthState(account)
+  const effectiveSignedIn = !account || authState === 'checking' || authState === 'failed' ? signedIn : account.signedIn
   const summaryAccount: AgentAccount = account ?? { id: DEFAULT_ACCOUNT, agent, label: null, email: null, plan: null, signedIn: effectiveSignedIn === true, createdAt: 0 }
   const displayName = account ? accountName(account) : t('AgentAccounts.own')
   const hasMenu = Boolean(account) || (effectiveSignedIn === true && !signingIn)
