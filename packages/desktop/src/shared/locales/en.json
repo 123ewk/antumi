@@ -6587,6 +6587,7 @@
     "modelId": "Model ID",
     "modelLabel": "Display name",
     "efforts": "Efforts",
+    "webSocketHint": "Enable only if this provider supports Responses WebSocket; otherwise the first reply will be slower. Applies to newly started Codex chats and delegations.",
     "fastHint": "Enable only if this provider supports Codex Fast for this model. Additional charges may apply.",
     "images": "Images",
     "newModel": "New model",

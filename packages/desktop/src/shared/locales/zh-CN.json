@@ -6587,6 +6587,7 @@
     "modelId": "模型 ID",
     "modelLabel": "显示名称",
     "efforts": "思考档位",
+    "webSocketHint": "仅在服务商支持 Responses WebSocket 时开启，否则首次回复会变慢。对新启动的 Codex 会话和委派生效。",
     "fastHint": "仅在服务商支持此模型的 Codex Fast 速度档时勾选，可能额外计费。",
     "images": "支持图片",
     "newModel": "新模型",
