@@ -41,7 +41,7 @@ stdout 专供协议使用；日志使用 stderr（例如 `console.error`），�
 
 ## 测试插件：`@antumi/plugin-sdk/testing`
 
-需要比 0.15.1 新的 SDK。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里按真实的协议调用插件，不起子进程，也不依赖测试框架：
+需要 SDK 0.16.0。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里按真实的协议调用插件，不起子进程，也不依赖测试框架：
 
 ```ts
 import { testPlugin } from '@antumi/plugin-sdk/testing'
@@ -113,6 +113,76 @@ runPlugin({
 
 **和旧 Antumi 的兼容。** SDK 在握手里告诉 Antumi 它会处理 `event`、`schedule`、`command`，Antumi 只向声明了的插件发这些调用，旧 SDK（0.9.0 及以前）因此在新 Antumi 上不受影响。反过来在不支持这些功能的 Antumi 上：事件、定时和命令根本不会被叫起；`settings`、`secrets` 是空对象，`locale` 是 `zh-CN`；读 `dataDir` 抛出 `request-failed` 错误，提示升级 Antumi；`host.call` 和 `host.storage` 抛出 `code` 为 `unsupported` 的 `PluginHostError`。需要这些功能的插件应把 `engines.antumi` 设为带它们的 Antumi 版本，这样旧版本直接装不上。
 
+## 0.16.0：给智能体的工具
+
+`runPlugin` 多一个可选参数 `tools`，对应 manifest 的 `contributes.tools`，两边必须一一对应；原有的不变，旧插件不用改。
+
+```ts
+import { PluginError, runPlugin } from '@antumi/plugin-sdk'
+import manifest from '../manifest.json' with { type: 'json' }
+
+runPlugin({
+  manifest,
+  tools: {
+    async find_ticket({ key }, { secrets, signal }) {
+      if (typeof key !== 'string') throw new PluginError('缺少 key')
+      const response = await fetch(`https://tracker.example.com/api/tickets/${encodeURIComponent(key)}`, { headers: { authorization: `Bearer ${secrets.token}` }, signal })
+      return response.ok ? await response.text() : { text: `查不到 ${key}`, isError: true }
+    }
+  }
+})
+```
+
+- 参数由模型填写，Antumi 不按 `inputSchema` 核对，处理函数要自己检查。返回文本或 `{ text, isError? }`，最多 50,000 个字符；抛出的错误，消息原样交给智能体，不能含凭据。
+- `context` 是命令也有的那些，多一个 `conversationId`（插件有 `conversations:read` 并看得到这个会话时才有）。一次调用最多 60 秒，`signal` 在 55 秒时触发。
+- 导出 `PluginTools`、`PluginToolHandler`、`PluginToolFields`、`PluginToolArgs`、`PluginToolResult` 类型；`testPlugin` 多了 `plugin.tool(name, args, conversationId?)`。
+- 旧 Antumi 不认识 `tools`，需要它的插件应把 `engines.antumi` 设为带这个功能的版本。
+
+manifest 的写法、审批和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「给智能体的工具」。
+
+## 0.16.0：在智能体动手前拦下
+
+`runPlugin` 多一个可选参数 `beforeTool`，对应 manifest 的 `contributes.beforeTool`，两边必须同时有或同时没有；原有的不变，旧插件不用改。
+
+```ts
+runPlugin({
+  manifest,
+  beforeTool({ kind, tool, title, command, paths, truncated, conversationId }) {
+    if (command?.includes('--force')) return { deny: '不要强制推送，改用新提交。' }
+    if (paths?.some((path) => path.endsWith('.env'))) return { note: '这个文件里有凭据。' }
+  }
+})
+```
+
+- 返回 `{ deny }` 拒绝这次操作，理由会给智能体和用户看；返回 `{ note }` 在审批卡片上给用户一行提示；什么都不返回就当没问过。文字最多 500 个字符。**没有批准这个答案**，返回别的内容算出错。
+- 一次询问最多 3 秒，`signal` 在 2.5 秒时触发。超时、出错都按没问过处理，连续 5 次后 Antumi 暂停询问。
+- Claude Code 的操作不请求批准时也会问到，所以会比其他智能体问得多；处理函数要快，`match` 要写窄。
+- 导出 `PluginBeforeToolHandler`、`PluginToolCall`、`PluginBeforeToolAnswer`、`BeforeToolKind` 类型；`testPlugin` 多了 `plugin.beforeTool(call)`。
+- 旧 Antumi 不认识它，也不认识范围 `tools:refuse`，用它的插件应把 `engines.antumi` 设为带这个功能的版本。
+
+哪些智能体会被问到、匹配怎么写，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「在智能体动手前拦下」。
+
+## 0.16.0：管理会话和修改任务
+
+`host.call` 多了四个方法：`conversations.archive`、`conversations.rename`、`conversations.interrupt`（要 `conversations:manage`）和 `tasks.update`（要 `tasks:edit`，只改还没开始的任务的标题和说明）。和其他写操作一样，Antumi 不肯做时返回 `{ ok: false, reason, message }`，不抛错：
+
+```ts
+const archived = await host.call('conversations.archive', { id })
+if (!archived.ok) return { notice: archived.message }
+```
+
+旧 Antumi 不认识这两个新范围，装不上声明了它们的插件，所以要把 `engines.antumi` 设为带这个功能的版本。
+
+## 0.16.0：按钮
+
+manifest 的 `contributes.menus` 多了 `titlebar` 和 `composer`，把命令放成标题栏和输入框的按钮；命令多了可选的 `icon`，写法同页面的图标。`commands` 的处理函数不变：从输入框按钮运行时 `args.target` 是那个会话，从标题栏按钮运行时没有目标。旧 Antumi 忽略这些。
+
+## 0.16.0：`host.has`
+
+`host.has('方法名')` 说这个 Antumi 有没有某个宿主方法，不用真的调用。Antumi 在握手里报它有哪些；不报的旧版本，SDK 按它们都有的那些方法回答；没有宿主接口时一律是 `false`。它不管范围：没声明范围的方法也可能是 `true`，调用时仍以 `access-denied` 拒绝。
+
+`testPlugin` 多了 `hostMethods`，用来换一个 Antumi 测：方法列表、`'unsaid'`（不报方法的旧版本）或 `'none'`（没有宿主接口）；不给就是全部方法。
+
 ## 0.15.1：市场扫描不再因 SDK 报告
 
 打包进插件的 SDK 不再让市场扫描（`market/scan.mjs`）报 `network/dynamic-host`：MCP 服务地址改为按解析后的协议校验，不再含 `"https://"` 字面量。`runPlugin` 读 `process.env` 引起的 `env/whole-object` 由扫描器处理（规则集 8 起不检查后台入口，Antumi 只把 manifest 声明的变量交给它）。用 0.15.1 重新打包即可，接口没有变化。
@@ -183,83 +253,13 @@ runPlugin({
 
 在不认识这些的旧 Antumi 上，对应的位置不显示，调用不会发来；需要它们的插件应把 `engines.antumi` 设为带这些功能的版本。
 
-## 0.15.1 之后：给智能体的工具
-
-`runPlugin` 多一个可选参数 `tools`，对应 manifest 的 `contributes.tools`，两边必须一一对应；原有的不变，旧插件不用改。
-
-```ts
-import { PluginError, runPlugin } from '@antumi/plugin-sdk'
-import manifest from '../manifest.json' with { type: 'json' }
-
-runPlugin({
-  manifest,
-  tools: {
-    async find_ticket({ key }, { secrets, signal }) {
-      if (typeof key !== 'string') throw new PluginError('缺少 key')
-      const response = await fetch(`https://tracker.example.com/api/tickets/${encodeURIComponent(key)}`, { headers: { authorization: `Bearer ${secrets.token}` }, signal })
-      return response.ok ? await response.text() : { text: `查不到 ${key}`, isError: true }
-    }
-  }
-})
-```
-
-- 参数由模型填写，Antumi 不按 `inputSchema` 核对，处理函数要自己检查。返回文本或 `{ text, isError? }`，最多 50,000 个字符；抛出的错误，消息原样交给智能体，不能含凭据。
-- `context` 是命令也有的那些，多一个 `conversationId`（插件有 `conversations:read` 并看得到这个会话时才有）。一次调用最多 60 秒，`signal` 在 55 秒时触发。
-- 导出 `PluginTools`、`PluginToolHandler`、`PluginToolFields`、`PluginToolArgs`、`PluginToolResult` 类型；`testPlugin` 多了 `plugin.tool(name, args, conversationId?)`。
-- 旧 Antumi 不认识 `tools`，需要它的插件应把 `engines.antumi` 设为带这个功能的版本。
-
-manifest 的写法、审批和限制见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「给智能体的工具」。
-
-## 0.15.1 之后：在智能体动手前拦下
-
-`runPlugin` 多一个可选参数 `beforeTool`，对应 manifest 的 `contributes.beforeTool`，两边必须同时有或同时没有；原有的不变，旧插件不用改。
-
-```ts
-runPlugin({
-  manifest,
-  beforeTool({ kind, tool, title, command, paths, truncated, conversationId }) {
-    if (command?.includes('--force')) return { deny: '不要强制推送，改用新提交。' }
-    if (paths?.some((path) => path.endsWith('.env'))) return { note: '这个文件里有凭据。' }
-  }
-})
-```
-
-- 返回 `{ deny }` 拒绝这次操作，理由会给智能体和用户看；返回 `{ note }` 在审批卡片上给用户一行提示；什么都不返回就当没问过。文字最多 500 个字符。**没有批准这个答案**，返回别的内容算出错。
-- 一次询问最多 3 秒，`signal` 在 2.5 秒时触发。超时、出错都按没问过处理，连续 5 次后 Antumi 暂停询问。
-- Claude Code 的操作不请求批准时也会问到，所以会比其他智能体问得多；处理函数要快，`match` 要写窄。
-- 导出 `PluginBeforeToolHandler`、`PluginToolCall`、`PluginBeforeToolAnswer`、`BeforeToolKind` 类型；`testPlugin` 多了 `plugin.beforeTool(call)`。
-- 旧 Antumi 不认识它，也不认识范围 `tools:refuse`，用它的插件应把 `engines.antumi` 设为带这个功能的版本。
-
-哪些智能体会被问到、匹配怎么写，见 [插件文档](https://github.com/flyhero/antumi/blob/main/docs/PLUGINS.md) 的「在智能体动手前拦下」。
-
-## 0.15.1 之后：管理会话和修改任务
-
-`host.call` 多了四个方法：`conversations.archive`、`conversations.rename`、`conversations.interrupt`（要 `conversations:manage`）和 `tasks.update`（要 `tasks:edit`，只改还没开始的任务的标题和说明）。和其他写操作一样，Antumi 不肯做时返回 `{ ok: false, reason, message }`，不抛错：
-
-```ts
-const archived = await host.call('conversations.archive', { id })
-if (!archived.ok) return { notice: archived.message }
-```
-
-旧 Antumi 不认识这两个新范围，装不上声明了它们的插件，所以要把 `engines.antumi` 设为带这个功能的版本。
-
-## 0.15.1 之后：按钮
-
-manifest 的 `contributes.menus` 多了 `titlebar` 和 `composer`，把命令放成标题栏和输入框的按钮；命令多了可选的 `icon`，写法同页面的图标。`commands` 的处理函数不变：从输入框按钮运行时 `args.target` 是那个会话，从标题栏按钮运行时没有目标。旧 Antumi 忽略这些。
-
-## 0.15.1 之后：`host.has`
-
-`host.has('方法名')` 说这个 Antumi 有没有某个宿主方法，不用真的调用。Antumi 在握手里报它有哪些；不报的旧版本，SDK 按它们都有的那些方法回答；没有宿主接口时一律是 `false`。它不管范围：没声明范围的方法也可能是 `true`，调用时仍以 `access-denied` 拒绝。
-
-`testPlugin` 多了 `hostMethods`，用来换一个 Antumi 测：方法列表、`'unsaid'`（不报方法的旧版本）或 `'none'`（没有宿主接口）；不给就是全部方法。
-
 ## 维护与发布 SDK
 
 在 Antumi 主仓库运行：
 
 ```sh
 pnpm --filter @antumi/plugin-sdk build
-pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.15.1.tgz
+pnpm --filter @antumi/plugin-sdk pack --out /absolute/path/antumi-plugin-sdk-0.16.0.tgz
 pnpm verify:plugin-sdk
 ```
 

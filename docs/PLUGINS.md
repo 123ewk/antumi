@@ -634,7 +634,7 @@ runPlugin({
 | `failed` | 其他失败，或这次调用已经结束、被取消、超时 |
 | `unsupported` | 这个 Antumi 太旧，没有宿主接口（由 SDK 给出） |
 
-要按 Antumi 有没有某个方法来决定做不做一件事，先问 `host.has(方法名)`（需要比 0.15.1 新的 SDK），不用调用它再看是不是 `unknown-method`：
+要按 Antumi 有没有某个方法来决定做不做一件事，先问 `host.has(方法名)`（需要 SDK 0.16.0），不用调用它再看是不是 `unknown-method`：
 
 ```ts
 if (host.has('conversations.archive')) await host.call('conversations.archive', { id })
@@ -880,7 +880,7 @@ runPlugin({
 
 ### 给智能体的工具
 
-需要比 0.15.1 新的 SDK。`contributes.tools` 让插件给用户的智能体提供工具：智能体干活时可以自己调用，比如按编号查一个工单。处理函数在插件后台里运行，和命令一样拿得到设置、密钥、宿主和数据目录；数据贡献里的 MCP 脚本（`mcpServers` 的 `main`）拿不到这些。
+需要 SDK 0.16.0。`contributes.tools` 让插件给用户的智能体提供工具：智能体干活时可以自己调用，比如按编号查一个工单。处理函数在插件后台里运行，和命令一样拿得到设置、密钥、宿主和数据目录；数据贡献里的 MCP 脚本（`mcpServers` 的 `main`）拿不到这些。
 
 ```json
 {
@@ -945,7 +945,7 @@ manifest 里每一项：
 
 ### 在智能体动手前拦下
 
-需要比 0.15.1 新的 SDK。`contributes.beforeTool` 让插件在智能体要运行命令、改文件或用别的工具之前看一眼，可以**拒绝**并说明理由，也可以给用户**留一句提示**。它不能批准：没有「同意」这个返回值，用户或规则本来会不会放行，插件都影响不了。
+需要 SDK 0.16.0。`contributes.beforeTool` 让插件在智能体要运行命令、改文件或用别的工具之前看一眼，可以**拒绝**并说明理由，也可以给用户**留一句提示**。它不能批准：没有「同意」这个返回值，用户或规则本来会不会放行，插件都影响不了。
 
 ```json
 {
@@ -1046,7 +1046,7 @@ throw new PluginError('webhook 返回了 404，请检查地址')
 
 ### 测试后台
 
-`@antumi/plugin-sdk/testing` 让插件的测试不用自己写假宿主（需要比 0.15.1 新的 SDK）。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里走一遍真实的调用：握手、上下文、宿主请求、结果检查，用的是 SDK 运行时自己的代码和协议里的同一张方法表。它不依赖测试框架，不在插件代码里导入就不会打进安装包。
+`@antumi/plugin-sdk/testing` 让插件的测试不用自己写假宿主（需要 SDK 0.16.0）。`testPlugin` 收下传给 `runPlugin` 的那些东西，在测试进程里走一遍真实的调用：握手、上下文、宿主请求、结果检查，用的是 SDK 运行时自己的代码和协议里的同一张方法表。它不依赖测试框架，不在插件代码里导入就不会打进安装包。
 
 ```ts
 import { PluginHostError } from '@antumi/plugin-sdk'
@@ -1101,9 +1101,9 @@ SDK 0.11.0 在此之上加了视图、引用来源、补充上下文和页面订
 - 声明了事件时，0.11.0 的 `runPlugin` 可以只处理其中一部分；0.10.0 要求处理函数和声明完全一致。
 - 页面端的 `host.on` 在不认识它的旧 Antumi 上，3 秒内得不到回答，状态变为 `unsupported`，页面可以退回自己轮询。
 
-给智能体的工具（`tools`）比 0.15.1 新的 SDK 才有，`runPlugin` 多一个可选参数 `tools`。只带工具的插件，不认识它的旧 Antumi 会拒绝安装；还带别的内容的可以装上，只是没有工具，所以 `engines.antumi` 要写成带这个功能的版本。
+给智能体的工具（`tools`）要 SDK 0.16.0，`runPlugin` 多一个可选参数 `tools`。只带工具的插件，不认识它的旧 Antumi 会拒绝安装；还带别的内容的可以装上，只是没有工具，所以 `engines.antumi` 要写成带这个功能的版本。
 
-在智能体动手前拦下（`beforeTool`）同样比 0.15.1 新的 SDK 才有。旧 Antumi 不认识范围 `tools:refuse`，会拒绝安装用它的插件。
+在智能体动手前拦下（`beforeTool`）同样要 SDK 0.16.0。旧 Antumi 不认识范围 `tools:refuse`，会拒绝安装用它的插件。
 
 ## 插件界面：视图、徽标和聊天卡片
 
