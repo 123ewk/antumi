@@ -55,6 +55,12 @@ describe('usage ledger', () => {
     ledger.put('native', [event('two', now - 500)])
     expect(ledger.history(filter).totals).toMatchObject({ requests: 2, input: 20, output: 4 })
   })
+  it('starts a day at its own midnight, in a time zone off the hour too', async () => {
+    const { ledger } = await setup()
+    ledger.put('history', [event('before', Date.parse('2026-10-20T18:14:59.999Z')), event('after', Date.parse('2026-10-20T18:15:00Z')), event('later', Date.parse('2026-10-21T02:00:00Z'))])
+    const days = ledger.history({ range: 7, timeZone: 'Asia/Kathmandu' }).days
+    expect(days.filter((day) => day.requests > 0).map((day) => [day.day, day.requests])).toEqual([['2026-10-20', 1], ['2026-10-21', 2]])
+  })
   it('excludes session aggregates from time and model totals rather than assigning them to the last day', async () => {
     const { ledger } = await setup()
     ledger.put('session-db', [{ ...event('aggregate'), precision: 'session', input: 1000 }])
