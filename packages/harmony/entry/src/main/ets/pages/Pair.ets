@@ -188,6 +188,8 @@ struct PairPage {
             .borderRadius(Radius.md)
             .border({ width: 1, color: this.colors.border })
             .onChange((value: string) => {
+              // Also called when the field comes back after the code, which is no edit.
+              if (value === this.link) return;
               this.link = value;
               this.error = '';
             })
