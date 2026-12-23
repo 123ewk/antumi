@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { MOBILE_METHODS, MOBILE_NOTIFICATIONS } from './mobile-access'
+import { MOBILE_METHODS, MOBILE_NOTIFICATIONS, mobileMayCall } from './mobile-access'
 import { CORE_FEATURES, isRpcMethod, rpcSchemas } from './rpc'
-import { WebFrameRequest, webMayCall, webMayHear, WebOrigin, webSignInCode, webSignInUrl } from './web-access'
+import { decodeWebScanLink, encodeWebScanLink, WebFrameRequest, webMayCall, webMayHear, WebOrigin, webSignInCode, webSignInUrl } from './web-access'
 
 const methods = Object.keys(rpcSchemas).filter(isRpcMethod)
 
@@ -23,8 +23,10 @@ describe('what a signed-in browser may call', () => {
     expect(webMayHear('conversations.changed')).toBe(true)
   })
 
-  it('is no phone\'s business', () => {
-    expect(Object.keys(MOBILE_METHODS).filter((method) => method.startsWith('web.'))).toEqual([])
+  it('is no phone\'s business, but for letting a waiting browser in', () => {
+    expect(Object.keys(MOBILE_METHODS).filter((method) => method.startsWith('web.'))).toEqual(['web.scanRequest', 'web.answerScan'])
+    expect(mobileMayCall('web.answerScan', 'operate')).toBe(true)
+    expect(mobileMayCall('web.answerScan', 'view')).toBe(false)
     expect([...MOBILE_NOTIFICATIONS].filter((name) => name.startsWith('web.'))).toEqual([])
     expect(CORE_FEATURES).toContain('web-access')
   })
@@ -44,6 +46,12 @@ describe('web addresses', () => {
     expect(webSignInCode('#sign-in=')).toBeNull()
     expect(webSignInCode('#sign-in=%')).toBeNull()
     expect(webSignInCode('#other')).toBeNull()
+  })
+
+  it('names the computer and the waiting page in a QR code', () => {
+    const link = encodeWebScanLink({ computer: 'c0ffee', code: '01234567' })
+    expect(decodeWebScanLink(` ${link}\n`)).toEqual({ computer: 'c0ffee', code: '01234567' })
+    for (const other of ['antumi://web?c=c0ffee&code=123', 'antumi://pair?p=x', `${link}&x=1`, 'https://example.com']) expect(decodeWebScanLink(other), other).toBeNull()
   })
 
   it('tells a plugin page\'s files from the page that asks', () => {

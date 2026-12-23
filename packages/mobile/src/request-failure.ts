@@ -17,6 +17,7 @@ export function requestFailure(error: unknown): string {
       case 'provider-route-busy': return t('providerRouteBusy')
       case 'profile-archived': return t('agentArchived')
       case 'routine-not-found': return t('routineUnavailable')
+      case 'web-scan-unknown': return t('webSignInUnknown')
       case 'task-conversation':
       case 'task-chat-needs-resume':
       case 'no-chat': return t('taskChatOpenFromTask')

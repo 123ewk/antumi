@@ -417,6 +417,8 @@ Going further, “item automation” can hand each new item to an agent you pick
 1. In the desktop app's [**Settings → Web access**](antumi:settings/web-access), turn on **Allow web access**.
 2. Click **Create sign-in link** and open the link in the browser you want to sign in. It lasts 5 minutes and signs in one browser, once.
 
+With the phone app paired to this computer and allowed to operate it, you need no link: open the web address in the browser, scan the code on its sign-in page with **Me → Sign in to a web page** in the app, and tap **Allow**. Allow it only while you are looking at that page yourself. The HarmonyOS app does not support this yet.
+
 A signed-in browser has full control, including opening a terminal, so sign in only on browsers you trust. Under **Signed-in browsers** you can **Revoke** each one, which disconnects it at once; one not used for 30 days expires by itself.
 
 From another computer, use one of these (Antumi never opens itself to the local network, so `http://IP` does not work):

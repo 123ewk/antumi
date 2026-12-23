@@ -30,6 +30,14 @@
 .web-sign-in-body .web-sign-in-problem { color: var(--warning-text); }
 .web-sign-in-field { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-muted); }
 
+.web-scan { display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.web-scan-code { position: relative; display: grid; place-items: center; }
+.web-scan-code.ended .mobile-qr { opacity: 0.12; }
+.web-scan-code .button { position: absolute; }
+
+.web-sign-in-or { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--text-muted); }
+.web-sign-in-or::before, .web-sign-in-or::after { content: ''; flex: 1; border-top: 1px solid var(--border); }
+
 .web-updated {
   position: fixed;
   z-index: 100;

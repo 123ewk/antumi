@@ -8570,7 +8570,7 @@
     "browsers": "已登录的浏览器",
     "noBrowsers": "还没有浏览器登录。",
     "addBrowser": "添加浏览器",
-    "addBrowserDescription": "生成一条登录链接，只能登录一个浏览器、用一次。",
+    "addBrowserDescription": "生成一条登录链接，只能登录一个浏览器、用一次。也可以在浏览器里打开地址，用已配对的手机扫码。",
     "createLink": "生成登录链接",
     "newLink": "换一条链接",
     "linkExpires": "{minutes}:{seconds} 后失效，只能用一次。",
@@ -8588,7 +8588,8 @@
     "notificationsAsk": "页面在后台时通知你。",
     "notificationsAllowed": "已允许。通知内容在「通知」里设置。",
     "notificationsBlocked": "被浏览器拦截了。请在浏览器设置里允许这个网站的通知。",
-    "allowNotifications": "允许通知"
+    "allowNotifications": "允许通知",
+    "approvedBy": "由 {phone} 同意"
   },
   "WebPage": {
     "title": "登录 Antumi",
@@ -8598,12 +8599,19 @@
     "signingIn": "正在登录…",
     "refused": "链接已失效或已经用过，请重新生成。",
     "unreachable": "连不上 Antumi。请确认它正在运行并打开了网页访问，然后重试。",
-    "ended": "这个浏览器的登录已失效，请用新的链接登录。",
+    "ended": "这个浏览器的登录已失效，请重新登录。",
     "invalid": "这不是登录链接或登录码。",
     "updated": "Antumi 已更新，刷新后使用新版本。",
     "reload": "刷新",
     "later": "稍后",
     "dropTooLarge": "不能上传超过 100 MB 的文件。",
-    "dropFailed": "文件上传失败。"
+    "dropFailed": "文件上传失败。",
+    "scanHowTo": "用已配对手机上的 Antumi 扫码：我的 → 扫码登录网页。",
+    "scanLabel": "手机扫码登录的二维码",
+    "scanDigits": "扫不了就在手机上输入：{code}",
+    "scanRefused": "手机上拒绝了这次登录。",
+    "scanExpired": "二维码已失效。",
+    "scanAgain": "换一个二维码",
+    "orLink": "或使用登录链接"
   }
 }

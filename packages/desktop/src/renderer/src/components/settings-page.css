@@ -503,9 +503,6 @@
 .mobile-pairing[role='alertdialog'] { flex-direction: column; align-items: flex-start; gap: 8px; }
 .mobile-pairing-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mobile-pairing-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
-.mobile-qr { width: 168px; height: 168px; flex-shrink: 0; color-scheme: light; border-radius: var(--radius-sm); }
-.mobile-qr-back { fill: var(--surface); }
-.mobile-qr-modules { fill: var(--text); }
 .mobile-code { margin: 4px 0; font-family: var(--mono); font-size: 28px; letter-spacing: 0.12em; color: var(--text); }
 .mobile-device-controls { display: flex; gap: 8px; align-items: center; }
 .mobile-device-name { display: inline-flex; align-items: center; gap: 6px; }

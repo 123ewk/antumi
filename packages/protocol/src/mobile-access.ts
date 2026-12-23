@@ -92,6 +92,9 @@ export const MOBILE_METHODS: Partial<Record<RpcMethod, MobileAccess>> = {
   // Only ever to done (manualMoves).
   'tasks.move': 'operate',
   'tasks.cancel': 'operate',
+  // Letting in a browser whose page shows this code: it then does what the desktop does.
+  'web.scanRequest': 'operate',
+  'web.answerScan': 'operate',
   'attachments.begin': 'operate',
   'attachments.append': 'operate',
   'attachments.commit': 'operate',

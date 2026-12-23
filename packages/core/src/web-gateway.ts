@@ -6,14 +6,17 @@ import path from 'node:path'
 import type { Duplex, Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { WebSocket, WebSocketServer } from 'ws'
+import type { z } from 'zod'
 import {
   connectRpc, decodePreviewRequestPath, MAX_WEB_DROP_BYTES, PREVIEW_MAX_BYTES, PREVIEW_TYPES, previewHtml, PROTOCOL_VERSION,
-  RPC_MAX_FRAME_BYTES, RpcFrame, WEB_PAGE_SUBPROTOCOL, WEB_SUBPROTOCOL, WEB_TOKEN_SUBPROTOCOL, WebFrameRequest, WebPageId, WebSignInRequest,
-  type AgentPreviewRef, type RpcConnection, type WebDrop, type WebSession, type WebSignedIn
+  RPC_MAX_FRAME_BYTES, RpcFrame, WEB_PAGE_SUBPROTOCOL, WEB_SUBPROTOCOL, WEB_TOKEN_SUBPROTOCOL, WebFrameRequest, WebPageId, WebScanOpenRequest,
+  WebScanWaitRequest, WebSignInRequest,
+  type AgentPreviewRef, type RpcConnection, type WebDrop, type WebScanAnswer, type WebSession, type WebSignedIn
 } from '@antumi/protocol'
 import { DropTooLarge, saveDrop } from './web-drops'
 import { FramesFull, WebFrames, type FrameAnswer } from './web-frames'
-import { WEB_IDLE_MS, type WebGatewayConfig, type WebGatewayDevice, type WebSignInAnswer } from './web-gateway-ipc'
+import type { CoreAsks } from './web-gateway-asks'
+import { WEB_IDLE_MS, type WebGatewayConfig, type WebGatewayDevice } from './web-gateway-ipc'
 import { WebInterfaceFiles } from './web-interface-files'
 
 // The web gateway's server (docs/WEB.md): the interface's files, the few things a page asks over
@@ -40,8 +43,7 @@ const PLAIN_HEADERS = { 'x-content-type-options': 'nosniff', 'referrer-policy': 
 export type WebGatewayOptions = Omit<WebGatewayConfig, 'port'> & {
   // 0 in tests.
   port: number
-  // Core's answer to a one-time code: the new sign-in, or null.
-  signIn(code: string, name: string): Promise<WebSignInAnswer>
+  asks: CoreAsks
   now?: () => number
   maxDropBytes?: number
 }
@@ -266,6 +268,8 @@ export class WebGateway {
     const from = request.headers.origin
     if (from === undefined ? method !== 'GET' : from !== origin) return plain(response, 403, 'Forbidden')
     if (pathname === '/api/sign-in' && method === 'POST') return await this.signIn(request, response)
+    if (pathname === '/api/scan' && method === 'POST') return await this.openScan(request, response, origin)
+    if (pathname === '/api/scan/wait' && method === 'POST') return await this.waitScan(request, response)
     const device = this.deviceOf(/^Bearer (\S+)$/i.exec(request.headers.authorization ?? '')?.[1])
     if (!device) return plain(response, 401, 'Not signed in')
     if (pathname === '/api/session' && method === 'GET') {
@@ -284,16 +288,42 @@ export class WebGateway {
   }
 
   private async signIn(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    if (this.signingIn >= MAX_SIGN_INS) return plain(response, 503, 'Busy')
+    const asked = await this.signInBody(request, response, WebSignInRequest)
+    if (!asked) return
+    const answer = await this.options.asks.signIn(asked.code, asked.name)
+    if (!answer) return plain(response, 403, 'This link has expired')
+    json(response, answer satisfies WebSignedIn)
+  }
+
+  private async openScan(request: IncomingMessage, response: ServerResponse, origin: string): Promise<void> {
+    const asked = await this.signInBody(request, response, WebScanOpenRequest)
+    if (!asked) return
+    const opened = await this.options.asks.openScan(asked.name, origin)
+    if (!opened) return plain(response, 404, 'No phone to sign in with')
+    json(response, opened)
+  }
+
+  // Held until a phone answers, or for a while: core ends it, and an earlier one for the same page.
+  private async waitScan(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const asked = await this.signInBody(request, response, WebScanWaitRequest)
+    if (!asked) return
+    json(response, { state: await this.options.asks.waitScan(asked.token) } satisfies WebScanAnswer)
+  }
+
+  // What someone not signed in may send, a few at a time.
+  private async signInBody<Schema extends z.ZodType>(request: IncomingMessage, response: ServerResponse, schema: Schema): Promise<z.infer<Schema> | null> {
+    if (this.signingIn >= MAX_SIGN_INS) {
+      plain(response, 503, 'Busy')
+      return null
+    }
     this.signingIn++
     try {
       const body = await jsonBody(request, response, SIGN_IN_BYTES)
-      if (!body) return
-      const asked = WebSignInRequest.safeParse(body.value)
-      if (!asked.success) return plain(response, 400, 'Bad request')
-      const answer = await this.options.signIn(asked.data.code, asked.data.name)
-      if (!answer) return plain(response, 403, 'This link has expired')
-      json(response, answer satisfies WebSignedIn)
+      if (!body) return null
+      const asked = schema.safeParse(body.value)
+      if (asked.success) return asked.data
+      plain(response, 400, 'Bad request')
+      return null
     } finally {
       this.signingIn--
     }

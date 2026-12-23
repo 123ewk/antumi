@@ -2,7 +2,7 @@
 
 在浏览器里使用 Antumi 桌面端的界面。后端常驻在一台机器上时，换一台电脑也能看会话、处理审批、改配置（[#179](https://github.com/flyhero/antumi/issues/179)）。
 
-默认关闭。在设置 → 网页访问里打开，生成一条登录链接，用浏览器打开就登录了。
+默认关闭。在设置 → 网页访问里打开，生成一条登录链接，用浏览器打开就登录了；配对过手机的，也可以在浏览器里打开地址，用手机扫码登录。
 
 ## 范围
 
@@ -48,6 +48,23 @@
 3. core 只存 token 的 SHA-256，写在 `<home>/web-access.json`（0600）。
 4. 30 天没用过的登录失效，一直连着的不算没用过。设置里能看到每个浏览器、是否在线，并单独撤销，撤销立刻断开它。
 
+### 扫码登录
+
+人不在电脑前时没法生成链接，所以已配对的手机也能放一个浏览器进来。它只解决登录，浏览器仍要能打开这个地址。
+
+1. 登录页向 `/api/scan` 要一个登录请求，得到 8 位数字、二维码内容和一个随机 token。token 只留在页面里，这时还没有用。二维码是 `antumi://web?c=<电脑 ID>&code=<数字>`，电脑 ID 由电脑公钥算出（`mobileDeviceId`），手机配对了几台电脑时据此问对的那台。
+2. 手机在 我的 → 扫码登录网页 里扫码，或手动输入数字，用 `web.scanRequest` 问 core，显示是哪个浏览器、打开的是哪个地址。用系统相机扫也会打开 App，但只到确认这一步。
+3. 用户点「允许登录」，手机调 `web.answerScan`，core 才把这个 token 的哈希存成一个新设备，并记下是哪台手机同意的（设置里能看到）。
+4. 页面一直在等 `/api/scan/wait`（每次最多 25 秒，手机回答时立刻返回），得知同意后开始用自己的 token。
+
+几条规则：
+
+- 数字不是凭证：看到它的人没有配对过的手机，什么也做不了。要防的是反过来的情况，别人把自己页面上的二维码发给用户扫，所以手机上写明「只在你自己正看着这个网页时允许」。
+- 只有「可操作」的手机能同意，只读的不行。登录后的浏览器和桌面端权限一样；可操作的手机本来就能放宽会话权限，所以没有另设开关。
+- 请求 3 分钟失效，只能回答一次，只存在内存里，最多 16 个，多了先丢最早的。失效后页面等用户点了才换新的，开着不管的页面不会一直请求。
+- 手机访问没开，或没有可操作的手机时，`/api/scan` 回 404，登录页不显示二维码。
+- 手机放进来的浏览器，不会随手机解除配对而退出，要在设置里单独撤销。
+
 **不用 cookie**：cookie 不分端口，Agent 在 `localhost:3000` 起的开发服务也会收到发给 `localhost:7840` 的 cookie。`localStorage` 按源隔离，端口不同就读不到。
 
 ## 权限
@@ -65,13 +82,15 @@
 
 ## 接口
 
-`Authorization: Bearer <token>` 用于除登录外的所有 `/api` 请求；没有或无效时回 401。JSON 正文的 schema 在 `protocol/src/web-access.ts`。
+`Authorization: Bearer <token>` 用于除登录和扫码外的所有 `/api` 请求；没有或无效时回 401。JSON 正文的 schema 在 `protocol/src/web-access.ts`。
 
 | 请求 | 说明 |
 |---|---|
 | `GET /` | `web.html`，不缓存。响应头带 CSP、`frame-ancestors 'none'`、`nosniff`、`no-referrer` |
 | `GET /assets/…` | 文件名带哈希，长期缓存；压缩后的结果留在内存里 |
 | `POST /api/sign-in` `WebSignInRequest` | 200 `WebSignedIn`；登录码不对或过期回 403 |
+| `POST /api/scan` `WebScanOpenRequest` | 200 `WebScanOpened`；没有手机能同意时回 404 |
+| `POST /api/scan/wait` `WebScanWaitRequest` | 200 `WebScanAnswer`：`waiting`（再问一次）、`allowed`、`refused`、`expired` |
 | `GET /api/session` | 200 `WebSession`。页面每次连接前都先问它 |
 | `POST /api/frames` | 登记一个预览页，200 `WebFrame`，`url` 是 `/frame/<id>/…` 形式的路径。正文是 `WebFrameRequest`：`{ kind: 'preview', conversationId, path }`、`{ kind: 'document', document }` 或 `{ kind: 'plugin', page: PluginPageFiles }`，再加 `pageId`（见下） |
 | `DELETE /api/frames/<id>` | 去掉它，204 |
@@ -125,6 +144,7 @@ token 无效时，WebSocket 握手回 401，不升级。
 | 桌面端经 SSH 连 Linux 后端（容器里的 sshd），打开开关后自动送界面文件 | 通过；服务器上的文件版本不对时，重连后自动重送 |
 | 经 HTTPS 反向代理（Caddy，自签证书）和换了本地端口的 SSH 隧道使用 | 通过 |
 | 打包的应用：窗口正常，网关能找到界面文件 | macOS、Linux（arm64）通过；Windows 只核对了包里的文件 |
+| 手机扫码登录：扫码、输入数字、拒绝、失效、只读手机、没配对的电脑、撤销后重新登录 | 通过（Chrome 和安卓模拟器，二维码经虚拟相机拍到）；iOS 没有验证，鸿蒙版还没做 |
 | 在 Windows 上运行，WSL，正式版 Safari，真实的 Tailscale | 没有验证 |
 
 ## 以后

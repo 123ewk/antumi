@@ -1,4 +1,4 @@
-import { MAX_WEB_DROP_BYTES, WEB_PAGE_SUBPROTOCOL, WEB_SUBPROTOCOL, WEB_TOKEN_SUBPROTOCOL, WebDrop, WebFrame, WebSession, WebSignedIn, type RpcTarget, type WebFrameRequest } from '@antumi/protocol'
+import { MAX_WEB_DROP_BYTES, WEB_PAGE_SUBPROTOCOL, WEB_SUBPROTOCOL, WEB_TOKEN_SUBPROTOCOL, WebDrop, WebFrame, WebScanAnswer, WebScanOpened, WebSession, WebSignedIn, type RpcTarget, type WebFrameRequest, type WebScanState } from '@antumi/protocol'
 
 // The page's side of the web gateway's HTTP (docs/WEB.md, 接口). The sign-in lives in localStorage,
 // never in a cookie: cookies ignore the port, so any page on this host would be sent it.
@@ -94,6 +94,22 @@ export function createGatewayApi({ fetch, storage, place, page }: {
       if (!parsed.success) return 'unreachable'
       remember(parsed.data.token)
       return 'signed-in'
+    },
+
+    // A code for a paired phone to let this browser in by; null where there is no such phone, or a
+    // gateway that does not know of it.
+    async openScan(name: string): Promise<WebScanOpened | null> {
+      const response = await fetch('/api/scan', { ...json({ name }), cache: 'no-store' }).catch(() => null)
+      const parsed = response?.ok ? WebScanOpened.safeParse(await response.json().catch(() => null)) : null
+      return parsed?.success ? parsed.data : null
+    },
+    // Signed in once it answers 'allowed'.
+    async waitScan(token: string, signal: AbortSignal): Promise<WebScanState | 'unreachable'> {
+      const response = await fetch('/api/scan/wait', { ...json({ token }), cache: 'no-store', signal }).catch(() => null)
+      const parsed = response?.ok ? WebScanAnswer.safeParse(await response.json().catch(() => null)) : null
+      if (!parsed?.success) return 'unreachable'
+      if (parsed.data.state === 'allowed' && !signal.aborted) remember(token)
+      return parsed.data.state
     },
 
     async createFrame(body: FrameBody): Promise<WebFrame | null> {

@@ -197,7 +197,11 @@ function SignInLinkRow({ link, port, host }: { link: SignInLink; port: number; h
 }
 
 function deviceText(device: WebDevice): string {
-  return `${device.online ? t('MobileSettings.online') : t('MobileSettings.lastSeen', { ago: agoText(device.lastSeenAt) })} · ${t('WebAccess.signedInAgo', { ago: agoText(device.signedInAt) })}`
+  return [
+    device.online ? t('MobileSettings.online') : t('MobileSettings.lastSeen', { ago: agoText(device.lastSeenAt) }),
+    t('WebAccess.signedInAgo', { ago: agoText(device.signedInAt) }),
+    ...(device.approvedBy ? [t('WebAccess.approvedBy', { phone: device.approvedBy })] : [])
+  ].join(' · ')
 }
 
 function BrowserRow({ device, onStatus }: { device: WebDevice; onStatus: SetStatus }) {

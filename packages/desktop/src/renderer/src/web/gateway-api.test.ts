@@ -53,6 +53,20 @@ describe('signing in', () => {
     expect(gateway.token()).toBeNull()
   })
 
+  it('is signed in with the token it kept once a phone let it in', async () => {
+    const scan = { code: '01234567', link: 'antumi://web?c=c0ffee&code=01234567', token: 'secret' }
+    answers = [Response.json(scan), Response.json({ state: 'waiting' }), Response.json({ state: 'allowed' }), new Response(null, { status: 404 })]
+    const gateway = api()
+    const { signal } = new AbortController()
+    expect(await gateway.openScan('Chrome')).toEqual(scan)
+    expect(await gateway.waitScan('secret', signal)).toBe('waiting')
+    expect(gateway.token()).toBeNull()
+    expect(await gateway.waitScan('secret', signal)).toBe('allowed')
+    expect(stored.get(TOKEN_KEY)).toBe('secret')
+    expect(await gateway.openScan('Chrome')).toBeNull()
+    expect(await gateway.waitScan('secret', signal)).toBe('unreachable')
+  })
+
   it('lasts as long as the page where the browser stores nothing', async () => {
     answers = [Response.json({ token: 'secret', deviceId: 'device' })]
     const refuse = () => { throw new Error('denied') }

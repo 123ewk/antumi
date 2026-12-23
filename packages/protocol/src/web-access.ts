@@ -35,7 +35,9 @@ export const WebDevice = z.object({
   name: z.string(),
   signedInAt: z.number(),
   lastSeenAt: z.number(),
-  online: z.boolean()
+  online: z.boolean(),
+  // The phone that let it in; absent for one signed in with a link.
+  approvedBy: z.string().optional()
 })
 export type WebDevice = z.infer<typeof WebDevice>
 
@@ -70,6 +72,27 @@ export function webSignInCode(hash: string): string | null {
   }
 }
 
+// Signing in with a phone (docs/WEB.md, 扫码登录): the page shows a code, as a QR code and as digits
+// to type, and a paired phone that operates lets it in. The code only names the waiting page: who
+// reads it off the screen gets nothing without such a phone.
+export const WebScanCode = z.string().regex(/^\d{8}$/)
+// What the phone shows before the user answers: which browser, and the address it has open.
+export const WebScanRequest = z.object({ name: z.string(), origin: z.string(), expiresAt: z.number() })
+export type WebScanRequest = z.infer<typeof WebScanRequest>
+
+const SCAN_LINK = /^antumi:\/\/web\?c=([\w-]{1,100})&code=(\d{8})$/
+
+// `computer` is the mobileDeviceId of the computer's own key, so a phone paired with several asks
+// the right one, and the page gives no key away.
+export function encodeWebScanLink({ computer, code }: { computer: string; code: string }): string {
+  return `antumi://web?c=${computer}&code=${code}`
+}
+
+export function decodeWebScanLink(text: string): { computer: string; code: string } | null {
+  const match = SCAN_LINK.exec(text.trim())
+  return match?.[1] && match[2] ? { computer: match[1], code: match[2] } : null
+}
+
 // web-build.json beside the interface files: which build they are. Core serves only files of its
 // own version; `build` tells two builds of one version apart.
 export const WebBuild = z.object({ version: z.string().min(1).max(100), build: z.string().min(1).max(200) })
@@ -80,6 +103,16 @@ export const WebSignInRequest = z.object({ code: z.string().min(1).max(200), nam
 export type WebSignInRequest = z.infer<typeof WebSignInRequest>
 export const WebSignedIn = z.object({ token: z.string(), deviceId: z.string() })
 export type WebSignedIn = z.infer<typeof WebSignedIn>
+export const WebScanOpenRequest = z.object({ name: WebSignInRequest.shape.name })
+// `token` is kept by the page alone, and signs it in once a phone has let it in.
+export const WebScanOpened = z.object({ code: WebScanCode, link: z.string(), token: z.string() })
+export type WebScanOpened = z.infer<typeof WebScanOpened>
+export const WebScanWaitRequest = z.object({ token: z.string().min(1).max(200) })
+// waiting: nothing yet, ask again.
+export const WebScanState = z.enum(['waiting', 'allowed', 'refused', 'expired'])
+export type WebScanState = z.infer<typeof WebScanState>
+export const WebScanAnswer = z.object({ state: WebScanState })
+export type WebScanAnswer = z.infer<typeof WebScanAnswer>
 export const WebSession = z.object({
   deviceId: z.string(),
   // Which build of the interface the gateway serves now; a page of another one asks for a reload.

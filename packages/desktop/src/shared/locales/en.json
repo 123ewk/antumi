@@ -8570,7 +8570,7 @@
     "browsers": "Signed-in browsers",
     "noBrowsers": "No browser has signed in.",
     "addBrowser": "Add a browser",
-    "addBrowserDescription": "Creates a link that signs in one browser, once.",
+    "addBrowserDescription": "Make a sign-in link, which signs in one browser, once. Or open the address in the browser and scan its code with a paired phone.",
     "createLink": "Create sign-in link",
     "newLink": "New link",
     "linkExpires": "Expires in {minutes}:{seconds}. Works once.",
@@ -8588,7 +8588,8 @@
     "notificationsAsk": "Notifies you while this page is in the background.",
     "notificationsAllowed": "Allowed. Choose what to be notified about under Notifications.",
     "notificationsBlocked": "Blocked by the browser. Allow them for this site in the browser’s settings.",
-    "allowNotifications": "Allow notifications"
+    "allowNotifications": "Allow notifications",
+    "approvedBy": "approved on {phone}"
   },
   "WebPage": {
     "title": "Sign in to Antumi",
@@ -8598,12 +8599,19 @@
     "signingIn": "Signing in…",
     "refused": "This link has expired or was already used. Create a new one.",
     "unreachable": "Can’t reach Antumi. Check that it is running with web access on, then try again.",
-    "ended": "This browser is no longer signed in. Create a new link to continue.",
+    "ended": "This browser is no longer signed in. Sign in again to continue.",
     "invalid": "This is not a sign-in link or code.",
     "updated": "Antumi was updated. Reload to use the new version.",
     "reload": "Reload",
     "later": "Later",
     "dropTooLarge": "Files over 100 MB cannot be uploaded.",
-    "dropFailed": "Could not upload the file."
+    "dropFailed": "Could not upload the file.",
+    "scanHowTo": "Scan with the Antumi app on a paired phone: Me → Sign in to a web page.",
+    "scanLabel": "QR code for signing in with a phone",
+    "scanDigits": "Or type this on the phone: {code}",
+    "scanRefused": "The phone turned this sign-in down.",
+    "scanExpired": "This code has expired.",
+    "scanAgain": "Get a new code",
+    "orLink": "or use a sign-in link"
   }
 }

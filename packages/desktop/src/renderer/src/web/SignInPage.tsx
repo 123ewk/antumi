@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t, useLocale } from '../i18n'
 import { TOKEN_KEY, type GatewayApi } from './gateway-api'
+import { ScanSignIn } from './ScanSignIn'
 import { browserName, pastedSignInCode } from './sign-in-code'
 import type { SignInProblem } from './ui'
 
@@ -51,6 +52,7 @@ export function SignInPage({ api, problem, code, onSubmitter, onDone }: {
       <form className="web-sign-in-body" onSubmit={(event) => { event.preventDefault(); if (!busy) void submit(pastedSignInCode(text)) }}>
         <h1 id="web-sign-in-title">{t('WebPage.title')}</h1>
         {message && <p className="web-sign-in-problem" role="alert">{message}</p>}
+        <ScanSignIn api={api} onDone={onDone} />
         <p>{t('WebPage.howTo')}</p>
         <label className="web-sign-in-field">
           <span>{t('WebPage.linkOrCode')}</span>

@@ -22,6 +22,12 @@ it('says plainly what a signed-in browser may do, before and after it is on', ()
   }
 })
 
+it('says which phone let a browser in', () => {
+  const [one, two] = status.devices
+  const html = renderToStaticMarkup(createElement(WebAccessPanel, { status: { ...status, devices: [{ ...one!, approvedBy: 'Pixel 9' }, two!] }, onStatus: () => {} }))
+  expect(html.match(/由 [^<]* 同意/g)).toEqual(['由 Pixel 9 同意'])
+})
+
 it('tells each state apart', () => {
   expect(webStateText(status, false)).toContain('7840')
   expect(webStateText({ ...status, state: 'failed', error: 'port-in-use' }, false)).toContain('7840')

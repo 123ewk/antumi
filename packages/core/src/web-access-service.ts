@@ -3,12 +3,13 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { readdir, realpath, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { WebAccessState, WebAccessStatus, WebSignIn } from '@antumi/protocol'
+import { encodeWebScanLink, type WebAccessState, type WebAccessStatus, type WebScanOpened, type WebScanRequest, type WebScanState, type WebSignIn } from '@antumi/protocol'
 import { Rejection } from './rejection'
 import type { Connection } from './rpc-server'
 import { WebAccessStore, type StoredWebDevice, type WebAccessSettings } from './web-access-store'
 import { WEB_IDLE_MS, WebGatewayToCore, type CoreToWebGateway, type WebSignInAnswer } from './web-gateway-ipc'
 import { readWebBuild } from './web-interface-files'
+import { WebScanSignIns } from './web-scan-sign-in'
 
 // Web access' control side (docs/WEB.md): settings, one-time sign-in codes, signed-in browsers, and
 // the gateway child that serves them. Core decides who may come in; the gateway only checks it.
@@ -76,12 +77,17 @@ export type WebAccessServiceOptions = {
   version: string
   connections: () => Iterable<Connection>
   changed: (status: WebAccessStatus) => void
+  // This computer's id among a phone's paired ones, while some phone could let a browser in.
+  phones?: () => string | null
   launch?: WebGatewayLauncher
   ownFiles?: string
   now?: () => number
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest()
+const newToken = () => randomBytes(32).toString('base64url')
+// What a browser calls itself is shown to the user.
+const shownName = (name: string) => name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'Browser'
 
 export class WebAccessService {
   private readonly store: WebAccessStore
@@ -97,12 +103,14 @@ export class WebAccessService {
   private restartTimer: NodeJS.Timeout | null = null
   private seenTimer: NodeJS.Timeout | null = null
   private code: { hash: Buffer; expiresAt: number } | null = null
+  private readonly scans: WebScanSignIns
   // When each device's lastSeenAt was last written.
   private readonly written = new Map<string, number>()
   private readonly now: () => number
 
   constructor(private readonly options: WebAccessServiceOptions) {
     this.now = options.now ?? Date.now
+    this.scans = new WebScanSignIns(this.now)
     this.store = new WebAccessStore(path.join(options.home, 'web-access.json'))
     this.settings = this.store.load()
     for (const device of this.settings.devices) this.written.set(device.id, device.lastSeenAt)
@@ -129,7 +137,7 @@ export class WebAccessService {
       error: this.error,
       origins: this.settings.origins,
       devices: this.settings.devices.filter((device) => !this.expired(device, online))
-        .map(({ id, name, signedInAt, lastSeenAt }) => ({ id, name, signedInAt, lastSeenAt, online: online.has(id) }))
+        .map(({ id, name, signedInAt, lastSeenAt, approvedBy }) => ({ id, name, signedInAt, lastSeenAt, online: online.has(id), ...(approvedBy ? { approvedBy } : {}) }))
     }
   }
 
@@ -159,6 +167,23 @@ export class WebAccessService {
     const expiresAt = this.now() + SIGN_IN_MS
     this.code = { hash: sha256(code), expiresAt }
     return { code, expiresAt }
+  }
+
+  scanRequest(code: string): WebScanRequest {
+    return this.scans.look(code)
+  }
+
+  // `by` is the phone's name, kept with the sign-in it let in.
+  async answerScan(code: string, allow: boolean, by?: string): Promise<void> {
+    if (!allow) return this.scans.refuse(code)
+    const { name, tokenHash, signedIn } = this.scans.allow(code)
+    let done = false
+    try {
+      await this.addDevice(name, tokenHash, by)
+      done = true
+    } finally {
+      signedIn(done)
+    }
   }
 
   // `by` is the connection asking; a browser may sign out only itself.
@@ -349,6 +374,7 @@ export class WebAccessService {
   private linkGone(): void {
     this.link = null
     this.code = null
+    this.scans.clear()
     this.listeningSince = null
     if (this.seenTimer) clearInterval(this.seenTimer)
     this.seenTimer = null
@@ -377,6 +403,14 @@ export class WebAccessService {
       }).then((answer) => this.link?.gateway.send({ type: 'signedIn', requestId: message.requestId, answer }))
       return
     }
+    if (message.type === 'scanOpen') {
+      this.link?.gateway.send({ type: 'scanOpened', requestId: message.requestId, answer: this.openScan(message.name, message.origin) })
+      return
+    }
+    if (message.type === 'scanWait') {
+      void this.waitScan(message.token).then((state) => this.link?.gateway.send({ type: 'scanState', requestId: message.requestId, state }))
+      return
+    }
     if (message.type === 'listening') {
       this.state = 'running'
       this.error = null
@@ -393,16 +427,32 @@ export class WebAccessService {
     if (!open || open.expiresAt <= this.now() || !timingSafeEqual(sha256(code), open.hash)) return null
     // Taken at once: one code, one browser.
     this.code = null
-    const token = randomBytes(32).toString('base64url')
+    const token = newToken()
+    return { token, deviceId: await this.addDevice(shownName(name), sha256(token).toString('hex')) }
+  }
+
+  private openScan(name: string, origin: string): WebScanOpened | null {
+    const computer = this.options.phones?.() ?? null
+    if (!computer) return null
+    const token = newToken()
+    const code = this.scans.add(shownName(name), origin, sha256(token).toString('hex'))
+    return { code, link: encodeWebScanLink({ computer, code }), token }
+  }
+
+  private async waitScan(token: string): Promise<WebScanState> {
+    const tokenHash = sha256(token).toString('hex')
+    // Let in while the page was not waiting, as on a line that dropped.
+    if (this.settings.devices.some((device) => device.tokenHash === tokenHash)) return 'allowed'
+    return await this.scans.wait(tokenHash)
+  }
+
+  private async addDevice(name: string, tokenHash: string, approvedBy?: string): Promise<string> {
     const now = this.now()
-    const device: StoredWebDevice = {
-      id: randomUUID(), name: name.replace(/[\u0000-\u001f\u007f]/g, ' ').trim() || 'Browser',
-      tokenHash: sha256(token).toString('hex'), signedInAt: now, lastSeenAt: now
-    }
+    const device: StoredWebDevice = { id: randomUUID(), name, tokenHash, signedInAt: now, lastSeenAt: now, ...(approvedBy ? { approvedBy } : {}) }
     await this.save({ devices: [...this.settings.devices, device] })
-    // Known to the gateway before the browser has its token.
+    // Known to the gateway before the browser is told.
     this.sendDevices()
     this.notify()
-    return { token, deviceId: device.id }
+    return device.id
   }
 }

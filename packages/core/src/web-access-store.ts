@@ -13,7 +13,8 @@ const StoredWebDevice = z.object({
   name: z.string(),
   tokenHash: z.string().regex(/^[0-9a-f]{64}$/),
   signedInAt: z.number(),
-  lastSeenAt: z.number()
+  lastSeenAt: z.number(),
+  approvedBy: z.string().optional().catch(undefined)
 })
 export type StoredWebDevice = z.infer<typeof StoredWebDevice>
 

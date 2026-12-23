@@ -7894,6 +7894,7 @@ export interface MessageValues {
   "WebAccess.notificationsAllowed": NoValues
   "WebAccess.notificationsBlocked": NoValues
   "WebAccess.allowNotifications": NoValues
+  "WebAccess.approvedBy": { phone: unknown }
   "WebPage.title": NoValues
   "WebPage.howTo": NoValues
   "WebPage.linkOrCode": NoValues
@@ -7908,4 +7909,11 @@ export interface MessageValues {
   "WebPage.later": NoValues
   "WebPage.dropTooLarge": NoValues
   "WebPage.dropFailed": NoValues
+  "WebPage.scanHowTo": NoValues
+  "WebPage.scanLabel": NoValues
+  "WebPage.scanDigits": { code: unknown }
+  "WebPage.scanRefused": NoValues
+  "WebPage.scanExpired": NoValues
+  "WebPage.scanAgain": NoValues
+  "WebPage.orLink": NoValues
 }

@@ -232,7 +232,8 @@ const web = new WebAccessService({
   home: paths.home,
   version: packageJson.version,
   connections: () => server?.connections ?? [],
-  changed: (status) => server?.broadcast('web.changed', { status })
+  changed: (status) => server?.broadcast('web.changed', { status }),
+  phones: () => mobile.approvingComputerId()
 })
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.

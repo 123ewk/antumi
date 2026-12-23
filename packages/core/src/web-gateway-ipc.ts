@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { WebPort } from '@antumi/protocol'
+import { WebPort, WebScanOpened, WebScanState } from '@antumi/protocol'
 
 // What core and its web gateway say to each other over the IPC channel (web-gateway-main.ts).
 
@@ -36,13 +36,17 @@ export const CoreToWebGateway = z.discriminatedUnion('type', [
   z.object({ type: z.literal('start'), config: WebGatewayConfig }),
   z.object({ type: z.literal('devices'), devices: z.array(WebGatewayDevice) }),
   z.object({ type: z.literal('origins'), origins: z.array(z.string()) }),
-  z.object({ type: z.literal('signedIn'), requestId: z.string(), answer: WebSignInAnswer })
+  z.object({ type: z.literal('signedIn'), requestId: z.string(), answer: WebSignInAnswer }),
+  z.object({ type: z.literal('scanOpened'), requestId: z.string(), answer: WebScanOpened.nullable() }),
+  z.object({ type: z.literal('scanState'), requestId: z.string(), state: WebScanState })
 ])
 export type CoreToWebGateway = z.infer<typeof CoreToWebGateway>
 
 export const WebGatewayToCore = z.discriminatedUnion('type', [
   z.object({ type: z.literal('listening'), port: z.number().int() }),
   z.object({ type: z.literal('failed'), reason: z.enum(['port-in-use', 'error']), message: z.string() }),
-  z.object({ type: z.literal('signIn'), requestId: z.string(), code: z.string(), name: z.string() })
+  z.object({ type: z.literal('signIn'), requestId: z.string(), code: z.string(), name: z.string() }),
+  z.object({ type: z.literal('scanOpen'), requestId: z.string(), name: z.string(), origin: z.string() }),
+  z.object({ type: z.literal('scanWait'), requestId: z.string(), token: z.string() })
 ])
 export type WebGatewayToCore = z.infer<typeof WebGatewayToCore>

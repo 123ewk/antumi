@@ -7,7 +7,7 @@ import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import {
-  coreUrl, isRpcMethod, PREVIEW_MEDIA_SCRIPT, PROTOCOL_VERSION, rpcSchemas, urlPath, WebFrame, WebSession, WebSignedIn, WebDrop, webMayCall,
+  coreUrl, decodeWebScanLink, isRpcMethod, PREVIEW_MEDIA_SCRIPT, PROTOCOL_VERSION, rpcSchemas, urlPath, WebFrame, WebScanOpened, WebSession, WebSignedIn, WebDrop, webMayCall,
   type AgentPreviewRef
 } from '@antumi/protocol'
 import { until } from './fake-connection'
@@ -17,6 +17,7 @@ import { WebAccessService, type WebGatewayLauncher } from './web-access-service'
 import { dropName } from './web-drops'
 import { WEB_PAGE_GONE_MS } from './web-frames'
 import { WebGateway } from './web-gateway'
+import { createCoreAsks } from './web-gateway-asks'
 import { acceptedEncoding } from './web-interface-files'
 
 const VERSION = '9.9.9'
@@ -35,6 +36,7 @@ describe('WebGateway', () => {
   let gateway: WebGateway
   let port: number
   let now: number
+  let phones: string | null
   let open: WebSocket[]
   let reads: (AgentPreviewRef & { resource?: string })[]
   let reached: string[]
@@ -100,6 +102,7 @@ describe('WebGateway', () => {
   beforeEach(async () => {
     home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'antumi-webgw-')))
     now = 1_800_000_000_000
+    phones = 'c0ffee'
     open = []
     reads = []
     reached = []
@@ -143,29 +146,24 @@ describe('WebGateway', () => {
     core = await startRpcServer({ port: 0, token: 'core-token', handlers })
 
     const launch: WebGatewayLauncher = (onMessage) => {
-      const waiting = new Map<string, (answer: { token: string; deviceId: string } | null) => void>()
+      const asks = createCoreAsks(onMessage)
       return {
         send: (message) => {
           if (message.type === 'start') {
             gateway = new WebGateway({
-              ...message.config, port: 0, now: () => now, maxDropBytes: 64 * 1024,
-              signIn: (code, name) => new Promise((resolve) => {
-                const requestId = randomUUID()
-                waiting.set(requestId, resolve)
-                onMessage({ type: 'signIn', requestId, code, name })
-              })
+              ...message.config, port: 0, now: () => now, maxDropBytes: 64 * 1024, asks
             })
             void gateway.start().then((bound) => { port = bound; onMessage({ type: 'listening', port: bound }) })
           } else if (message.type === 'devices') gateway.setDevices(message.devices)
           else if (message.type === 'origins') gateway.setOrigins(message.origins)
-          else waiting.get(message.requestId)?.(message.answer)
+          else asks.answered(message)
         },
         stop: () => gateway.stop()
       }
     }
     service = new WebAccessService({
       home, version: VERSION, ownFiles: files, launch, now: () => now, connections: () => core.connections,
-      changed: (status) => core.broadcast('web.changed', { status })
+      changed: (status) => core.broadcast('web.changed', { status }), phones: () => phones
     })
     await service.start(coreUrl({ port: core.port, token: 'core-token' }))
     await service.setEnabled(true)
@@ -221,6 +219,41 @@ describe('WebGateway', () => {
       const answer = await get('/', { host: '[::1]:7840' })
       expect(answer.status).toBe(302)
       expect(answer.headers.location).toBe('http://localhost:7840/')
+    })
+  })
+
+  describe('signing in with a phone', () => {
+    const openScan = async () => WebScanOpened.parse(JSON.parse((await api('POST', '/api/scan', null, { name: 'Chrome' })).text))
+    const wait = async (token: string) => JSON.parse((await api('POST', '/api/scan/wait', null, { token })).text).state
+
+    it('lets the page in that shows the code, once the phone says so', async () => {
+      const { code, link, token } = await openScan()
+      expect(decodeWebScanLink(link)).toEqual({ computer: 'c0ffee', code })
+      expect(link).not.toContain(token)
+      expect(service.scanRequest(code)).toMatchObject({ name: 'Chrome', origin: `http://${local()}` })
+      expect((await api('GET', '/api/session', token)).status).toBe(401)
+      const waiting = wait(token)
+      await service.answerScan(code, true, 'Pixel')
+      expect(await waiting).toBe('allowed')
+      expect((await api('GET', '/api/session', token)).status).toBe(200)
+      expect(service.status().devices).toMatchObject([{ name: 'Chrome', approvedBy: 'Pixel' }])
+    })
+
+    it('says no where no phone could, and to other sites\' pages', async () => {
+      expect((await ask('POST', '/api/scan', { headers: { origin: 'http://localhost:3000' }, body: '{"name":"x"}' })).status).toBe(403)
+      expect((await api('POST', '/api/scan', null, {})).status).toBe(400)
+      phones = null
+      expect((await api('POST', '/api/scan', null, { name: 'Chrome' })).status).toBe(404)
+      expect(await wait('nonsense')).toBe('expired')
+    })
+
+    it('forgets who was waiting once web access is off', async () => {
+      const { code } = await openScan()
+      await service.setEnabled(false)
+      expect(() => service.scanRequest(code)).toThrow('no browser is waiting')
+      await service.setEnabled(true)
+      await until(() => service.status().state === 'running' || undefined)
+      expect(() => service.scanRequest(code)).toThrow('no browser is waiting')
     })
   })
 
