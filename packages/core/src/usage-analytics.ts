@@ -133,7 +133,7 @@ export class UsageAnalytics {
       const events = meteredModels(item.metering).map((tokens, index) => {
         const event = usageEvent(stage.agent, `live:${stage.id}/${item.id}/${index}`, item.at,
         { session: stage.providerSessionId, model: tokens.model, cwd: null, turn: item.providerRef ?? item.id }, tokens, {
-          origin: 'live', source: 'antumi', account: stage.account ?? null, identity: this.identity(stage),
+          origin: 'live', ownTurn: true, source: 'antumi', account: stage.account ?? null, identity: this.identity(stage),
           startedAt: item.durationMs === null ? this.starts.get(stage.id) ?? stage.startedAt : item.at - item.durationMs
         })
         return stage.route ? { ...event, costUsd: null, costKind: null } : event

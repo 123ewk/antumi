@@ -1,10 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { UsageEvent, type UsageFilter, type UsageHistory, type UsageTotals } from '@antumi/protocol'
+import { UsageEvent, type AgentKind, type UsageFilter, type UsageHistory, type UsageTotals } from '@antumi/protocol'
 import { calendarDays } from './dashboard-stats'
 
 const DAY_MS = 86400_000
 const QUARTER_MS = 15 * 60_000
 const SESSIONS = 100
+// Recorded as the session's running total before UsageEvent.ownTurn. Their own logs have every turn.
+const TOTALS_AS_TURNS: ReadonlySet<AgentKind> = new Set<AgentKind>(['claude'])
 
 // The ledger's events since then, each counted once: a request several logs hold, and a live turn
 // whose native requests have been written since.
@@ -12,6 +14,7 @@ export function usageEvents(db: DatabaseSync, since: number): UsageEvent[] {
   const canonical = new Map<string, UsageEvent>()
   for (const row of db.prepare('SELECT data FROM usage_records WHERE at >= ? ORDER BY file,id').all(since)) {
     const event = UsageEvent.parse(JSON.parse(String(row.data)))
+    if (event.origin === 'live' && !event.ownTurn && TOTALS_AS_TURNS.has(event.agent)) continue
     const key = `${event.agent}/${event.id}`
     const previous = canonical.get(key)
     if (!previous) canonical.set(key, event)

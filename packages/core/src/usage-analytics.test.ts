@@ -63,6 +63,16 @@ describe('usage ledger', () => {
     ledger.put('native', [event('two', now - 500)])
     expect(history(filter).totals).toMatchObject({ requests: 2, input: 20, output: 4 })
   })
+  it('counts a Claude turn recorded as the running total by the agent\'s own log', async () => {
+    const claude: ConversationStage = { ...stage, agent: 'claude' }
+    const { ledger, history } = await setup([claude])
+    const live = (id: string, input: number) => usageEvent('claude', id, now, { session: 'session', model: null, cwd: null, turn: id }, { input, output: 0 }, { origin: 'live', source: 'antumi', startedAt: now - 2000 })
+    ledger.put('live:old', [live('old', 9000)])
+    ledger.put('native', [{ ...event('request'), agent: 'claude' }])
+    expect(history(filter).totals).toMatchObject({ requests: 1, input: 10 })
+    ledger.put('live:new', [{ ...live('new', 20), ownTurn: true }])
+    expect(history(filter).totals).toMatchObject({ requests: 1, input: 20 })
+  })
   it('starts a day at its own midnight, in a time zone off the hour too', async () => {
     const { ledger, history } = await setup()
     ledger.put('history', [event('before', Date.parse('2026-10-20T18:14:59.999Z')), event('after', Date.parse('2026-10-20T18:15:00Z')), event('later', Date.parse('2026-10-21T02:00:00Z'))])

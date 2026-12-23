@@ -9,7 +9,10 @@ export const UsageEvent = ModelTokens.extend({
   at: z.number(), session: z.string().nullable(), turn: z.string().nullable(), cwd: z.string().nullable(),
   source: z.enum(['antumi', 'external']), origin: z.enum(['transcript', 'live', 'quick', 'warmup', 'cursor']),
   costKind: z.enum(['reported', 'estimated']).nullable(),
-  precision: z.enum(['request', 'session']).default('request'), startedAt: z.number().optional()
+  precision: z.enum(['request', 'session']).default('request'), startedAt: z.number().optional(),
+  // A live turn known to hold that turn's own usage: those recorded before, for some agents, hold
+  // the session's running total.
+  ownTurn: z.literal(true).optional()
 })
 export type UsageEvent = z.infer<typeof UsageEvent>
 export const UsageFilter = z.object({
