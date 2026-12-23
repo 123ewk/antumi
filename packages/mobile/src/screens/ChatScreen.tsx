@@ -3,15 +3,17 @@ import { Alert, ActivityIndicator, FlatList, Platform, Pressable, ScrollView, St
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { File as ExpoFile } from 'expo-file-system'
-import { ArrowUp, ChevronLeft, Clock, MessageSquare, Plus, SlidersHorizontal, Square, Users, X, type LucideIcon } from 'lucide-react-native'
+import { ArrowUp, Clock, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
 import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, previewPages, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
   ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatId, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
   type Tool
 } from '../components/chat'
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
+import { ChatBar } from '../components/chat-bar'
 import { ComposerChips } from '../components/composer-chips'
 import { ComposerInput, expandSaved, useSavedCommands } from '../components/ComposerInput'
+import { composerBox } from '../components/composer-box'
 import { DelegationQuestions, HandedOutContext, HandedOutDocks, TaskReviews, useHandedOut } from '../components/handed-out'
 import { ChoiceList, Sheet } from '../components/sheet'
 import { Chip, DRAG_DISMISSES_KEYBOARD, EmptyState, KeyboardLift, Muted, Screen, confirmTap, tap, useKeyboardCovers } from '../components/ui'
@@ -28,7 +30,7 @@ import { composerBusy, turnRunning } from '../conversation-actions'
 import { memberModeSwitchable, offeredPermissionModes, optionLocks } from '../conversation-options'
 import { openRequest } from '../open-request'
 import { showingConversation } from '../push'
-import { bars, radius, space, type, useTheme } from '../theme'
+import { radius, space, type, useTheme } from '../theme'
 import { composerAction, composerShape, draftEmpty, optionsEntry } from '../composer-state'
 import { textWithoutUploadedFiles, uploadedFiles } from '../uploaded-files'
 import { handOffable } from './HandoffScreen'
@@ -69,36 +71,6 @@ function Subtitle({ place, context }: { place: string; context: ChatContextUse |
   )
 }
 
-function BarButton({ icon: Icon, label, onPress, size = 20 }: { icon: LucideIcon; label: string; onPress: () => void; size?: number }) {
-  const theme = useTheme()
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={() => { tap(); onPress() }}
-      style={({ pressed }) => [styles.barButton, { backgroundColor: pressed ? theme.press : 'transparent' }]}>
-      <Icon size={size} color={theme.text} strokeWidth={1.9} />
-    </Pressable>
-  )
-}
-
-// Back, the title over where it runs, and the conversation's own actions; the sides kept as wide as
-// each other so the title stays centred.
-function ChatBar({ title, subtitle, actions }: { title: string; subtitle: ReactNode; actions: { icon: LucideIcon; label: string; onPress: () => void }[] }) {
-  const theme = useTheme()
-  const side = Math.max(1, actions.length) * BAR_BUTTON
-  return (
-    <View style={styles.bar}>
-      <View style={[styles.barSide, { width: side }]}><BarButton icon={ChevronLeft} size={24} label={t('back')} onPress={() => pop()} /></View>
-      <View style={styles.barTitle}>
-        <Text style={[styles.barTitleText, { color: theme.text }]} numberOfLines={1}>{title}</Text>
-        {subtitle}
-      </View>
-      <View style={[styles.barSide, styles.barRight, { width: side }]}>
-        {actions.map((action) => <BarButton key={action.label} {...action} />)}
-      </View>
-    </View>
-  )
-}
-
-const BAR_BUTTON = 44
 const NO_FEATURES: readonly string[] = []
 
 // Chat items in reading order as rows: runs of tool calls become one, and the stage pill closes the
@@ -370,31 +342,31 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
   const plus = (
     <Pressable key="plus" accessibilityRole="button" accessibilityLabel={t(supportsFiles ? 'addAttachment' : 'addImage')} disabled={uploading} hitSlop={4}
       onPress={() => { if (supportsFiles) tap(); picker.open() }}
-      style={({ pressed }) => [styles.round, { opacity: uploading ? 0.5 : pressed ? 0.6 : 1 }]}>
+      style={({ pressed }) => [composerBox.round, { opacity: uploading ? 0.5 : pressed ? 0.6 : 1 }]}>
       <Plus size={20} color={theme.textMuted} strokeWidth={1.9} />
     </Pressable>
   )
   const optionsButton = entry === 'button' && onOptions ? (
     <Pressable key="options" accessibilityRole="button" accessibilityLabel={t('options')} hitSlop={4} onPress={() => { tap(); onOptions() }}
-      style={({ pressed }) => [styles.round, { opacity: pressed ? 0.6 : 1 }]}>
+      style={({ pressed }) => [composerBox.round, { opacity: pressed ? 0.6 : 1 }]}>
       <SlidersHorizontal size={18} color={theme.textMuted} strokeWidth={1.9} />
     </Pressable>
   ) : null
   const send = stop ? (
     <Pressable key="send" accessibilityRole="button" accessibilityLabel={t('interrupt')} onPress={() => { confirmTap(); void interrupt(conversation.id) }}
-      style={({ pressed }) => [styles.round, { backgroundColor: theme.raised, opacity: pressed ? 0.7 : 1 }]}>
+      style={({ pressed }) => [composerBox.round, { backgroundColor: theme.raised, opacity: pressed ? 0.7 : 1 }]}>
       <Square size={12} color={theme.text} fill={theme.text} />
     </Pressable>
   ) : (
     <Pressable key="send" accessibilityRole="button" accessibilityLabel={t(running ? 'queueMessage' : 'send')} accessibilityState={{ disabled: !canSend }} disabled={!canSend} onPress={() => submit()}
-      style={({ pressed }) => [styles.round, { backgroundColor: canSend ? theme.accent : theme.sunken, opacity: pressed ? 0.75 : 1 }]}>
+      style={({ pressed }) => [composerBox.round, { backgroundColor: canSend ? theme.accent : theme.sunken, opacity: pressed ? 0.75 : 1 }]}>
       <ArrowUp size={19} color={canSend ? theme.accentText : theme.text3} strokeWidth={2.4} />
     </Pressable>
   )
   return (
-    <View style={[styles.composerWrap, tucked && styles.composerTucked, { paddingBottom: keyboardOpen ? space.sm : Math.max(insets.bottom, space.sm) }]}>
+    <View style={[composerBox.composerWrap, tucked && styles.composerTucked, { paddingBottom: keyboardOpen ? space.sm : Math.max(insets.bottom, space.sm) }]}>
       {/* Keys keep the field the same element as the pill grows into the box, so it keeps focus. */}
-      <View style={[pill ? styles.pill : styles.box, { backgroundColor: theme.composer, borderColor: pill ? theme.border : theme.borderStrong }]}>
+      <View style={[pill ? composerBox.pill : composerBox.box, { backgroundColor: theme.composer, borderColor: pill ? theme.border : theme.borderStrong }]}>
         {pill ? plus : null}
         {pill ? optionsButton : null}
         {!pill && (images.length > 0 || files.length > 0 || uploading) ? (
@@ -403,7 +375,7 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
             onRemoveFile={(path) => setDraft(conversation.id, (draft) => ({ ...draft, files: (draft.files ?? []).filter((each) => each.path !== path) }))} />
         ) : null}
         <ComposerInput key="input" id={conversation.id} agent={conversation.agent} projects={conversation.projectPaths} commands={state?.commands} saved={saved}
-          style={[type.body, pill ? styles.pillInput : styles.input, { color: theme.text }]}
+          style={[type.body, pill ? composerBox.pillInput : composerBox.input, { color: theme.text }]}
           placeholder={running ? t('queuePlaceholder') : t('replyPlaceholder')}
           placeholderTextColor={theme.text3}
           value={text}
@@ -413,7 +385,7 @@ function Composer({ conversation, state, canInsert, onOptions, tucked }: { conve
           multiline
         />
         {pill ? null : (
-          <View key="actions" style={styles.actionRow}>
+          <View key="actions" style={composerBox.actionRow}>
             {plus}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={styles.flex} contentContainerStyle={styles.chipRow}>
               {onOptions && entry === 'chips' ? chips.map((chip) => <Chip key={chip.key} small shrink={false} maxWidth={chipWidth} label={chip.label} value={chip.value} onPress={onOptions} />) : null}
@@ -567,12 +539,6 @@ const styles = StyleSheet.create({
   strong: { fontWeight: '600' },
   subtitle: { flexDirection: 'row', maxWidth: '100%' },
   place: { flexShrink: 1 },
-  bar: { height: bars.nav, flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.sm, gap: space.xs },
-  barSide: { flexDirection: 'row', alignItems: 'center' },
-  barRight: { justifyContent: 'flex-end' },
-  barButton: { width: BAR_BUTTON, height: BAR_BUTTON, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  barTitle: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: space.xs },
-  barTitleText: { fontSize: 15, lineHeight: 20, fontWeight: '600', textAlign: 'center' },
   delivery: { gap: space.xs },
   deliveryStatus: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: space.sm },
   deliveryText: { flex: 1 },
@@ -589,16 +555,9 @@ const styles = StyleSheet.create({
   rowGap: { paddingVertical: 6 },
   top: { gap: space.sm, paddingBottom: space.md, alignItems: 'center' },
   older: { borderRadius: radius.pill, paddingHorizontal: space.lg, paddingVertical: space.sm },
-  composerWrap: { paddingHorizontal: space.md, paddingTop: 6 },
   composerTucked: { paddingTop: 0 },
-  pill: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingHorizontal: 6, borderRadius: radius.floating, borderWidth: StyleSheet.hairlineWidth },
-  box: { borderRadius: radius.floating, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: space.md, paddingTop: 10, paddingBottom: space.sm, gap: space.sm },
   attachments: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  pillInput: { flex: 1, maxHeight: 120, paddingHorizontal: 0, paddingVertical: space.sm },
-  input: { maxHeight: 150, paddingHorizontal: space.xs, paddingVertical: 0 },
-  actionRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginLeft: -6 },
   chipRow: { gap: 6, alignItems: 'center' },
-  round: { width: 36, height: 36, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
   insert: { minHeight: 36, justifyContent: 'center', paddingHorizontal: space.xs },
   viewOnly: { borderTopWidth: StyleSheet.hairlineWidth, padding: space.lg },
   link: { textAlign: 'center', fontWeight: '600' }

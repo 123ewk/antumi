@@ -87,7 +87,7 @@ const sshNative = vi.hoisted(() => ({
 vi.mock('./ssh', () => ({ ...sshNative, sshAvailable: false }))
 vi.mock('./storage', () => ({
   phoneKey: vi.fn(async () => ({})), loadComputers: vi.fn(async () => []), loadSettings: vi.fn(async () => ({ lock: false, backgroundConnection: false, conversationAlerts: false })),
-  readCache: vi.fn(async () => ({ conversations: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
+  readCache: vi.fn(async () => ({ conversations: [], discussions: [], chats: {} })), saveComputers: vi.fn(async () => {}), saveSettings: vi.fn(async () => {}),
   dropCache: vi.fn(), writeCache: vi.fn(async () => {}),
   readDrafts: vi.fn(async () => ({})), writeDrafts: vi.fn(async () => {}), dropDrafts: vi.fn(),
   computerLabel: (computer: { name: string; customName?: string }) => computer.customName?.trim() || computer.name
@@ -428,7 +428,7 @@ describe('waiting squad and group chat members on connect and live updates', () 
     }
     vi.mocked(readCache).mockResolvedValueOnce({
       conversations: [waitingSquad, askingDiscussion, runningSquad, waitingLockedChannel],
-      chats: {}
+      chats: {}, discussions: []
     })
     await session.boot()
     session.useSession.setState({ computers: [computer] })
@@ -3107,7 +3107,7 @@ const other = { ...computer, key: otherKey, name: 'Other' }
     expect(savedByComputer.get(computer.key)?.['c-edit']?.text).toBe('user edited early')
     expect(savedByComputer.get(computer.key)?.['c-keep']?.text).toBe('disk untouched')
 
-    readingCache.resolve({ conversations: [], chats: {} })
+    readingCache.resolve({ conversations: [], chats: {}, discussions: [] })
     await booting
     await session.disconnect()
   })

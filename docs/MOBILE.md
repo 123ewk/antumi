@@ -73,6 +73,7 @@ core 按[腾讯 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/ma
 | 发文字、图片和文件，打断本轮、继续已停的会话；把聊天里的图片存到相册；打开 Agent 展示的网页和 SVG | 设置、账号的添加、登录、删除和切换全局当前账号、服务商、MCP、插件、来源凭据 |
 | 改权限模式、模型、推理强度和会话用的账号；归档、删除独立会话；勾掉会话待办；单独停下一项后台工作 | 添加任意项目路径 |
 | 在最近项目或电脑共享的文件夹里新建会话（可选 worktree、权限模式、模型和推理强度） | 结束 Agent 进程 |
+| 群聊：看讨论、发言、@ 成员、处理成员的请求，停止、暂停、继续、总结 | 新建群聊、增减成员、改群聊项目、群聊配置 |
 | 任务看板：在最近项目里新建任务、开始、接受或标记完成、取消 | 不经局域网、Tailscale 或中转服务器的远程连接；内置地址、对所有人开放的公共中转 |
 | App 自己的推送（UnifiedPush）和 ntfy 推送、打开时验证指纹或面容、检查更新 | |
 | 电脑掉线/恢复的系统通知（默认关闭，按配对电脑单独开启；直连时由手机判断） | App 被系统结束后仍能收到直连提醒 |
@@ -293,6 +294,8 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 | @ 和 / | `conversations.searchFiles`（只搜这个会话自己的项目目录）、`agentCalls.targets` `squadCalls.targets`、`chatCommands.list`（需 `mobile-mentions`）；新会话通过 `mobile.draftCompletions` 查询手机可选项目里的候选（需 `mobile-draft-completions`） | ✓ | |
 | 会话控制 | `conversations.interrupt`（结束本轮）、`continue`、`setOption`、`setAccount`（给这个会话选定账号，需 `mobile-accounts`）、`handoff`（只限独立会话）、`create`、`projects.branches`（最近项目或共享目录内的项目）、`mobile.projectFolders`（浏览共享目录）、`translate`（用会话 Agent 的小模型翻译回复，core 说 `mobile-translate` 时才有）、`stopBackground`（单独停下一项后台工作，core 说 `mobile-background` 时才有）、`todos.check`（勾掉或改回一项待办，增删改留在电脑上） | ✓ | |
 | 会话管理 | `conversations.setArchived`、`setPinned`（core 声明 `mobile-conversation-pin` 时）、`delete`（任务会话仍由任务管理） | ✓ | |
+| 查看群聊 | `discussions.list` `get` `posts` `readText`、`discussions.changed` `deleted` `posts`，需 `mobile-discussions` | ✓ | ✓ |
+| 群聊里发言和控制 | `discussions.post`（带 `ref`，重发不会多出一条）、`control`、`setPinned`、`setArchived`、`delete`，需 `mobile-discussions` | ✓ | |
 | 任务 | `tasks.create`（只能用最近项目）、`start`、`resumeChat`（core 声明 `mobile-task-chat-resume` 时）、`move`（只到完成）、`cancel` | ✓ | |
 | 推送 | `mobile.pushKey` `mobile.setPush`（只能由手机调用，登记它自己的推送地址） | ✓ | ✓ |
 | 撤销自己 | `mobile.revoke`（只能撤销自己的 `deviceId`；core 声明 `mobile-self-revoke` 时手机才提供这个选项） | ✓ | ✓ |
@@ -308,6 +311,9 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 - 智能体在手机上只能看和用，不能设：建、改、归档智能体，它的权限、工作方式、巡视和记忆，重开常驻会话，以智能体的身份新建会话，派委派、团队和任务，都只在电脑上。`openHome` 没有常驻会话时会新建一条，手机和电脑一样：新开的那条按智能体自己的项目、模型和权限设置，第一条消息才启动它。旧版电脑对手机只返回已有的那条，没有时拒绝 `agent-home-missing`，手机把它的提示显示出来。手机回答提问时 core 不接受 `by: 'caller'`，打回任务时只接受 `by: 'user'`、任务待验收的那一种，手机不能冒充调用者的 Agent，也不能给在跑的任务追加要求。手机调用 `projects.branches` 判断项目是不是 Git 仓库，不是就不提供 worktree（和桌面端一样）；电脑答不了时照旧提供。
 - 新建会话、任务和移交的 Agent 列表共用加载与重试逻辑。环境清单里的未知 Agent 检查和安装建议会被跳过，已认识的 Agent 仍严格校验；加载失败不等同于没有可用 Agent，协议校验失败显示简短的兼容提示。
 - 新建会话和任务是同一张表（`screens/NewScreen.tsx`，`new` 和 `newTask` 两个路由各从对应的一边打开），顶部切换「会话 | 任务」。写的内容下面是一排小标签：项目、新 worktree（会话）、Agent 或执行者、服务商、模型、权限、强度，各自点开选择。模型和推理强度来自 `conversations.chatCatalog`，能选的权限模式和默认模式用 protocol 的 `startModes`、`defaultStartMode`，和电脑上的新会话一样；没选的模型和推理强度不传，由 Agent 用自己的默认。项目可以选多个，先选的是主项目（Agent 的工作目录），其他作为附加目录。开 worktree 时 core 给每个项目各建一个，所以选中的都是 Git 仓库才提供。任务多一个标题，Agent 同时提供规划和其他模式时还有「先规划 / 直接执行」：先规划不传权限模式（开始时按规划），直接执行把选中的模式存进任务的 `launch.permissionMode`。
+- 群聊（core 声明 `mobile-discussions`）和会话排在同一张列表、同样的分组里。成员等用户时，由群聊那一行代替成员自己的会话进「等你」，角标仍按请求数算；点开成员请求的推送也进群聊页。连旧版电脑时照旧只列出等用户的成员会话。
+- 群聊页（`screens/DiscussionScreen.tsx`）：成员栏标出谁在发言、谁在等用户；发言按轮次分段，长的折叠，总结和定稿始终展开。只在成员等用户、页面可见时才订阅那位成员的聊天，用和会话里一样的卡片回答。输入框为空而讨论在进行时，发送换成停止；其他控制在输入框上方，能用哪些问 protocol 的 `checkDiscussionAction`。
+- 群聊发言在手机上生成 `ref`，断线后结果不明时用同一个 `ref` 重发，core 认出后返回已有的那条，不会重复发言，也不会多开一轮。
 - 「停下」按钮对应 `interrupt`，只结束本轮。
 - 聊天页输入框空着、没在输入时是一行胶囊（＋、选项、输入框、发送），Agent 工作中时发送换成停止；点进去或有内容时展开成框，下面一排是当前的模型、权限、强度（点开是选项面板）和发送，还没有这些可显示时（例如从没开始、只能移交的会话）是一个「选项」小标签。选项面板只从输入框打开，导航栏右上角不再有入口（`optionsEntry`，`src/composer-state.ts`）。正在执行的回合支持插话时，输入框和排队消息上有「立刻插入」，普通发送仍会排到回合结束；排队的消息收在输入框上沿的一张窄卡片里。确认和提问卡浮在输入框上方，有几条待处理时标出第几条。
 - 手机新建任务同样只能用最近项目，也不能带 `squadId`（小队连同它用的 Agent 配置都在电脑上设）。开始任务和电脑上从任务详情点开始一样：用任务保存的权限模式，没有就是规划，依赖的任务还没验收时也是规划（`mobile/src/task-start.ts`）；按钮文字也一样（开始规划、开始分析、直接执行）。开始后直接打开任务的会话，规划结果作为确认请求出现在那里。手动改状态只有到完成这一种（`manualMoves`），取消对应 `tasks.cancel`，重新打开、重做、删除留在电脑上。

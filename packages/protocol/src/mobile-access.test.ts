@@ -31,6 +31,19 @@ describe('the phone allowlist', () => {
     expect(mobileMayCall('mobile.revoke', 'operate')).toBe(true)
   })
 
+  it('lets phones read group chats, and an operating one speak in them, but set none up', () => {
+    for (const method of ['discussions.list', 'discussions.get', 'discussions.posts', 'discussions.readText'] as const) expect(mobileMayCall(method, 'view'), method).toBe(true)
+    for (const method of ['discussions.post', 'discussions.control', 'discussions.setPinned', 'discussions.setArchived', 'discussions.delete'] as const) {
+      expect(mobileMayCall(method, 'view'), method).toBe(false)
+      expect(mobileMayCall(method, 'operate'), method).toBe(true)
+    }
+    for (const method of ['discussions.create', 'discussions.newTopic', 'discussions.rename', 'discussions.addMember', 'discussions.removeMember', 'discussions.setProjects', 'discussions.suggestFormat', 'discussionPresets.list', 'discussionPresets.save'] as const) {
+      expect(mobileMayCall(method, 'operate'), method).toBe(false)
+    }
+    for (const name of ['discussions.changed', 'discussions.deleted', 'discussions.posts'] as const) expect(MOBILE_NOTIFICATIONS.has(name), name).toBe(true)
+    expect(CORE_FEATURES).toContain('mobile-discussions')
+  })
+
   it('lets phones read routine summaries and history with view access', () => {
     expect(mobileMayCall('mobile.routines', 'view')).toBe(true)
     expect(mobileMayCall('routines.runs', 'view')).toBe(true)

@@ -9,6 +9,7 @@ import {
   AgentKind,
   ChatItem,
   Conversation,
+  Discussion,
   MAX_ATTACHMENT_BYTES,
   MAX_CHAT_FILES,
   MAX_CHAT_IMAGES,
@@ -52,6 +53,8 @@ import {
   AGENT_KINDS, agentReadiness, isLocked
 } from '@antumi/protocol'
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
+import { fromBase64, toBase64 } from './base64'
+import { attachDiscussions, clearDiscussions, conversationRoute, refreshDiscussions, showCachedDiscussions, useDiscussions } from './discussions'
 import { clock, t } from './i18n'
 import { requestModelCatalog } from './model-catalog'
 import { androidNotices, backgroundService, computerNotices, networkChanges, networkNow, scheduleLink, type NetworkSnapshot } from './android-connection'
@@ -62,7 +65,7 @@ import { push, reset, useNavigation, type Route } from './navigation'
 import { reconcileDeliveries, type ChatDelivery } from './chat-deliveries'
 import { requestFailure as failure } from './request-failure'
 import { quotaProviders } from './quota-text'
-import { quotaNotices, conversationOnScreen, forgetPush, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
+import { quotaNotices, forgetPush, isOnScreen, onPushChanged, pushOwnsAlert, stopPush, syncPush } from './push'
 import { appearanceOf, paletteOf, type AppearanceChoice, type PaletteName } from './appearance-choice'
 import { applyLook } from './theme'
 import { computerLabel, dropCache, dropDrafts, loadComputers, loadSettings, phoneKey, readCache, readDrafts, saveComputers, saveSettings, writeCache, writeDrafts, type Computer, type ProjectFilterTab, type Settings } from './storage'
@@ -651,7 +654,7 @@ async function openNotification(): Promise<void> {
       const conversation = found
       useSession.setState((s) => s.conversations[conversation.id] ? {} : { conversations: { ...s.conversations, [conversation.id]: conversation } })
       reset({ name: 'conversations' })
-      push({ name: 'chat', id: conversation.id })
+      push(conversationRoute(conversation.id))
     }
   } catch (error) {
     if (routeTarget === target && link === connection) {
@@ -881,9 +884,11 @@ async function showCached(computerKey: string, owner: number): Promise<void> {
   const restore = draftRestore
   const cachePromise = readCache(computerKey, {
     conversation: (raw) => Conversation.safeParse(raw).data ?? null,
-    item: (raw) => ChatItem.safeParse(raw).data ?? null
+    item: (raw) => ChatItem.safeParse(raw).data ?? null,
+    discussion: (raw) => Discussion.safeParse(raw).data ?? null
   }).then((cached) => {
     if (generation !== owner || useSession.getState().current !== computerKey) return
+    showCachedDiscussions(cached.discussions)
     useSession.setState({
       conversations: Object.fromEntries(cached.conversations.map((conversation) => [conversation.id, conversation])),
       chats: Object.fromEntries(Object.entries(cached.chats).map(([id, items]) => [id, { items, before: null, truncated: true }]))
@@ -979,6 +984,7 @@ async function connectComputer(computer: Computer, explicit: boolean): Promise<v
     clearImages()
     watched.clear()
     opened.length = 0
+    clearDiscussions()
   }
   useSession.setState({ current: computerKey, status: 'connecting', defaultPermissionMode: undefined, disabledAgents: undefined, ...(switching ? { welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], projectColors: {}, usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} } : {}) })
   if (switching || explicit) startBackgroundConnection()
@@ -1051,6 +1057,7 @@ function revoked(computerKey: string): void {
   if (useSession.getState().current === computerKey) resetDraftTracking()
   void enqueueDropDrafts(computerKey)
   forgetPush(computerKey)
+  clearDiscussions()
   useSession.setState({ status: 'revoked', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} })
   void updateComputers((computers) => computers.map((each) => each.key === computerKey ? { ...each, paused: 'revoked' } : each)).catch(() => {})
 }
@@ -1103,6 +1110,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
     if (hadDraft) saveDraftsSoon(true)
     saveCacheSoon()
   })
+  attachDiscussions(link, { current: () => connection === link, say, changed: saveCacheSoon, removed: dropDraft })
   link.on('conversations.chatItems', ({ conversationId, items, replaceStage }) => {
     if (connection !== link) return
     useSession.setState((state) => {
@@ -1215,7 +1223,7 @@ async function connected(link: MobileConnection, computer: Computer): Promise<vo
 }
 
 function mayShowNotice(id: string): boolean {
-  return useSession.getState().settings.conversationAlerts && conversationOnScreen() !== id
+  return useSession.getState().settings.conversationAlerts && !isOnScreen(id)
 }
 
 function showTaskNotices(task: Task, canConfirmEarlierTurn = true): void {
@@ -1307,11 +1315,12 @@ export async function refresh(): Promise<void> {
       if (connection === link) useSession.setState({ providers })
     }
     // Delegated members and waiting squad/group chat members too, so pending requests stay reachable after reconnect.
-    const list = await link.call('conversations.list', {
+    // The group chats come with them: a member's request is shown as its group's once that is known.
+    const [list] = await Promise.all([link.call('conversations.list', {
       includeTasks: true,
       includeDelegates: true,
       ...(link.welcome.features.includes('waiting-members') ? { includeWaitingMembers: true } : {})
-    })
+    }), refreshDiscussions()])
     if (connection !== link || id !== refreshId) return
     const listed = merge(list)
     // An open chat stays while its page shows it: a member's leaves the snapshot once it no longer
@@ -1550,6 +1559,19 @@ export async function openAgentCall(delegation: Pick<AgentCall, 'conversationId'
   push({ name: 'chat', id: child.id })
 }
 
+// A group chat member's conversation, which the list leaves out until it waits: read where its
+// request is to be shown.
+export async function holdConversation(id: string): Promise<void> {
+  const link = connection
+  if (!link || useSession.getState().conversations[id]) return
+  try {
+    const conversation = await link.call('conversations.get', { id })
+    if (connection === link) useSession.setState((state) => state.conversations[id] ? state : { conversations: { ...state.conversations, [id]: conversation } })
+  } catch (error) {
+    if (connection === link) say(failure(error))
+  }
+}
+
 export async function watch(id: string): Promise<void> {
   watched.set(id, (watched.get(id) ?? 0) + 1)
   const at = opened.indexOf(id)
@@ -1599,7 +1621,7 @@ function saveCacheSoon(): void {
     const state = useSession.getState()
     if (!state.current || state.status === 'revoked') return
     const chats = Object.fromEntries(Object.entries(state.chats).map(([id, chat]) => [id, chat.items]))
-    void writeCache(state.current, Object.values(state.conversations), chats, opened).catch(() => {})
+    void writeCache(state.current, Object.values(state.conversations), chats, opened, Object.values(useDiscussions.getState().discussions)).catch(() => {})
   }, 1_000)
 }
 
@@ -1947,20 +1969,18 @@ export async function unarchiveConversation(id: string): Promise<boolean> {
   return (await call('conversations.setArchived', { id, archived: false })) !== null
 }
 
+// What was written for a chat that is gone.
+function dropDraft(id: string): void {
+  const { [id]: draft, ...drafts } = useSession.getState().drafts
+  if (draft) useSession.setState({ drafts })
+  draftTimes.delete(id)
+  draftTouched.add(id)
+  if (draft) saveDraftsSoon(true)
+}
+
 export async function deleteConversation(id: string): Promise<boolean> {
   const removed = (await call('conversations.delete', { id })) !== null
-  if (removed) {
-    let hadDraft = false
-    useSession.setState((state) => {
-      if (!(id in state.drafts)) return {}
-      hadDraft = true
-      const { [id]: _gone, ...drafts } = state.drafts
-      return { drafts }
-    })
-    draftTimes.delete(id)
-    draftTouched.add(id)
-    if (hadDraft) saveDraftsSoon(true)
-  }
+  if (removed) dropDraft(id)
   return removed
 }
 
@@ -2142,17 +2162,6 @@ export async function startConversation(options: {
   const composed = appendUploadedFiles(options.text, uploaded, options.agent)
   await send(created.id, composed.text, options.images, false, composed.references)
   return created.id
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(binary)
-}
-
-function fromBase64(text: string): Uint8Array {
-  const binary = atob(text)
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
 }
 
 type ImageLoad = { link: MobileConnection; loading: Promise<string | null> }
@@ -2344,6 +2353,7 @@ export async function pair(text: string, onCode: (code: string) => void, route: 
     flushDraftsBeforeSwitch()
     resetDraftTracking()
     if (replaced?.paused === 'revoked') void enqueueDropDrafts(code.key)
+    clearDiscussions()
     useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
@@ -2458,6 +2468,7 @@ export async function pairOverSsh(config: SshConfig, access: 'operate' | 'view',
     flushDraftsBeforeSwitch()
     resetDraftTracking()
     if (replaced?.paused === 'revoked') void enqueueDropDrafts(code.key)
+    clearDiscussions()
     useSession.setState({ current: code.key, status: 'connecting', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, usage: null, accounts: null, drafts: {}, deliveries: {} })
     startBackgroundConnection()
     if (mayConnect()) void connected(link, computer)
@@ -2532,6 +2543,7 @@ export async function forget(computerKey: string, options: { revoke?: boolean } 
       stopBackground()
       clearImages()
       resetDraftTracking()
+      clearDiscussions()
       useSession.setState({ current: null, status: 'idle', welcome: null, conversations: {}, routines: null, tasks: {}, chats: {}, providers: [], defaultPermissionMode: null, projectColors: {}, disabledAgents: [], usage: null, accounts: null, agents: null, drafts: {}, deliveries: {} })
     }
     sshPasswords.delete(computerKey)

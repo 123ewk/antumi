@@ -463,12 +463,14 @@ function FoldedDock({ icon, label, summary }: { icon: ReactNode; label: string; 
 }
 
 // "需要你确认 · 1/3": what kind of request, and where it stands among those open.
-function DockKicker({ icon, label, open }: { icon: ReactNode; label: string; open?: number }) {
+// who: whose request it is, at the right, where the chat has several agents.
+function DockKicker({ icon, label, open, who }: { icon: ReactNode; label: string; open?: number; who?: ReactNode }) {
   const theme = useTheme()
   return (
     <View style={styles.kicker}>
       {icon}
       <Text style={[type.sectionLabel, { color: theme.waiting }]}>{open && open > 1 ? `${label} · 1/${open}` : label}</Text>
+      {who ? <View style={styles.kickerWho}>{who}</View> : null}
     </View>
   )
 }
@@ -482,7 +484,7 @@ export function approvalTool(items: readonly ChatItem[], item: Approval): Tool |
 
 // tool: the call it asks about, whose input holds the whole command where the title has only its
 // first line.
-export function ApprovalDock({ item, tool, conversation }: { item: Approval; tool: Tool | undefined; conversation: Conversation }) {
+export function ApprovalDock({ item, tool, conversation, who }: { item: Approval; tool: Tool | undefined; conversation: Conversation; who?: ReactNode }) {
   const theme = useTheme()
   const relative = useRelative()
   const command = isCommandRequest(item.tool)
@@ -514,7 +516,7 @@ export function ApprovalDock({ item, tool, conversation }: { item: Approval; too
   return (
     <DockCard>
       <DockBody measure={measure}>
-        <DockKicker icon={<Shield size={14} color={theme.waiting} strokeWidth={2.2} />} label={t('needsApproval')} open={open} />
+        <DockKicker icon={<Shield size={14} color={theme.waiting} strokeWidth={2.2} />} label={t('needsApproval')} open={open} who={who} />
         <Text style={[type.rowTitle, { color: theme.text }]} numberOfLines={3}>{title}</Text>
         {plan && item.detail ? (
           // A plan is the agent's Markdown, read in full before it runs.
@@ -552,7 +554,7 @@ export function ApprovalDock({ item, tool, conversation }: { item: Approval; too
   )
 }
 
-export function QuestionDock({ item, conversation }: { item: Question; conversation: Conversation }) {
+export function QuestionDock({ item, conversation, who }: { item: Question; conversation: Conversation; who?: ReactNode }) {
   const theme = useTheme()
   const [draft, setDraft] = useState(EMPTY_QUESTION_DRAFT)
   const [busy, setBusy] = useState(false)
@@ -583,7 +585,7 @@ export function QuestionDock({ item, conversation }: { item: Question; conversat
   if (folded) return <FoldedDock icon={<StatusGlyph status="waiting" />} label={t('asksYou')} summary={item.questions[0]?.question ?? ''} />
   return (
     <DockCard>
-      <DockKicker icon={<StatusGlyph status="waiting" />} label={t('asksYou')} open={open} />
+      <DockKicker icon={<StatusGlyph status="waiting" />} label={t('asksYou')} open={open} who={who} />
       {item.async ? <Text style={[type.caption, { color: theme.textMuted }]}>{t('asyncQuestion')}</Text> : null}
       <DockBody ref={body} measure={measure}>
       {item.questions.map((question) => (
@@ -834,6 +836,7 @@ const styles = StyleSheet.create({
     elevation: 6, shadowOffset: { width: 0, height: 6 }, shadowOpacity: 1, shadowRadius: 20
   },
   kicker: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  kickerWho: { marginLeft: 'auto', flexShrink: 1 },
   code: { fontFamily: mono, fontSize: 13, lineHeight: 18, borderRadius: radius.tile, paddingHorizontal: space.md, paddingVertical: 9, overflow: 'hidden' },
   plan: { borderRadius: radius.control, padding: space.md },
   dockBody: { flexGrow: 0, flexShrink: 1 },

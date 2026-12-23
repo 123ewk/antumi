@@ -1605,7 +1605,7 @@ export function createRpcHandlers(
     'discussions.create': (fields) => discussions.create(fields),
     'discussions.suggestFormat': (ask) => formatSuggestions.suggest(ask),
     'discussions.posts': ({ id }) => discussions.posts(id),
-    'discussions.post': ({ id, text, mentions, images, files }) => discussions.post(id, text, mentions, { images, files }),
+    'discussions.post': ({ id, text, mentions, images, files, ref }) => discussions.post(id, text, mentions, { images, files }, ref),
     'discussions.newTopic': ({ id, text, images, files }) => discussions.newTopic(id, text, { images, files }),
     'discussions.readText': async ({ id, postId, fileId, offset, length }) => ({
       data: Buffer.from(await discussions.readText(id, postId, fileId, offset, length)).toString('base64')
