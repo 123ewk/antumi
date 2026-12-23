@@ -2,7 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { AgentCall, AgentMemory, ChatItem, createRpcClient, Task, type Conversation, type ConversationDoing, type RpcConnection } from '@antumi/protocol'
+import { AgentCall, AgentMemory, CallerQuestion, ChatItem, createRpcClient, Task, type Conversation, type ConversationDoing, type RpcConnection } from '@antumi/protocol'
 import { isAgentCallResult, showAgentCalls, useAgentCalls } from '../agent-calls'
 import { useCore } from '../core-store'
 import { pathShortener, useChat } from '../chat-state'
@@ -139,8 +139,26 @@ describe('delegation surfaces', () => {
 
     setMember({ turn: 'running', doing: { tool: 'Bash', title: 'pnpm test' }, silentSince: at })
     const expandedSilent = renderToStaticMarkup(createElement(AgentCalls, { conversation: parentInRepo }))
-    expect(expandedSilent).toContain('agent-call-waiting-note')
+    expect(expandedSilent).toContain('class="agent-call-waiting-note"')
+    expect(expandedSilent).not.toContain('agent-call-doing')
     expect(expandedSilent).toContain('自 14:32 起没有新的输出')
+
+    // An open question to the caller hides live activity on both the card and inspector detail.
+    connect(['agent-profiles', 'agent-call-questions'])
+    setMember({ turn: 'running', doing: { tool: 'Read', title: '/w/app/src/index.ts' } })
+    const askingCall: AgentCall = {
+      ...call,
+      state: 'running',
+      questions: [CallerQuestion.parse({ id: '77777777-7777-4777-8777-777777777777', attempt: 0, text: '是否需要一并改文档？', options: [], askedAt: 25 })]
+    }
+    const askingCard = renderWithPaths(askingCall)
+    expect(askingCard).toContain('在等回答')
+    expect(askingCard).not.toContain('读取 src/index.ts')
+    vi.mocked(useAgentCalls).mockReturnValue({ calls: [askingCall], error: null })
+    showAgentCalls('conversation', call.id)
+    const askingInspector = renderToStaticMarkup(createElement(AgentCalls, { conversation: parentInRepo }))
+    expect(askingInspector).toContain('是否需要一并改文档？')
+    expect(askingInspector).not.toContain('agent-call-doing')
   })
 
   it('keeps the goal and final outcome readable, leaving the rest of the record to the inspector', () => {
