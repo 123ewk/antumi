@@ -35,6 +35,7 @@ import { WindowSlot } from './browser/window-slot'
 import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPlaces } from './browser/bookmark-import'
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
+import { openRegisteredApp } from './checkin-app'
 import { AppUpdater, InstallBlocked } from './app-update'
 import { bundleOf, leftovers, relaunchBundle, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
@@ -757,15 +758,12 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
 })
 
 // Opens the app the user checks in in, by the link its descriptor names (Windows only): the page never gives a link.
+// An empty scheme link only starts the client in the background or opens a web page, so the executable registered
+// for that scheme is launched directly first.
 ipcMain.handle('antumi:open-checkin-app', async (event, agent: unknown) => {
   const url = typeof agent === 'string' && isAgentKind(agent) ? agentDescriptor(agent).nativeCheckin?.appUrl : undefined
   if (!validVoiceSender(event) || process.platform !== 'win32' || !url) return false
-  try {
-    await shell.openExternal(url)
-    return true
-  } catch {
-    return false
-  }
+  return await openRegisteredApp(url, { openExternal: (target) => shell.openExternal(target) })
 })
 
 ipcMain.handle('antumi:core-endpoint', () => {
