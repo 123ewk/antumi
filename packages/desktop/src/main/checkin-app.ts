@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { access } from 'node:fs/promises'
+import path from 'node:path'
 
 // Opens the real app behind an agent's check-in link (Windows). Its installer registered the URL
 // scheme with the app's executable: an empty `<scheme>://` link starts the client in the background or
@@ -72,8 +73,86 @@ export async function resolveRegisteredExecutable(appUrl: string, deps: CheckinA
   return null
 }
 
-export function launchExecutable(executable: string): Promise<boolean> {
+const SHOW_WINDOW_SCRIPT = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class AntumiCheckinAppWin {
+  public delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint wp);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder b, int n);
+  public struct RECT { public int L, T, R, B; }
+}
+"@
+$name = $env:ANTUMI_APP_EXE_NAME
+$deadline = (Get-Date).AddSeconds(10)
+$shown = $false
+do {
+  $pids = @(Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq $name } | ForEach-Object { [uint32]$_.ProcessId })
+  if ($pids.Count -gt 0) {
+    $script:bestH = [IntPtr]::Zero
+    $script:bestArea = 0
+    $cb = [AntumiCheckinAppWin+EnumProc]{
+      param($h, $l)
+      $wp = [uint32]0
+      [AntumiCheckinAppWin]::GetWindowThreadProcessId($h, [ref]$wp) | Out-Null
+      if ($pids -contains $wp) {
+        $cls = New-Object System.Text.StringBuilder 256
+        [AntumiCheckinAppWin]::GetClassName($h, $cls, 256) | Out-Null
+        if ($cls.ToString() -eq 'Chrome_WidgetWin_1') {
+          $r = New-Object AntumiCheckinAppWin+RECT
+          [AntumiCheckinAppWin]::GetWindowRect($h, [ref]$r) | Out-Null
+          $area = ($r.R - $r.L) * ($r.B - $r.T)
+          if ($area -gt $script:bestArea) { $script:bestArea = $area; $script:bestH = $h }
+        }
+      }
+      return $true
+    }
+    [AntumiCheckinAppWin]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
+    if ($script:bestH -ne [IntPtr]::Zero) {
+      [AntumiCheckinAppWin]::ShowWindow($script:bestH, 9) | Out-Null
+      [AntumiCheckinAppWin]::SetForegroundWindow($script:bestH) | Out-Null
+      Start-Sleep -Milliseconds 250
+      if ([AntumiCheckinAppWin]::IsWindowVisible($script:bestH)) { $shown = $true; break }
+    }
+  }
+  Start-Sleep -Milliseconds 300
+} while ((Get-Date) -lt $deadline)
+if ($shown) { [Console]::Out.Write('ok') } else { [Console]::Out.Write('no-window') }
+`
+
+function windowsPowerShell(env: NodeJS.ProcessEnv = process.env): string {
+  const root = env.SystemRoot || env.SYSTEMROOT
+  return root ? path.win32.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe') : 'powershell.exe'
+}
+
+function showAppWindow(executableName: string): Promise<boolean> {
   return new Promise((resolve) => {
+    execFile(
+      windowsPowerShell(),
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SHOW_WINDOW_SCRIPT],
+      {
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 15_000,
+        maxBuffer: 256 * 1024,
+        env: { ...process.env, ANTUMI_APP_EXE_NAME: executableName }
+      },
+      (error, stdout) => resolve(!error && stdout.trim() === 'ok')
+    )
+  })
+}
+
+export async function launchExecutable(executable: string): Promise<boolean> {
+  const launched = await new Promise<boolean>((resolve) => {
     try {
       const child = spawn(executable, [], { detached: true, stdio: 'ignore', windowsHide: false })
       child.once('error', () => resolve(false))
@@ -85,6 +164,10 @@ export function launchExecutable(executable: string): Promise<boolean> {
       resolve(false)
     }
   })
+  if (!launched) return false
+  // The client can start minimized or hidden (it remembers its tray state); bring its main window up.
+  await showAppWindow(path.win32.basename(executable))
+  return true
 }
 
 // Starts the registered executable directly; only when that cannot be found or launched does it fall
