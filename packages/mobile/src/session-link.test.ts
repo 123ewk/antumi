@@ -982,6 +982,35 @@ describe('Android chat attachments and sending', () => {
     }
   })
 
+  it('reads a shown page in pieces, a character split between two of them kept whole', async () => {
+    const ref = { conversationId: id, stageId: 's', itemId: 't', path: '/work/a.html' }
+    const html = 'x'.repeat(512 * 1024 - 1) + '页面'
+    const bytes = new TextEncoder().encode(html)
+    const encoded = (part: Uint8Array) => btoa(Array.from(part, (byte) => String.fromCharCode(byte)).join(''))
+    const pieces = [bytes.subarray(0, 512 * 1024), bytes.subarray(512 * 1024)]
+    const phone = link()
+    phone.call.mockImplementation(async (method) => {
+      if (method === 'mobile.openPreview') return { id: 'page', size: bytes.length, omitted: 1 }
+      if (method === 'mobile.readPreview') return { data: encoded(pieces.shift() ?? new Uint8Array()) }
+      return []
+    })
+    await session.boot()
+    session.useSession.setState({ computers: [computer] })
+    transport.mockResolvedValueOnce(phone.connection)
+    try {
+      await expect(session.readPreview(ref)).rejects.toThrow(t('offline'))
+      await session.connect(computer.key)
+      await expect(session.readPreview(ref)).resolves.toEqual({ html, omitted: 1 })
+      expect(phone.call).toHaveBeenCalledWith('mobile.openPreview', ref)
+      expect(phone.call).toHaveBeenLastCalledWith('mobile.readPreview', { id: 'page', offset: 512 * 1024, length: 5 })
+      phone.call.mockClear()
+      await expect(session.readPreview(ref, AbortSignal.abort())).rejects.toThrow()
+      expect(phone.call).not.toHaveBeenCalledWith('mobile.readPreview', expect.anything())
+    } finally {
+      await session.disconnect()
+    }
+  })
+
   it('loads the stored image when the upload removed metadata', async () => {
     const phone = link()
     phone.connection.welcome.access = 'operate'

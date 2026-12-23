@@ -15,6 +15,8 @@ export type Route =
   | { name: 'routine'; id: string }
   | { name: 'chat'; id: string }
   | { name: 'delegations'; id: string }
+  // A page an agent showed in a chat.
+  | { name: 'preview'; id: string; stageId: string; itemId: string; path: string; title: string }
   | { name: 'agents' }
   | { name: 'agent'; id: string }
   | { name: 'handoff'; id: string }
@@ -43,6 +45,7 @@ export type RootParamList = {
   routine: { id: string }
   chat: { id: string }
   delegations: { id: string }
+  preview: { id: string; stageId: string; itemId: string; path: string; title: string }
   agent: { id: string }
   handoff: { id: string }
   new: { agent?: AgentKind } | undefined

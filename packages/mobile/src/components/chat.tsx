@@ -7,8 +7,8 @@ import {
 } from 'lucide-react-native'
 import {
   CONTEXT_COMPACTED, agentDescriptor, agentResultCallIds, browserToolKind, commandExitCode, deliveredResults, diffCounts, formatTokens, isCommandTool, isPlanApproval, isPreviewTool, isSubagent,
-  isTerminalRunTool, parseHandoffMessage, parseQuotes, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
-  type AgentKind, type ChatDecision, type ChatTodo, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
+  isTerminalRunTool, parseHandoffMessage, parseQuotes, previewPages, shouldShowTurnPerformance, subagentBrief, terminalToolKind, toolDisplayStatus, toolRunStatus, withoutMessageNotes,
+  type AgentKind, type ChatDecision, type ChatTodo, type PreviewFile, type ChatDiff, type ChatImage, type ChatItem, type ChatPermissionMode, type ChatQuestion, type Conversation
 } from '@antumi/protocol'
 import { readableNotice, turnMetricValues, turnPerformanceText, turnRequestLines, turnText, usageLimitText, workedFor } from '../chat-text'
 import { parseDiffLines } from '../diff-lines'
@@ -17,6 +17,7 @@ import { strings, t } from '../i18n'
 import { agentName, isCommandRequest, modeName, relativePath } from '../labels'
 import { canOperate, computerOf, discardImageUri, imageUri, respond, retryTurn, useSession, viewsOnly } from '../session'
 import { runSummary, toolDetail, toolLabel } from '../tool-labels'
+import { push } from '../navigation'
 import { mono, radius, space, type, useTheme } from '../theme'
 import { elapsed } from '../conversation-rows'
 import { ImageViewer } from './image-viewer'
@@ -40,6 +41,9 @@ import {
 
 // The conversation's project folders, so paths in the chat read from there.
 export const ProjectRoots = createContext<readonly string[]>([])
+
+// The conversation on screen, for a row that opens something of it.
+export const ChatId = createContext('')
 
 function useRelative(): (text: string) => string {
   const roots = useContext(ProjectRoots)
@@ -270,11 +274,42 @@ function ToolTrail({ tool }: { tool: Tool }) {
   )
 }
 
+// The pages a call showed, each opened on a screen of its own: one running here would take the
+// chat's scrolling, and every one of them its memory.
+function PreviewCards({ tool, pages }: { tool: Tool; pages: readonly PreviewFile[] }) {
+  const theme = useTheme()
+  const conversationId = useContext(ChatId)
+  return (
+    <View style={styles.previews}>
+      {pages.map(({ path, title }) => {
+        const file = path.split(/[\\/]/).at(-1) ?? path
+        const name = title ?? file
+        return (
+          <Pressable key={path} accessibilityRole="button" accessibilityLabel={t('viewPreviewOf', { title: name })}
+            onPress={() => { tap(); push({ name: 'preview', id: conversationId, stageId: tool.stageId, itemId: tool.id, path, title: name }) }}
+            style={({ pressed }) => [styles.preview, { backgroundColor: pressed ? theme.press : theme.surface, borderColor: theme.border }]}>
+            <View style={[styles.fileIcon, { backgroundColor: theme.raised }]}><Globe size={16} color={theme.textMuted} /></View>
+            <View style={styles.flex}>
+              <Text style={[type.secondary, { color: theme.text }]} numberOfLines={1}>{name}</Text>
+              {title ? <Text style={[type.caption, { color: theme.textMuted }]} numberOfLines={1}>{file}</Text> : null}
+            </View>
+            <Text style={[type.secondary, { color: theme.accent }]}>{t('viewPreview')}</Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+}
+
 function ToolLine({ tool }: { tool: Tool }) {
   const theme = useTheme()
   const relative = useRelative()
   const agents = useSession((s) => s.agents)
   const [open, setOpen] = useState(false)
+  const previews = useSession((s) => s.welcome?.features.includes('mobile-previews') ?? false)
+  const pages = previews ? previewPages(tool) : []
+  // One page's card says all its row would.
+  const row = pages.length !== 1 || tool.status === 'failed'
   const Icon = toolIcon(tool)
   const subagent = isSubagent(tool.name)
   const kind = subagent ? subagentBrief(tool.input).kind : null
@@ -284,14 +319,16 @@ function ToolLine({ tool }: { tool: Tool }) {
   const detail = relative(toolDetail(tool, agents))
   return (
     <View>
-      <Pressable accessibilityRole={details ? 'button' : undefined} accessibilityState={details ? { expanded: open } : undefined} disabled={!details} onPress={() => setOpen(!open)} style={styles.stepRow}>
-        <View style={styles.glyph}><Icon size={16} color={toolDisplayStatus(tool) === 'failed' ? theme.danger : theme.text3} strokeWidth={1.9} /></View>
-        <Text style={[type.secondary, styles.stepText, { color: theme.textMuted }]} numberOfLines={1}>
-          {kind ? `${toolLabel(tool.name, tool.display)} · ${kind}` : toolLabel(tool.name, tool.display)}
-          {detail ? <Text style={{ color: theme.text3 }}> {detail}</Text> : null}
-        </Text>
-        <ToolTrail tool={tool} />
-      </Pressable>
+      {row ? (
+        <Pressable accessibilityRole={details ? 'button' : undefined} accessibilityState={details ? { expanded: open } : undefined} disabled={!details} onPress={() => setOpen(!open)} style={styles.stepRow}>
+          <View style={styles.glyph}><Icon size={16} color={toolDisplayStatus(tool) === 'failed' ? theme.danger : theme.text3} strokeWidth={1.9} /></View>
+          <Text style={[type.secondary, styles.stepText, { color: theme.textMuted }]} numberOfLines={1}>
+            {kind ? `${toolLabel(tool.name, tool.display)} · ${kind}` : toolLabel(tool.name, tool.display)}
+            {detail ? <Text style={{ color: theme.text3 }}> {detail}</Text> : null}
+          </Text>
+          <ToolTrail tool={tool} />
+        </Pressable>
+      ) : null}
       {stopped ? <Text style={[type.caption, styles.stopped, { color: theme.waiting }]}>{stopped}</Text> : null}
       {open ? (subagent ? <SubagentBody tool={tool} /> : (
         <View style={styles.toolBody}>
@@ -300,6 +337,7 @@ function ToolLine({ tool }: { tool: Tool }) {
           {tool.output ? <CodeBox text={tool.output} /> : null}
         </View>
       )) : null}
+      {pages.length > 0 ? <PreviewCards tool={tool} pages={pages} /> : null}
       {tool.images?.length ? <View style={styles.toolImages}>{tool.images.map((image) => <ChatImageView key={image.id} image={image} />)}</View> : null}
     </View>
   )
@@ -760,6 +798,8 @@ const styles = StyleSheet.create({
   userRow: { alignItems: 'flex-end', gap: space.xs },
   userImages: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, justifyContent: 'flex-end' },
   userFiles: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, justifyContent: 'flex-end' },
+  previews: { gap: space.sm, paddingVertical: space.xs },
+  preview: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 52, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.control, paddingHorizontal: space.md, paddingVertical: space.sm },
   fileCard: { maxWidth: 250, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderWidth: StyleSheet.hairlineWidth, borderRadius: radius.control, paddingHorizontal: space.sm, paddingVertical: space.sm },
   fileIcon: { width: 30, height: 30, borderRadius: radius.sm, alignItems: 'center', justifyContent: 'center' },
   bubble: { maxWidth: '86%', paddingHorizontal: 14, paddingVertical: 10, borderRadius: radius.group },

@@ -39,6 +39,7 @@ import {
   type ChatReference,
   type MobileAccess,
   type MobileHello,
+  type MobilePreviewRef,
   type ProjectColor,
   type RoutineSummary,
   type RpcMethod,
@@ -2264,6 +2265,23 @@ export function imageUri(id: string): Promise<string | null> {
   const load: ImageLoad = { link, loading }
   imageLoads.set(id, load)
   return loading
+}
+
+// A page an agent showed, whole. It is read anew each time: the file may have changed since.
+export async function readPreview(ref: MobilePreviewRef, signal?: AbortSignal): Promise<{ html: string; omitted: number }> {
+  const link = connection
+  if (!link) throw new Error(t('offline'))
+  const { id, size, omitted } = await link.call('mobile.openPreview', ref)
+  const bytes = new Uint8Array(size)
+  for (let offset = 0; offset < size; offset += ATTACHMENT_CHUNK_BYTES) {
+    // Its screen has closed: the rest of a large page would hold up everything else on the link.
+    if (signal?.aborted) throw new Error('The preview was closed')
+    const length = Math.min(ATTACHMENT_CHUNK_BYTES, size - offset)
+    const part = fromBase64((await link.call('mobile.readPreview', { id, offset, length })).data)
+    if (part.length !== length) throw new Error(t('incompatibleResponse'))
+    bytes.set(part, offset)
+  }
+  return { html: new TextDecoder().decode(bytes), omitted }
 }
 
 export function discardImageUri(id: string, uri: string): void {
