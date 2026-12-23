@@ -62,7 +62,7 @@ function fakeWindow(): SlotWindow & {
   })
 }
 
-function page(bounds: Rectangle | null = null, webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }) {
+function page(bounds: Rectangle | null = null, webContents?: { capturePage(rect?: Rectangle): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }) {
   return { bounds, visible: true, setBounds(next: Rectangle) { this.bounds = next }, setVisible(next: boolean) { this.visible = next }, ...(webContents ? { webContents } : {}) }
 }
 
@@ -380,5 +380,60 @@ describe('window slot snapshot', () => {
     slot.setOccluded(main, true)
     // The native view is down, but the slot still knows the tab, so the picture is still there.
     await expect(slot.snapshot(main)).resolves.toEqual({ tabId: 'tab', image: `data:image/jpeg;base64,${Buffer.from('show').toString('base64')}` })
+  })
+
+  it('captures only the fitted rectangle for a held viewport so menus do not flash an oversized backdrop', async () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    const fakeImage = { toJPEG: () => Buffer.from('held'), isEmpty: () => false }
+    let capturedRect: Rectangle | undefined
+    const view = page(null, {
+      capturePage: async (rect) => {
+        capturedRect = rect
+        return fakeImage
+      }
+    })
+    slot.attachWindow(main)
+    slot.setBounds(main, { x: 100, y: 50, width: 640, height: 480 })
+    slot.show(main, 'tab', view, { width: 1920, height: 1080 })
+    await expect(slot.snapshot(main)).resolves.toEqual({ tabId: 'tab', image: `data:image/jpeg;base64,${Buffer.from('held').toString('base64')}` })
+    expect(capturedRect).toEqual({ x: 0, y: 0, width: 640, height: 360 })
+  })
+})
+
+describe('window slot viewport scale', () => {
+  it('reports fitted scale as a held tab shows, resizes, moves windows, and skips empty bounds', () => {
+    const slot = new WindowSlot()
+    const main = fakeWindow()
+    const browser = fakeWindow()
+    const view = page()
+    const events: [string, number][] = []
+    slot.onViewportScale((tabId, scale) => events.push([tabId, scale]))
+    slot.attachWindow(main)
+
+    // Showing a held tab with bounds notifies the scale needed to fit it.
+    slot.setBounds(main, { x: 0, y: 0, width: 640, height: 480 })
+    slot.show(main, 'tab', view, { width: 1920, height: 1080 })
+    expect(events).toEqual([['tab', 640 / 1920]])
+    expect(slot.viewportScaleOf('tab')).toBeCloseTo(640 / 1920)
+    expect(slot.viewportScaleOf('tab', { width: 1280, height: 800 })).toBeCloseTo(640 / 1280)
+    expect(slot.viewportScaleOf('other', { width: 1920, height: 1080 })).toBe(1)
+
+    // Resizing the panel updates the fitted scale; zero-area bounds are ignored.
+    slot.setBounds(main, { x: 0, y: 0, width: 960, height: 600 })
+    expect(events.at(-1)).toEqual(['tab', 960 / 1920])
+    slot.setBounds(main, { x: 0, y: 0, width: 0, height: 0 })
+    expect(events).toHaveLength(2)
+
+    // Moving to a large separate window restores scale to 1.
+    slot.setBounds(browser, { x: 0, y: 0, width: 2000, height: 1200 })
+    slot.show(browser, 'tab', view, { width: 1920, height: 1080 })
+    expect(events.at(-1)).toEqual(['tab', 1])
+
+    // Returning to match-panel emits no further scale updates.
+    slot.setViewport('tab', null)
+    slot.setBounds(browser, { x: 0, y: 0, width: 800, height: 600 })
+    expect(events).toHaveLength(3)
+    expect(slot.viewportScaleOf('tab')).toBe(1)
   })
 })

@@ -1,6 +1,6 @@
 import type { Rectangle } from 'electron'
 import type { BrowserViewport } from '@antumi/protocol'
-import { fitViewport } from './viewport'
+import { fitViewport, viewportScale } from './viewport'
 import type { ShortcutSettings } from '../../shared/keyboard-shortcuts'
 
 // The slice of a window the slot needs. A browser tab is a native view, so it can sit in only one
@@ -9,7 +9,7 @@ interface HostView {
   setBounds(bounds: Rectangle): void
   setVisible(visible: boolean): void
   // Only the browser's own view carries a webContents; the fake views a test builds may not.
-  webContents?: { capturePage(): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }
+  webContents?: { capturePage(rect?: Rectangle): Promise<{ isEmpty(): boolean; toJPEG(quality: number): Buffer }> }
 }
 export interface SlotWindow {
   isDestroyed(): boolean
@@ -52,6 +52,17 @@ export class WindowSlot {
   private readonly views = new Set<HostView>()
   private readonly awake = new Set<HostView>()
   private panelShortcuts: ShortcutSettings = { version: 1 }
+  private viewportScaleListener: ((tabId: string, scale: number) => void) | null = null
+
+  onViewportScale(listener: ((tabId: string, scale: number) => void) | null): void {
+    this.viewportScaleListener = listener
+  }
+
+  viewportScaleOf(tabId: string, viewport: BrowserViewport | null = this.shown?.tabId === tabId ? this.shown.viewport : null): number {
+    if (!viewport || !this.host || this.host.isDestroyed() || this.shown?.tabId !== tabId) return 1
+    const bounds = this.boundsOf.get(this.host)
+    return bounds ? viewportScale(bounds, viewport) : 1
+  }
 
   setPanelShortcuts(settings: ShortcutSettings): void {
     this.panelShortcuts = settings
@@ -121,7 +132,10 @@ export class WindowSlot {
     const { tabId, view } = this.shown
     if (!view.webContents) return null
     try {
-      const image = await view.webContents.capturePage()
+      const bounds = this.boundsOf.get(owner)
+      const fitted = bounds && this.shown.viewport ? fitViewport(bounds, this.shown.viewport) : null
+      const rect = fitted && fitted.width > 0 && fitted.height > 0 ? { x: 0, y: 0, width: fitted.width, height: fitted.height } : undefined
+      const image = await view.webContents.capturePage(rect)
       if (image.isEmpty()) return null
       return { tabId, image: `data:image/jpeg;base64,${image.toJPEG(80).toString('base64')}` }
     } catch {
@@ -195,6 +209,9 @@ export class WindowSlot {
     }
     shown.view.setBounds(fitViewport(bounds, shown.viewport))
     shown.view.setVisible(true)
+    if (shown.viewport && bounds.width > 0 && bounds.height > 0) {
+      this.viewportScaleListener?.(shown.tabId, viewportScale(bounds, shown.viewport))
+    }
   }
 
   private takeDown(): void {
