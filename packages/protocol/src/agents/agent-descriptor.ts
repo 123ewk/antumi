@@ -136,7 +136,7 @@ export type AgentDescriptor = {
   // For a single-account agent whose check-in status is only read, never claimed (Doubao's): signInUnsupported is what an
   // account is told where its sign-in cannot be read to show the status; deviceMissing: what this computer needs before it
   // can be read; appUrl: the link that opens the app the user checks in in.
-  nativeCheckin?: { signInUnsupported: string; deviceMissing: string; appUrl: string }
+  nativeCheckin?: { signInUnsupported: string; deviceMissing: string; appUrl: string; ended?: string }
   // Daily login reward claimed with the desktop app's sign-in, outside managed accounts.
   desktopLoginPoints?: true
   // What its conversations make with the account they run as, spending that account's credits: tools only its own conversations get.

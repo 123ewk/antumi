@@ -12,7 +12,6 @@ import { resolveDoubaoClientVersions, type DoubaoClientVersions } from './doubao
 // signed request and no claim: the user checks in in the Doubao desktop app.
 
 const TIMEZONE = 'Asia/Shanghai'
-const DEFAULT_GROUP = 'pc_incentive_task_mvp_v3'
 const LAUNCH_PATH = '/alice/user/launch'
 const DETAIL_PATH = '/alice/ug/campaign/v3/detail/'
 const REQUEST_TIMEOUT_MS = 15_000
@@ -96,7 +95,9 @@ export async function readDoubaoCheckinStatus(deps: DoubaoCheckinDeps = {}): Pro
   const versions = await (deps.resolveVersions ?? resolveDoubaoClientVersions)()
   if (!versions) return 'device-missing'
   const launch = await postReadOnly(session, versions, LAUNCH_PATH, { aid: DOUBAO_AID }, deps)
-  const group = LaunchData.safeParse(launch.data).data?.ug_campaign_info?.campaign_group_code?.trim() || DEFAULT_GROUP
+  const group = LaunchData.safeParse(launch.data).data?.ug_campaign_info?.campaign_group_code?.trim() ?? ''
+  // No campaign group means the service currently has no check-in activity for this account.
+  if (!group) return { active: false, checkedIn: false, streakDays: null }
   const detail = await postReadOnly(session, versions, DETAIL_PATH, { campaign_group_code: group }, deps)
   const detailCode = normalizeCode(detail.code)
   if (detailCode !== 0) {
@@ -104,6 +105,8 @@ export async function readDoubaoCheckinStatus(deps: DoubaoCheckinDeps = {}): Pro
   }
   const tasks = DetailData.safeParse(detail.data).data?.tasks ?? []
   const task = tasks.find((entry) => entry.campaign_code === 'daily_signin')
+  // A campaign without the daily_signin task means the activity is not running.
+  if (!task) return { active: false, checkedIn: false, streakDays: null }
   const checkin = task?.daily_checkin
   if (!checkin || checkin.checked_in_today === undefined) {
     throw new UsageFetchError('request-failed', '豆包活动详情中未找到每日签到任务')
