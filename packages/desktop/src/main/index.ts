@@ -34,6 +34,7 @@ import { WindowSlot } from './browser/window-slot'
 import { findBookmarkSources, htmlBookmarks, readBookmarkSource, type BookmarkPlaces } from './browser/bookmark-import'
 import { defaultBrowserHomepage } from './browser/browser-homepage'
 import { installedApps, openWith, type InstalledApp } from './open-with'
+import { launchExecutable, resolveRegisteredExecutable } from './checkin-app'
 import { AppUpdater, InstallBlocked } from './app-update'
 import { bundleOf, leftovers, relaunchBundle, stageFromDmg, swapBlocked, swapInto } from './app-bundle-swap'
 import { appImageBlocked, replaceAppImage } from './app-image-swap'
@@ -776,9 +777,13 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
 })
 
 // Opens the app the user checks in in, by the link its descriptor names (Windows only): the page never gives a link.
+// An empty scheme link only starts the app in the background or opens a web page, so the registered executable is
+// started directly when the scheme has one, falling back to the link itself.
 ipcMain.handle('antumi:open-checkin-app', async (event, agent: unknown) => {
   const url = typeof agent === 'string' && isAgentKind(agent) ? agentDescriptor(agent).nativeCheckin?.appUrl : undefined
   if (!validVoiceSender(event) || process.platform !== 'win32' || !url) return false
+  const executable = await resolveRegisteredExecutable(url)
+  if (executable && await launchExecutable(executable)) return true
   try {
     await shell.openExternal(url)
     return true
