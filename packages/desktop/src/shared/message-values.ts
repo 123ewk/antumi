@@ -3434,6 +3434,7 @@ export interface MessageValues {
   "BrowserActions.captureRegion": NoValues
   "BrowserActions.captureSelection": NoValues
   "BrowserActions.captureElement": NoValues
+  "BrowserActions.includeStyles": NoValues
   "BrowserActions.pickElementHint": NoValues
   "BrowserActions.pickRegionHint": NoValues
   "BrowserActions.share": NoValues

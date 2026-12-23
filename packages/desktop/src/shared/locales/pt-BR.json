@@ -3647,6 +3647,7 @@
     "captureRegion": "Capturar uma área",
     "captureSelection": "Citar o texto selecionado",
     "captureElement": "Selecione um elemento da página",
+    "includeStyles": "Incluir CSS computado",
     "pickElementHint": "Clique em um elemento para citá-lo. Esc para cancelar.",
     "pickRegionHint": "Arraste para capturar uma área. Esc para cancelar.",
     "share": "Compartilhe com Agent",

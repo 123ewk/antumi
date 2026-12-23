@@ -156,6 +156,8 @@ const Preferences = z.object({
   openBrowserOnTab: z.boolean().catch(false),
   // On, the browser's history lists and suggests the pages agents opened too, not only the user's.
   browserHistoryAgents: z.boolean().catch(false),
+  // On, quoting a page element or selected text into the composer includes its computed CSS too.
+  browserCaptureStyles: z.boolean().catch(false),
   // Set once Antumi has decided whether to show the guide at first launch, so it never comes up
   // unasked again.
   guideSeen: z.boolean().catch(false),
