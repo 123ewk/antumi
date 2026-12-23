@@ -1,16 +1,17 @@
 import { TeamCalls } from './TeamCalls'
 import { TaskCalls } from './TaskCalls'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { agentCallOpen, openQuestion, type AgentCall, type Conversation } from '@antumi/protocol'
+import { pathShortener } from '../chat-state'
 import { openGit, perform, showError, useCore } from '../core-store'
 import { callModelText, worktreeStatusText } from '../delegation-worktree'
 import { callModeText } from '../agent-call-mode'
 import { scopeDirs } from '../delegation-scope'
 import { t } from '../i18n'
-import { chatDayAndTime } from '../labels'
+import { chatDayAndTime, timeOfDay } from '../labels'
 import { ProfileAvatar } from './AgentAvatar'
 import { ChevronRightIcon } from './icons'
-import { openAgentCall, useAgentCalls } from '../agent-calls'
+import { callDoingText, openAgentCall, useAgentCalls } from '../agent-calls'
 import { AgentCallMemoryCount, AgentCallMemoryNote } from './AgentCallMemory'
 import { AgentCallQuestions, useCallQuestions } from './AgentCallQuestions'
 import { DelegationDelivery } from './DelegationDelivery'
@@ -129,6 +130,14 @@ function AgentCallRecord({ call, conversation, expanded, deliveryPending, focuse
   const model = expanded ? callModelText(call) : ''
   const member = useCore((state) => state.conversations[call.conversationId])
   const mode = expanded ? callModeText(call, conversation, member) : null
+  const silentSince = call.state === 'running' ? member?.chat?.silentSince : undefined
+  const shorten = useMemo(
+    () => pathShortener(conversation.projectPaths.length ? conversation.projectPaths : [conversation.workspacePath]),
+    [conversation.projectPaths, conversation.workspacePath]
+  )
+  const activity = expanded && call.state === 'running' && !pendingQuestion && silentSince === undefined
+    ? callDoingText(member?.chat?.doing, shorten, call.worktree?.dir)
+    : null
   const worktree = expanded ? worktreeStatusText(call) : null
   const scope = expanded ? scopeDirs(call, conversation.projectPaths) : null
   const preview = instruction.split('\n').find((line) => line.trim())?.trim()
@@ -144,6 +153,9 @@ function AgentCallRecord({ call, conversation, expanded, deliveryPending, focuse
       {expanded && <>
         {model && <p className="agent-call-model muted">{model}</p>}
         {mode && <p className="agent-call-mode" data-narrower={mode.narrower || undefined} title={mode.narrower ? t('AgentProfiles.callModeNarrower') : undefined}>{mode.text}</p>}
+        {!pendingQuestion && silentSince !== undefined
+          ? <p className="agent-call-doing agent-call-waiting-note">{t('AgentProfiles.silenceHint', { time: timeOfDay(silentSince) })}</p>
+          : activity && <p className="agent-call-doing" title={activity}>{activity}</p>}
         <details className="delegation-result"><summary>{t('AgentProfiles.instructions')}</summary><p>{instruction}</p></details>
         {worktree && <p className="delegation-worktree" data-warn={worktree.warn || undefined}><span className="delegation-badge">{t('AgentProfiles.worktreeBadge')}</span>{branch && <span className="mono" title={call.worktree?.dir}>{branch}</span>}{worktree.text && <span>{worktree.text}</span>}</p>}
         {scope && <p className="delegation-worktree"><span className="delegation-badge">{t('AgentProfiles.scopeBadge')}</span><span className="mono" title={call.scope?.join('\n')}>{scope.join(' · ')}</span></p>}

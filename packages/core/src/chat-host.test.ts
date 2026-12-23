@@ -396,6 +396,65 @@ describe('ChatHost', () => {
     expect(recorded.activity()).toBeGreaterThan(told)
   })
 
+  it('falls back to the current turn’s in-progress step when no tool or activity is active, without leaking earlier turns', async () => {
+    const recorded = recordingSink()
+    const { host, sessionId } = await started(recorded.sink)
+    const todoUse = (id: string, todos: Array<{ content: string; status: string; activeForm?: string }>) => ({
+      type: 'assistant', message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'TodoWrite', input: { todos } }] }
+    })
+    const toolUse = (id: string, command: string) => ({
+      type: 'assistant', message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Bash', input: { command } }] }
+    })
+    const toolResult = (id: string) => ({
+      type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }
+    })
+    const doneTurn = { type: 'result', subtype: 'success', is_error: false, result: '', terminal_reason: 'completed', duration_ms: 5 }
+
+    daemon.reply = (id) => daemon.emit(id, todoUse('todo-1', [
+      { content: '核对链路', status: 'in_progress', activeForm: '正在核对委派链路' },
+      { content: '补齐测试', status: 'pending' }
+    ]))
+    await host.send(STAGE.conversationId, 'check delegation')
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toEqual({ tool: null, title: '正在核对委派链路' })
+
+    // Running tool outranks the in-progress step; finishing it falls back to the step again.
+    daemon.emit(sessionId, toolUse('bash-1', 'pnpm test'))
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toEqual({ tool: 'Bash', title: 'pnpm test' })
+    daemon.emit(sessionId, toolResult('bash-1'))
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toEqual({ tool: null, title: '正在核对委派链路' })
+
+    // Explicit state activity also outranks the step, and clearing it falls back to the step.
+    daemon.emit(sessionId, { type: 'system', subtype: 'task_summary', detail: '正在压缩上下文' })
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toEqual({ tool: null, title: '正在压缩上下文' })
+    daemon.emit(sessionId, { type: 'system', subtype: 'task_summary', detail: null })
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toEqual({ tool: null, title: '正在核对委派链路' })
+
+    // Blank activeForm falls back to content, and finishing the turn stops leaking the old step into the next turn.
+    const beforeUpdate = recorded.activity()
+    daemon.emit(sessionId, todoUse('todo-2', [
+      { content: '核对链路', status: 'completed' },
+      { content: '补齐测试', status: 'in_progress', activeForm: '   ' }
+    ]))
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toEqual({ tool: null, title: '补齐测试' })
+    expect(recorded.activity()).toBeGreaterThan(beforeUpdate)
+
+    daemon.emit(sessionId, doneTurn)
+    await flushMicrotasks()
+    expect(host.doing(STAGE.conversationId)).toBeNull()
+
+    daemon.reply = () => {}
+    await host.send(STAGE.conversationId, 'next turn')
+    await flushMicrotasks()
+    expect(host.activity(STAGE.conversationId)).toBe('running')
+    expect(host.doing(STAGE.conversationId)).toBeNull()
+  })
+
   it('quotes the last thing said in a turn, not what was said on the way or in a turn before', async () => {
     const { host } = await started()
     const said = (id: string, text: string) => ({ type: 'assistant', uuid: `uuid-${id}`, message: { id, content: [{ type: 'text', text }] }, parent_tool_use_id: null })
