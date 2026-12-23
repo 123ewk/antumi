@@ -6176,6 +6176,10 @@ export interface MessageValues {
   "AgentAccounts.addAndSignIn": NoValues
   "AgentAccounts.signInHint": NoValues
   "AgentAccounts.rename": NoValues
+  "AgentAccounts.signOut": NoValues
+  "AgentAccounts.signOutWarning": NoValues
+  "AgentAccounts.signOutConfirm": NoValues
+  "AgentAccounts.signOutOtherSignIn": { cli: unknown }
   "AgentAccounts.removeWarning": NoValues
   "AgentAccounts.autoSwitch": NoValues
   "AgentAccounts.autoSwitchDescription": NoValues
