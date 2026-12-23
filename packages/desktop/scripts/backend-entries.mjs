@@ -4,6 +4,7 @@ export const BACKEND_ENTRIES = [
   ['daemon', 'packages/daemon/src/main.ts'],
   ['core', 'packages/core/src/main.ts'],
   ['usage-scan-worker', 'packages/core/src/usage-scan-worker.ts'],
+  ['usage-report-worker', 'packages/core/src/usage-report-worker.ts'],
   ['mcp', 'packages/core/src/mcp-main.ts'],
   // The phone gateway, which core forks beside itself (mobile-service.ts).
   ['gateway', 'packages/core/src/gateway-main.ts'],
