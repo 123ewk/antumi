@@ -7056,7 +7056,7 @@
     "content": "Content",
     "appearance": "Appearance",
     "showCost": "Show cost",
-    "privacy": "The picture holds figures and the names of agents and models. No accounts, projects or conversations.",
+    "privacy": "The picture holds figures and the names of agents and models. No accounts or conversations, and projects are only numbered unless you show their names.",
     "save": "Save image",
     "failed": "The picture could not be made. Try again.",
     "overviewTitle": "My AI usage",
@@ -7075,13 +7075,20 @@
     "oneAccount": "One account",
     "insideAntumi": "In Antumi",
     "outsideAntumi": "Outside Antumi",
-    "tagline": "Open-source workspace for coding agents"
+    "tagline": "Open-source workspace for coding agents",
+    "projectsTitle": "Where my tokens went",
+    "projects": "{count, plural, one {project} other {projects}}",
+    "projectNumber": "Project {number}",
+    "oneProject": "One project",
+    "showProjectNames": "Show project names"
   },
   "UsageTables": {
     "byTokens": "All sources · by tokens",
     "requests": "Requests",
     "allModels": "Show all {count} models",
-    "fewerModels": "Show fewer"
+    "fewerModels": "Show fewer",
+    "projects": "By project",
+    "allProjects": "Show all {count} projects"
   },
   "FilesPanel": {
     "files": "Files",

@@ -13,7 +13,7 @@ import { USAGE_CARD, USAGE_CARD_VARIABLES, UsageCard } from './UsageCard'
 const SCALE = 2
 
 const KIND_LABEL: Record<UsageCardKind, string> = localized(() => ({
-  overview: t('OverviewEntry.overview_1276'), models: t('AgentModelPicker.model'), agents: 'Agent', activity: t('ActivityHeatmap.activity')
+  overview: t('OverviewEntry.overview_1276'), models: t('AgentModelPicker.model'), agents: 'Agent', projects: t('GitPage.project'), activity: t('ActivityHeatmap.activity')
 }))
 const SCHEMES = localized(() => [{ value: 'light', label: t('SettingsPage.light') }, { value: 'dark', label: t('SettingsPage.dark') }] as const)
 
@@ -25,6 +25,7 @@ export function UsageShareDialog({ snapshot, onClose }: { snapshot: DashboardSna
   const [chosen, setChosen] = useState<UsageCardKind>('overview')
   const [scheme, setScheme] = useState<'light' | 'dark'>(() => isDarkTheme() ? 'dark' : 'light')
   const [money, setMoney] = useState(true)
+  const [names, setNames] = useState(false)
   const [done, setDone] = useState<'copied' | 'failed' | null>(null)
   useEffect(() => {
     const element = dialog.current
@@ -68,7 +69,7 @@ export function UsageShareDialog({ snapshot, onClose }: { snapshot: DashboardSna
           <button type="button" className="icon-button modal-close" aria-label={t('BackdropPicker.close')} onClick={onClose}><CloseIcon /></button>
         </header>
         <div className="usage-share">
-          <div className="usage-share-preview"><UsageCard ref={card} snapshot={snapshot} kind={kind} scheme={scheme} money={money} /></div>
+          <div className="usage-share-preview"><UsageCard ref={card} snapshot={snapshot} kind={kind} scheme={scheme} money={money} names={names} /></div>
           <div className="usage-share-options">
             <div className="usage-share-option">
               <span id={`${id}-kind`}>{t('UsageShare.content')}</span>
@@ -82,6 +83,12 @@ export function UsageShareDialog({ snapshot, onClose }: { snapshot: DashboardSna
               <div className="usage-share-option" data-inline>
                 <span id={`${id}-money`}>{t('UsageShare.showCost')}</span>
                 <Toggle labelId={`${id}-money`} checked={money} onChange={setMoney} />
+              </div>
+            )}
+            {kind === 'projects' && (
+              <div className="usage-share-option" data-inline>
+                <span id={`${id}-names`}>{t('UsageShare.showProjectNames')}</span>
+                <Toggle labelId={`${id}-names`} checked={names} onChange={setNames} />
               </div>
             )}
             <p className="muted">{t('UsageShare.privacy')}</p>

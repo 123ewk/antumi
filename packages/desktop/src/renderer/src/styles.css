@@ -11268,7 +11268,7 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 /* Panels side by side; a wide row gives the first three fifths. */
 .dashboard-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 12px; align-items: stretch; }
 .dashboard-row-wide { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
-.dashboard-row-wide > :only-child { grid-column: 1 / -1; }
+.dashboard-row-wide > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .dashboard-agents button { display: grid; place-items: center; padding: 0 8px; }
 .dashboard-agents .agent-mark { width: 16px; height: 16px; }
 .dashboard-drill { display: inline-flex; align-items: center; gap: 4px; padding-left: 8px; border-radius: var(--radius-sm); background: var(--fill); font-size: 12px; white-space: nowrap; }

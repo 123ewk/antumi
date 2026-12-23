@@ -3,20 +3,23 @@ import { activity } from './dashboard-model'
 import { getLanguage } from './i18n'
 import { usageTokens, type DashboardSnapshot } from './usage-report'
 
-export const USAGE_CARD_KINDS = ['overview', 'models', 'agents', 'activity'] as const
+export const USAGE_CARD_KINDS = ['overview', 'models', 'agents', 'projects', 'activity'] as const
 export type UsageCardKind = (typeof USAGE_CARD_KINDS)[number]
 
 // The cards a report has something to show on. Activity is Antumi's own work over the past year,
-// which no filter narrows, so a page narrowed to one agent does not offer it.
+// which no filter narrows, so a page narrowed to one agent or project does not offer it.
 export function usageCardKinds({ usage, drill, stats }: Pick<DashboardSnapshot, 'usage' | 'drill' | 'stats'>): UsageCardKind[] {
   if (!usage || usageTokens(usage.totals) === 0) return []
   return USAGE_CARD_KINDS.filter((kind) => {
     if (kind === 'models') return usage.models.some((row) => row.model !== null && usageTokens(row) > 0)
     if (kind === 'agents') return agentCardShares(usage.models).length > 1
-    if (kind === 'activity') return drill.agent === undefined && stats.days.some((day) => activity(day) > 0)
+    if (kind === 'projects') return drill.project === undefined && spentProjects(usage).length > 1
+    if (kind === 'activity') return drill.agent === undefined && drill.project === undefined && stats.days.some((day) => activity(day) > 0)
     return true
   })
 }
+
+export const spentProjects = ({ projects = [] }: Pick<UsageHistory, 'projects'>) => projects.filter((row) => row.project !== null && usageTokens(row) > 0)
 
 // partCost: some of its requests have no known price, so the amount is only part of what it cost.
 export type UsageCardShare = { model: string | null; agent: AgentKind; tokens: number; costUsd: number | null; partCost: boolean }

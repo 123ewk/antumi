@@ -6,9 +6,10 @@ import { getLanguage, t } from '../i18n'
 import { agentLabel } from '../labels'
 import { dollars, headlineDollars } from '../model-cost-format'
 import { compact, finePercent } from '../stat-format'
-import { agentCardShares, busiestDay, daySpan, modelShares, partlyPriced, type UsageCardKind, type UsageCardShare } from '../usage-card'
+import { agentCardShares, busiestDay, daySpan, modelShares, partlyPriced, spentProjects, type UsageCardKind, type UsageCardShare } from '../usage-card'
 import { agentGraph, cacheHit, usageTokens, type DashboardSnapshot, type UsageDrill } from '../usage-report'
 import { PairingQrCode } from './PairingQrCode'
+import { projectLabels } from './UsageTables'
 import styles from './share-card.css?raw'
 
 export const USAGE_CARD = { width: 540, height: 720 } as const
@@ -121,6 +122,22 @@ function Agents({ usage, money }: { usage: Usage; money: boolean }) {
   </>
 }
 
+// Numbered by rank unless their names are asked for: a project's name may be a client's or a secret.
+function Projects({ usage, money, names }: { usage: Usage; money: boolean; names: boolean }) {
+  const total = usageTokens(usage.totals)
+  const projects = spentProjects(usage)
+  const rank = new Map(projects.map((row, index) => [row.project, index + 1]))
+  const label = projectLabels(usage.projects ?? [])
+  const rows = (usage.projects ?? []).filter((row) => usageTokens(row) > 0).map((row): Row => ({
+    key: row.project ?? 'none', label: row.project === null || names ? label(row.project) : t('UsageShare.projectNumber', { number: rank.get(row.project) ?? 0 }),
+    tokens: usageTokens(row), costUsd: row.costUsd, partCost: partlyPriced(row), graph: 1
+  }))
+  return <>
+    <p className="share-card-hero"><b>{projects.length.toLocaleString(getLanguage())}</b><span>{t('UsageShare.projects', { count: projects.length })}</span></p>
+    <Shares rows={listed(rows, LISTED)} total={total} money={money} />
+  </>
+}
+
 function Activity({ days }: { days: DashboardSnapshot['stats']['days'] }) {
   const heat = heatLevels(days.map(activity))
   const levels = new Map(days.map((day, index) => [day.day, heat[index] ?? 0]))
@@ -153,9 +170,10 @@ function Activity({ days }: { days: DashboardSnapshot['stats']['days'] }) {
   </>
 }
 
-// What the page was narrowed to. An account is said to be one, never which: the picture is for others.
+// What the page was narrowed to. An account or a project is said to be one, never which: the picture is for others.
 function scopeOf(drill: UsageDrill): string {
   return [
+    ...(drill.project === undefined ? [] : [t('UsageShare.oneProject')]),
     ...(drill.agent === undefined ? [] : [agentLabel(drill.agent)]),
     ...(drill.model === undefined ? [] : [drill.model ?? t('UsageAnalytics.unknownModel')]),
     ...(drill.account === undefined ? [] : [t('UsageShare.oneAccount')]),
@@ -165,17 +183,20 @@ function scopeOf(drill: UsageDrill): string {
 
 const TITLES = {
   overview: () => t('UsageShare.overviewTitle'), models: () => t('UsageShare.modelsTitle'),
-  agents: () => t('UsageShare.agentsTitle'), activity: () => t('UsageShare.activityTitle')
+  agents: () => t('UsageShare.agentsTitle'), projects: () => t('UsageShare.projectsTitle'), activity: () => t('UsageShare.activityTitle')
 } satisfies Record<UsageCardKind, () => string>
 
-// A picture of the report for others: figures and the names of agents and models only, so no
-// account, folder or conversation can be read off it.
-export function UsageCard({ snapshot, kind, scheme, money, ref }: { snapshot: DashboardSnapshot; kind: UsageCardKind; scheme: 'light' | 'dark'; money: boolean; ref?: Ref<HTMLDivElement> }) {
+// A picture of the report for others: figures and the names of agents and models, so no
+// account, folder or conversation can be read off it; projects are named only where `names` says so.
+export function UsageCard({ snapshot, kind, scheme, money, names = false, ref }: { snapshot: DashboardSnapshot; kind: UsageCardKind; scheme: 'light' | 'dark'; money: boolean; names?: boolean; ref?: Ref<HTMLDivElement> }) {
   const { usage, stats, drill, range } = snapshot
   const activityCard = kind === 'activity'
   let body: ReactNode = null
   if (activityCard) body = <Activity days={stats.days} />
-  else if (usage) body = kind === 'overview' ? <Overview usage={usage} money={money} /> : kind === 'models' ? <Models usage={usage} money={money} /> : <Agents usage={usage} money={money} />
+  else if (usage && kind === 'overview') body = <Overview usage={usage} money={money} />
+  else if (usage && kind === 'models') body = <Models usage={usage} money={money} />
+  else if (usage && kind === 'agents') body = <Agents usage={usage} money={money} />
+  else if (usage) body = <Projects usage={usage} money={money} names={names} />
   return (
     <div ref={ref} className="share-card" data-kind={kind} lang={getLanguage()} style={{ colorScheme: scheme }}>
       <style>{styles}</style>

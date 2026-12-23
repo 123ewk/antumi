@@ -11,10 +11,10 @@ import { DashboardKpis } from './DashboardKpis'
 import { SmallModelStats } from './SmallModelStats'
 import { UsageDays } from './UsageDays'
 import { AgentUsage, TokenMix } from './UsageRings'
-import { UsageAccounts, UsageModels, useAccountName } from './UsageTables'
+import { UsageAccounts, UsageModels, UsageProjects, projectLabel, useAccountName } from './UsageTables'
 import { agentLabel } from '../labels'
 import { usageCardKinds } from '../usage-card'
-import { agentShares, mergeAccountDrill, mergeModelDrill, sameDrill, useDashboardReport, type UsageDrill } from '../usage-report'
+import { agentShares, mergeAccountDrill, mergeModelDrill, sameDrill, usageTokens, useDashboardReport, type UsageDrill } from '../usage-report'
 import { AgentIcon, RefreshIcon, ShareIcon } from './icons'
 import { ModelBreakdown } from './ModelBreakdown'
 import { Segmented } from './SettingsControls'
@@ -64,11 +64,11 @@ function TaskStatuses() {
   )
 }
 
-// What an agent's page is narrowed to further: one of its models or accounts.
+// What the page is narrowed to beyond an agent: a project, or one of the agent's models or accounts.
 function DrillChip({ drill, onClear }: { drill: UsageDrill; onClear: () => void }) {
   const name = useAccountName()
-  if (drill.agent === undefined || (drill.account === undefined && drill.model === undefined)) return null
-  const parts = [...(drill.account !== undefined ? [name(drill.agent, drill.account, drill.identity)] : []), ...(drill.model !== undefined ? [drill.model ?? t('UsageAnalytics.unknownModel')] : [])]
+  const parts = [...(drill.project !== undefined ? [projectLabel(drill.project)] : []), ...(drill.agent !== undefined && drill.account !== undefined ? [name(drill.agent, drill.account, drill.identity)] : []), ...(drill.model !== undefined ? [drill.model ?? t('UsageAnalytics.unknownModel')] : [])]
+  if (parts.length === 0) return null
   return (
     <span className="dashboard-drill">
       {parts.join(' · ')}
@@ -113,7 +113,7 @@ export function DashboardPanel() {
         <DrillChip drill={drill} onClear={() => updateDrill({ source: drill.source, agent: drill.agent })} />
         {usageSupported && (
           <>
-            <AgentSwitch agents={snapshot?.usedAgents ?? []} value={drill.agent} onChange={(agent) => updateDrill({ source: drill.source, agent })} />
+            <AgentSwitch agents={snapshot?.usedAgents ?? []} value={drill.agent} onChange={(agent) => updateDrill({ source: drill.source, project: drill.project, agent })} />
             <Segmented
               labelId="dashboard-source"
               value={drill.source ?? 'all'}
@@ -153,7 +153,7 @@ export function DashboardPanel() {
           {spent && (
             <div className="dashboard-row">
               <TokenMix totals={spent.totals} />
-              <AgentUsage agents={agents} totals={spent.totals} onPick={(agent) => updateDrill({ source: drill.source, agent })} />
+              <AgentUsage agents={agents} totals={spent.totals} onPick={(agent) => updateDrill({ source: drill.source, project: drill.project, agent })} />
             </div>
           )}
           <div className="dashboard-row dashboard-row-wide">
@@ -166,6 +166,7 @@ export function DashboardPanel() {
                 const merged = mergeModelDrill(current, next)
                 return sameDrill(current, merged) ? current : merged
               })} />
+              {spent.projects && <UsageProjects projects={spent.projects} total={usageTokens(spent.totals)} onPick={(project) => setDrill((current) => current.project === project ? current : { ...current, project })} />}
               <UsageAccounts report={spent} drill={snapshot.drill} onDrill={(next) => setDrill((current) => {
                 const merged = mergeAccountDrill(current, next)
                 return sameDrill(current, merged) ? current : merged

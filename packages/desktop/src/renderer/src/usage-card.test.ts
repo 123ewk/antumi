@@ -29,6 +29,13 @@ describe('usageCardKinds', () => {
     expect(usageCardKinds({ usage: usage([model('claude', 'opus', 5)]), drill: { agent: 'claude' }, stats: stats(3) })).toEqual(['overview', 'models'])
   })
 
+  it('offers projects once there are two, and not on the page of one', () => {
+    const report = { ...usage([model('claude', 'opus', 5)]), projects: [{ project: '/a', ...totals(3) }, { project: '/b', ...totals(1) }, { project: null, ...totals(1) }] }
+    expect(usageCardKinds({ usage: report, drill: {}, stats: stats(3) })).toEqual(['overview', 'models', 'projects', 'activity'])
+    expect(usageCardKinds({ usage: report, drill: { project: '/a' }, stats: stats(3) })).toEqual(['overview', 'models'])
+    expect(usageCardKinds({ usage: { ...report, projects: report.projects.slice(1) }, drill: {}, stats: stats(3) })).toEqual(['overview', 'models', 'activity'])
+  })
+
   it('leaves out models nobody named and a year without activity', () => {
     expect(usageCardKinds({ usage: usage([model('claude', null, 5)]), drill: {}, stats: stats(0) })).toEqual(['overview'])
   })

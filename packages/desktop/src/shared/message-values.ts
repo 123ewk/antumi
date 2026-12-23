@@ -6471,10 +6471,17 @@ export interface MessageValues {
   "UsageShare.insideAntumi": NoValues
   "UsageShare.outsideAntumi": NoValues
   "UsageShare.tagline": NoValues
+  "UsageShare.projectsTitle": NoValues
+  "UsageShare.projects": { count: number }
+  "UsageShare.projectNumber": { number: unknown }
+  "UsageShare.oneProject": NoValues
+  "UsageShare.showProjectNames": NoValues
   "UsageTables.byTokens": NoValues
   "UsageTables.requests": NoValues
   "UsageTables.allModels": { count: unknown }
   "UsageTables.fewerModels": NoValues
+  "UsageTables.projects": NoValues
+  "UsageTables.allProjects": { count: unknown }
   "FilesPanel.files": NoValues
   "FilesPanel.hideFiles": NoValues
   "FilesPanel.whichFolders": NoValues

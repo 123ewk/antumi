@@ -7056,7 +7056,7 @@
     "content": "Conteúdo",
     "appearance": "Aparência",
     "showCost": "Mostrar custo",
-    "privacy": "A imagem traz só números e os nomes de agentes e modelos. Sem contas, projetos ou conversas.",
+    "privacy": "A imagem contém números e os nomes de agentes e modelos. Sem contas nem conversas, e os projetos aparecem só numerados, a menos que você mostre os nomes.",
     "save": "Salvar imagem",
     "failed": "Não foi possível criar a imagem. Tente novamente.",
     "overviewTitle": "Meu uso de IA",
@@ -7075,13 +7075,20 @@
     "oneAccount": "Uma conta",
     "insideAntumi": "No Antumi",
     "outsideAntumi": "Fora do Antumi",
-    "tagline": "Espaço de trabalho aberto para agentes de código"
+    "tagline": "Espaço de trabalho aberto para agentes de código",
+    "projectsTitle": "Para onde foram meus tokens",
+    "projects": "{count, plural, one {projeto} other {projetos}}",
+    "projectNumber": "Projeto {number}",
+    "oneProject": "Um projeto",
+    "showProjectNames": "Mostrar nomes dos projetos"
   },
   "UsageTables": {
     "byTokens": "Todas as fontes · por tokens",
     "requests": "Solicitações",
     "allModels": "Mostrar todos os modelos {count}",
-    "fewerModels": "Mostrar menos"
+    "fewerModels": "Mostrar menos",
+    "projects": "Por projeto",
+    "allProjects": "Mostrar todos os {count} projetos"
   },
   "FilesPanel": {
     "files": "Arquivos",

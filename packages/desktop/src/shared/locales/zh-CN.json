@@ -7056,7 +7056,7 @@
     "content": "内容",
     "appearance": "外观",
     "showCost": "显示金额",
-    "privacy": "图片只有用量数字和 Agent、模型的名字，不含账号、项目和会话。",
+    "privacy": "图片只有用量数字和 Agent、模型的名字，不含账号和会话；项目默认只显示编号。",
     "save": "保存图片",
     "failed": "生成图片失败，请重试。",
     "overviewTitle": "我的 AI 用量",
@@ -7075,13 +7075,20 @@
     "oneAccount": "单个账号",
     "insideAntumi": "Antumi 内",
     "outsideAntumi": "Antumi 外",
-    "tagline": "开源的多智能体工作台"
+    "tagline": "开源的多智能体工作台",
+    "projectsTitle": "我的项目用量",
+    "projects": "{count, plural, other {个项目}}",
+    "projectNumber": "项目 {number}",
+    "oneProject": "单个项目",
+    "showProjectNames": "显示项目名"
   },
   "UsageTables": {
     "byTokens": "所有来源 · 按 token 排",
     "requests": "请求",
     "allModels": "显示全部 {count} 个模型",
-    "fewerModels": "收起"
+    "fewerModels": "收起",
+    "projects": "按项目",
+    "allProjects": "显示全部 {count} 个项目"
   },
   "FilesPanel": {
     "files": "文件",

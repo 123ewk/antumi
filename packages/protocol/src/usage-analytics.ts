@@ -17,7 +17,9 @@ export const UsageFilter = z.object({
     try { new Intl.DateTimeFormat('en', { timeZone: zone }); return true } catch { return false }
   }),
   agent: AgentKind.optional(), account: z.string().nullable().optional(), identity: z.string().nullable().optional(), model: z.string().nullable().optional(),
-  source: z.enum(['antumi', 'external']).optional()
+  source: z.enum(['antumi', 'external']).optional(),
+  // A project of UsageHistory.projects, null for what belongs to none.
+  project: z.string().nullable().optional()
 })
 export type UsageFilter = z.infer<typeof UsageFilter>
 export const UsageTotals = z.object({
@@ -31,10 +33,14 @@ export const UsageScanStatus = z.object({
 export type UsageScanStatus = z.infer<typeof UsageScanStatus>
 export const UsageHistory = z.object({
   totals: UsageTotals,
+  // As many days before these; absent when the ledger does not reach back over all of them.
+  previous: UsageTotals.optional(),
   unallocated: UsageTotals,
   days: z.array(UsageTotals.extend({ day: z.string() })),
   models: z.array(UsageTotals.extend({ agent: AgentKind, model: z.string().nullable() })),
   accounts: z.array(UsageTotals.extend({ agent: AgentKind, account: z.string().nullable(), identity: z.string().nullable() })),
+  // By repository, its worktrees and subfolders included, or by folder outside one.
+  projects: z.array(UsageTotals.extend({ project: z.string().nullable() })).optional(),
   sessions: z.array(UsageTotals.extend({ agent: AgentKind, session: z.string().nullable(), cwd: z.string().nullable(), at: z.number() })),
   scan: UsageScanStatus
 })
