@@ -46,7 +46,7 @@ OpenCode 只有会话累计值而无消息明细时，作为未分配的会话�
 
 ## 按账号自动化
 
-设置 → 用量额度通过 `usage.automation`、`usage.configureAutomation` 配置 `UsageAutomation`，所有主动操作默认关闭。只支持 descriptor 声明了 `quotaAutomation` 的 Agent；当前为 Claude 和 Codex。配置绑定保存时识别的账号身份，身份不明或变化时暂停，需要重新登录并保存。账号移除后不再执行其配置。
+设置 → 额度通过 `usage.automation`、`usage.configureAutomation` 配置 `UsageAutomation`，所有主动操作默认关闭。只支持 descriptor 声明了 `quotaAutomation` 的 Agent；当前为 Claude 和 Codex。配置绑定保存时识别的账号身份，身份不明或变化时暂停，需要重新登录并保存。账号移除后不再执行其配置。
 
 每天可配置多个 HH:mm 时点，按保存的 IANA 时区执行；休眠后迟到一小时内补跑，更晚跳过。窗口重置后的预热可以单独开启，也可以与每日时点组合；会覆盖下一个每日起点的窗口等待该起点。一次请求同时启动所有闲置窗口，不为每个窗口重复发送。成功或结果不明的请求有冷却期，避免服务方为闲置窗口不断移动重置时间时重复预热。
 

@@ -84,9 +84,9 @@ Antumi 会根据当前运行时返回的 ACP `configOptions` 动态展示可用�
 - 两种后端均支持无人值守的定时任务和例程。「稳妥」使用「自动接受编辑」，需要额外审批的命令由 Antumi 拒绝；「全部放行」使用对应后端的放行模式。
 - Antigravity 担任队长时，两种后端均默认「直接开始」。实测 `agy` 原生 ACP 1.5.21 在规划模式下写好实现计划后结束回合，未发送计划审批请求。
 
-## 用量额度
+## 额度
 
-两种后端均在 设置 → 用量额度和底部用量栏显示 Antigravity 的额度，复用同一账号的额度监控。检查不改写凭据；以下接口细节与独立 ACP Server 自己的 `/usage` 命令相同（1.4.1 的 `ccpa_client.retrieve_user_quota_summary`）：
+两种后端均在 设置 → 额度和底部用量栏显示 Antigravity 的额度，复用同一账号的额度监控。检查不改写凭据；以下接口细节与独立 ACP Server 自己的 `/usage` 命令相同（1.4.1 的 `ccpa_client.retrieve_user_quota_summary`）：
 
 - 凭据文件里没有访问令牌，只有 `refresh_token`、OAuth client 和登录时解析出的 `project_id`。Antumi 用它向 Google 换一个访问令牌，只保存在内存里，提前一分钟过期，从不改写凭据文件。
 - 向 `v1internal:retrieveUserQuotaSummary` POST `{"project": project_id}`，先请求 `daily-cloudcode-pa`，失败再请求 `cloudcode-pa`。服务按账号是否走 Cloud 条款选其中一个，但选择结果不保存。User-Agent 与服务发出的格式相同，`host_path` 是 `antumi/1`。

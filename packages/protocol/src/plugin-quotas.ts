@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { translationsOf } from './localization'
 import { PluginIcon } from './plugin-icon'
 
-// A quota a plugin reads (contributes.quotas), shown in the status bar and under 用量额度 beside the
+// A quota a plugin reads (contributes.quotas), shown in the status bar and under 额度 beside the
 // built-in ones. Core asks for it every 15 minutes; how clients get it is PluginQuota (usage.ts).
 export const MAX_PLUGIN_QUOTAS = 4
 export const PluginQuotaId = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/)

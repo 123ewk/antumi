@@ -571,8 +571,8 @@ export function StatusBar({ panelsInTitleBar }: { panelsInTitleBar: boolean }) {
   return (
     <footer ref={bar} className="statusbar">
       <SettingsButton />
-      <StatsButton />
       <HelpButton />
+      <StatsButton />
       <ConnectionStatus />
       <UpdatesButton />
       <UsageBar />

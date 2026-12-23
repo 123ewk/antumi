@@ -909,7 +909,7 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('SettingsPage.interface'),
     title: t('SettingsPage.usageQuota'),
     description: t('SettingsPage.agentSubscriptionQuotaInTheStatusBar'),
-    keywords: [t('SettingsPage.statusBar'), t('SettingsPage.quota'), t('SettingsPage.percentage'), t('SettingsPage.used'), t('SettingsPage.remaining'), t('SettingsPage.reset'), t('SettingsPage.serviceWideReset'), t('SettingsPage.announcement'), 'limitreset', ...AGENT_KINDS],
+    keywords: [t('SettingsPage.statusBar'), t('SettingsPage.quota'), t('SettingsPage.usageKeyword'), t('SettingsPage.percentage'), t('SettingsPage.used'), t('SettingsPage.remaining'), t('SettingsPage.reset'), t('SettingsPage.serviceWideReset'), t('SettingsPage.announcement'), 'limitreset', ...AGENT_KINDS],
     Icon: GaugeIcon,
     Body: UsageSettings,
     grouped: true

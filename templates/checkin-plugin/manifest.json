@@ -2,7 +2,7 @@
   "id": "example.daily-points",
   "version": "0.1.0",
   "name": "示例积分",
-  "description": "在用量额度里显示模拟服务的积分余额，并能手动领取每日签到积分。",
+  "description": "在「额度」页显示模拟服务的积分余额，并能手动领取每日签到积分。",
   "translations": {
     "en": {
       "name": "Example points",

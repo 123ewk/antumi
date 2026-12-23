@@ -2426,7 +2426,8 @@
     "korean": "coreano",
     "original": "Original",
     "translation": "Tradução",
-    "usageQuota": "Cota de uso",
+    "usageQuota": "Cota",
+    "usageKeyword": "uso",
     "agentSubscriptionQuotaInTheStatusBar": "Cota de assinatura do Agent na barra de status.",
     "statusBar": "Barra de status",
     "quota": "Contingente",
@@ -6139,7 +6140,7 @@
     "dataAsOf": "(Dados de {value1})",
     "runsOutAt": "Acaba por aí {value1}",
     "updatedAgo": "Atualizado {value1} atrás",
-    "usageQuota": "{value1} cota de uso",
+    "usageQuota": "Cota de {value1}",
     "usedAndElapsed": "{used}% usado, {elapsed}% da janela deexecução",
     "aboutTheMeters": "Sobre os medidores",
     "meterHintUsed": "O preenchimento é a cota utilizada; a marca é quanto tempo da janela já passou. Um preenchimento além da marca significa que você está usando mais rápido do que o tempo passa.",
@@ -6149,9 +6150,9 @@
     "resetCards_2190": "Redefinir cartões {value1}",
     "resettingSoon": "Redefinindo em breve",
     "quotaAdviceAvailable": "Conselhos sobre cotas disponíveis",
-    "agentUsageQuota": "Cota de uso do Agent",
-    "loadingUsageQuota": "Carregando cota de uso…",
-    "noSignInDetectedForUsageQuotaAppears": "Nenhum login detectado para {value1}. A cota de uso aparece após o login"
+    "agentUsageQuota": "Cota do Agent",
+    "loadingUsageQuota": "Carregando cota…",
+    "noSignInDetectedForUsageQuotaAppears": "Nenhum login detectado para {value1}. A cota aparece após o login"
   },
   "UtilityPanelDock": {
     "resizeAnd": "Redimensionar {value1} e {value2}",

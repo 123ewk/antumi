@@ -2308,6 +2308,7 @@ export interface MessageValues {
   "SettingsPage.original": NoValues
   "SettingsPage.translation": NoValues
   "SettingsPage.usageQuota": NoValues
+  "SettingsPage.usageKeyword": NoValues
   "SettingsPage.agentSubscriptionQuotaInTheStatusBar": NoValues
   "SettingsPage.statusBar": NoValues
   "SettingsPage.quota": NoValues

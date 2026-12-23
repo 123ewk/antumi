@@ -2426,7 +2426,8 @@
     "korean": "Korean",
     "original": "Original",
     "translation": "Translation",
-    "usageQuota": "Usage quota",
+    "usageQuota": "Quota",
+    "usageKeyword": "usage",
     "agentSubscriptionQuotaInTheStatusBar": "Agent subscription quota in the status bar.",
     "statusBar": "Status bar",
     "quota": "Quota",
@@ -6139,7 +6140,7 @@
     "dataAsOf": "(Data as of {value1})",
     "runsOutAt": "Runs out around {value1}",
     "updatedAgo": "Updated {value1} ago",
-    "usageQuota": "{value1} usage quota",
+    "usageQuota": "{value1} quota",
     "usedAndElapsed": "{used}% used, {elapsed}% of the window elapsed",
     "aboutTheMeters": "About the meters",
     "meterHintUsed": "The fill is the quota used; the mark is how much of the window's time has passed. A fill past the mark means you are using it faster than time is passing.",
@@ -6149,9 +6150,9 @@
     "resetCards_2190": "Reset cards {value1}",
     "resettingSoon": "Resetting soon",
     "quotaAdviceAvailable": "Quota advice available",
-    "agentUsageQuota": "Agent usage quota",
-    "loadingUsageQuota": "Loading usage quota…",
-    "noSignInDetectedForUsageQuotaAppears": "No sign-in detected for {value1}. Usage quota appears after signing in"
+    "agentUsageQuota": "Agent quota",
+    "loadingUsageQuota": "Loading quota…",
+    "noSignInDetectedForUsageQuotaAppears": "No sign-in detected for {value1}. Quota appears after signing in"
   },
   "UtilityPanelDock": {
     "resizeAnd": "Resize {value1} and {value2}",

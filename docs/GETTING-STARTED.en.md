@@ -109,7 +109,7 @@ Entries from top to bottom:
 
 ### The status bar at the bottom
 
-- Left: Settings (gear), Usage statistics (bar chart, opens **Overview → Statistics** directly), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), and “N updates available”.
+- Left: Settings (gear), Help (question mark; its menu has **User guide**, **Feature tour**, **Check your setup**, **Ask AI about Antumi**), Usage statistics (bar chart, opens **Overview → Statistics** directly), and “N updates available”.
 - Middle: the current account's quota, for example the 5-hour and weekly windows, so you see how long it can still run; accounts can be switched here.
 - Right: entries for the Files, Git, Browser, Terminal and Ports panels (Files, Terminal and Browser can each be dragged into their own window); the coffee cup is **Keep computer awake**; “N schedules” opens the list to view, reschedule or cancel.
 
@@ -639,7 +639,7 @@ Before your first message to the helper, you can tick **Include main conversatio
 | Chat commands | Save instructions you use often as commands; pin up to 3 above the input box and send with one click |
 | Files, terminal, browser | Edit files, watch dev servers and check pages in the workbench; agents can also open a page and read the console themselves |
 | Import sessions | The **Import sessions** entry at the top right of [Settings → Chats](antumi:settings/conversation): bring a half-finished CLI session from the terminal into Antumi and carry on |
-| Usage | [Settings → Usage quota](antumi:settings/usage): usage over a period, and an estimate of when quota runs out |
+| Usage | **Overview → Statistics** shows tokens and cost by time, model, account and project; [Settings → Quota](antumi:settings/usage) shows what each account has left |
 | Skills and MCP | [Settings → Skills](antumi:settings/skills) manages the skills library; Settings → MCP connects your own MCP servers |
 
 ## Settings reference
@@ -666,7 +666,7 @@ By default an agent writes the conversations Antumi starts into its own history 
 | System notifications, the island at the top of the screen (Off / When needed / Always), danmaku | [Settings → Notifications](antumi:settings/notifications) |
 | Send “needs you”, “turn finished” and “work failed” alerts to a DingTalk, Feishu, Lark, WeCom or Slack group | Settings → Notifications → Webhook; up to 5, each set to say only that something happened, or to include the title or an excerpt |
 | Desktop pet: switch pet, size, opacity, do-not-disturb, status panel, permission bubbles; import Antumi or Codex format pets | [Settings → Pet](antumi:settings/pet) |
-| Show usage in the status bar or not, which agents it covers, and whether the percentage means “Used” or “Remaining” | [Settings → Usage quota](antumi:settings/usage) |
+| Show usage in the status bar or not, which agents it covers, and whether the percentage means “Used” or “Remaining” | [Settings → Quota](antumi:settings/usage) |
 | Change keyboard shortcuts | [Settings → Keyboard shortcuts](antumi:settings/keyboard-shortcuts) |
 
 ### Agents

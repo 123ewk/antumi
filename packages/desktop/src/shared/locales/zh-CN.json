@@ -2426,7 +2426,8 @@
     "korean": "韩语",
     "original": "原文",
     "translation": "译文",
-    "usageQuota": "用量额度",
+    "usageQuota": "额度",
+    "usageKeyword": "用量",
     "agentSubscriptionQuotaInTheStatusBar": "状态栏里的 Agent 订阅额度。",
     "statusBar": "状态栏",
     "quota": "额度",
@@ -6139,7 +6140,7 @@
     "dataAsOf": "（数据停留在 {value1}）",
     "runsOutAt": "约{value1}用完",
     "updatedAgo": "{value1}前更新",
-    "usageQuota": "{value1} 用量额度",
+    "usageQuota": "{value1} 额度",
     "usedAndElapsed": "已用 {used}%，时间已过 {elapsed}%",
     "aboutTheMeters": "进度条说明",
     "meterHintUsed": "填充是已用的额度，竖线是这个周期的时间已过多少。填充越过竖线，就是用得比时间快。",
@@ -6149,9 +6150,9 @@
     "resetCards_2190": "重置卡 {value1}",
     "resettingSoon": "即将重置",
     "quotaAdviceAvailable": "有额度建议",
-    "agentUsageQuota": "Agent 用量额度",
-    "loadingUsageQuota": "正在读取用量额度…",
-    "noSignInDetectedForUsageQuotaAppears": "未检测到 {value1} 的登录，登录后这里会显示用量额度"
+    "agentUsageQuota": "Agent 额度",
+    "loadingUsageQuota": "正在读取额度…",
+    "noSignInDetectedForUsageQuotaAppears": "未检测到 {value1} 的登录，登录后这里会显示额度"
   },
   "UtilityPanelDock": {
     "resizeAnd": "调整{value1}和{value2}高度",
