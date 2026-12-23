@@ -14,6 +14,7 @@ import { taskActions } from '../entry/src/main/ets/model/task-board'
 import { openTodoCount } from '../entry/src/main/ets/model/todos'
 import { homeOf, listedAgents } from '../entry/src/main/ets/model/agents'
 import { workSections } from '../entry/src/main/ets/model/agent-work'
+import { PreviewRoute } from '../entry/src/main/ets/model/preview'
 import { runUnderWay } from '../entry/src/main/ets/model/routines'
 import { backgroundLabel, backgroundWork, bareCommand, limitAt } from '../entry/src/main/ets/model/background'
 import { openCallerQuestions, taskCallsToReview, waitersOf } from '../entry/src/main/ets/model/handed-out'
@@ -396,6 +397,85 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(again).toBe(first)
     expect(reads).toEqual([0, 512 * 1024, 1024 * 1024])
     expect(await phone.image(`${'cd'.repeat(32)}.png`)).toBeNull()
+  })
+
+  describe('opening a page an agent showed', () => {
+    const route = new PreviewRoute(ID, STAGE, 't9', '/Users/me/web/报告.html', '报告')
+    // A little over two chunks of three-byte characters, so that both cuts fall inside one.
+    const page = `<p>${'预览'.repeat(180_000)}</p>`
+    const html = Buffer.from(page)
+    let asked: RpcParams<'mobile.openPreview'>[]
+    let offsets: number[]
+    let whenRead: () => void
+
+    async function phoneOn(open: RpcHandlers['mobile.openPreview'], features = ['mobile-previews'], short = 0): Promise<Session> {
+      asked = []
+      offsets = []
+      whenRead = () => {}
+      await computer.close()
+      computer = await startComputer({
+        'conversations.list': () => [held],
+        'mobile.openPreview': (params, connection) => {
+          asked.push(params)
+          return open(params, connection)
+        },
+        'mobile.readPreview': ({ offset, length }) => {
+          offsets.push(offset)
+          whenRead()
+          return { data: html.subarray(offset, offset + length - short).toString('base64') }
+        }
+      }, null, features)
+      const phone = session()
+      await paired(phone)
+      return phone
+    }
+    const opened = () => ({ id: NEW_ID, size: html.length, omitted: 2 })
+
+    it('reads it whole, in chunks', async () => {
+      const phone = await phoneOn(opened)
+      expect(phone.previewsSupported()).toBe(true)
+      const read = await phone.previewPage(route, () => true)
+      expect(read?.failure).toBe('')
+      expect(read?.omitted).toBe(2)
+      expect(read?.html === page).toBe(true)
+      expect(offsets).toEqual([0, 512 * 1024, 1024 * 1024])
+      expect(asked).toEqual([{ conversationId: ID, stageId: STAGE, itemId: 't9', path: '/Users/me/web/报告.html' }])
+    })
+
+    it('says why there is none', async () => {
+      const reasons: Array<[string, string]> = [
+        ['visualization-outside-workspace', '这个文件在项目外，请先在电脑的预览卡片上允许'],
+        ['visualization-too-large', '页面太大，请在电脑上查看'],
+        ['visualization-unreadable', '找不到这个文件，可能已被移动或删除'],
+        ['preview-not-shown', '找不到这个文件，可能已被移动或删除']
+      ]
+      let reason = ''
+      const phone = await phoneOn(() => { throw new Rejection(reason) })
+      for (const [each, words] of reasons) {
+        reason = each
+        expect(await phone.previewPage(route, () => true), each).toEqual({ html: '', omitted: 0, failure: words })
+      }
+    })
+
+    it('shows nothing of a page that came short', async () => {
+      const phone = await phoneOn(opened, ['mobile-previews'], 3)
+      expect((await phone.previewPage(route, () => true))?.failure).toBe('页面没有传完，请重试')
+    })
+
+    it('stops reading once nobody wants it, and gives up when the link is lost', async () => {
+      const phone = await phoneOn(opened)
+      let wanted = true
+      whenRead = () => { wanted = false }
+      expect(await phone.previewPage(route, () => wanted)).toBeNull()
+      expect(offsets).toEqual([0])
+      whenRead = () => phone.forget(phone.current!)
+      expect((await phone.previewPage(route, () => true))?.failure).toBe('没有连上电脑，连上后再试')
+      expect(offsets).toEqual([0, 0])
+    })
+
+    it('is not offered by a computer that cannot', async () => {
+      expect((await phoneOn(opened, [])).previewsSupported()).toBe(false)
+    })
   })
 
   it('names the persistent effort and says what it does, and shows an unknown one as the agent says it', () => {
