@@ -2,7 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AgentCall, AgentProfile, AgentUsage, AgentWork, ChatItem, Conversation, Environment, MobileAccounts, ModelProvider, RoutineSummary, RpcParams, ScheduledRun, Task, TaskCall, TodoGroup } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
-import { Session, readCache, type SessionStore } from '../entry/src/main/ets/session/session'
+import { Session, failureText, readCache, type SessionStore } from '../entry/src/main/ets/session/session'
+import { computerId } from '../entry/src/main/ets/link/web-scan'
 import { accountChoices, activeAccount } from '../entry/src/main/ets/model/accounts'
 import { conversationWaiting } from '../entry/src/main/ets/model/conversation'
 import { listed } from '../entry/src/main/ets/model/listed-conversations'
@@ -256,6 +257,14 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
         const whole = Buffer.concat(upload!.chunks.map((chunk) => chunk.bytes))
         if (whole.length !== upload!.size) throw new Rejection('size-mismatch')
         return { id: `${createHash('sha256').update(whole).digest('hex')}.jpg`, mime: 'image/jpeg', size: whole.length, width: 800, height: 600 }
+      },
+      'web.scanRequest': ({ code }) => {
+        if (code !== '01234567') throw new Rejection('web-scan-unknown')
+        return { name: 'Chrome · macOS', origin: 'http://localhost:7840', expiresAt: 1 }
+      },
+      'web.answerScan': ({ code, allow }) => {
+        steps.push(`answerScan ${code} ${allow}`)
+        return { ok: true }
       },
       'attachments.stat': ({ id }) => {
         if (id !== PICTURE_ID) throw new Rejection('not-found')
@@ -762,6 +771,21 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     await until(() => (phone.status === 'online' ? true : undefined))
     expect(phone.takeOpening()).toBe(ID)
     expect(phone.takeOpening()).toBeNull()
+  })
+
+  it('shows which browser waits with a code, and lets it in or not', async () => {
+    const phone = session(new MemoryStore())
+    await paired(phone)
+    expect(phone.webScanComputer({ code: '01234567', computer: computerId(phone.computers[0]!.key) })).toBe(phone.computers[0])
+    expect(phone.webScanComputer({ code: '01234567', computer: null })).toBe(phone.computers[0])
+    expect(phone.webScanComputer({ code: '01234567', computer: 'c0ffee' })).toBeNull()
+    expect(await phone.webScanRequest('01234567')).toEqual({ name: 'Chrome · macOS', origin: 'http://localhost:7840' })
+    await phone.answerWebScan('01234567', true)
+    expect(steps).toContain('answerScan 01234567 true')
+    const gone = await phone.webScanRequest('76543210').then(() => null, (error: Error) => failureText(error))
+    expect(gone).toBe(STRINGS.get('web_sign_in_unknown'))
+    phone.disconnect()
+    await expect(phone.answerWebScan('01234567', true)).rejects.toThrow(STRINGS.get('offline'))
   })
 
   it('translates a reply only where the computer lets phones, once per language, and turns back to the original', async () => {
