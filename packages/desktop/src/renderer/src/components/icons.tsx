@@ -963,6 +963,16 @@ export function CopyIcon() {
   )
 }
 
+// Sharing: an arrow up out of a tray.
+export function ShareIcon() {
+  return (
+    <svg {...stroked}>
+      <path d="M6.6 8.6H5.2a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h9.6a1.4 1.4 0 0 0 1.4-1.4V10a1.4 1.4 0 0 0-1.4-1.4h-1.4" />
+      <path d="M10 12.4V3.4M6.9 6.4 10 3.3l3.1 3.1" />
+    </svg>
+  )
+}
+
 // Saving a copy: an arrow down into a tray.
 export function DownloadIcon() {
   return (

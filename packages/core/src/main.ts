@@ -737,7 +737,8 @@ const analytics = new UsageAnalytics(paths.database, {
   }),
   opencode: () => [process.env.OPENCODE_DB || path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'), 'opencode', 'opencode.db')],
   accounts: () => accounts.list(), stages: (session) => conversationsStore.usageStages(session),
-  changed: () => server?.broadcast('usage.analyticsChanged', {}), cursor: cursorHistoryReader()
+  changed: () => server?.broadcast('usage.analyticsChanged', {}), cursor: cursorHistoryReader(),
+  projects: () => ({ sessionsDir: paths.sessions, sessions: conversationsStore.sessionProjects(), known: projects.recent() })
 })
 usage.decorateWith((entry) => analytics.withRates(entry))
 // Each agent's quota as what runs on it next sees it: its active account's, or, every account
