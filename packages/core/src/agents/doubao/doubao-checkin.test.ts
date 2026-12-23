@@ -236,6 +236,30 @@ describe('Doubao read-only check-in status', () => {
         : jsonResponse({ code: 0, data: { tasks: [] } })
     })).toEqual({ active: false, checkedIn: false, streakDays: null })
   })
+
+  it('reports a failed query, not an ended campaign, when launch fails or cannot be understood', async () => {
+    const read = (launch: unknown) => {
+      const fetch = vi.fn(async () => jsonResponse(launch))
+      return { fetch, status: readDoubaoCheckinStatus({ resolveVersions: versions, readSession: async () => fakeSession(), fetch }) }
+    }
+    const refused = read({ code: 710099999, msg: 'refused' })
+    await expect(refused.status).rejects.toMatchObject({ code: 'request-failed', details: { serviceCode: 710099999 } })
+    expect(refused.fetch).toHaveBeenCalledTimes(1)
+    for (const launch of [{}, { code: 0 }, { code: 0, data: { ug_campaign_info: { campaign_group_code: 5 } } }]) {
+      await expect(read(launch).status).rejects.toMatchObject({ code: 'request-failed' })
+    }
+  })
+
+  it('reports a failed query when the detail fails or its tasks cannot be found', async () => {
+    const read = (detail: unknown) => readDoubaoCheckinStatus({
+      resolveVersions: versions,
+      readSession: async () => fakeSession(),
+      fetch: async (url) => jsonResponse(url.includes('/alice/user/launch') ? { code: 0, data: { ug_campaign_info: { campaign_group_code: 'group-1' } } } : detail)
+    })
+    await expect(read({ code: 710010702 })).rejects.toMatchObject({ code: 'request-failed', details: { serviceCode: 710010702 } })
+    await expect(read({ code: 0, data: { task_list: [] } })).rejects.toMatchObject({ code: 'request-failed' })
+    await expect(read({ code: 0, data: { tasks: [{ campaign_code: 'daily_signin' }] } })).rejects.toMatchObject({ code: 'request-failed' })
+  })
 })
 
 describe('Doubao desktop client protocol versions', () => {
