@@ -9,6 +9,11 @@ export function requestFailure(error: unknown): string {
       case 'mobile-folder-not-shared': return t('folderNotShared')
       case 'mobile-folder-unavailable': return t('folderUnavailable')
       case 'conversation-not-found': return t('noticeConversationGone')
+      case 'visualization-outside-workspace': return t('previewOutside')
+      case 'visualization-too-large': return t('previewTooLarge')
+      case 'visualization-unreadable':
+      case 'visualization-path-invalid':
+      case 'preview-not-shown': return t('previewGone')
       case 'chat-request-gone': return t('requestGone')
       case 'previous-running':
       case 'schedule-busy': return t('routineAlreadyRunning')

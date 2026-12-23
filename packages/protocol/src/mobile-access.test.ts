@@ -21,6 +21,11 @@ describe('the phone allowlist', () => {
     for (const method of ['mobile.setBridge', 'mobile.removeBridge', 'mobile.setBridgeNodes'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
   })
 
+  it('lets a phone open what a conversation showed, not read the project', () => {
+    for (const method of ['mobile.openPreview', 'mobile.readPreview'] as const) expect(mobileMayCall(method, 'view'), method).toBe(true)
+    for (const method of ['previews.read', 'previews.check', 'previews.grant', 'files.read'] as const) expect(mobileMayCall(method, 'operate'), method).toBe(false)
+  })
+
   it('lets a phone remove its own pairing', () => {
     expect(mobileMayCall('mobile.revoke', 'view')).toBe(true)
     expect(mobileMayCall('mobile.revoke', 'operate')).toBe(true)

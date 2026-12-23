@@ -10,7 +10,6 @@ const OUTSIDE = 'visualization-outside-workspace'
 const HOST = /^[a-f0-9-]{36}$/
 
 export const previewOutside = (error: unknown): boolean => error instanceof RpcError && error.reason === OUTSIDE
-export const previewCanRetry = (output: string | null): boolean => Boolean(output?.includes(OUTSIDE))
 
 export async function authorizePreview(reference: AgentPreviewRef): Promise<boolean> {
   const connection = useCore.getState().rpc

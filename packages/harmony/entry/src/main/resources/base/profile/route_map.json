@@ -44,6 +44,11 @@
       "name": "delegations",
       "pageSourceFile": "src/main/ets/pages/Delegations.ets",
       "buildFunction": "DelegationsBuilder"
+    },
+    {
+      "name": "preview",
+      "pageSourceFile": "src/main/ets/pages/Preview.ets",
+      "buildFunction": "PreviewBuilder"
     }
   ]
 }

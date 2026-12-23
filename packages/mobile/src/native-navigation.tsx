@@ -16,6 +16,7 @@ import { HandoffScreen } from './screens/HandoffScreen'
 import { HomeScreen } from './screens/HomeScreen'
 import { NewScreen } from './screens/NewScreen'
 import { PairScreen } from './screens/PairScreen'
+import { PreviewScreen } from './screens/PreviewScreen'
 import { RoutineScreen } from './screens/RoutineScreen'
 import { SettingsScreen } from './screens/SettingsScreen'
 import { SshKeysScreen } from './screens/SshKeysScreen'
@@ -49,6 +50,7 @@ function ChatRoute({ route }: Props<'chat'>) {
 }
 function DiscussionRoute({ route }: Props<'discussion'>) { return <DiscussionScreen id={route.params.id} /> }
 function DelegationsRoute({ route }: Props<'delegations'>) { return <DelegationsScreen id={route.params.id} /> }
+function PreviewRoute({ route }: Props<'preview'>) { return <PreviewScreen {...route.params} /> }
 function AgentRoute({ route }: Props<'agent'>) { return <AgentScreen id={route.params.id} /> }
 function HandoffRoute({ route }: Props<'handoff'>) { return <HandoffScreen id={route.params.id} /> }
 function QuotaRoute({ route }: Props<'quota'>) { return <QuotaScreen target={route.params.target} /> }
@@ -101,6 +103,7 @@ export function NativeNavigator() {
         <Stack.Screen name="chat" component={ChatRoute} />
         <Stack.Screen name="discussion" component={DiscussionRoute} />
         <Stack.Screen name="delegations" component={DelegationsRoute} />
+        <Stack.Screen name="preview" component={PreviewRoute} />
         <Stack.Screen name="agent" component={AgentRoute} />
         <Stack.Screen name="handoff" component={HandoffRoute} />
         <Stack.Screen name="new" component={NewConversationRoute} options={SHEET} />

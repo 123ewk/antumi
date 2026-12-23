@@ -17,6 +17,8 @@ export type Route =
   // A group chat's page.
   | { name: 'discussion'; id: string }
   | { name: 'delegations'; id: string }
+  // A page an agent showed in a chat.
+  | { name: 'preview'; id: string; stageId: string; itemId: string; path: string; title: string }
   | { name: 'agents' }
   | { name: 'agent'; id: string }
   | { name: 'handoff'; id: string }
@@ -46,6 +48,7 @@ export type RootParamList = {
   chat: { id: string }
   discussion: { id: string }
   delegations: { id: string }
+  preview: { id: string; stageId: string; itemId: string; path: string; title: string }
   agent: { id: string }
   handoff: { id: string }
   new: { agent?: AgentKind } | undefined

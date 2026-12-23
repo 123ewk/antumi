@@ -3139,6 +3139,50 @@
     {
       "name": "draft_files_full",
       "value": "一条消息最多添加 %d 个文件。"
+    },
+    {
+      "name": "preview_open",
+      "value": "查看"
+    },
+    {
+      "name": "preview_open_named",
+      "value": "查看 %s"
+    },
+    {
+      "name": "preview_loading",
+      "value": "正在打开…"
+    },
+    {
+      "name": "preview_reload",
+      "value": "重新加载"
+    },
+    {
+      "name": "preview_omitted",
+      "value": "有 %d 个文件没有加载：手机预览不联网，也不读取项目外的文件"
+    },
+    {
+      "name": "preview_outside",
+      "value": "这个文件在项目外，请先在电脑的预览卡片上允许"
+    },
+    {
+      "name": "preview_too_large",
+      "value": "页面太大，请在电脑上查看"
+    },
+    {
+      "name": "preview_unreadable",
+      "value": "找不到这个文件，可能已被移动或删除"
+    },
+    {
+      "name": "preview_offline",
+      "value": "没有连上电脑，连上后再试"
+    },
+    {
+      "name": "preview_broken",
+      "value": "页面没有传完，请重试"
+    },
+    {
+      "name": "preview_stopped",
+      "value": "页面停止运行了，请重试"
     }
   ]
 }

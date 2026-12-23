@@ -1,4 +1,4 @@
-import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode, concatBytes } from '../link/bytes'
+import { base64Decode, base64Encode, base64UrlDecode, base64UrlEncode, concatBytes, utf8Decode, utf8Whole } from '../link/bytes'
 import { ConnectCancel, MobileConnectError, computerUrls, connectMobile } from '../link/connector'
 import type { MobileConnection } from '../link/connector'
 import { isRecord, numberOf, parseJson, recordOrNull, textOrNull, textsOf } from '../link/json'
@@ -37,6 +37,7 @@ import type { AgentAccounts } from '../model/accounts'
 import type { AgentUsage, ModelProvider } from '../model/usage'
 import type { Conversation } from '../model/conversation'
 import { say } from '../model/words'
+import type { PreviewRoute } from '../model/preview'
 import { translateLanguageOf, translationKey } from '../model/translation'
 import { paletteOf, themeModeOf } from '../model/palettes'
 import { DEFAULT_BACKDROP, backdropSettingsJson, backdropSettingsOf } from '../model/backdrops'
@@ -1945,6 +1946,50 @@ export class Session {
     return { mime: mime, width: width, height: height, bytes: bytes }
   }
 
+  // A computer that lets a phone open the pages its agents showed (mobile-previews).
+  previewsSupported(): boolean {
+    return this.hasFeature('mobile-previews')
+  }
+
+  // A page show_preview showed, whole and self-contained, read from core in chunks; what went wrong
+  // where it cannot be. null once nobody wants it: `wanted` says so when its page has closed or
+  // asked again.
+  async previewPage(route: PreviewRoute, wanted: () => boolean): Promise<PreviewPage | null> {
+    const rpc = this.rpc
+    if (rpc === null) return previewFailed(say('preview_offline'))
+    try {
+      const params: JsonRecord = { conversationId: route.conversationId, stageId: route.stageId, itemId: route.itemId, path: route.path }
+      const info = recordOrNull(await rpc.call('mobile.openPreview', params))
+      const id = info === null ? null : textOrNull(info['id'])
+      const size = info === null ? 0 : numberOf(info['size'], 0)
+      if (info === null || id === null || size <= 0) return previewFailed(say('preview_unreadable'))
+      if (size > MAX_PREVIEW_BYTES) return previewFailed(say('preview_too_large'))
+      const text: string[] = []
+      let held = new Uint8Array(0)
+      for (let offset = 0; offset < size; offset += ATTACHMENT_CHUNK_BYTES) {
+        // What was opened belongs to this link: another computer's would not know it.
+        if (!wanted()) return null
+        if (this.rpc !== rpc) return previewFailed(say('preview_offline'))
+        const length = Math.min(ATTACHMENT_CHUNK_BYTES, size - offset)
+        const chunk = recordOrNull(await rpc.call('mobile.readPreview', { id: id, offset: offset, length: length }))
+        const data = chunk === null ? null : textOrNull(chunk['data'])
+        const bytes = data === null ? null : base64Decode(data)
+        if (bytes === null || bytes.length !== length) return previewFailed(say('preview_broken'))
+        // Decoded piece by piece, so that a page of megabytes never holds the screen up at the end.
+        const joined = held.length > 0 ? concatBytes([held, bytes]) : bytes
+        const whole = offset + length >= size ? joined.length : utf8Whole(joined)
+        text.push(utf8Decode(joined.subarray(0, whole)))
+        held = joined.slice(whole)
+      }
+      if (!wanted()) return null
+      if (this.rpc !== rpc) return previewFailed(say('preview_offline'))
+      return { html: text.join(''), omitted: numberOf(info['omitted'], 0), failure: '' }
+    } catch (error) {
+      if (!wanted()) return null
+      return previewFailed(this.rpc !== rpc ? say('preview_offline') : previewFailureText(asError(error)))
+    }
+  }
+
   delivery(id: string, itemId: string): Delivery | null {
     const messages = this.deliveries.get(id) ?? []
     return messages.find((each: Delivery) => `u:${each.ref}` === itemId) ?? null
@@ -2058,6 +2103,28 @@ export interface ImageBytes {
   bytes: Uint8Array
 }
 
+// A page show_preview showed as the preview page draws it, or why there is none ('' where there is).
+export interface PreviewPage {
+  html: string
+  // How many files it names that did not come with it.
+  omitted: number
+  failure: string
+}
+
+function previewFailed(failure: string): PreviewPage {
+  return { html: '', omitted: 0, failure: failure }
+}
+
+function previewFailureText(error: Error): string {
+  const reason = error instanceof RpcError ? error.reason : null
+  if (reason === 'visualization-outside-workspace') return say('preview_outside')
+  if (reason === 'visualization-too-large') return say('preview_too_large')
+  if (reason === 'visualization-unreadable' || reason === 'preview-not-shown') return say('preview_unreadable')
+  if (reason === 'preview-not-open' || !(error instanceof RpcError)) return say('preview_broken')
+  return failureText(error)
+}
+
+const MAX_PREVIEW_BYTES = 10 * 1024 * 1024
 const ATTACHMENT_CHUNK_BYTES = 512 * 1024
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024
 

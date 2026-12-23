@@ -88,6 +88,13 @@ describe('the HarmonyOS chat model', () => {
     expect(runSummary(rows[3]!.tools)).toBe('读取 1 个文件，搜索 1 次，运行 1 个命令')
   })
 
+  it('gives a call that showed pages a row of its own, where the computer lets a phone open them', () => {
+    const shown = { ...at, kind: 'tool', name: 'mcp__antumi__show_preview', title: '/p/a.html', input: null, status: 'done', output: null, diffs: [] }
+    const items = parseChatItems([raw[2], { ...shown, id: 'p1' }, raw[3], { ...shown, id: 'p2', status: 'running' }, raw[4]])
+    expect(chatRows(items, false, null, true).map((row) => `${row.kind}:${row.tools.length}`)).toEqual(['turn:0', 'tools:1', 'previews:1', 'tools:3'])
+    expect(chatRows(items, false, null).map((row) => `${row.kind}:${row.tools.length}`)).toEqual(['turn:0', 'tools:5'])
+  })
+
   it('words calls, turns and limits as the Android app does', () => {
     const items = parseChatItems(raw)
     expect(toolLabel(items[2]!.tool!)).toBe('读取')

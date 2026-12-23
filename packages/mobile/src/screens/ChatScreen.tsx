@@ -4,9 +4,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useIsFocused } from '@react-navigation/native'
 import { File as ExpoFile } from 'expo-file-system'
 import { ArrowUp, Clock, MessageSquare, Plus, SlidersHorizontal, Square, Users, X } from 'lucide-react-native'
-import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
+import { MAX_CHAT_FILES, MAX_CHAT_IMAGES, agentQuestionCallIds, chatItemKey, formatTokens, isSubagent, previewPages, taskCallsToReview, type ChatContextUse, type ChatItem, type ChatOption, type Conversation } from '@antumi/protocol'
 import {
-  ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
+  ApprovalDock, AssistantText, approvalTool, ChatFileCard, ChatId, ChatImageView, ChatNotice, NoticeLine, ProjectRoots, QuestionDock, ReasoningLine, RequestLine, StagePill, StepsCard, ToolGroup, TurnEnd, UsageLimitLine, UserMessage,
   type Tool
 } from '../components/chat'
 import { AttachmentStrip, useAttachmentPicker } from '../components/attachment-picker'
@@ -82,8 +82,8 @@ function rowsOf(items: readonly ChatItem[], working: boolean, docked: ChatItem |
     if (item.kind === 'state' || item === docked) continue
     const last = rows[rows.length - 1]
     if (item.kind === 'tool') {
-      // A call with changes, a subagent or pictures stands alone, where nothing folds it away.
-      const solo = item.diffs.length > 0 || isSubagent(item.name) || Boolean(item.images?.length)
+      // A call with changes, a subagent, pictures or pages stands alone, where nothing folds it away.
+      const solo = item.diffs.length > 0 || isSubagent(item.name) || Boolean(item.images?.length) || previewPages(item).length > 0
       if (last?.kind === 'tools' && !last.solo && !solo) last.tools.push(item)
       else rows.push({ key: `tools:${chatItemKey(item)}`, kind: 'tools', tools: [item], solo })
       continue
@@ -477,6 +477,7 @@ export function ChatScreen({ id }: { id: string }) {
         ]} />}
     >
       <ProjectRoots.Provider value={conversation.projectPaths}>
+      <ChatId.Provider value={id}>
       <HandedOutContext.Provider value={handedOut}>
       <KeyboardLift>
         <View style={styles.chatRegion}>
@@ -523,6 +524,7 @@ export function ChatScreen({ id }: { id: string }) {
         ) : null}
       </KeyboardLift>
       </HandedOutContext.Provider>
+      </ChatId.Provider>
       </ProjectRoots.Provider>
       {options && !caller && (state || handoff) ? <OptionsSheet conversation={conversation} state={state} handoff={handoff} onClose={() => setOptions(false)} /> : null}
     </Screen>
