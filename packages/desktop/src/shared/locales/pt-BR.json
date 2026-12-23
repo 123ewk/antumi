@@ -7339,6 +7339,15 @@
     "localTasks": "Mostrando as tarefas e conversas desta máquina.",
     "elapsed": "{seconds}s"
   },
+  "BackendAutostart": {
+    "label": "Iniciar com o servidor",
+    "description": "Depois que o servidor reinicia, o Antumi inicia nele sozinho, sem nenhum computador conectado. Isso adiciona um serviço do systemd à sua conta no servidor e permite que ele rode sem você estar conectado.",
+    "unsupported": "Somente para servidores Linux que usam systemd.",
+    "denied": "Sua conta no servidor não pode executar serviços sem estar conectada. Execute este comando no servidor como administrador e ative a opção novamente.",
+    "notLingering": "O servidor não permite mais que sua conta execute serviços sem estar conectada, então o Antumi só iniciará quando você entrar nele. Desative e ative a opção novamente.",
+    "turnedOff": "Desativado. O serviço do Antumi foi removido. Sua conta ainda pode executar serviços sem estar conectada; para retirar isso, execute este comando no servidor. Ele pode parar um back-end em execução e os Agents nele.",
+    "failed": "Não foi possível alterar esta configuração."
+  },
   "BackendLocation": {
     "title": "Localização do tempo de execução",
     "description": "Ao trocar de local, Antumi reinicia e mostra os projetos, tarefas e conversas no ambiente selecionado.",

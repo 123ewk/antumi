@@ -7339,6 +7339,15 @@
     "localTasks": "Showing this machine’s tasks and conversations.",
     "elapsed": "{seconds} s"
   },
+  "BackendAutostart": {
+    "label": "Start with the server",
+    "description": "After the server restarts, Antumi starts there by itself, with no computer connected. This adds a systemd service to your account on the server and lets it run while you are logged out.",
+    "unsupported": "Only for Linux servers that use systemd.",
+    "denied": "Your account on the server may not run services while logged out. Run this there as an administrator, then turn the switch on again.",
+    "notLingering": "The server no longer lets your account run services while logged out, so Antumi will not start until you log in there. Turn the switch off and on again.",
+    "turnedOff": "Off. Antumi's service is removed. Your account may still run services while logged out; to withdraw that, run this on the server. It can stop a backend that is running and the agents in it.",
+    "failed": "Could not change this setting."
+  },
   "BackendLocation": {
     "title": "Runtime location",
     "description": "When you switch locations, Antumi restarts and shows the projects, tasks, and conversations in the selected environment.",

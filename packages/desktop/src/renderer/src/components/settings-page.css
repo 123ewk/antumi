@@ -529,7 +529,7 @@
 
 /* 运行位置: notes and diagnostics between settings rows. */
 .backend-location-block { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; padding: 14px 0; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.6; color: var(--text-muted); }
-.backend-location-block + .settings-row { border-top: 1px solid var(--border); }
+.backend-location-block + .settings-row, .backend-location-connect + .settings-row { border-top: 1px solid var(--border); }
 .backend-location-block p { margin: 0; }
 .backend-location-block[data-failed] { color: var(--danger); }
 .backend-location-block code { font-family: var(--mono); color: var(--text); overflow-wrap: anywhere; }
