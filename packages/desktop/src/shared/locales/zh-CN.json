@@ -3647,6 +3647,7 @@
     "captureRegion": "框选截图",
     "captureSelection": "引用选中文字",
     "captureElement": "选择页面元素",
+    "includeStyles": "附带计算样式",
     "pickElementHint": "点击要引用的元素，Esc 取消。",
     "pickRegionHint": "拖动框选截图区域，Esc 取消。",
     "share": "共享给 Agent",
