@@ -5802,6 +5802,7 @@
     "scanCommunityQr": "使用微信扫描二维码加入 Antumi 交流群。",
     "communityQr": "Antumi 交流群二维码",
     "settings": "设置",
+    "stats": "用量统计",
     "manageDevelopmentServicePorts": "管理开发服务端口",
     "agentsWorking": "{value1} 个 Agent 工作中",
     "schedulesPending": "{value1} 个预约等着运行",

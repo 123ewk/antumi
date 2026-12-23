@@ -1555,6 +1555,15 @@ export function setOverviewView(view: OverviewPane): void {
   useCore.setState({ overviewView: view, overviewScroll: 0 })
 }
 
+// The statistics are a pane of the overview, reached in one step from the status bar.
+export function openStats(): void {
+  useCore.setState({ ...OVERVIEW, overviewView: 'stats', overviewScroll: 0 })
+}
+
+export function useStatsOpen(): boolean {
+  return useCore((s) => s.overviewOpen && !s.guideOpen && s.overviewView === 'stats')
+}
+
 export function setOverviewFilter(filter: OverviewFilter): void {
   useCore.setState({ overviewFilter: filter, overviewScroll: 0 })
 }

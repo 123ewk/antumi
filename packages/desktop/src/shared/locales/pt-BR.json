@@ -5802,6 +5802,7 @@
     "scanCommunityQr": "Digitalize o código QR com WeChat para ingressar no grupo da comunidade Antumi.",
     "communityQr": "QR código para o grupo comunitário Antumi",
     "settings": "Configurações",
+    "stats": "Estatísticas de uso",
     "manageDevelopmentServicePorts": "Gerenciar portas de serviço de desenvolvimento",
     "agentsWorking": "{value1} Agents trabalhando",
     "schedulesPending": "{value1} {value1, plural, one {agendamento} other {agendamentos}} pendente",
