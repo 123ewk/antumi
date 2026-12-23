@@ -2695,7 +2695,21 @@ export interface MessageValues {
   "MobileSettings.relayChangeServer": NoValues
   "MobileSettings.relayRemove": NoValues
   "MobileSettings.relayRemoveConfirm": NoValues
-  "MobileSettings.bridge": NoValues
+  "MobileSettings.bridgeInstall": NoValues
+  "MobileSettings.bridgeLead": NoValues
+  "MobileSettings.bridgeOfficial": NoValues
+  "MobileSettings.bridgeRecommended": NoValues
+  "MobileSettings.bridgeOfficialDescription": NoValues
+  "MobileSettings.bridgeOfficialUpkeep": NoValues
+  "MobileSettings.bridgeOfficialCost": NoValues
+  "MobileSettings.bridgeOfficialLimit": NoValues
+  "MobileSettings.bridgeSelf": NoValues
+  "MobileSettings.bridgeSelfDescription": NoValues
+  "MobileSettings.bridgeInvitation": NoValues
+  "MobileSettings.bridgeInvitationDescription": NoValues
+  "MobileSettings.bridgeInvitationMissing": NoValues
+  "MobileSettings.bridgeStep1": NoValues
+  "MobileSettings.bridgeSelfAddress": NoValues
   "MobileSettings.bridgeAuthor": NoValues
   "MobileSettings.bridgeAuthorDescription": { wechat: unknown; note: unknown }
   "MobileSettings.bridgeCopyWechat": NoValues
