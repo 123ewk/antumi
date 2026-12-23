@@ -1,70 +1,66 @@
 import { describe, expect, it, vi } from 'vitest'
-import { openRegisteredApp, parseRegistryExecutable, resolveRegisteredExecutable, schemeOfUrl } from './checkin-app'
+import { executableOfCommand, openRegisteredApp, registeredExecutable, schemeOfUrl, type CheckinAppDeps } from './checkin-app'
 
-describe('check-in app executable lookup', () => {
-  it('reads the executable from a registered scheme command', () => {
-    expect(schemeOfUrl('doubaoapp://')).toBe('doubaoapp')
+const link = 'doubaoapp://'
+const executable = 'D:\\软件\\Doubao\\Doubao.exe'
+
+function windows(deps: CheckinAppDeps = {}) {
+  return {
+    platform: 'win32',
+    registeredCommand: vi.fn(async () => `"${executable}" -- --open-url="%1"`),
+    exists: vi.fn(async (file: string) => file === executable),
+    launch: vi.fn(async () => true),
+    showWindow: vi.fn(async () => 'shown' as const),
+    openExternal: vi.fn(async () => {}),
+    ...deps
+  } satisfies CheckinAppDeps
+}
+
+describe('check-in app', () => {
+  it('reads the executable from a registered command', () => {
+    expect(schemeOfUrl(link)).toBe('doubaoapp')
     expect(schemeOfUrl('not a url')).toBeNull()
-    expect(parseRegistryExecutable('    (默认)    REG_SZ    "C:\\Apps\\Doubao\\Doubao.exe" -- --open-url="%1"')).toBe('C:\\Apps\\Doubao\\Doubao.exe')
-    expect(parseRegistryExecutable('(Default) REG_EXPAND_SZ C:\\Apps\\Doubao\\Doubao.exe --open-url="%1"')).toBe('C:\\Apps\\Doubao\\Doubao.exe')
-    expect(parseRegistryExecutable('ERROR: The system was unable to find the specified registry key')).toBeNull()
+    expect(executableOfCommand(`"${executable}" -- --open-url="%1"`)).toBe(executable)
+    expect(executableOfCommand('C:\\Program Files\\Doubao\\Doubao.exe --open-url="%1"')).toBe('C:\\Program Files\\Doubao\\Doubao.exe')
+    expect(executableOfCommand('')).toBeNull()
   })
 
-  it('actively finds the executable from the registry, with no fixed install path and no other platforms', async () => {
-    const custom = 'D:\\Custom\\Doubao\\Doubao.exe'
-    expect(await resolveRegisteredExecutable('doubaoapp://', {
-      platform: 'win32',
-      queryRegistry: async (key) => key.startsWith('HKCR') ? `    (默认)    REG_SZ    "${custom}" -- --open-url="%1"` : null,
-      exists: async (file) => file === custom
-    })).toBe(custom)
-    // Falls through to HKCU when HKCR has nothing, and to HKLM after that.
-    expect(await resolveRegisteredExecutable('doubaoapp://', {
-      platform: 'win32',
-      queryRegistry: async (key) => key.startsWith('HKCU') ? `REG_SZ "${custom}"` : null,
-      exists: async (file) => file === custom
-    })).toBe(custom)
-    expect(await resolveRegisteredExecutable('doubaoapp://', {
-      platform: 'win32',
-      queryRegistry: async (key) => key.startsWith('HKLM') ? `REG_SZ "${custom}"` : null,
-      exists: async (file) => file === custom
-    })).toBe(custom)
-    // A stale registered path is not returned, and nothing is guessed off the registry.
-    expect(await resolveRegisteredExecutable('doubaoapp://', {
-      platform: 'win32',
-      queryRegistry: async (key) => key.startsWith('HKCR') ? `REG_SZ "${custom}"` : null,
-      exists: async () => false
-    })).toBeNull()
-    expect(await resolveRegisteredExecutable('doubaoapp://', {
-      platform: 'win32',
-      queryRegistry: async () => null,
-      exists: async () => true
-    })).toBeNull()
-    expect(await resolveRegisteredExecutable('doubaoapp://', {
-      platform: 'darwin',
-      queryRegistry: async () => `REG_SZ "/Applications/Doubao.app"`,
-      exists: async () => true
-    })).toBeNull()
+  it('takes a registered executable only while it is there', async () => {
+    const deps = windows()
+    expect(await registeredExecutable(link, deps)).toBe(executable)
+    expect(deps.registeredCommand).toHaveBeenCalledWith('doubaoapp')
+    expect(await registeredExecutable(link, windows({ exists: async () => false }))).toBeNull()
+    expect(await registeredExecutable(link, windows({ registeredCommand: async () => null }))).toBeNull()
   })
 
-  it('launches the registered executable directly and only falls back to the link when needed', async () => {
-    const executable = 'D:\\Custom\\Doubao\\Doubao.exe'
-    const registry = async (key: string) => key.startsWith('HKCR') ? `REG_SZ "${executable}" -- --open-url="%1"` : null
-    const launch = vi.fn(async () => true)
-    const openExternal = vi.fn(async () => {})
-    expect(await openRegisteredApp('doubaoapp://', { platform: 'win32', queryRegistry: registry, exists: async () => true, launch, openExternal })).toBe(true)
-    expect(launch).toHaveBeenCalledWith(executable)
-    expect(openExternal).not.toHaveBeenCalled()
+  it('launches the executable and shows its window without opening the link', async () => {
+    const deps = windows()
+    expect(await openRegisteredApp(link, deps)).toBe(true)
+    expect(deps.launch).toHaveBeenCalledWith(executable)
+    expect(deps.showWindow).toHaveBeenCalledWith(executable)
+    expect(deps.openExternal).not.toHaveBeenCalled()
+  })
 
-    const failingLaunch = vi.fn(async () => false)
-    expect(await openRegisteredApp('doubaoapp://', { platform: 'win32', queryRegistry: registry, exists: async () => true, launch: failingLaunch, openExternal })).toBe(true)
-    expect(openExternal).toHaveBeenCalledWith('doubaoapp://')
+  it('asks the user to open the app when no window appeared, not when it could not look', async () => {
+    const deps = windows({ showWindow: async () => 'no-window' })
+    expect(await openRegisteredApp(link, deps)).toBe(false)
+    expect(deps.openExternal).not.toHaveBeenCalled()
+    expect(await openRegisteredApp(link, windows({ showWindow: async () => 'unknown' }))).toBe(true)
+  })
 
-    const fallbackExternal = vi.fn(async () => {})
-    expect(await openRegisteredApp('doubaoapp://', { platform: 'win32', queryRegistry: async () => null, exists: async () => true, openExternal: fallbackExternal })).toBe(true)
-    expect(fallbackExternal).toHaveBeenCalledWith('doubaoapp://')
+  it('falls back to the link when nothing could be launched', async () => {
+    for (const missing of [{ registeredCommand: async () => null }, { launch: async () => false }]) {
+      const deps = windows(missing)
+      expect(await openRegisteredApp(link, deps)).toBe(true)
+      expect(deps.openExternal).toHaveBeenCalledWith(link)
+    }
+    expect(await openRegisteredApp(link, windows({ registeredCommand: async () => null, openExternal: async () => { throw new Error('no handler') } }))).toBe(false)
+  })
 
-    const refusing = vi.fn(async () => { throw new Error('no handler') })
-    expect(await openRegisteredApp('doubaoapp://', { platform: 'win32', queryRegistry: async () => null, exists: async () => true, openExternal: refusing })).toBe(false)
-    expect(await openRegisteredApp('doubaoapp://', { platform: 'darwin', queryRegistry: registry, exists: async () => true, launch, openExternal })).toBe(false)
+  it('does nothing off Windows', async () => {
+    const deps = windows({ platform: 'darwin' })
+    expect(await openRegisteredApp(link, deps)).toBe(false)
+    expect(deps.launch).not.toHaveBeenCalled()
+    expect(deps.openExternal).not.toHaveBeenCalled()
   })
 })
