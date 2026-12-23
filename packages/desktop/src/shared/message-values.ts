@@ -2127,6 +2127,7 @@ export interface MessageValues {
   "SettingsPage.accountEmptyHint": NoValues
   "SettingsPage.noAccountAgents": NoValues
   "SettingsPage.noAccountAgentsHint": NoValues
+  "SettingsPage.disabledAccountsHidden": { agents: unknown }
   "SettingsPage.viewAgents": NoValues
   "SettingsPage.accountSwitchingHelp": NoValues
   "SettingsPage.backToProviders": NoValues

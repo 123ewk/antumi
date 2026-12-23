@@ -1,4 +1,4 @@
-import { getLocale, t } from '../i18n'
+import { getLanguage, getLocale, t } from '../i18n'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { AGENT_KINDS, DEFAULT_ACCOUNT, accountAuthState, accountUsage, accountsSupported, activeAccount, agentDescriptor, isAgentKind, type AccountCredits, type AccountKey, type AgentAccount, type AgentKind } from '@antumi/protocol'
 import { activateAccount, addAccount, showError, signInLink, useSignInLinkSupported, removeAccount, renameAccount, setAccountAutoSwitch, setAccountCheckin, setAccountCheckinEnabled, setAccountCredits, setAccountKey, clearAccountCredits, beginAccountBrowserSignIn, accountBrowserSignInState, useAccountBrowserSignInEditions, setChatSettings, setSettingsOpen, showTerminal, signInAccount, useAccountCheckinStatusSupported, useAccountCreditsSupported, useAccountNativeCheckinSupported, useAccountOwnCheckinSupported, useAccountKeysSupported, useCore } from '../core-store'
@@ -508,10 +508,19 @@ export function AgentAccountSettings() {
   const disabled = usePreferences((s) => s.disabledAgents)
   if (!connected || !accounts || !environment) return <SettingsEmptyState icon={<PersonIcon />} title={connected ? t('SettingsPage.accountsLoading') : t('SettingsPage.accountsDisconnected')}>{connected ? t('SettingsPage.accountsLoadingHint') : t('ChatCommandSettings.connectToAntumiCoreToView')}</SettingsEmptyState>
   // Core supplies a default account even without a CLI; its account list also bounds older cores' support.
-  const agents = AGENT_KINDS.filter((agent) => accountsSupported(agent)
+  const withAccounts = AGENT_KINDS.filter((agent) => accountsSupported(agent)
     && environment.checks.some((check) => check.tool === agent && check.status !== 'missing')
     && accounts.accounts.some((account) => account.agent === agent))
-  const nativeAccounts = environment.checks.flatMap((check) => check.nativeAccountLogin && check.status === 'ok' && isAgentKind(check.tool) ? [{ agent: check.tool, signedIn: check.signedIn }] : [])
+  const agents = withAccounts.filter((agent) => !disabled.includes(agent))
+  const withNativeAccount = environment.checks.flatMap((check) => check.nativeAccountLogin && check.status === 'ok' && isAgentKind(check.tool) ? [{ agent: check.tool, signedIn: check.signedIn }] : [])
+  const nativeAccounts = withNativeAccount.filter(({ agent }) => !disabled.includes(agent))
+  const hidden = [...withAccounts, ...withNativeAccount.map(({ agent }) => agent)].filter((agent) => disabled.includes(agent))
+  const hiddenNote = hidden.length > 0 && (
+    <p className="settings-note">
+      {t('SettingsPage.disabledAccountsHidden', { agents: new Intl.ListFormat(getLanguage(), { type: 'conjunction' }).format(hidden.map((agent) => agentLabel(agent))) })}
+      <button type="button" className="button ghost" onClick={() => setSettingsOpen(true, 'agents')}>{t('SettingsPage.viewAgents')}</button>
+    </p>
+  )
   const pointsAgent = AGENT_KINDS.find((agent) => agentDescriptor(agent).desktopLoginPoints && !disabled.includes(agent)
     && environment.checks.some((check) => check.tool === agent && check.status !== 'missing'))
   const pointsAccount = pointsAgent && loginPoints !== undefined && (
@@ -531,7 +540,7 @@ export function AgentAccountSettings() {
   // Where accounts sign in, which on a machine this one has no path to (a server) is not this
   // computer: said before there are any too.
   const serverNote = !filesHere() ? <p className="settings-note">{t(window.antumi?.web ? 'AgentAccounts.onWeb' : 'AgentAccounts.onServer')}</p> : null
-  if (!agents.length && !nativeAccounts.length && !pointsAccount) return <>{serverNote}<SettingsEmptyState icon={<PersonIcon />} title={t('SettingsPage.noAccountAgents')} actions={<button type="button" className="button" onClick={() => setSettingsOpen(true, 'agents')}>{t('SettingsPage.viewAgents')}</button>}>{t('SettingsPage.noAccountAgentsHint')}</SettingsEmptyState></>
+  if (!agents.length && !nativeAccounts.length && !pointsAccount) return <>{serverNote}<SettingsEmptyState icon={<PersonIcon />} title={t('SettingsPage.noAccountAgents')} actions={<button type="button" className="button" onClick={() => setSettingsOpen(true, 'agents')}>{t('SettingsPage.viewAgents')}</button>}>{t('SettingsPage.noAccountAgentsHint')}</SettingsEmptyState>{hiddenNote}</>
   return (
     <div className="account-settings">
       {serverNote}
@@ -570,6 +579,7 @@ export function AgentAccountSettings() {
         />
       ))}
       {pointsAccount}
+      {hiddenNote}
       {agents.length > 0 && <details className="settings-disclosure"><summary>{t('SettingsPage.accountSwitchingHelp')}</summary><p>{t('AgentAccounts.intro')}</p></details>}
     </div>
   )

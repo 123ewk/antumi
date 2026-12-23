@@ -2246,6 +2246,7 @@
     "accountEmptyHint": "Adicione e faça login em uma conta e troque de conta aqui.",
     "noAccountAgents": "Nenhum agente instalado oferece suporte ao gerenciamento de contas",
     "noAccountAgentsHint": "Instale um agente que ofereça suporte ao gerenciamento de contas para fazer login e trocar de conta aqui.",
+    "disabledAccountsHidden": "{agents}: contas e uso ficam ocultos enquanto o agente está desativado. Ative-o para gerenciá-los.",
     "viewAgents": "Ver agentes externos",
     "accountSwitchingHelp": "Como a mudança afeta as conversas?",
     "backToProviders": "Voltar para provedores",

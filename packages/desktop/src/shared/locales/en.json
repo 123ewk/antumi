@@ -2246,6 +2246,7 @@
     "accountEmptyHint": "Add and sign in to an account, then switch accounts here.",
     "noAccountAgents": "No installed agents support account management",
     "noAccountAgentsHint": "Install an agent that supports account management to sign in and switch accounts here.",
+    "disabledAccountsHidden": "{agents}: accounts and usage are hidden while turned off. Turn an agent on to manage them.",
     "viewAgents": "View external agents",
     "accountSwitchingHelp": "How does switching affect conversations?",
     "backToProviders": "Back to providers",
