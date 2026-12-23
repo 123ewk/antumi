@@ -335,7 +335,7 @@ export struct ConversationsTab {
   private rowKey(conversation: Conversation, index: number): string {
     return `${index === 0}:${conversation.id}:${conversation.updatedAt}:${conversation.title}:${conversation.turn}:${conversation.doing ?? ''}:` +
       `${conversation.request !== null ? conversation.request.requestId : ''}:${conversation.lastTurnState ?? ''}:${conversation.lastExitCode ?? ''}:` +
-      `${this.now}:${this.busyFor(conversation)}:${this.shown}:${this.operates()}:${this.room()}:${this.context(conversation)}:${faceIdOf(this.profile(conversation))}:${this.snippet(conversation)}:${this.holdable(conversation)}`;
+      `${this.busyFor(conversation)}:${this.shown}:${this.operates()}:${this.room()}:${this.context(conversation)}:${faceIdOf(this.profile(conversation))}:${this.snippet(conversation)}:${this.holdable(conversation)}`;
   }
 
   @Builder
