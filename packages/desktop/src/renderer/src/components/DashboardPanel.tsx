@@ -13,14 +13,16 @@ import { UsageDays } from './UsageDays'
 import { AgentUsage, TokenMix } from './UsageRings'
 import { UsageAccounts, UsageModels, useAccountName } from './UsageTables'
 import { agentLabel } from '../labels'
+import { usageCardKinds } from '../usage-card'
 import { agentShares, mergeAccountDrill, mergeModelDrill, sameDrill, useDashboardReport, type UsageDrill } from '../usage-report'
-import { AgentIcon, RefreshIcon } from './icons'
+import { AgentIcon, RefreshIcon, ShareIcon } from './icons'
 import { ModelBreakdown } from './ModelBreakdown'
 import { Segmented } from './SettingsControls'
 import { StatusIcon } from './StatusIcon'
 
 // Loaded when first drawn: it brings the Markdown renderer, which a page of figures need not.
 const PluginOverviewCards = lazy(() => import('./PluginOverviewCards').then((module) => ({ default: module.PluginOverviewCards })))
+const UsageShareDialog = lazy(() => import('./UsageShareDialog').then((module) => ({ default: module.UsageShareDialog })))
 
 const SOURCE_OPTIONS = localized(() => [
   { value: 'all', label: t('UsageAnalytics.all') }, { value: 'antumi', label: 'Antumi' }, { value: 'external', label: t('UsageAnalytics.external') }
@@ -97,7 +99,9 @@ export function DashboardPanel() {
   const [drill, setDrill] = useState<UsageDrill>({})
   const updateDrill = useCallback((next: UsageDrill) => setDrill((current) => (sameDrill(current, next) ? current : next)), [])
   const { usageSupported, snapshot, statsError, loading, scanning, refresh } = useDashboardReport(range, drill)
+  const [sharing, setSharing] = useState(false)
   const spent = snapshot?.usage ?? null
+  const shareable = snapshot !== null && usageCardKinds(snapshot).length > 0
   const days = snapshot ? snapshot.stats.days.slice(-snapshot.range) : []
   const empty = snapshot !== null && snapshot.stats.days.every((day) => day.runs === 0 && day.turns === 0 && (day.quickRequests ?? 0) === 0)
   const agents = useMemo(() => agentShares(spent?.models ?? []), [spent])
@@ -129,6 +133,9 @@ export function DashboardPanel() {
         <button type="button" className="tool-button" aria-label={t('DashboardPanel.scanAndRefresh')} data-tooltip={t('DashboardPanel.scanAndRefresh')} disabled={busy} onClick={() => void refresh()}>
           <span className="dashboard-refresh" data-loading={busy || undefined}><RefreshIcon /></span>
         </button>
+        {usageSupported && (
+          <button type="button" className="tool-button" aria-label={t('UsageShare.title')} data-tooltip={t('UsageShare.title')} data-tooltip-side="top-end" disabled={!shareable} onClick={() => setSharing(true)}><ShareIcon /></button>
+        )}
       </div>
       {snapshot === null ? (
         <p className="dashboard-empty muted" role="status">{t(statsError ? 'DashboardPanel.failed' : 'DashboardPanel.loading')}</p>
@@ -171,6 +178,7 @@ export function DashboardPanel() {
         </div>
       )}
       <Suspense fallback={null}><PluginOverviewCards /></Suspense>
+      {sharing && snapshot && shareable && <Suspense fallback={null}><UsageShareDialog snapshot={snapshot} onClose={() => setSharing(false)} /></Suspense>}
     </div>
   )
 }

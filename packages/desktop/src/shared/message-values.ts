@@ -6447,6 +6447,30 @@ export interface MessageValues {
   "UsageDays.title": { range: number | string }
   "UsageDays.dayTooltip": { day: unknown; tokens: unknown; cost: unknown }
   "UsageDays.pricedCost": NoValues
+  "UsageShare.title": NoValues
+  "UsageShare.content": NoValues
+  "UsageShare.appearance": NoValues
+  "UsageShare.showCost": NoValues
+  "UsageShare.privacy": NoValues
+  "UsageShare.save": NoValues
+  "UsageShare.failed": NoValues
+  "UsageShare.overviewTitle": NoValues
+  "UsageShare.modelsTitle": NoValues
+  "UsageShare.agentsTitle": NoValues
+  "UsageShare.activityTitle": NoValues
+  "UsageShare.lastDays": { range: number }
+  "UsageShare.pastYear": NoValues
+  "UsageShare.tokens": NoValues
+  "UsageShare.estimatedCost": NoValues
+  "UsageShare.busiestDay": { day: unknown; tokens: unknown }
+  "UsageShare.shareOfTokens": { share: unknown; tokens: unknown }
+  "UsageShare.others": { count: unknown }
+  "UsageShare.activeDays": { count: number }
+  "UsageShare.longestStreak": NoValues
+  "UsageShare.oneAccount": NoValues
+  "UsageShare.insideAntumi": NoValues
+  "UsageShare.outsideAntumi": NoValues
+  "UsageShare.tagline": NoValues
   "UsageTables.byTokens": NoValues
   "UsageTables.requests": NoValues
   "UsageTables.allModels": { count: unknown }

@@ -11309,6 +11309,26 @@ summary.agent-group-head:focus-visible { outline: 2px solid var(--focus); outlin
 .usage-days-legend { justify-content: flex-end; gap: 4px; margin-top: 8px; }
 .usage-days-legend .dashboard-swatch:not(:first-child) { margin-left: 8px; }
 
+/* Sharing the usage: the picture at 70% of its layout size, and what goes on it. The card's own
+   sheet is share-card.css. */
+.usage-share-dialog { width: min(720px, calc(100vw - 32px)); }
+.usage-share-dialog .modal-body { max-height: calc(100vh - 34px); overflow-y: auto; }
+.usage-share { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 24px; }
+.usage-share-preview { width: 378px; height: 504px; overflow: hidden; border-radius: var(--radius-lg); box-shadow: 0 0 0 1px var(--border-2); }
+.usage-share-preview > .share-card { transform: scale(0.7); transform-origin: 0 0; }
+.usage-share-options { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.usage-share-options .muted { margin: 0; font-size: 12px; line-height: 1.6; }
+.usage-share-option { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; font-size: 13px; }
+.usage-share-option[data-inline] { flex-direction: row; align-items: center; justify-content: space-between; }
+.usage-share-option .segmented { flex-wrap: wrap; }
+.usage-share-actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.usage-share-actions .button svg { width: 16px; height: 16px; }
+.usage-share-actions p { margin: 0; color: var(--danger); font-size: 12px; }
+@media (max-width: 720px) {
+  .usage-share { grid-template-columns: minmax(0, 1fr); }
+  .usage-share-preview { justify-self: center; }
+}
+
 /* A whole in parts: the ring, and beside it each part's share and size. */
 .dashboard-ring-body { display: grid; grid-template-columns: 136px minmax(0, 1fr); gap: 24px; align-items: center; }
 .dashboard-ring { position: relative; width: 136px; height: 136px; }
