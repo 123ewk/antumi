@@ -29,6 +29,7 @@ import { projectIcon } from './project-icon'
 import { ConversationFiles, fileScope } from './conversation-files'
 import { codexPreviewRoot, readCodexVisualization } from './agents/codex/codex-visualizations'
 import { ConversationPreviews } from './conversation-previews'
+import { MobilePreviews } from './mobile-previews'
 import type { ProjectRegistry } from './project-registry'
 import { Rejection } from './rejection'
 import { readNativeCheckinStatus } from './native-checkin'
@@ -362,6 +363,7 @@ export function createRpcHandlers(
     ...conversations.stages(id).flatMap((stage) => agentDescriptor(stage.agent).inlineVisualizations === 'codex'
       ? codexPreviewRoot(codexScope(stage, [])) : [])
   ])
+  const mobilePreviews = new MobilePreviews(previews, (ref) => conversations.chatItem(ref.conversationId, ref.stageId, ref.itemId))
   const quick = new QuickRequests(accountQuickDeps((agent) => conversations.chatCatalog(agent), smallModels, accounts, (facts) => analytics?.quick(facts)))
   const translations = new TranslationService(quick)
   // Asked as the conversation's own small jobs are: its agent, its pick, its provider.
@@ -948,6 +950,8 @@ export function createRpcHandlers(
       const bytes = await previews.read(conversationId, path, resource)
       return bytes ? { data: bytes.toString('base64') } : null
     },
+    'mobile.openPreview': (ref, connection) => mobilePreviews.open(connection, ref),
+    'mobile.readPreview': ({ id, offset, length }, connection) => ({ data: mobilePreviews.read(connection, id, offset, length).toString('base64') }),
     'files.list': ({ conversationId, roots, path }) => files.list(fileScope(conversationId, roots), path),
     'files.write': ({ conversationId, roots, path, text, expectedMtimeMs }) => files.write(fileScope(conversationId, roots), path, text, expectedMtimeMs),
     'system.awakeStatus': () => awake.status(),

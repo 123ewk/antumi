@@ -70,7 +70,7 @@ core 按[腾讯 iLink 协议](https://github.com/Tencent/openclaw-weixin/blob/ma
 |---|---|
 | 会话列表（等你、工作中、最近）、读聊天记录、加载更早的消息 | 终端、文件编辑、Git |
 | 回答请求（全部选项）、回答问答卡 | 内置浏览器 |
-| 发文字、图片和文件，打断本轮、继续已停的会话；把聊天里的图片存到相册 | 设置、账号的添加、登录、删除和切换全局当前账号、服务商、MCP、插件、来源凭据 |
+| 发文字、图片和文件，打断本轮、继续已停的会话；把聊天里的图片存到相册；打开 Agent 展示的网页和 SVG | 设置、账号的添加、登录、删除和切换全局当前账号、服务商、MCP、插件、来源凭据 |
 | 改权限模式、模型、推理强度和会话用的账号；归档、删除独立会话；勾掉会话待办；单独停下一项后台工作 | 添加任意项目路径 |
 | 在最近项目或电脑共享的文件夹里新建会话（可选 worktree、权限模式、模型和推理强度） | 结束 Agent 进程 |
 | 任务看板：在最近项目里新建任务、开始、接受或标记完成、取消 | 不经局域网、Tailscale 或中转服务器的远程连接；内置地址、对所有人开放的公共中转 |
@@ -283,6 +283,7 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
 |---|---|---|---|
 | 读会话 | `conversations.list` `get` `watchChat` `unwatchChat` `chatItems` `messages` `search` `chatCatalog` `configuration` | ✓ | ✓ |
 | 读其他 | `attachments.stat` `read`、`tasks.list`、`usage.list`、`projects.recent`、`system.environment`、`todos.list`（会话的待办，core 说 `mobile-todos` 时才有） | ✓ | ✓ |
+| 打开 Agent 展示的网页 | `mobile.openPreview` `mobile.readPreview`（只限会话里 `show_preview` 展示过的文件），需 `mobile-previews` | ✓ | ✓ |
 | 查看委派 | `agentCalls.list`（不传 `read`）、`agentCalls.changed`，需 `mobile-agent-calls`；查看不消费待交回主会话的结果 | ✓ | ✓ |
 | 查看账号 | `mobile.accounts`、`mobile.accountsChanged`：每个 Agent 有哪些账号（名称，没起名的给邮箱）、登录没有、当前是哪个；不含积分、签到和凭据状态。需 `mobile-accounts` | ✓ | ✓ |
 | 查看智能体 | `agentProfiles.list` `work`、`agentProfiles.changed`；会话派出的任务 `taskCalls.list`（不传 `read`）、`taskCalls.changed`。需 `agent-mobile` | ✓ | ✓ |
@@ -372,6 +373,10 @@ core 也按序列化后的 UTF-8 字节数限制手机收到的聊天页，给 R
   - 「后台 N」：Agent 有留在后台运行的命令或派出的子 Agent 时出现，所有手机都能看。点开列出每一项：Agent 说的用途、命令（去掉环境变量和输出重定向）或「子 Agent」、已运行多久。电脑声明 `mobile-background` 且手机可操作时，电脑标了可停的那项有「停止」（`conversations.stopBackground`），点了显示「正在停止…」，直到那项在聊天里报告停下、从列表消失；没送到电脑时按钮恢复，可以再点。一次停一项，不结束 Agent 进程。逻辑在 `src/background-work.ts`。
 - 最近打开的 5 个会话（各最近 100 条）缓存在 App 沙盒，离线时可以翻看；取消配对或被撤销时清掉。
 - 聊天里的图片（含 `show_preview` 的预览图）点开看大图时，右上角可以存到手机相册（`src/photo-saving.ts`，经 expo-media-library 写进 MediaStore 的 Pictures）。Android 10 及以上不用权限；更早的系统和 iOS 第一次保存时请求只写权限。不申请读相册的权限：prebuild 会自动套用它的配置插件，加上 `READ_MEDIA_*`，这几项和库自带的 `READ_MEDIA_VISUAL_USER_SELECTED` 都在 app.json 的 `blockedPermissions` 里屏蔽。
+- **网页预览**（core 声明 `mobile-previews`）：`show_preview` 展示的 HTML 和 SVG 在聊天里各显示一张卡片，点「查看」全屏打开（`screens/PreviewScreen.tsx`；鸿蒙是 `pages/Preview.ets`）。不在聊天里直接运行网页：会和聊天抢滚动，每张都占内存。哪些文件有卡片由 `previewPages`（`protocol/src/preview-page.ts`）定，core 用同一条规则检查。
+  - **读取**：`mobile.openPreview` 只认这个会话里某次 `show_preview` 展示过的文件，不是 `previews.read`（那个能读项目里的任何网页、脚本和 JSON，只给电脑用）；只读的手机也能看。项目外的文件要先在电脑的预览卡片上允许，手机上没有这个按钮。core 把页面和它引用的本地样式、脚本、图片、字体合成一个文档（`core/src/preview-bundle.ts`，引用换成 `data:` 地址），手机用 `mobile.readPreview` 分块读，最大 10 MiB；放不下时先保样式和脚本。每个连接同时只留一个打开的页面，读完或 60 秒没动静就丢掉。
+  - **隔离**：和桌面端一样，页面装在 `sandbox="allow-scripts"` 的 iframe 里，外层文档带 CSP：能跑脚本，不能联网、跳转、弹窗或提交表单，由浏览器引擎执行。手机端的导航拦截只是第二层：react-native-webview 在 Android 上等 JS 应答超时会放行，白名单以外的地址还会交给系统打开。CSP 管不到的两样单独去掉：WebRTC 能连任何服务器，合成文档时在网页最前面删掉它的构造器；WebKit 会照 `<link rel="preconnect">` 提前连接，合成时清空它的地址。网页自己再嵌一层框架时，iOS 和鸿蒙由网页视图在每个框架里删，Android 的 react-native-webview 只能在最外层文档注入，那一层里的 WebRTC 还在。网页用脚本强行跳走时请求不会发出，但 Android 显示系统的错误页，鸿蒙显示空白，点刷新恢复。
+  - **看不到的**：网络资源（CDN 上的脚本和字体）、脚本运行时才加载的本地文件、模块里再 import 的文件。页面写明却没装进来的个数显示在页面上方。
 - 聊天页没发出的文字、已上传的图片、文件和引用按配对电脑和会话保存在 App 文档目录的草稿文件里（`src/chat-drafts.ts`、`src/storage.ts`），输入过程中自动保存，App 重启或切回同一台电脑时恢复；发送、主动清空、删除会话、撤销授权或取消配对时清掉。草稿按数量、单条长度、总大小上限与 14 天有效期自动裁剪，读取失败或损坏时安静退回空草稿，不影响聊天页；图片和文件在电脑上已经存好，草稿只记它们的 ID 或路径。
 - 外观是手机自己的一套，不跟 `DESIGN.md`：令牌（颜色、圆角、间距、字号、栏高，分浅色和深色）都在 `src/theme.ts`。配色和桌面端、鸿蒙端是同一套五种（赤陶、靛蓝、极夜、宣纸、猫爪，默认赤陶），每种有完整的浅色和深色：底色、边框、文字、强调色和状态色取自它们（鸿蒙的 `palettes.ts`），手机多出的令牌（输入框底、按下、toast 等）按赤陶里与相邻色的关系推出来。选中的标签、选中的筛选和分段、主按钮、勾、开关和发送、链接都用当前配色的强调色；状态色、项目色和 Agent 标志不随配色变，toast 用文字色。十套令牌在模块加载时一次建好，`useTheme()` 按（配色，深浅）返回同一个对象。用户在「我的 → 外观」选配色和主题（跟随系统、浅色、深色），存在手机的 `Settings` 里（`palette`、`appearance`，不认识的值当没设）；深浅用 `Appearance.setColorScheme` 全局生效，导航、弹层和状态栏都跟着变，启动时在第一屏画出来之前就设好。基础组件（`Screen`、`ListGroup`、`ListRow`、`SectionLabel`、`Button`、`IconButton`、`Chip`、`AgentAvatar`）在 `src/components/ui.tsx`，弹层在 `sheet.tsx`，标签页的页头在 `tab-screen.tsx`，底栏在 `tab-bar.tsx`，等你卡片和浮条在 `waiting.tsx`，电脑列表和弹层在 `computers.tsx`，新页面从这里取。
 - 图标用 `lucide-react-native`，Agent 的标志从桌面端的图标转成 `src/components/agent-mark.tsx`；Markdown 用 `marked` 分词后画成原生文字（`src/components/markdown.tsx`），不用 WebView。
