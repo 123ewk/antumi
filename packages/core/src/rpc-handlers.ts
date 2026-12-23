@@ -56,6 +56,7 @@ import type { BrowserSiteStore } from './browser-sites'
 import type { ChatAnswer } from './chat-driver'
 import type { WechatRemoteService } from './wechat-remote'
 import type { MobileService } from './mobile-service'
+import type { WebAccessService } from './web-access-service'
 import type { ChannelService } from './channel-service'
 import type { ChatCommandStore } from './chat-commands'
 import type { CodingRuleService } from './coding-rule-service'
@@ -184,7 +185,8 @@ export function createRpcHandlers(
   configTransfer?: ConfigTransferService,
   // The running plugin system's origins, badges, page events and prompt context.
   pluginParts?: PluginRpcParts,
-  webhooks?: WebhookNotices
+  webhooks?: WebhookNotices,
+  web?: WebAccessService
 ): RpcHandlers {
   const savingChannels = new Set<ChannelInput>()
   const pluginOrigins = pluginParts?.origins
@@ -248,11 +250,15 @@ export function createRpcHandlers(
     if (!mobile) throw new Rejection('mobile-unavailable')
     return mobile
   }
+  const webService = (): WebAccessService => {
+    if (!web) throw new Rejection('web-unavailable')
+    return web
+  }
   const wechatService = (): WechatRemoteService => {
     if (!wechat) throw new Rejection('wechat-unavailable')
     return wechat
   }
-  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (!['squad-calls', 'squad-call-projects'].includes(feature) || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'webhook-notices' || Boolean(webhooks)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
+  const hello = () => ({ protocolVersion: PROTOCOL_VERSION, serverVersion: packageJson.version, home: { path: homedir(), windows: process.platform === 'win32' }, worktreesDefault: worktrees.defaultRoot(), maxFrameBytes: RPC_MAX_FRAME_BYTES, features: CORE_FEATURES.filter((feature) => (feature !== 'agent-proxy' || Boolean(agentProxy)) && (!['web-access', 'web-scan-sign-in'].includes(feature) || Boolean(web)) && (!['agent-profiles', 'agent-delegation-fast', 'mobile-agent-calls', 'agent-groups', 'agent-profile-deletion', 'agent-profile-active-deletion', 'agent-permissions', 'routine-profiles', 'agent-home', 'task-profiles', 'agent-work', 'source-profiles', 'agent-call-questions', 'agent-work-tools', 'agent-coordinator', 'agent-mobile', 'caller-permission-mode', 'read-only-by-instruction', 'agent-avatar', 'agent-profile-draft', 'agent-profile-markdown-url', 'agent-profile-markdown-folder'].includes(feature) || Boolean(profiles)) && (!['agent-memory', 'agent-memory-review'].includes(feature) || Boolean(memories)) && (feature !== 'project-star' || Boolean(projectStar)) && (feature !== 'bookmarks' || Boolean(bookmarks)) && (feature !== 'browser-history' || Boolean(browserHistory)) && (feature !== 'browser-sites' || Boolean(browserSites)) && (!['pets', 'pets-ecosystem', 'pets-community-thumbnails'].includes(feature) || Boolean(pets)) && (!['squads', 'source-squads', 'squad-permission-mode', 'squad-member-modes', 'squad-member-mode-switch', 'squad-member-model-switch'].includes(feature) || Boolean(squads)) && (!['squad-calls', 'squad-call-projects'].includes(feature) || Boolean(squadCalls)) && (feature !== 'task-calls' || Boolean(taskCalls && profiles)) && pluginFeatureReady(feature, plugins, pluginParts) && (!['skills-library', 'skills-search', 'skills-activation', 'skills-import-folder'].includes(feature) || Boolean(skills)) && (feature !== 'mcp-servers' || Boolean(mcpServers)) && (feature !== 'small-model-stats' || Boolean(smallModels)) && (!['model-providers', 'model-provider-models', 'model-provider-gemini', 'new-api-quota-refresh', 'cc-switch-import'].includes(feature) || Boolean(modelProviders)) && (feature !== 'agent-accounts' || Boolean(accounts)) && (!['pull-requests', 'pull-requests-gitlab', 'pull-requests-cnb'].includes(feature) || Boolean(pullRequests)) && (!['mobile', 'mobile-project-folders', 'mobile-draft-completions'].includes(feature) || Boolean(mobile)) && (feature !== 'mobile-push-harmony' || Boolean(mobile?.pushesToHarmony())) && (feature !== 'webhook-notices' || Boolean(webhooks)) && (feature !== 'wechat-remote' || Boolean(wechat)) && (feature !== 'wechat-agents' || Boolean(wechat && profiles)) && (!['channels', 'channel-readiness', 'channel-tasks', 'channel-task-reports', 'channel-task-cards', 'channel-platform-tools'].includes(feature) || Boolean(channels)) && (feature !== 'channel-task-profile' || Boolean(channels && profiles)) && (feature !== 'attachment-sweep' || Boolean(attachments.sweeper)) && (feature !== 'discussion-presets' || Boolean(discussionPresets)) && (feature !== 'coding-rules' || Boolean(codingRules)) && (feature !== 'config-transfer' || Boolean(configTransfer)) && (!['source-writeback', 'source-writeback-lanes', 'source-writeback-per-type'].includes(feature) || Boolean(writeback))) })
   const presetService = (): DiscussionPresetService => {
     if (!discussionPresets) throw new Rejection('discussion-presets-unavailable')
     return discussionPresets
@@ -858,6 +864,7 @@ export function createRpcHandlers(
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads ?? [])
       if (client?.kind === 'mobile') mobileService().authorize(connection, client.deviceId)
+      if (client?.kind === 'web') webService().authorize(connection, client.deviceId)
       // From here on the connection may only run that conversation's tools.
       if (client?.kind === 'channel-tools') {
         if (!conversations.get(client.conversationId).channel) throw new Rejection('channel-not-found', 'this conversation answers no channel')
@@ -909,6 +916,19 @@ export function createRpcHandlers(
     'webhooks.delete': async ({ id }) => { await webhookService().delete(id); return OK },
     'webhooks.resume': async ({ id }) => { await webhookService().resume(id); return OK },
     'webhooks.test': ({ id }) => webhookService().test(id),
+    'web.status': () => webService().status(),
+    'web.setEnabled': ({ enabled }) => webService().setEnabled(enabled),
+    'web.setPort': ({ port }) => webService().setPort(port),
+    'web.setOrigins': ({ origins }) => webService().setOrigins(origins),
+    'web.beginSignIn': () => webService().beginSignIn(),
+    'web.scanRequest': ({ code }) => webService().scanRequest(code),
+    'web.answerScan': async ({ code, allow }, connection) => {
+      const phone = connection.mobile?.deviceId
+      await webService().answerScan(code, allow, phone ? mobileService().deviceName(phone) : undefined)
+      return OK
+    },
+    'web.revoke': ({ deviceId }, connection) => webService().revoke(deviceId, connection),
+    'web.provideFiles': ({ path }) => webService().provideFiles(path),
     'mobile.status': () => mobileService().status(),
     'mobile.setEnabled': ({ enabled }) => mobileService().setEnabled(enabled),
     'mobile.setPort': ({ port }) => mobileService().setPort(port),

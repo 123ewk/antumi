@@ -23,6 +23,7 @@ import { SshKeysScreen } from './screens/SshKeysScreen'
 import { SshPairScreen } from './screens/SshPairScreen'
 import { SshScreen } from './screens/SshScreen'
 import { TaskScreen } from './screens/TaskScreen'
+import { WebSignInScreen } from './screens/WebSignInScreen'
 
 type Props<K extends keyof RootParamList> = NativeStackScreenProps<RootParamList, K>
 
@@ -36,6 +37,7 @@ function PairRoute({ route }: Props<'pair'>) {
   return <PairScreen key={route.key} route={current?.name === 'pair' ? current : { name: 'pair', link: route.params?.link }} />
 }
 
+function WebSignInRoute({ route }: Props<'webSignIn'>) { return <WebSignInScreen link={route.params?.link} /> }
 function RoutineRoute({ route }: Props<'routine'>) { return <RoutineScreen id={route.params.id} /> }
 // A group chat member's conversation is read in its group, wherever it was opened from; one opened
 // before the phone had heard of the group turns into the group's page as it does.
@@ -97,6 +99,7 @@ export function NativeNavigator() {
       }}>
         <Stack.Screen name="computers" component={ComputersScreen} />
         <Stack.Screen name="pair" component={PairRoute} />
+        <Stack.Screen name="webSignIn" component={WebSignInRoute} />
         {/* The home screen with the four tabs; tasks, agents and settings for a computer are tabs of it. */}
         <Stack.Screen name="conversations" component={HomeScreen} />
         <Stack.Screen name="routine" component={RoutineRoute} />

@@ -11,8 +11,12 @@ export const PREVIEW_TYPES: Readonly<Record<string, string>> = {
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'
 }
 
+// The largest file one is read from, by Electron main and by the web gateway.
+export const PREVIEW_MAX_BYTES = 32 * 1024 * 1024
+
 // The page may style itself and run its own scripts, but reach nothing else: no network, no other
-// frames, no forms, no parent. `source` is where its own files come from.
+// frames, no forms, no parent. Its frame is sandboxed and has no origin of its own, so `source` names
+// where its files come from, not 'self'.
 export const previewPolicy = (source: string): string => [
   "default-src 'none'", `style-src ${source} 'unsafe-inline'`, `img-src ${source} data: blob:`, `font-src ${source} data:`,
   `script-src ${source} 'unsafe-inline'`, `media-src ${source} data: blob:`, "connect-src 'none'", "frame-src 'none'",

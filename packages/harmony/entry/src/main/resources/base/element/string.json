@@ -2101,6 +2101,94 @@
       "value": "配对新电脑"
     },
     {
+      "name": "web_sign_in",
+      "value": "扫码登录网页"
+    },
+    {
+      "name": "web_sign_in_hint",
+      "value": "在浏览器里打开 Antumi 的网页，扫描登录页上的二维码。"
+    },
+    {
+      "name": "web_sign_in_scan",
+      "value": "扫码"
+    },
+    {
+      "name": "web_sign_in_or_type",
+      "value": "或输入登录页上的 8 位数字"
+    },
+    {
+      "name": "web_sign_in_type",
+      "value": "输入登录页上的 8 位数字"
+    },
+    {
+      "name": "web_sign_in_digits",
+      "value": "8 位数字"
+    },
+    {
+      "name": "web_sign_in_wrong_code",
+      "value": "这不是网页登录的二维码。"
+    },
+    {
+      "name": "web_sign_in_not_paired",
+      "value": "这个网页所在的电脑没有和这台手机配对。请先配对那台电脑。"
+    },
+    {
+      "name": "web_sign_in_connecting",
+      "value": "正在连接「%s」…"
+    },
+    {
+      "name": "web_sign_in_offline",
+      "value": "连不上「%s」，暂时不能登录。"
+    },
+    {
+      "name": "web_sign_in_view_only",
+      "value": "这台手机在「%s」上只能查看，不能同意网页登录。可以在电脑的 设置 → 手机 里改成可操作。"
+    },
+    {
+      "name": "web_sign_in_old_core",
+      "value": "「%s」上的 Antumi 版本较旧，还不能扫码登录网页。请先更新。"
+    },
+    {
+      "name": "web_sign_in_unknown",
+      "value": "没有找到这个登录请求，可能已经失效。请在网页上换一个二维码。"
+    },
+    {
+      "name": "web_sign_in_ask",
+      "value": "允许这个浏览器登录？"
+    },
+    {
+      "name": "web_sign_in_browser",
+      "value": "浏览器"
+    },
+    {
+      "name": "web_sign_in_address",
+      "value": "网址"
+    },
+    {
+      "name": "web_sign_in_computer",
+      "value": "电脑"
+    },
+    {
+      "name": "web_sign_in_warning",
+      "value": "登录后，它能完全控制这台电脑上的 Antumi，包括打开终端。只在你自己正看着这个网页时允许。"
+    },
+    {
+      "name": "web_sign_in_allow",
+      "value": "允许登录"
+    },
+    {
+      "name": "web_sign_in_refuse",
+      "value": "拒绝"
+    },
+    {
+      "name": "web_sign_in_done",
+      "value": "网页已登录。以后可以在电脑的 设置 → 网页访问 里撤销。"
+    },
+    {
+      "name": "web_sign_in_again",
+      "value": "重新扫码"
+    },
+    {
       "name": "waiting_on_you",
       "value": "%d 件事等你"
     },

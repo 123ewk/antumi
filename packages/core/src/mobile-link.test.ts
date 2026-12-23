@@ -45,11 +45,14 @@ const BIG = Array.from({ length: 300 }, (_, index) => `/projects/${index}/${'x'.
 
 // Answers the waiting mobile.chatDefaults call.
 let release = () => {}
+// Told to a connection that says hello, before its answer.
+let early: MobileStatus | null = null
 
 function handlers(mobile: () => MobileService, calls: string[]): RpcHandlers {
   const implemented: Partial<RpcHandlers> = {
     'system.hello': ({ client, reads }, connection) => {
       connection.reads = new Set(reads)
+      if (early) connection.notify('mobile.changed', { status: early })
       if (client?.kind === 'mobile') mobile().authorize(connection, client.deviceId)
       return { protocolVersion: PROTOCOL_VERSION, serverVersion: 'test', features: ['mobile'] }
     },
@@ -208,6 +211,16 @@ describe('the phone link', () => {
     expect(mobile.status().devices).toMatchObject([{ name: 'Pixel', platform: 'android', access: 'view', online: true }])
     expect(mobile.status().pairing).toBeNull()
     if (process.platform !== 'win32') expect(statSync(path.join(dir, 'mobile', 'key.json')).mode & 0o777).toBe(0o600)
+  })
+
+  it('lets a phone in when core tells every connection of something before answering its hello', async () => {
+    early = mobile.status()
+    try {
+      const { connection } = await pair(generateKeyPair())
+      expect(connection.welcome).toMatchObject({ access: 'view', serverVersion: 'test' })
+    } finally {
+      early = null
+    }
   })
 
   it('forwards the phone’s own agent capabilities on each connection', async () => {

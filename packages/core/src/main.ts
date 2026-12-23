@@ -138,6 +138,7 @@ import { useSystemProxy } from './system-proxy'
 import { MobileStore } from './mobile-store'
 import { MobileService } from './mobile-service'
 import { mobileChatUpdates } from './mobile-chat-page'
+import { WebAccessService } from './web-access-service'
 import { harmonyPushSender, readHarmonyPushAccount } from './harmony-push'
 import { gitTopLevel } from './workspace'
 import { ChannelStore } from './channel-store'
@@ -226,6 +227,13 @@ const mobile = new MobileService(mobileStore, {
   changed: (status) => server?.broadcast('mobile.changed', { status }),
   harmonyPush: harmonyAccount ? harmonyPushSender(harmonyAccount) : null,
   turnReply: (conversationId, turn) => conversations.turnReply(conversationId, turn)
+})
+const web = new WebAccessService({
+  home: paths.home,
+  version: packageJson.version,
+  connections: () => server?.connections ?? [],
+  changed: (status) => server?.broadcast('web.changed', { status }),
+  phones: () => mobile.approvingComputerId()
 })
 let awake: ComputerAwakeService | null = null
 // Built with the RPC handlers, which own the Git service it reads branches through.
@@ -1657,7 +1665,7 @@ server = await startRpcServer({
     { store: pullRequestStore, changed: (taskId, links) => {
       server?.connections.forEach((connection) => connection.notify('pullRequests.changed', { taskId, links: linksFor(connection, links) }))
       pluginSystem?.pullRequestsChanged(taskId, links)
-    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, { ...pluginRpc, tools: pluginTools }, webhooks)
+    }, ready: (service) => { pullRequests.current = service } }, browserSites, mobile, channels, squadCalls, writeback, agentProxy, wechat, memories, danmakuCorpus, workbuddy.plugins, discussionPresets, taskCalls, codingRules, configTransfer, { ...pluginRpc, tools: pluginTools }, webhooks, web)
 })
 await writeCoreEndpoint({ port: server.port, token, pid: process.pid, protocolVersion: PROTOCOL_VERSION, version: packageJson.version })
 console.log(`[antumi-core] pid ${process.pid} published endpoint after ${process.uptime().toFixed(1)}s`)
@@ -1671,6 +1679,7 @@ void accounts.startInitialCheck().then(() => {
   webhooks.seed(initial)
 }
 await mobile.start(coreUrl({ port: server.port, token }))
+await web.start(coreUrl({ port: server.port, token }))
 channels.start()
 wechat.start()
 void channelReports.drain()
@@ -1758,6 +1767,7 @@ async function shutdown(): Promise<void> {
   sessionStream.clear()
   daemon.stop()
   mobile.stop()
+  await web.stop()
   await webhooks.stop()
   channels?.stop()
   wechat?.stop()

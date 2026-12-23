@@ -503,9 +503,6 @@
 .mobile-pairing[role='alertdialog'] { flex-direction: column; align-items: flex-start; gap: 8px; }
 .mobile-pairing-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .mobile-pairing-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
-.mobile-qr { width: 168px; height: 168px; flex-shrink: 0; color-scheme: light; border-radius: var(--radius-sm); }
-.mobile-qr-back { fill: var(--surface); }
-.mobile-qr-modules { fill: var(--text); }
 .mobile-code { margin: 4px 0; font-family: var(--mono); font-size: 28px; letter-spacing: 0.12em; color: var(--text); }
 .mobile-device-controls { display: flex; gap: 8px; align-items: center; }
 .mobile-device-name { display: inline-flex; align-items: center; gap: 6px; }
@@ -620,3 +617,12 @@
 .webhook-kinds { display: grid; gap: 8px; padding: 0; margin: 0; border: none; }
 .webhook-kinds legend { padding: 0 0 8px; }
 .webhook-fields input[type="checkbox"] { accent-color: var(--accent); }
+
+/* 设置 → 网页访问, which shares its rows with 设置 → 手机. */
+.web-access-warning { display: block; margin-top: 4px; color: var(--warning-text); }
+.web-access-links { display: flex; flex-direction: column; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.web-access-links p { margin: 0; }
+.web-access-link { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.web-access-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.web-access-link-row a.button { text-decoration: none; }
+.web-access-address { overflow-wrap: anywhere; user-select: text; }

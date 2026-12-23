@@ -5763,6 +5763,7 @@ export interface MessageValues {
   "desktopBridge.thisClientCannotOpenFilesWithTheSystem": NoValues
   "desktopBridge.thisClientCannotOpenFilesWithOtherApps": NoValues
   "desktopBridge.putDroppedFailed": NoValues
+  "desktopBridge.folderNeedsDesktop": NoValues
   "environmentText.installGitWithYourSystemPackageManager": NoValues
   "environmentText.or": { value1: unknown; value2: unknown }
   "environmentText.foundVersionUnknown": NoValues
@@ -6244,6 +6245,7 @@ export interface MessageValues {
   "AgentAccounts.subscriptionEnds": { value1: unknown }
   "AgentAccounts.keyAccount": { value1: unknown }
   "AgentAccounts.onAccount": { value1: unknown }
+  "AgentAccounts.onWeb": NoValues
   "WorkbuddyPlugins.title": NoValues
   "WorkbuddyPlugins.intro": NoValues
   "WorkbuddyPlugins.load": NoValues
@@ -7900,4 +7902,66 @@ export interface MessageValues {
   "Webhook.invalid": NoValues
   "Webhook.invalidSecret": NoValues
   "Webhook.missing": NoValues
+  "WebAccess.title": NoValues
+  "WebAccess.description": NoValues
+  "WebAccess.loading": NoValues
+  "WebAccess.allow": NoValues
+  "WebAccess.allowDescription": NoValues
+  "WebAccess.warning": NoValues
+  "WebAccess.running": { port: unknown }
+  "WebAccess.starting": NoValues
+  "WebAccess.missingFiles": NoValues
+  "WebAccess.missingFilesHere": NoValues
+  "WebAccess.sendingFiles": NoValues
+  "WebAccess.sendFiles": NoValues
+  "WebAccess.filesOtherVersion": NoValues
+  "WebAccess.portDescription": { port: unknown }
+  "WebAccess.origins": NoValues
+  "WebAccess.originsDescription": NoValues
+  "WebAccess.originInvalid": { address: unknown }
+  "WebAccess.originsTooMany": { max: unknown }
+  "WebAccess.browsers": NoValues
+  "WebAccess.noBrowsers": NoValues
+  "WebAccess.addBrowser": NoValues
+  "WebAccess.addBrowserDescription": NoValues
+  "WebAccess.createLink": NoValues
+  "WebAccess.newLink": NoValues
+  "WebAccess.linkExpires": { minutes: unknown; seconds: unknown }
+  "WebAccess.linkExpired": NoValues
+  "WebAccess.copyLink": NoValues
+  "WebAccess.open": NoValues
+  "WebAccess.tunnel": NoValues
+  "WebAccess.copyCommand": NoValues
+  "WebAccess.signedInAgo": { ago: unknown }
+  "WebAccess.revokeConfirm": { name: unknown }
+  "WebAccess.thisBrowser": NoValues
+  "WebAccess.signOut": NoValues
+  "WebAccess.signOutConfirm": NoValues
+  "WebAccess.notifications": NoValues
+  "WebAccess.notificationsAsk": NoValues
+  "WebAccess.notificationsAllowed": NoValues
+  "WebAccess.notificationsBlocked": NoValues
+  "WebAccess.allowNotifications": NoValues
+  "WebAccess.approvedBy": { phone: unknown }
+  "WebPage.title": NoValues
+  "WebPage.howTo": NoValues
+  "WebPage.linkOrCode": NoValues
+  "WebPage.signIn": NoValues
+  "WebPage.signingIn": NoValues
+  "WebPage.refused": NoValues
+  "WebPage.unreachable": NoValues
+  "WebPage.ended": NoValues
+  "WebPage.invalid": NoValues
+  "WebPage.updated": NoValues
+  "WebPage.reload": NoValues
+  "WebPage.later": NoValues
+  "WebPage.dropTooLarge": NoValues
+  "WebPage.dropFailed": NoValues
+  "WebPage.scanHowTo": NoValues
+  "WebPage.scanLabel": NoValues
+  "WebPage.scanDigits": { code: unknown }
+  "WebPage.scanRefused": NoValues
+  "WebPage.scanExpired": NoValues
+  "WebPage.scanAgain": NoValues
+  "WebPage.orLink": NoValues
 }

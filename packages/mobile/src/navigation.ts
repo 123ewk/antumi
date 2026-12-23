@@ -11,6 +11,8 @@ export type Route =
   | { name: 'computers' }
   // link: a pairing link the app was opened with, paired at once.
   | { name: 'pair'; link?: string }
+  // link: a web page's sign-in code the app was opened with or read while pairing.
+  | { name: 'webSignIn'; link?: string }
   | { name: 'conversations' }
   | { name: 'routine'; id: string }
   | { name: 'chat'; id: string }
@@ -43,6 +45,7 @@ export type RouteName = Route['name']
 export type RootParamList = {
   computers: undefined
   pair: { link?: string } | undefined
+  webSignIn: { link?: string } | undefined
   conversations: undefined
   routine: { id: string }
   chat: { id: string }

@@ -108,6 +108,7 @@ contextBridge.exposeInMainWorld('antumi', {
   },
   // Where a dropped file is on this machine, for main to put on the server when core runs there.
   localPathForFile: (file: File): string => webUtils.getPathForFile(file),
+  putWebFiles: (): Promise<unknown> => ipcRenderer.invoke('antumi:web-files-put'),
   putDropped: (path: string): Promise<unknown> => ipcRenderer.invoke('antumi:put-dropped', path),
   backendLocation: (): Promise<unknown> => ipcRenderer.invoke('antumi:backend-location'),
   sshStartup: (): Promise<unknown> => ipcRenderer.invoke('antumi:ssh-startup'),

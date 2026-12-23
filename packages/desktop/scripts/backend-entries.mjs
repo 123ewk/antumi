@@ -10,6 +10,8 @@ export const BACKEND_ENTRIES = [
   ['gateway', 'packages/core/src/gateway-main.ts'],
   // The channel gateway, likewise (channel-service.ts): the chat platforms' connections.
   ['channel-gateway', 'packages/core/src/channel-gateway-main.ts'],
+  // The web gateway, likewise (web-access-service.ts): the interface for browsers.
+  ['web-gateway', 'packages/core/src/web-gateway-main.ts'],
   ['wechat-ilink', 'packages/core/src/wechat-ilink-main.ts'],
   // CodeArts' bridge, which an agent stage runs (codearts-bridge-command.ts).
   ['codearts-bridge', 'packages/core/src/codearts-bridge-main.ts'],

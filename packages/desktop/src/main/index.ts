@@ -8,9 +8,8 @@ import { spawn } from 'node:child_process'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type OpenDialogOptions, type WebContents } from 'electron'
 import { z } from 'zod'
-import { agentDescriptor, AgentPreviewRef, connectRpc, coreUrl, PLUGIN_PAGE_SCHEME, PluginPageFiles, PREVIEW_TYPES, previewPolicy, isAgentKind, type CoreEndpoint } from '@antumi/protocol'
+import { agentDescriptor, AgentPreviewRef, connectRpc, coreUrl, decodePreviewRequestPath, PLUGIN_PAGE_SCHEME, PluginPageFiles, PREVIEW_MAX_BYTES, PREVIEW_TYPES, previewHtml, previewPolicy, isAgentKind, VISUALIZATION_SCHEME, type CoreEndpoint } from '@antumi/protocol'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
-import { decodePreviewRequestPath } from '../shared/preview-path'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
@@ -43,10 +42,9 @@ import { replaceMacBundle } from './mac-update-backend'
 import { VisualizationPages } from './visualization-pages'
 import { AgentPreviewPages } from './agent-preview-pages'
 import { PluginPageBundles } from './plugin-page-bundles'
+import { putWebFiles, rendererFolder } from './web-files'
 import { WallpaperStore } from './wallpaper-store'
 import { WALLPAPER_DIALOG_EXTENSIONS, WALLPAPER_SCHEME, MAX_WALLPAPER_BYTES } from '../shared/wallpaper'
-import { VISUALIZATION_SCHEME } from '../shared/visualization-policy'
-import { previewHtml } from './preview-html'
 import { VoiceApiKeySaveRequest, VoiceApiPreset, VoiceDownloadRequest, VoiceQuotaQueryRequest, VoiceTestApiRequest, VoiceTranscribeRequest } from '../shared/voice'
 import { VoiceService, isMainVoicePermissionAllowed } from './voice/voice-service'
 import { trashNativeRuleFile } from './native-rule-trash'
@@ -253,10 +251,6 @@ const voiceService = new VoiceService({
   }
 })
 
-const PREVIEW_MAX_BYTES = 32 * 1024 * 1024
-
-// The renderer's sandbox on the frame keeps the page off the app; it has no origin of its own
-// (sandboxed), so its files are named by scheme rather than 'self'.
 function previewResponse(real: string, body: Buffer, source = `${PREVIEW_SCHEME}:`): Response {
   const type = PREVIEW_TYPES[extname(real).toLowerCase()] ?? 'application/octet-stream'
   const content = type.startsWith('text/html') ? previewHtml(body.toString('utf8')) : body
@@ -354,6 +348,8 @@ function createWindow(): void {
   })
 }
 
+const interfaceFolder = (): string => rendererFolder({ packaged: app.isPackaged, resources: process.resourcesPath, main: __dirname })
+
 function loadRenderer(win: BrowserWindow, hash?: string): void {
   const owner = win.webContents.id
   // A visualization or a plugin page may run scripts, but cannot replace its sandbox with a remote
@@ -384,7 +380,7 @@ function loadRenderer(win: BrowserWindow, hash?: string): void {
   if (process.env.ELECTRON_RENDERER_URL) {
     void win.loadURL(hash ? `${process.env.ELECTRON_RENDERER_URL}#${hash}` : process.env.ELECTRON_RENDERER_URL)
   } else {
-    void win.loadFile(join(__dirname, '../renderer/index.html'), hash ? { hash } : {})
+    void win.loadFile(join(interfaceFolder(), 'index.html'), hash ? { hash } : {})
   }
 }
 
@@ -815,6 +811,17 @@ ipcMain.handle('antumi:put-dropped', async (_event, local: unknown) => {
   if (done.kind === 'ok') return { path: done.path }
   if (done.kind === 'too-large') return { error: uiText('Native.tooLargeToPut') }
   return { error: uiText('Native.couldNotPut', { detail: done.detail }) }
+})
+
+// The interface files of this app for a backend elsewhere to serve to browsers: their path there, what
+// went wrong as { error }, or null where the backend has its own.
+ipcMain.handle('antumi:web-files-put', async (event) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return null
+  await backend.start()
+  const done = await putWebFiles(backend, interfaceFolder())
+  if (!done) return null
+  if (done.kind === 'ok') return { path: done.path }
+  return { error: done.kind === 'too-large' ? uiText('Native.tooLargeToPut') : uiText('Native.couldNotPut', { detail: done.detail }) }
 })
 
 // A file dropped on the window, named as core reads it. Synchronous, as the drop's handler is.

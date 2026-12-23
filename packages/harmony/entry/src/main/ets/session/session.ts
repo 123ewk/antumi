@@ -9,6 +9,8 @@ import { decodeChatLink, decodePairingCode } from '../link/pairing'
 import type { MobileHello, Welcome } from '../link/pairing'
 import { RpcClient, RpcError } from '../link/rpc'
 import type { SocketFactory } from '../link/socket'
+import { computerId, parseWebScanRequest } from '../link/web-scan'
+import type { WebScan, WebScanRequest } from '../link/web-scan'
 import { appendChatText, chatItemKey, mergeChatItems, parseCachedChatItem, parseChatItems, prependChatItems, replaceChatStage } from '../model/chat'
 import type { ChatImage, ChatItem } from '../model/chat'
 import { parseCachedConversation, parseConversation } from '../model/conversation'
@@ -125,6 +127,7 @@ export function uuidV4(random: RandomBytes): string {
 export function failureText(error: Error, resumingTask: boolean = false): string {
   if (error instanceof RpcError && error.reason === 'chat-request-gone') return say('request_gone')
   if (error instanceof RpcError && error.reason === 'mobile-not-allowed') return say('view_only')
+  if (error instanceof RpcError && error.reason === 'web-scan-unknown') return say('web_sign_in_unknown')
   if (resumingTask && error instanceof RpcError) {
     switch (error.reason) {
       case 'abandoned': return say('task_status_abandoned')
@@ -1800,6 +1803,28 @@ export class Session {
   // Whether Codex's speed tier can be picked for a conversation.
   serviceTiersSupported(): boolean {
     return this.hasFeature('chat-service-tier')
+  }
+
+  // The paired computer a web page's code is for; null where it is not paired here.
+  webScanComputer(scan: WebScan): Computer | null {
+    if (scan.computer === null) return this.computer()
+    return this.computers.find((each: Computer) => computerId(each.key) === scan.computer) ?? null
+  }
+
+  // Letting in a browser that shows this code. Both fail with why, for the page to say.
+  async webScanRequest(code: string): Promise<WebScanRequest> {
+    const request = parseWebScanRequest(await this.linked().call('web.scanRequest', { code: code }))
+    if (request === null) throw new Error('unreadable answer')
+    return request
+  }
+
+  async answerWebScan(code: string, allow: boolean): Promise<void> {
+    await this.linked().call('web.answerScan', { code: code, allow: allow })
+  }
+
+  private linked(): RpcClient {
+    if (this.rpc === null) throw new Error(say('offline'))
+    return this.rpc
   }
 
   // Pairing: the handshake, then the user's answer on the computer, with the code to show meanwhile.

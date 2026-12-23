@@ -39,7 +39,8 @@ export function useAgentPreviews(conversationId: string, paths: string[], genera
         if (typeof host !== 'string' || !HOST.test(host)) return [path, { status: 'unavailable' }]
         if (canceled) close(host)
         else hosts.add(host)
-        return [path, { status: 'ready', url: `${AGENT_PREVIEW_SCHEME}://${host}${urlPath(path)}`, external }]
+        const url = window.antumi?.web ? window.antumi.web.frameUrl(host) : `${AGENT_PREVIEW_SCHEME}://${host}${urlPath(path)}`
+        return [path, url ? { status: 'ready', url, external } : { status: 'unavailable' }]
       } catch (error) {
         return [path, { status: previewOutside(error) ? 'blocked' : 'unavailable' }]
       }

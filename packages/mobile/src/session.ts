@@ -50,6 +50,7 @@ import {
   type TaskCall,
   type TodoGroup,
   type ModelProvider,
+  type WebScanRequest,
   AGENT_KINDS, agentReadiness, isLocked
 } from '@antumi/protocol'
 import { connectMobile, MobileConnectError, type MobileConnection, type MobileWelcome, type NoiseKeyPair } from '@antumi/protocol/mobile'
@@ -1394,6 +1395,17 @@ export async function runRoutineNow(routineId: string): Promise<boolean> {
   } finally {
     startingRoutines.delete(routineId)
   }
+}
+
+// Letting in a browser that shows this code (web-sign-in.ts). Both fail with why, for the screen to say.
+export async function webScanRequest(code: string): Promise<WebScanRequest> {
+  if (!connection) throw new Error(t('offline'))
+  return await connection.call('web.scanRequest', { code })
+}
+
+export async function answerWebScan(code: string, allow: boolean): Promise<void> {
+  if (!connection) throw new Error(t('offline'))
+  await connection.call('web.answerScan', { code, allow })
 }
 
 export async function openRoutineConversation(id: string): Promise<void> {
